@@ -59,8 +59,7 @@ def load_settings() -> Settings:
         file_values = _read_env_file(discogs_env_file)
 
     token = (
-        os.environ.get("DISCOGS_TOKEN", "").strip()
-        or file_values.get("DISCOGS_TOKEN", "").strip()
+        os.environ.get("DISCOGS_TOKEN", "").strip() or file_values.get("DISCOGS_TOKEN", "").strip()
     )
     discogs_token = token or None
 

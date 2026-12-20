@@ -36,6 +36,7 @@ class SyncService:
         self.username = username
         self.timezone_name = timezone_name
         self.enable_scheduler = enable_scheduler
+        self.wantlist_monitor: Any = None
         self._lock = asyncio.Lock()
         self._active_task: asyncio.Task[Any] | None = None
         self._scheduler_task: asyncio.Task[None] | None = None
@@ -407,6 +408,12 @@ class SyncService:
                     prices_refreshed, price_errors = await self._run_prices_phase(
                         batch_limit=price_batch_limit
                     )
+
+                if job_type == "full" and self.wantlist_monitor is not None:
+                    try:
+                        await self.wantlist_monitor.refresh_paused_items()
+                    except Exception as exc:
+                        logger.warning("Paused wantlist refresh failed: %s", exc)
 
                 self._record_portfolio_snapshot(self._today_str(), discogs_value=discogs_value)
                 error_msg = None

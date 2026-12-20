@@ -58,7 +58,7 @@ async def test_client_headers_retries_and_reads():
     assert calls[0][2]["user-agent"] == "VinylDashboard/1.0"
 
     stats = await client.get_marketplace_stats(123, currency="USD")
-    assert stats == {"lowest_price": 34.5, "num_for_sale": 14}
+    assert stats == {"lowest_price": 34.5, "num_for_sale": 14, "blocked_from_sale": False}
     assert attempts["stats"] == 3
     assert sleeps == [12.0, 4.0]
 

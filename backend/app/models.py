@@ -324,6 +324,10 @@ class UnassignedAssignInput(BaseModel):
     notes: str | None = None
 
 
+WantlistPriority = Literal["high", "normal", "paused"]
+WantlistAlertType = Literal["target_hit", "back_in_stock", "price_drop", "new_low"]
+
+
 class WantlistItem(BaseModel):
     want_id: int
     release_id: int
@@ -341,7 +345,84 @@ class WantlistItem(BaseModel):
     resource_url: str | None = None
     lowest_price: float | None = None
     num_for_sale: int | None = None
+    price_updated_at: str | None = None
+    prev_lowest_price: float | None = None
+    all_time_low: float | None = None
+    all_time_high: float | None = None
+    blocked_from_sale: bool = False
     synced_at: str | None = None
+    priority: WantlistPriority = "normal"
+    target_price_usd: float | None = None
+    alert_on_back_in_stock: bool = True
+    alert_on_drop_pct: float | None = None
+    notes: str | None = None
+    last_alerted_price: float | None = None
+    last_alerted_at: str | None = None
+    price_delta_usd: float | None = None
+    price_delta_pct: float | None = None
+    is_target_hit: bool = False
+    is_all_time_low: bool = False
+
+
+class WantlistWatchUpdate(BaseModel):
+    priority: WantlistPriority | None = None
+    target_price_usd: float | None = Field(default=None, ge=0)
+    alert_on_back_in_stock: bool | None = None
+    alert_on_drop_pct: float | None = Field(default=None, ge=1.0, le=95.0)
+    notes: str | None = None
+
+
+class WantlistPriceEvent(BaseModel):
+    id: int
+    observed_at: str
+    release_id: int
+    lowest_price: float | None = None
+    num_for_sale: int | None = None
+
+
+class WantlistAlertRecord(BaseModel):
+    id: int
+    release_id: int
+    title: str
+    alert_type: WantlistAlertType
+    old_price: float | None = None
+    new_price: float | None = None
+    target_price: float | None = None
+    num_for_sale: int | None = None
+    acknowledged: bool = False
+    created_at: str
+
+
+class WantlistDetail(WantlistItem):
+    price_events: list[WantlistPriceEvent] = Field(default_factory=list)
+    alerts: list[WantlistAlertRecord] = Field(default_factory=list)
+
+
+class WantlistRefreshRequest(BaseModel):
+    silent: bool = False
+    only_unpriced: bool = False
+
+
+class WantlistMonitorProgress(BaseModel):
+    running: bool = False
+    current: int = 0
+    total: int = 0
+    silent: bool = False
+    started_at: str | None = None
+    message: str = ""
+
+
+class WantlistMonitorStatus(BaseModel):
+    progress: WantlistMonitorProgress
+    monitor_active: bool
+    discogs_configured: bool
+    unacknowledged_alerts: int = 0
+    high_priority_count: int = 0
+    normal_priority_count: int = 0
+    paused_priority_count: int = 0
+    priced_count: int = 0
+    total_count: int = 0
+    last_checked_at: str | None = None
 
 
 class SyncRunRecord(BaseModel):
@@ -377,6 +458,11 @@ class AppSettings(BaseModel):
     price_refresh_weekday: int = Field(ge=0, le=6)
     rolling_batch_size: int = Field(ge=1, le=500)
     scheduler_enabled: bool = True
+    wantlist_monitor_enabled: bool = True
+    wantlist_high_interval_minutes: int = Field(default=5, ge=1, le=1440)
+    wantlist_normal_interval_minutes: int = Field(default=30, ge=5, le=1440)
+    wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
+    wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
 
 
 class SettingsUpdate(BaseModel):
@@ -388,6 +474,11 @@ class SettingsUpdate(BaseModel):
     price_refresh_weekday: int | None = Field(default=None, ge=0, le=6)
     rolling_batch_size: int | None = Field(default=None, ge=1, le=500)
     scheduler_enabled: bool | None = None
+    wantlist_monitor_enabled: bool | None = None
+    wantlist_high_interval_minutes: int | None = Field(default=None, ge=1, le=1440)
+    wantlist_normal_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
+    wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)
+    wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
 
 
 class SyncStatus(BaseModel):

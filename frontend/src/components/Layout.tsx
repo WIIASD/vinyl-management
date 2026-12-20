@@ -15,6 +15,7 @@ interface LayoutProps {
   activeTab: NavTab;
   onNavigate: (tab: NavTab) => void;
   inboxCount: number;
+  wantlistAlertCount: number;
   syncStatus: SyncStatus | null;
   onQuickSync: () => void;
   children: ReactNode;
@@ -32,6 +33,7 @@ export function Layout({
   activeTab,
   onNavigate,
   inboxCount,
+  wantlistAlertCount,
   syncStatus,
   onQuickSync,
   children,
@@ -89,6 +91,15 @@ export function Layout({
                       }`}
                     >
                       {inboxCount}
+                    </span>
+                  )}
+                  {item.id === "wantlist" && wantlistAlertCount > 0 && (
+                    <span
+                      className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        active ? "bg-slate-950 text-emerald-400" : "bg-emerald-500 text-slate-950"
+                      }`}
+                    >
+                      {wantlistAlertCount}
                     </span>
                   )}
                 </button>

@@ -22,6 +22,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "price_refresh_weekday": 6,
     "rolling_batch_size": 20,
     "scheduler_enabled": True,
+    "wantlist_monitor_enabled": True,
+    "wantlist_high_interval_minutes": 5,
+    "wantlist_normal_interval_minutes": 30,
+    "wantlist_drop_pct_threshold": 15.0,
+    "wantlist_alert_cooldown_hours": 24,
 }
 
 DEFAULT_FIELDS: list[tuple[int, str, str, list[str], int]] = [
@@ -153,8 +158,50 @@ CREATE TABLE IF NOT EXISTS wantlist (
     resource_url TEXT,
     lowest_price REAL,
     num_for_sale INTEGER,
+    price_updated_at TEXT,
+    prev_lowest_price REAL,
+    all_time_low REAL,
+    all_time_high REAL,
+    blocked_from_sale INTEGER NOT NULL DEFAULT 0,
     synced_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS wantlist_watch (
+    release_id INTEGER PRIMARY KEY,
+    priority TEXT NOT NULL DEFAULT 'normal',
+    target_price_usd REAL,
+    alert_on_back_in_stock INTEGER NOT NULL DEFAULT 1,
+    alert_on_drop_pct REAL,
+    notes TEXT,
+    last_alerted_price REAL,
+    last_alerted_at TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wantlist_price_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    observed_at TEXT NOT NULL,
+    release_id INTEGER NOT NULL,
+    lowest_price REAL,
+    num_for_sale INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_wantlist_price_events_rel_time
+    ON wantlist_price_events(release_id, observed_at);
+
+CREATE TABLE IF NOT EXISTS wantlist_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    release_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    alert_type TEXT NOT NULL,
+    old_price REAL,
+    new_price REAL,
+    target_price REAL,
+    num_for_sale INTEGER,
+    acknowledged INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wantlist_alerts_created
+    ON wantlist_alerts(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS preorders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -280,6 +327,19 @@ class VinylStore:
     def init_db(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Idempotent migration for pre-existing wantlist tables
+            wl_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(wantlist)").fetchall()
+            }
+            for col_name, col_def in (
+                ("price_updated_at", "TEXT"),
+                ("prev_lowest_price", "REAL"),
+                ("all_time_low", "REAL"),
+                ("all_time_high", "REAL"),
+                ("blocked_from_sale", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in wl_cols:
+                    conn.execute(f"ALTER TABLE wantlist ADD COLUMN {col_name} {col_def}")
             field_count = conn.execute("SELECT COUNT(*) FROM collection_fields").fetchone()[0]
             if field_count == 0:
                 conn.executemany(
@@ -807,16 +867,40 @@ class VinylStore:
     # ── Wantlist ─────────────────────────────────────────────────────────────
     def replace_wantlist(self, items: list[dict[str, Any]]) -> None:
         with self.connect() as conn:
-            conn.execute("DELETE FROM wantlist")
+            keep_ids = {int(item["want_id"]) for item in items}
+            existing_ids = {
+                int(r[0]) for r in conn.execute("SELECT want_id FROM wantlist").fetchall()
+            }
+            removed = existing_ids - keep_ids
+            if removed:
+                conn.executemany(
+                    "DELETE FROM wantlist WHERE want_id = ?",
+                    [(wid,) for wid in removed],
+                )
             for item in items:
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO wantlist (
+                    INSERT INTO wantlist (
                         want_id, release_id, date_added, title, artists_json, year,
                         genres_json, styles_json, labels_json, formats_json,
                         cover_image, thumb, master_id, resource_url,
                         lowest_price, num_for_sale, synced_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(want_id) DO UPDATE SET
+                        release_id = excluded.release_id,
+                        date_added = excluded.date_added,
+                        title = excluded.title,
+                        artists_json = excluded.artists_json,
+                        year = excluded.year,
+                        genres_json = excluded.genres_json,
+                        styles_json = excluded.styles_json,
+                        labels_json = excluded.labels_json,
+                        formats_json = excluded.formats_json,
+                        cover_image = excluded.cover_image,
+                        thumb = excluded.thumb,
+                        master_id = excluded.master_id,
+                        resource_url = excluded.resource_url,
+                        synced_at = excluded.synced_at
                     """,
                     (
                         int(item["want_id"]),
@@ -839,33 +923,374 @@ class VinylStore:
                     ),
                 )
 
+    @staticmethod
+    def _row_to_wantlist_item(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "want_id": r["want_id"],
+            "release_id": r["release_id"],
+            "date_added": r["date_added"],
+            "title": r["title"],
+            "artists": _loads(r["artists_json"], []),
+            "year": r["year"],
+            "genres": _loads(r["genres_json"], []),
+            "styles": _loads(r["styles_json"], []),
+            "labels": _loads(r["labels_json"], []),
+            "formats": _loads(r["formats_json"], []),
+            "cover_image": r["cover_image"] or None,
+            "thumb": r["thumb"] or None,
+            "master_id": r["master_id"],
+            "resource_url": r["resource_url"],
+            "lowest_price": r["lowest_price"],
+            "num_for_sale": r["num_for_sale"],
+            "price_updated_at": r["price_updated_at"],
+            "prev_lowest_price": r["prev_lowest_price"],
+            "all_time_low": r["all_time_low"],
+            "all_time_high": r["all_time_high"],
+            "blocked_from_sale": bool(r["blocked_from_sale"]),
+            "synced_at": r["synced_at"],
+            "priority": r["watch_priority"] or "normal",
+            "target_price_usd": r["watch_target_price_usd"],
+            "alert_on_back_in_stock": (
+                True
+                if r["watch_alert_on_back_in_stock"] is None
+                else bool(r["watch_alert_on_back_in_stock"])
+            ),
+            "alert_on_drop_pct": r["watch_alert_on_drop_pct"],
+            "notes": r["watch_notes"],
+            "last_alerted_price": r["watch_last_alerted_price"],
+            "last_alerted_at": r["watch_last_alerted_at"],
+        }
+
+    _WANTLIST_SELECT = """
+        SELECT
+            w.*,
+            ww.priority AS watch_priority,
+            ww.target_price_usd AS watch_target_price_usd,
+            ww.alert_on_back_in_stock AS watch_alert_on_back_in_stock,
+            ww.alert_on_drop_pct AS watch_alert_on_drop_pct,
+            ww.notes AS watch_notes,
+            ww.last_alerted_price AS watch_last_alerted_price,
+            ww.last_alerted_at AS watch_last_alerted_at
+        FROM wantlist w
+        LEFT JOIN wantlist_watch ww ON w.release_id = ww.release_id
+    """
+
     def list_wantlist(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM wantlist ORDER BY date_added DESC, title ASC"
+                f"{self._WANTLIST_SELECT} ORDER BY w.date_added DESC, w.title ASC"
             ).fetchall()
-        return [
-            {
-                "want_id": r["want_id"],
-                "release_id": r["release_id"],
-                "date_added": r["date_added"],
-                "title": r["title"],
-                "artists": _loads(r["artists_json"], []),
-                "year": r["year"],
-                "genres": _loads(r["genres_json"], []),
-                "styles": _loads(r["styles_json"], []),
-                "labels": _loads(r["labels_json"], []),
-                "formats": _loads(r["formats_json"], []),
-                "cover_image": r["cover_image"] or None,
-                "thumb": r["thumb"] or None,
-                "master_id": r["master_id"],
-                "resource_url": r["resource_url"],
-                "lowest_price": r["lowest_price"],
-                "num_for_sale": r["num_for_sale"],
-                "synced_at": r["synced_at"],
+        return [self._row_to_wantlist_item(r) for r in rows]
+
+    def get_wantlist_item(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                f"{self._WANTLIST_SELECT} WHERE w.release_id = ? LIMIT 1",
+                (release_id,),
+            ).fetchone()
+        return self._row_to_wantlist_item(row) if row else None
+
+    def upsert_wantlist_watch(
+        self,
+        release_id: int,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM wantlist_watch WHERE release_id = ?", (release_id,)
+            ).fetchone()
+            cur = (
+                dict(existing)
+                if existing
+                else {
+                    "priority": "normal",
+                    "target_price_usd": None,
+                    "alert_on_back_in_stock": 1,
+                    "alert_on_drop_pct": None,
+                    "notes": None,
+                    "last_alerted_price": None,
+                    "last_alerted_at": None,
+                }
+            )
+            if "priority" in updates and updates["priority"] is not None:
+                prio = str(updates["priority"]).lower()
+                if prio not in ("high", "normal", "paused"):
+                    raise ValueError(f"Invalid priority: {prio}")
+                cur["priority"] = prio
+            if "target_price_usd" in updates:
+                val = updates["target_price_usd"]
+                cur["target_price_usd"] = round(float(val), 2) if val is not None else None
+            if (
+                "alert_on_back_in_stock" in updates
+                and updates["alert_on_back_in_stock"] is not None
+            ):
+                cur["alert_on_back_in_stock"] = 1 if updates["alert_on_back_in_stock"] else 0
+            if "alert_on_drop_pct" in updates:
+                val = updates["alert_on_drop_pct"]
+                cur["alert_on_drop_pct"] = float(val) if val is not None else None
+            if "notes" in updates:
+                val = updates["notes"]
+                cur["notes"] = str(val).strip() if val is not None and str(val).strip() else None
+
+            conn.execute(
+                """
+                INSERT INTO wantlist_watch (
+                    release_id, priority, target_price_usd, alert_on_back_in_stock,
+                    alert_on_drop_pct, notes, last_alerted_price, last_alerted_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    priority = excluded.priority,
+                    target_price_usd = excluded.target_price_usd,
+                    alert_on_back_in_stock = excluded.alert_on_back_in_stock,
+                    alert_on_drop_pct = excluded.alert_on_drop_pct,
+                    notes = excluded.notes,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    release_id,
+                    cur["priority"],
+                    cur["target_price_usd"],
+                    cur["alert_on_back_in_stock"],
+                    cur["alert_on_drop_pct"],
+                    cur["notes"],
+                    cur["last_alerted_price"],
+                    cur["last_alerted_at"],
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM wantlist_watch WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return dict(row)
+
+    def list_wantlist_watches(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM wantlist_watch ORDER BY release_id ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def update_wantlist_last_alerted(
+        self,
+        release_id: int,
+        price: float | None,
+        alerted_at: str,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO wantlist_watch (
+                    release_id, priority, target_price_usd, alert_on_back_in_stock,
+                    alert_on_drop_pct, notes, last_alerted_price, last_alerted_at, updated_at
+                ) VALUES (?, 'normal', NULL, 1, NULL, NULL, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    last_alerted_price = excluded.last_alerted_price,
+                    last_alerted_at = excluded.last_alerted_at,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, price, alerted_at, alerted_at),
+            )
+
+    def record_wantlist_price_check(
+        self,
+        release_id: int,
+        *,
+        lowest_price: float | None,
+        num_for_sale: int | None,
+        blocked_from_sale: bool,
+        checked_at: str,
+        floor: float = 2.0,
+    ) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT lowest_price, num_for_sale, prev_lowest_price, "
+                "all_time_low, all_time_high, price_updated_at "
+                "FROM wantlist WHERE release_id = ? LIMIT 1",
+                (release_id,),
+            ).fetchone()
+            if not row:
+                return {
+                    "old_price": None,
+                    "new_price": lowest_price,
+                    "old_num_for_sale": None,
+                    "new_num_for_sale": num_for_sale,
+                    "prev_all_time_low": None,
+                    "new_all_time_low": None,
+                    "was_unpriced": True,
+                    "changed": False,
+                }
+
+            old_price = row["lowest_price"]
+            old_num = row["num_for_sale"]
+            prev_lowest = row["prev_lowest_price"]
+            old_atl = row["all_time_low"]
+            old_ath = row["all_time_high"]
+            was_unpriced = row["price_updated_at"] is None
+
+            new_prev = prev_lowest
+            if lowest_price != old_price and old_price is not None:
+                new_prev = old_price
+
+            new_atl = old_atl
+            new_ath = old_ath
+            if lowest_price is not None and lowest_price > floor:
+                if new_atl is None or lowest_price < new_atl:
+                    new_atl = lowest_price
+                if new_ath is None or lowest_price > new_ath:
+                    new_ath = lowest_price
+
+            conn.execute(
+                """
+                UPDATE wantlist
+                SET lowest_price = ?,
+                    num_for_sale = ?,
+                    prev_lowest_price = ?,
+                    all_time_low = ?,
+                    all_time_high = ?,
+                    blocked_from_sale = ?,
+                    price_updated_at = ?
+                WHERE release_id = ?
+                """,
+                (
+                    lowest_price,
+                    num_for_sale,
+                    new_prev,
+                    new_atl,
+                    new_ath,
+                    1 if blocked_from_sale else 0,
+                    checked_at,
+                    release_id,
+                ),
+            )
+
+            event_count = conn.execute(
+                "SELECT COUNT(*) FROM wantlist_price_events WHERE release_id = ?",
+                (release_id,),
+            ).fetchone()[0]
+            changed = (lowest_price != old_price) or (num_for_sale != old_num)
+            if event_count == 0 or changed:
+                conn.execute(
+                    """
+                    INSERT INTO wantlist_price_events (
+                        observed_at, release_id, lowest_price, num_for_sale
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (checked_at, release_id, lowest_price, num_for_sale),
+                )
+
+            return {
+                "old_price": old_price,
+                "new_price": lowest_price,
+                "old_num_for_sale": old_num,
+                "new_num_for_sale": num_for_sale,
+                "prev_all_time_low": old_atl,
+                "new_all_time_low": new_atl,
+                "was_unpriced": was_unpriced,
+                "changed": changed,
             }
-            for r in rows
-        ]
+
+    def list_wantlist_price_events(
+        self,
+        release_id: int,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM (
+                    SELECT * FROM wantlist_price_events
+                    WHERE release_id = ?
+                    ORDER BY observed_at DESC, id DESC
+                    LIMIT ?
+                ) ORDER BY observed_at ASC, id ASC
+                """,
+                (release_id, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def create_wantlist_alert(
+        self,
+        *,
+        release_id: int,
+        title: str,
+        alert_type: str,
+        old_price: float | None,
+        new_price: float | None,
+        target_price: float | None,
+        num_for_sale: int | None,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        ts = created_at or utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO wantlist_alerts (
+                    release_id, title, alert_type, old_price, new_price,
+                    target_price, num_for_sale, acknowledged, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    release_id,
+                    title,
+                    alert_type,
+                    old_price,
+                    new_price,
+                    target_price,
+                    num_for_sale,
+                    ts,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM wantlist_alerts WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+        return dict(row)
+
+    def list_wantlist_alerts(
+        self,
+        *,
+        unacknowledged_only: bool = False,
+        release_id: int | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if unacknowledged_only:
+            clauses.append("acknowledged = 0")
+        if release_id is not None:
+            clauses.append("release_id = ?")
+            params.append(release_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM wantlist_alerts {where} ORDER BY created_at DESC, id DESC LIMIT ?",
+                params,
+            ).fetchall()
+        result = []
+        for r in rows:
+            item = dict(r)
+            item["acknowledged"] = bool(item["acknowledged"])
+            result.append(item)
+        return result
+
+    def acknowledge_wantlist_alert(self, alert_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE wantlist_alerts SET acknowledged = 1 WHERE id = ?", (alert_id,)
+            )
+        return cur.rowcount > 0
+
+    def acknowledge_all_wantlist_alerts(self) -> int:
+        with self.connect() as conn:
+            cur = conn.execute("UPDATE wantlist_alerts SET acknowledged = 1 WHERE acknowledged = 0")
+        return int(cur.rowcount)
+
+    def count_unacknowledged_wantlist_alerts(self) -> int:
+        with self.connect() as conn:
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM wantlist_alerts WHERE acknowledged = 0"
+                ).fetchone()[0]
+            )
 
     def delete_wantlist_item(self, release_id: int) -> bool:
         with self.connect() as conn:

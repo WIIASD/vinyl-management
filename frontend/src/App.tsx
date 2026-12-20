@@ -18,7 +18,9 @@ import type {
   SyncRunRecord,
   SyncStatus,
   UnassignedRecord,
+  WantlistAlertRecord,
   WantlistItem,
+  WantlistMonitorStatus,
 } from "./types";
 
 const EMPTY_FACETS: CollectionFacets = {
@@ -49,6 +51,8 @@ export function App() {
   const [unassigned, setUnassigned] = useState<UnassignedRecord[]>([]);
   const [retailers, setRetailers] = useState<string[]>([]);
   const [wantlist, setWantlist] = useState<WantlistItem[]>([]);
+  const [wantlistAlerts, setWantlistAlerts] = useState<WantlistAlertRecord[]>([]);
+  const [wantlistStatus, setWantlistStatus] = useState<WantlistMonitorStatus | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,7 +73,7 @@ export function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [col, st, ib, po, ua, ret, wl, ss, sr] = await Promise.all([
+      const [col, st, ib, po, ua, ret, wl, wla, wls, ss, sr] = await Promise.all([
         api.getCollection(),
         api.getStats(10),
         api.getInbox(),
@@ -77,6 +81,8 @@ export function App() {
         api.getUnassigned(),
         api.getRetailers(),
         api.getWantlist(),
+        api.getWantlistAlerts(false, 100),
+        api.getWantlistStatus(),
         api.getSyncStatus(),
         api.getSyncRuns(30),
       ]);
@@ -88,6 +94,8 @@ export function App() {
       setUnassigned(ua);
       setRetailers(ret);
       setWantlist(wl);
+      setWantlistAlerts(wla);
+      setWantlistStatus(wls);
       setSyncStatus(ss);
       setSyncRuns(sr);
       setError(null);
@@ -119,6 +127,23 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [syncStatus?.progress.running, loadAll]);
 
+  // Poll wantlist monitor progress while active
+  useEffect(() => {
+    if (!wantlistStatus?.progress.running) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await api.getWantlistStatus();
+        setWantlistStatus(next);
+        if (!next.progress.running) {
+          await loadAll();
+        }
+      } catch {
+        // retry on next tick
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [wantlistStatus?.progress.running, loadAll]);
+
   const handleTriggerSync = async (jobType: JobType) => {
     try {
       await api.triggerSync(jobType);
@@ -129,11 +154,24 @@ export function App() {
     }
   };
 
+  const handleRefreshWantlistAll = async (
+    opts: { silent?: boolean; only_unpriced?: boolean } = {},
+  ) => {
+    try {
+      await api.refreshWantlistAll(opts);
+      const next = await api.getWantlistStatus();
+      setWantlistStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start wantlist price check");
+    }
+  };
+
   return (
     <Layout
       activeTab={activeTab}
       onNavigate={navigate}
       inboxCount={inbox.length}
+      wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
       onQuickSync={() => handleTriggerSync("light")}
     >
@@ -174,8 +212,11 @@ export function App() {
       {activeTab === "wantlist" && (
         <WantlistPage
           items={wantlist}
+          alerts={wantlistAlerts}
+          monitorStatus={wantlistStatus}
           discogsConfigured={syncStatus?.discogs_configured ?? false}
           onRefresh={loadAll}
+          onRefreshAllPrices={handleRefreshWantlistAll}
         />
       )}
 
@@ -184,6 +225,9 @@ export function App() {
           syncStatus={syncStatus}
           runs={syncRuns}
           onTriggerSync={handleTriggerSync}
+          onRefreshWantlistBaseline={() =>
+            handleRefreshWantlistAll({ silent: true, only_unpriced: true })
+          }
           onSettingsSaved={(next) =>
             setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur))
           }

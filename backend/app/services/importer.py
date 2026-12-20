@@ -276,6 +276,7 @@ def export_backup_json(store: VinylStore) -> dict[str, Any]:
         "unassigned_purchases": store.list_unassigned(),
         "price_history": store.list_price_snapshots(),
         "portfolio_snapshots": store.list_portfolio_snapshots(),
+        "wantlist_watch": store.list_wantlist_watches(),
         "settings": store.get_settings(),
     }
 

@@ -7,6 +7,7 @@ interface SettingsPageProps {
   syncStatus: SyncStatus | null;
   runs: SyncRunRecord[];
   onTriggerSync: (jobType: JobType) => void;
+  onRefreshWantlistBaseline: () => void;
   onSettingsSaved: (next: AppSettings) => void;
 }
 
@@ -16,6 +17,7 @@ export function SettingsPage({
   syncStatus,
   runs,
   onTriggerSync,
+  onRefreshWantlistBaseline,
   onSettingsSaved,
 }: SettingsPageProps) {
   const [form, setForm] = useState<AppSettings | null>(syncStatus?.settings ?? null);
@@ -265,6 +267,104 @@ export function SettingsPage({
                     />
                   </label>
                 ))}
+              </div>
+            </div>
+
+            <div className="border-t border-[#222938] pt-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Wantlist Price Monitor</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Tiered background polling via Discogs marketplace stats (change-only history).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!syncStatus?.discogs_configured}
+                  onClick={onRefreshWantlistBaseline}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Run Silent Baseline Seed
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                <label className="flex items-center gap-2.5 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-2.5 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={form.wantlist_monitor_enabled}
+                    onChange={(e) =>
+                      setForm({ ...form, wantlist_monitor_enabled: e.target.checked })
+                    }
+                    className="accent-amber-500"
+                  />
+                  Enable monitor
+                </label>
+                <label className="block">
+                  <span className="text-[11px] text-slate-400">High Interval (min)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={form.wantlist_high_interval_minutes}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        wantlist_high_interval_minutes: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] text-slate-400">Normal Interval (min)</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={1440}
+                    value={form.wantlist_normal_interval_minutes}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        wantlist_normal_interval_minutes: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] text-slate-400">Drop Alert Threshold (%)</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min={1}
+                    max={95}
+                    value={form.wantlist_drop_pct_threshold}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        wantlist_drop_pct_threshold: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] text-slate-400">Alert Cooldown (hrs)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={form.wantlist_alert_cooldown_hours}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        wantlist_alert_cooldown_hours: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                  />
+                </label>
               </div>
             </div>
 
