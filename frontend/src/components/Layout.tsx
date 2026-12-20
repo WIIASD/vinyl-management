@@ -47,7 +47,7 @@ export function Layout({
 
   return (
     <div className="min-h-screen bg-[#0b0d12] text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-[#222938]/90 bg-[#0b0d12]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#222938]/90 bg-[#0b0d12]/95">
         <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <button

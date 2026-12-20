@@ -1,4 +1,5 @@
 import { Star } from "lucide-react";
+import { memo } from "react";
 import { formatPct, formatUsd } from "../lib/format";
 import type { ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -8,7 +9,7 @@ interface ReleaseCardProps {
   onSelect: (releaseId: number) => void;
 }
 
-export function ReleaseCard({ item, onSelect }: ReleaseCardProps) {
+export const ReleaseCard = memo(function ReleaseCard({ item, onSelect }: ReleaseCardProps) {
   const gain = item.valuation.gain_usd;
   const gainPct = item.valuation.gain_pct;
   const hasGain = gain !== null && gainPct !== null;
@@ -18,7 +19,7 @@ export function ReleaseCard({ item, onSelect }: ReleaseCardProps) {
     <button
       type="button"
       onClick={() => onSelect(item.release_id)}
-      className="group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29]"
+      className="release-card group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29]"
     >
       <div className="relative mb-2.5 aspect-square w-full">
         <div className="vinyl-peek" />
@@ -31,8 +32,8 @@ export function ReleaseCard({ item, onSelect }: ReleaseCardProps) {
           )}
           {hasGain && (
             <span
-              className={`absolute right-2 top-2 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums shadow backdrop-blur-sm ${
-                isUp ? "bg-emerald-500/90 text-slate-950" : "bg-rose-500/90 text-white"
+              className={`absolute right-2 top-2 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums shadow ${
+                isUp ? "bg-emerald-500 text-slate-950" : "bg-rose-500 text-white"
               }`}
             >
               {formatPct(gainPct)}
@@ -71,4 +72,4 @@ export function ReleaseCard({ item, onSelect }: ReleaseCardProps) {
       </div>
     </button>
   );
-}
+});

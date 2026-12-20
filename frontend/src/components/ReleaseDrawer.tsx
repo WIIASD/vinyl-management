@@ -8,23 +8,17 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { extractFormatTags, formatDateShort, formatPct, formatUsd, valueSourceLabel } from "../lib/format";
+import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavior";
 import type { FieldInfo, FolderInfo, ReleaseDetail } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
+import { DrawerPriceChart } from "./DrawerPriceChart";
 import { FxShippingCalc } from "./FxShippingCalc";
+
+const formatMonthDay = (value: string) => String(value).slice(5);
 
 interface ReleaseDrawerProps {
   releaseId: number | null;
@@ -87,6 +81,21 @@ export function ReleaseDrawer({
   const [deleteAlsoPurchase, setDeleteAlsoPurchase] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useBodyScrollLock(releaseId !== null);
+  useScrollPointerGuard(scrollRef, releaseId !== null);
+
+  const chartData = useMemo(
+    () =>
+      (detail?.price_history ?? [])
+        .filter((pt): pt is typeof pt & { lowest_price: number } => pt.lowest_price !== null)
+        .map((pt) => ({
+          date: pt.snapshot_date,
+          price: pt.lowest_price,
+        })),
+    [detail?.price_history],
+  );
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
@@ -96,6 +105,9 @@ export function ReleaseDrawer({
     if (releaseId === null) {
       setDetail(null);
       return;
+    }
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
     }
     let cancelled = false;
     setLoading(true);
@@ -236,18 +248,10 @@ export function ReleaseDrawer({
     }
   };
 
-  const chartData = (detail?.price_history ?? [])
-    .filter((pt) => pt.lowest_price !== null)
-    .map((pt) => ({
-      date: pt.snapshot_date,
-      price: pt.lowest_price,
-      forSale: pt.num_for_sale,
-    }));
-
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="fixed inset-0 bg-black/65 backdrop-blur-[2px]" onClick={onClose} />
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-[#222938] bg-[#0e121a] shadow-2xl">
+      <div className="fixed inset-0 bg-black/70" onClick={onClose} />
+      <aside className="drawer-panel relative z-10 flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-[#222938] bg-[#0e121a] shadow-[-8px_0_24px_rgba(0,0,0,0.45)]">
         {/* Top bar */}
         <div className="flex items-center justify-between border-b border-[#222938] bg-[#131720] px-5 py-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -282,7 +286,7 @@ export function ReleaseDrawer({
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-6 overflow-y-auto p-5">
+        <div ref={scrollRef} className="drawer-scroll flex-1 space-y-6 overflow-y-auto p-5">
           {loading && <div className="py-16 text-center text-sm text-slate-400">Loading release...</div>}
           {error && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
@@ -297,7 +301,7 @@ export function ReleaseDrawer({
                 <CoverArt
                   src={detail.cover_image || detail.thumb}
                   title={detail.title}
-                  className="h-44 w-44 shrink-0 rounded-xl shadow-2xl ring-1 ring-white/10"
+                  className="h-44 w-44 shrink-0 rounded-xl shadow-lg ring-1 ring-white/10"
                 />
                 <div className="min-w-0 flex-1 space-y-2">
                   <h2 className="text-xl font-bold leading-tight text-white">{detail.title}</h2>
@@ -391,60 +395,16 @@ export function ReleaseDrawer({
                   </span>
                 </div>
                 {chartData.length >= 2 ? (
-                  <div className="h-48 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={chartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-                        <defs>
-                          <linearGradient id="relPriceGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.35} />
-                            <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" />
-                        <XAxis
-                          dataKey="date"
-                          tick={{ fill: "#64748b", fontSize: 10 }}
-                          tickFormatter={(v) => String(v).slice(5)}
-                          minTickGap={24}
-                        />
-                        <YAxis
-                          tick={{ fill: "#64748b", fontSize: 10 }}
-                          tickFormatter={(v) => `$${v}`}
-                          width={48}
-                          domain={["auto", "auto"]}
-                        />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: "#0f131b",
-                            borderColor: "#2a3347",
-                            borderRadius: 10,
-                            fontSize: 12,
-                          }}
-                          formatter={(val: number) => [formatUsd(val), "Lowest Price"]}
-                        />
-                        {detail.purchase && (
-                          <ReferenceLine
-                            y={detail.purchase.price_usd}
-                            stroke="#10b981"
-                            strokeDasharray="4 4"
-                            label={{
-                              value: `Paid ${formatUsd(detail.purchase.price_usd)}`,
-                              fill: "#10b981",
-                              fontSize: 10,
-                              position: "insideTopRight",
-                            }}
-                          />
-                        )}
-                        <Area
-                          type="monotone"
-                          dataKey="price"
-                          stroke="#f59e0b"
-                          strokeWidth={2}
-                          fill="url(#relPriceGrad)"
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <DrawerPriceChart
+                    data={chartData}
+                    gradientId="relPriceGrad"
+                    strokeColor="#f59e0b"
+                    referenceValue={detail.purchase?.price_usd ?? null}
+                    referenceLabel={
+                      detail.purchase ? `Paid ${formatUsd(detail.purchase.price_usd)}` : undefined
+                    }
+                    formatXAxis={formatMonthDay}
+                  />
                 ) : (
                   <p className="py-6 text-center text-xs text-slate-500">
                     Not enough price snapshots yet for a chart.

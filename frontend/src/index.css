@@ -35,3 +35,27 @@
   transform: translateX(18%);
   opacity: 1;
 }
+
+.drawer-panel {
+  contain: layout style paint;
+  isolation: isolate;
+}
+
+.drawer-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  transform: translateZ(0);
+  will-change: scroll-position;
+}
+
+.drawer-chart-surface {
+  contain: layout style paint;
+}
+
+.drawer-scroll.is-scrolling .drawer-chart-surface {
+  pointer-events: none;
+}
+
+.release-card {
+  contain: layout style;
+}

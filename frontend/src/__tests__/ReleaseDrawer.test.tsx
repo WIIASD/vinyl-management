@@ -119,4 +119,41 @@ describe("ReleaseDrawer", () => {
     });
     expect(onChanged).toHaveBeenCalledTimes(2);
   });
+
+  it("locks body scroll while open without backdrop blur overlays", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container, rerender } = render(
+      <ReleaseDrawer
+        releaseId={500}
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Aria OST")).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+
+    rerender(
+      <ReleaseDrawer
+        releaseId={null}
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(document.body.style.overflow).toBe("");
+  });
 });
