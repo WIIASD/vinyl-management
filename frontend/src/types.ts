@@ -467,3 +467,13 @@ export interface SyncStatus {
   timezone: string;
   settings: AppSettings;
 }
+
+export interface AuthStatusResponse {
+  auth_enabled: boolean;
+  authenticated: boolean;
+  username: string | null;
+  auth_method: string | null;
+  password_login_enabled: boolean;
+  read_only: boolean;
+  csrf_token: string | null;
+}

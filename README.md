@@ -122,6 +122,17 @@ All secrets and paths are supplied at runtime via environment variables or a mou
 | `PORT` | Host port mapped to container port `8000` | `7577` |
 | `TZ` | Timezone for scheduled syncs | `UTC` |
 | `ENABLE_SCHEDULER` | Enable background daily sync scheduler | `true` |
+| `VINYL_AUTH_ENV_FILE` | Optional `.env` file supplying `VINYL_AUTH_*` values | — |
+| `VINYL_AUTH_USERNAME` | Username for optional session login | `admin` |
+| `VINYL_AUTH_PASSWORD_HASH` | PBKDF2 password hash (`pbkdf2_sha256$600000$<salt>$<digest>`) | — |
+| `VINYL_AUTH_PASSWORD` | Plaintext password fallback (prefer `VINYL_AUTH_PASSWORD_HASH`) | — |
+| `VINYL_AUTH_TOKEN` | Optional Bearer API token for scripts/automation | — |
+| `VINYL_AUTH_TRUSTED_HEADER` | Optional reverse-proxy identity header (e.g., `Remote-User`) | — |
+| `VINYL_AUTH_SESSION_SECRET` | Session signing secret (auto-persisted to `DATA_DIR/.session_secret` if unset) | auto |
+| `VINYL_AUTH_SESSION_TTL_SECONDS` | Session cookie lifetime in seconds | `604800` |
+| `VINYL_AUTH_COOKIE_SECURE` | Force cookie `Secure` flag (auto-detected from `X-Forwarded-Proto` if unset) | auto |
+| `VINYL_READ_ONLY` | Block all state-mutating API endpoints with HTTP `403` | `false` |
+| `VINYL_CSRF_TRUSTED_ORIGINS` | Comma-separated extra trusted origins for CSRF checks | — |
 
 ## Legacy JSON/JSONL Data Import (Optional, Read-Only)
 
@@ -189,4 +200,6 @@ npm run build
 ## Security Notes
 
 - `DISCOGS_TOKEN` is loaded strictly server-side from environment variables or a read-only mounted `.env` file and is never returned in API responses or logs.
-- Designed for **LAN / VPN-only** access. If exposing externally, place it behind an auth proxy.
+- Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) API routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
+- Authentication is **opt-in**: configure `VINYL_AUTH_PASSWORD_HASH` (or `VINYL_AUTH_PASSWORD`), `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER` (or supply them via `VINYL_AUTH_ENV_FILE`) to require sign-in across `/api/*`. Set `VINYL_READ_ONLY=true` to disable writes.
+- Designed for **LAN / VPN-only** access. If exposing externally, enable authentication and place it behind TLS.
