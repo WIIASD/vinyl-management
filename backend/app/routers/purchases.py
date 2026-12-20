@@ -9,13 +9,18 @@ from app.models import (
     PreorderRecord,
     PreorderUpdate,
     PurchaseRecord,
+    ScreenshotTriageInput,
+    ScreenshotTriageResponse,
+    TriageStatusResponse,
     UnassignedAssignInput,
     UnassignedInput,
     UnassignedRecord,
     UnassignedUpdate,
 )
-from app.services.cover_service import effective_cover_url
+from app.services.cover_service import CoverError, effective_cover_url
+from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.note_parser import parse_purchase_note
+from app.services.purchase_triage import extract_purchase_dates_from_screenshot
 
 router = APIRouter(tags=["purchases"])
 
@@ -54,6 +59,74 @@ async def get_purchase_inbox(request: Request) -> list[InboxItem]:
 @router.get("/purchases/retailers", response_model=list[str])
 async def list_retailers(request: Request) -> list[str]:
     return request.app.state.store.list_retailers()
+
+
+@router.get("/purchases/triage/status", response_model=TriageStatusResponse)
+async def get_triage_status(request: Request) -> TriageStatusResponse:
+    llm_client = request.app.state.llm_client
+    return TriageStatusResponse(
+        llm_configured=llm_client.is_configured,
+        llm_model=llm_client.default_model,
+    )
+
+
+@router.post("/purchases/triage/screenshot", response_model=ScreenshotTriageResponse)
+async def triage_purchase_screenshot(
+    payload: ScreenshotTriageInput,
+    request: Request,
+) -> ScreenshotTriageResponse:
+    llm_client = request.app.state.llm_client
+    if not llm_client.is_configured:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "LLM provider is not configured. "
+                "Set LLM_ENV_FILE or LLM_API_KEY / OPENROUTER_API_KEY."
+            ),
+        )
+
+    store = request.app.state.store
+    releases = store.list_releases()
+    purchases = store.list_purchases()
+
+    candidates: list[dict] = []
+    for rel in releases:
+        rid = int(rel["release_id"])
+        purchase = purchases.get(rid)
+        if not purchase or (purchase.get("purchase_date") or "").strip():
+            continue
+        combined_notes = " | ".join(
+            part.strip()
+            for part in (purchase.get("notes") or "", rel.get("notes_text") or "")
+            if part and part.strip()
+        )
+        candidates.append(
+            {
+                "release_id": rid,
+                "title": rel["title"],
+                "artists": rel.get("artists") or [],
+                "retailer": purchase.get("retailer") or "",
+                "price_usd": float(purchase.get("price_usd") or 0.0),
+                "notes": combined_notes,
+                "date_added": rel.get("date_added") or "",
+            }
+        )
+    candidates.sort(key=lambda c: c["date_added"], reverse=True)
+
+    try:
+        result = await extract_purchase_dates_from_screenshot(
+            llm_client,
+            payload.image_data_url,
+            candidates,
+        )
+    except (ValueError, CoverError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return ScreenshotTriageResponse(**result)
 
 
 # ── Preorders ────────────────────────────────────────────────────────────────

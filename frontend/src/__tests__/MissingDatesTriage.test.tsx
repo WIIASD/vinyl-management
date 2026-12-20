@@ -246,4 +246,118 @@ describe("MissingDatesTriage", () => {
 
     expect(onRefresh).toHaveBeenCalledTimes(4);
   });
+
+  it("uploads a buying-history screenshot, reviews matches, and applies selected dates", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/status") {
+        return new Response(
+          JSON.stringify({
+            llm_configured: true,
+            llm_model: "google/gemini-2.5-flash-lite",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/purchases/triage/screenshot" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            matches: [
+              {
+                release_id: 201,
+                title: "Fog Hill OST",
+                artists: ["Sample Artist"],
+                retailer: "Xianyu",
+                purchase_date: "2026-06-05",
+                confidence: "high",
+                evidence: "Order placed 2026-06-05",
+              },
+              {
+                release_id: 301,
+                title: "Aria Due",
+                artists: ["Sample Artist"],
+                retailer: "PlayAsia",
+                purchase_date: "2026-08-12",
+                confidence: "low",
+                evidence: "Possible match",
+              },
+            ],
+            unmatched: [
+              {
+                label: "Unknown Vinyl Order",
+                purchase_date: "2026-05-01",
+                evidence: "Order #9999",
+              },
+            ],
+            usage: {
+              model: "google/gemini-2.5-flash-lite",
+              prompt_tokens: 450,
+              completion_tokens: 80,
+              total_tokens: 530,
+              cost_usd: 0.000077,
+            },
+            candidates_considered: 3,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <MissingDatesTriage
+        releases={RELEASES}
+        onRefresh={onRefresh}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    // Wait for status pill to confirm LLM is configured
+    expect(await screen.findByText("google/gemini-2.5-flash-lite")).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(
+      "Upload buying-history screenshot",
+    ) as HTMLInputElement;
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const file = new File([pngBytes], "orders.png", { type: "image/png" });
+    await user.upload(fileInput, file);
+
+    expect(await screen.findByText("Extracted Matches (2)")).toBeInTheDocument();
+    expect(screen.getByText("530 tok")).toBeInTheDocument();
+    expect(screen.getByText("$0.00008")).toBeInTheDocument();
+    expect(screen.getByText("Unknown Vinyl Order")).toBeInTheDocument();
+
+    // High confidence match auto-selected; low confidence unchecked
+    expect(screen.getByRole("button", { name: "Apply Selected (1)" })).toBeInTheDocument();
+
+    // Edit date for Fog Hill OST before applying
+    const dateInput = screen.getByLabelText("Scanned date for Fog Hill OST");
+    await user.clear(dateInput);
+    await user.type(dateInput, "2026-06-04");
+
+    await user.click(screen.getByRole("button", { name: "Apply Selected (1)" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/201/purchase",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({
+            price_usd: 57.3,
+            retailer: "Xianyu",
+            purchase_date: "2026-06-04",
+            currency: "CNY",
+            original_amount: 399,
+            notes: "Ordered 2026-06-06 | Order #XY12345",
+          }),
+        }),
+      );
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Extracted Matches (1)")).toBeInTheDocument();
+  });
 });

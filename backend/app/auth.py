@@ -119,9 +119,7 @@ def verify_session_token(token: str, secret: str) -> dict[str, object] | None:
         return None
     encoded_payload, encoded_sig = parts
     expected_sig = _b64url_encode(
-        hmac.new(
-            secret.encode("utf-8"), encoded_payload.encode("ascii"), hashlib.sha256
-        ).digest()
+        hmac.new(secret.encode("utf-8"), encoded_payload.encode("ascii"), hashlib.sha256).digest()
     )
     if not hmac.compare_digest(encoded_sig, expected_sig):
         return None

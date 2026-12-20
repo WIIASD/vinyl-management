@@ -1,0 +1,393 @@
+from __future__ import annotations
+
+import base64
+import json
+import struct
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings, load_settings
+from app.db import VinylStore
+from app.main import create_app
+from app.services.llm_client import (
+    LLMClient,
+    LLMError,
+    LLMNotConfiguredError,
+    extract_json_object,
+)
+from app.services.purchase_triage import normalize_iso_date
+
+
+class DummyDiscogs:
+    is_configured = False
+
+    async def get_collection_folders(self, username):
+        return []
+
+    async def get_collection_fields(self, username):
+        return []
+
+    async def get_collection_releases(self, username):
+        return []
+
+    async def get_wantlist(self, username):
+        return []
+
+    async def get_collection_value(self, username):
+        return {}
+
+
+def _make_png_data_url(width: int = 16, height: int = 16) -> str:
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + b"IHDR" + ihdr + b"\x00\x00\x00\x00"
+    return f"data:image/png;base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def _seed_releases(store: VinylStore) -> None:
+    store.upsert_releases_bulk(
+        [
+            {
+                "instance_id": 1,
+                "release_id": 201,
+                "folder_id": 1,
+                "date_added": "2026-06-10T00:00:00Z",
+                "rating": 0,
+                "title": "Fog Hill OST",
+                "artists": ["Composer A"],
+                "year": 2026,
+                "genres": ["Stage & Screen"],
+                "styles": ["Soundtrack"],
+                "labels": [],
+                "formats": [],
+                "cover_image": None,
+                "thumb": None,
+                "master_id": None,
+                "tracklist": [],
+                "identifiers": [],
+                "community": {},
+                "videos": [],
+                "notes": [],
+                "media_condition": None,
+                "sleeve_condition": None,
+                "notes_text": "Order #XY12345",
+                "lowest_price": 60.0,
+                "num_for_sale": 1,
+                "price_updated_at": None,
+                "details_fetched_at": None,
+                "synced_at": None,
+            },
+            {
+                "instance_id": 2,
+                "release_id": 202,
+                "folder_id": 1,
+                "date_added": "2026-07-01T00:00:00Z",
+                "rating": 0,
+                "title": "Already Dated LP",
+                "artists": ["Artist B"],
+                "year": 2025,
+                "genres": ["Pop"],
+                "styles": [],
+                "labels": [],
+                "formats": [],
+                "cover_image": None,
+                "thumb": None,
+                "master_id": None,
+                "tracklist": [],
+                "identifiers": [],
+                "community": {},
+                "videos": [],
+                "notes": [],
+                "media_condition": None,
+                "sleeve_condition": None,
+                "notes_text": None,
+                "lowest_price": 30.0,
+                "num_for_sale": 2,
+                "price_updated_at": None,
+                "details_fetched_at": None,
+                "synced_at": None,
+            },
+        ],
+        delete_missing=True,
+    )
+    store.upsert_purchase(
+        201,
+        price_usd=57.3,
+        retailer="Xianyu",
+        purchase_date=None,
+        currency="CNY",
+        original_amount=399.0,
+        notes="Order #XY12345",
+    )
+    store.upsert_purchase(
+        202,
+        price_usd=30.0,
+        retailer="Amazon",
+        purchase_date="2026-01-10",
+        currency="USD",
+        original_amount=30.0,
+        notes=None,
+    )
+
+
+def _build_client(
+    tmp_path: Path,
+    *,
+    llm_client: LLMClient | None = None,
+    read_only: bool = False,
+) -> TestClient:
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "static",
+        discogs_token=None,
+        discogs_username="demo",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+        read_only=read_only,
+    )
+    store = VinylStore(settings.db_path)
+    _seed_releases(store)
+    app = create_app(
+        settings=settings,
+        store=store,
+        discogs_client=DummyDiscogs(),
+        llm_client=llm_client,
+    )
+    return TestClient(app)
+
+
+def test_load_settings_reads_openrouter_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / "openrouter.env"
+    env_file.write_text(
+        "OPENROUTER_API_KEY='sk-or-test-123'\nOPENROUTER_API_URL=https://proxy.example/api/v1/\n",
+        encoding="utf-8",
+    )
+    for var in (
+        "LLM_API_KEY",
+        "OPENROUTER_API_KEY",
+        "LLM_BASE_URL",
+        "OPENROUTER_API_URL",
+        "LLM_MODEL",
+        "LLM_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LLM_ENV_FILE", str(env_file))
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-4.1-nano")
+
+    settings = load_settings()
+    assert settings.llm_configured is True
+    assert settings.llm_api_key == "sk-or-test-123"
+    assert settings.llm_base_url == "https://proxy.example/api/v1"
+    assert settings.llm_model == "openai/gpt-4.1-nano"
+
+
+def test_extract_json_object_and_normalize_date() -> None:
+    assert extract_json_object('```json\n{"ok": true}\n```') == {"ok": True}
+    assert extract_json_object('Sure! Result:\n{"matches": []}\nHope that helps.') == {
+        "matches": []
+    }
+    with pytest.raises(LLMError):
+        extract_json_object("no json here")
+
+    assert normalize_iso_date("2026-06-05") == "2026-06-05"
+    assert normalize_iso_date("2026/6/5") == "2026-06-05"
+    assert normalize_iso_date("6/5/2026") == "2026-06-05"
+    assert normalize_iso_date("2026年6月5日") == "2026-06-05"
+    assert normalize_iso_date("2026-02-30") is None
+    assert normalize_iso_date("1899-01-01") is None
+    assert normalize_iso_date("not-a-date") is None
+
+
+@pytest.mark.asyncio
+async def test_llm_client_chat_json_strips_fences_and_parses_usage() -> None:
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["auth"] = request.headers.get("Authorization")
+        captured["title"] = request.headers.get("X-Title")
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": '```json\n{"ok": true}\n```'}}],
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 15,
+                    "total_tokens": 135,
+                    "cost": 0.000018,
+                },
+            },
+        )
+
+    client = LLMClient(
+        "sk-test",
+        base_url="https://openrouter.example/api/v1",
+        transport=httpx.MockTransport(handler),
+    )
+    parsed, usage = await client.chat_json([{"role": "user", "content": "ping"}])
+    assert parsed == {"ok": True}
+    assert usage == {
+        "model": "google/gemini-2.5-flash-lite",
+        "prompt_tokens": 120,
+        "completion_tokens": 15,
+        "total_tokens": 135,
+        "cost_usd": 0.000018,
+    }
+    assert captured["url"] == "https://openrouter.example/api/v1/chat/completions"
+    assert captured["auth"] == "Bearer sk-test"
+    assert captured["title"] == "Vinyl Management"
+    assert captured["body"]["response_format"] == {"type": "json_object"}
+
+    unconfigured = LLMClient(None)
+    with pytest.raises(LLMNotConfiguredError):
+        await unconfigured.chat_json([{"role": "user", "content": "ping"}])
+
+
+def test_triage_endpoints_full_matrix(tmp_path: Path) -> None:
+    # 1. Unconfigured returns llm_configured=False and POST -> 503
+    unconf_client = _build_client(tmp_path / "unconf", llm_client=LLMClient(None))
+    st = unconf_client.get("/api/purchases/triage/status")
+    assert st.status_code == 200
+    assert st.json()["llm_configured"] is False
+
+    res_503 = unconf_client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": _make_png_data_url()},
+    )
+    assert res_503.status_code == 503
+
+    # 2. Configured happy path + hallucinated ID + duplicate ID keeps highest confidence
+    captured_payload: dict = {}
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        captured_payload.update(json.loads(request.content.decode("utf-8")))
+        model_reply = {
+            "matches": [
+                {
+                    "release_id": 201,
+                    "purchase_date": "2026-06-01",
+                    "confidence": "low",
+                    "evidence": "weak line",
+                },
+                {
+                    "release_id": 201,
+                    "purchase_date": "2026/06/05",
+                    "confidence": "high",
+                    "evidence": "Ordered 2026/06/05 XY12345",
+                },
+                {
+                    "release_id": 999999,
+                    "title": "Hallucinated Album",
+                    "purchase_date": "2026-04-02",
+                    "confidence": "medium",
+                    "evidence": "Order #BAD",
+                },
+            ],
+            "unmatched": [
+                {
+                    "label": "Other Vinyl",
+                    "purchase_date": "2026年5月1日",
+                    "evidence": "2026年5月1日",
+                }
+            ],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": f"```json\n{json.dumps(model_reply)}\n```"}}],
+                "usage": {
+                    "prompt_tokens": 500,
+                    "completion_tokens": 90,
+                    "total_tokens": 590,
+                    "cost": 0.000086,
+                },
+            },
+        )
+
+    llm_ok = LLMClient("sk-test", transport=httpx.MockTransport(ok_handler))
+    client = _build_client(tmp_path / "ok", llm_client=llm_ok)
+
+    st_ok = client.get("/api/purchases/triage/status")
+    assert st_ok.status_code == 200
+    assert st_ok.json() == {
+        "llm_configured": True,
+        "llm_model": "google/gemini-2.5-flash-lite",
+    }
+
+    # Invalid base64 -> 400
+    bad_res = client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": "data:image/png;base64,!!!not-base64!!!"},
+    )
+    assert bad_res.status_code == 400
+
+    # Non-image payload -> 400
+    not_img = base64.b64encode(b"<html>fake</html>").decode("ascii")
+    bad_img_res = client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": f"data:image/png;base64,{not_img}"},
+    )
+    assert bad_img_res.status_code == 400
+
+    # Cross-origin blocked -> 403
+    csrf_res = client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": _make_png_data_url()},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert csrf_res.status_code == 403
+
+    # Valid request -> 200
+    ok_res = client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": _make_png_data_url()},
+    )
+    assert ok_res.status_code == 200
+    body = ok_res.json()
+    assert body["candidates_considered"] == 1
+    assert len(body["matches"]) == 1
+    assert body["matches"][0]["release_id"] == 201
+    assert body["matches"][0]["purchase_date"] == "2026-06-05"
+    assert body["matches"][0]["confidence"] == "high"
+    assert body["matches"][0]["retailer"] == "Xianyu"
+    assert len(body["unmatched"]) == 2
+    assert body["unmatched"][0]["label"] == "Hallucinated Album"
+    assert body["unmatched"][0]["purchase_date"] == "2026-04-02"
+    assert body["unmatched"][1]["label"] == "Other Vinyl"
+    assert body["unmatched"][1]["purchase_date"] == "2026-05-01"
+    assert body["usage"]["cost_usd"] == 0.000086
+    # Verify already-dated release 202 was not sent to LLM
+    user_text = captured_payload["messages"][1]["content"][0]["text"]
+    assert "Fog Hill OST" in user_text
+    assert "Already Dated LP" not in user_text
+
+    # 3. read_only=True -> 403
+    ro_client = _build_client(tmp_path / "ro", llm_client=llm_ok, read_only=True)
+    ro_res = ro_client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": _make_png_data_url()},
+    )
+    assert ro_res.status_code == 403
+
+    # 4. Upstream LLM error -> 502
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"message": "Rate limited"}})
+
+    err_client = _build_client(
+        tmp_path / "err",
+        llm_client=LLMClient("sk-test", transport=httpx.MockTransport(err_handler)),
+    )
+    err_res = err_client.post(
+        "/api/purchases/triage/screenshot",
+        json={"image_data_url": _make_png_data_url()},
+    )
+    assert err_res.status_code == 502

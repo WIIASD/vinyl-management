@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+from datetime import datetime
+from typing import Any
+
+from app.services.cover_service import inspect_image_bytes
+from app.services.llm_client import LLMClient
+
+MAX_CANDIDATES = 120
+MAX_UNMATCHED = 30
+_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+_DATA_URL_RE = re.compile(
+    r"^data:(?P<mime>image/[a-zA-Z0-9.+-]+);base64,(?P<b64>.+)$",
+    re.DOTALL,
+)
+_ISO_DATE_RE = re.compile(r"^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*$")
+_US_DATE_RE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*$")
+_CJK_DATE_RE = re.compile(r"^\s*(\d{4})年(\d{1,2})月(\d{1,2})日?\s*$")
+
+_SYSTEM_PROMPT = (
+    "You extract original ORDER / PURCHASE dates from order-history screenshots "
+    "(English, Japanese, or Chinese) and match them to a candidate list of vinyl records "
+    "that are missing purchase dates.\n"
+    "Rules:\n"
+    "- Always use the ORDER / PURCHASE date, NOT the ship date, delivery date, arrival date, "
+    "or release date.\n"
+    "- Only emit a match if it corresponds to a release_id in the provided candidates list.\n"
+    "- Use title, artist, retailer, total price, and order numbers/notes to match accurately.\n"
+    "- Never invent a release_id. If a visible dated order does not match any candidate, "
+    "place it in `unmatched`.\n"
+    "- Output strictly a JSON object matching:\n"
+    '{"matches": [{"release_id": 123, "purchase_date": "YYYY-MM-DD", '
+    '"confidence": "high|medium|low", "evidence": "short quote from screenshot"}], '
+    '"unmatched": [{"label": "item or order summary", "purchase_date": "YYYY-MM-DD or null", '
+    '"evidence": "short quote"}]}\n'
+)
+
+
+def decode_and_validate_image_data_url(image_data_url: str) -> str:
+    """Validate a base64 image data URL and return a normalized data URL."""
+    cleaned = (image_data_url or "").strip()
+    match = _DATA_URL_RE.match(cleaned)
+    if not match:
+        raise ValueError("Expected a base64-encoded image data URL (JPEG, PNG, or WebP)")
+
+    raw_b64 = re.sub(r"\s+", "", match.group("b64"))
+    try:
+        raw_bytes = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Image data URL contains invalid base64 payload") from exc
+
+    _ext, content_type, _w, _h = inspect_image_bytes(raw_bytes)
+    normalized_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    return f"data:{content_type};base64,{normalized_b64}"
+
+
+def normalize_iso_date(raw: Any) -> str | None:
+    """Normalize common date formats (ISO, YYYY/MM/DD, M/D/YYYY, CJK) to YYYY-MM-DD."""
+    if raw is None or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+
+    year = month = day = 0
+    m = _ISO_DATE_RE.match(text)
+    if m:
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    else:
+        m = _US_DATE_RE.match(text)
+        if m:
+            month, day, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        else:
+            m = _CJK_DATE_RE.match(text)
+            if m:
+                year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            else:
+                return None
+
+    if year < 1990 or year > 2100:
+        return None
+    try:
+        validated = datetime.strptime(f"{year:04d}-{month:02d}-{day:02d}", "%Y-%m-%d")
+    except ValueError:
+        return None
+    return validated.strftime("%Y-%m-%d")
+
+
+def _normalize_confidence(raw: Any) -> str:
+    val = str(raw or "").strip().lower()
+    if val in _CONFIDENCE_RANK:
+        return val
+    return "medium"
+
+
+def _parse_release_id(raw: Any) -> int | None:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    return None
+
+
+def _compact_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    compact: list[dict[str, Any]] = []
+    for item in candidates[:MAX_CANDIDATES]:
+        notes = str(item.get("notes") or "").strip()
+        if len(notes) > 120:
+            notes = notes[:117] + "..."
+        compact.append(
+            {
+                "release_id": int(item["release_id"]),
+                "title": str(item.get("title") or ""),
+                "artists": [str(a) for a in (item.get("artists") or [])[:4]],
+                "retailer": str(item.get("retailer") or ""),
+                "price_usd": round(float(item.get("price_usd") or 0.0), 2),
+                "notes": notes,
+            }
+        )
+    return compact
+
+
+async def extract_purchase_dates_from_screenshot(
+    llm_client: LLMClient,
+    image_data_url: str,
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Send a buying-history screenshot and missing-date candidates to the vision LLM."""
+    normalized_data_url = decode_and_validate_image_data_url(image_data_url)
+    compact = _compact_candidates(candidates)
+    valid_by_id = {int(c["release_id"]): c for c in compact}
+
+    if not valid_by_id:
+        return {
+            "matches": [],
+            "unmatched": [],
+            "usage": {
+                "model": llm_client.default_model,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+            },
+            "candidates_considered": 0,
+        }
+
+    candidates_json = json.dumps(compact, ensure_ascii=False)
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        "Candidate releases missing purchase_date (JSON):\n"
+                        f"{candidates_json}\n\n"
+                        "Match any visible order dates in the screenshot to these candidates."
+                    ),
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": normalized_data_url},
+                },
+            ],
+        },
+    ]
+
+    parsed, usage = await llm_client.chat_json(
+        messages,
+        max_tokens=1200,
+        temperature=0.0,
+    )
+
+    matches_by_id: dict[int, dict[str, Any]] = {}
+    unmatched: list[dict[str, Any]] = []
+
+    raw_matches = parsed.get("matches")
+    if isinstance(raw_matches, list):
+        for entry in raw_matches:
+            if not isinstance(entry, dict):
+                continue
+            rid = _parse_release_id(entry.get("release_id"))
+            norm_date = normalize_iso_date(entry.get("purchase_date"))
+            evidence = str(entry.get("evidence") or "").strip()[:240]
+            if rid is None or rid not in valid_by_id:
+                label = (
+                    str(entry.get("title") or entry.get("label") or f"release_id {rid}").strip()[
+                        :160
+                    ]
+                    if rid is not None
+                    else str(entry.get("title") or entry.get("label") or "Unknown order").strip()[
+                        :160
+                    ]
+                )
+                unmatched.append(
+                    {
+                        "label": label or "Unknown order",
+                        "purchase_date": norm_date,
+                        "evidence": evidence,
+                    }
+                )
+                continue
+            if not norm_date:
+                continue
+
+            confidence = _normalize_confidence(entry.get("confidence"))
+            cand = valid_by_id[rid]
+            candidate_match = {
+                "release_id": rid,
+                "title": cand["title"],
+                "artists": cand["artists"],
+                "retailer": cand["retailer"],
+                "purchase_date": norm_date,
+                "confidence": confidence,
+                "evidence": evidence,
+            }
+            existing = matches_by_id.get(rid)
+            if (
+                existing is None
+                or _CONFIDENCE_RANK[confidence] > _CONFIDENCE_RANK[existing["confidence"]]
+            ):
+                matches_by_id[rid] = candidate_match
+
+    raw_unmatched = parsed.get("unmatched")
+    if isinstance(raw_unmatched, list):
+        for entry in raw_unmatched:
+            if not isinstance(entry, dict):
+                continue
+            label = str(entry.get("label") or entry.get("title") or "").strip()[:160]
+            if not label:
+                continue
+            unmatched.append(
+                {
+                    "label": label,
+                    "purchase_date": normalize_iso_date(entry.get("purchase_date")),
+                    "evidence": str(entry.get("evidence") or "").strip()[:240],
+                }
+            )
+
+    sorted_matches = sorted(
+        matches_by_id.values(),
+        key=lambda m: (-_CONFIDENCE_RANK[m["confidence"]], m["title"].lower()),
+    )
+
+    return {
+        "matches": sorted_matches,
+        "unmatched": unmatched[:MAX_UNMATCHED],
+        "usage": usage,
+        "candidates_considered": len(valid_by_id),
+    }
