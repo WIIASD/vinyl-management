@@ -38,7 +38,7 @@ export function ReleasePickerModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl">
         <div className="flex items-start justify-between border-b border-[#222938] p-4">
           <div>
@@ -68,7 +68,7 @@ export function ReleasePickerModal({
           </div>
         </div>
 
-        <div className="flex-1 divide-y divide-[#1d2433] overflow-y-auto p-2">
+        <div className="flex-1 divide-y divide-[#1d2433] overflow-y-auto overscroll-contain p-2">
           {filtered.map((rel) => (
             <button
               key={rel.release_id}

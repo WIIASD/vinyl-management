@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverArt } from "../components/CoverArt";
 import { WantlistDrawer } from "../components/WantlistDrawer";
@@ -123,6 +123,8 @@ export function WantlistPage({
   const [checkingId, setCheckingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleCloseDrawer = useCallback(() => setSelectedId(null), []);
 
   const running = monitorStatus?.progress.running ?? false;
   const pct =
@@ -746,7 +748,7 @@ export function WantlistPage({
       <WantlistDrawer
         releaseId={selectedId}
         discogsConfigured={discogsConfigured}
-        onClose={() => setSelectedId(null)}
+        onClose={handleCloseDrawer}
         onChanged={onRefresh}
       />
 

@@ -32,6 +32,14 @@ const EMPTY_FACETS: CollectionFacets = {
   fields: [],
 };
 
+const DEFAULT_FX_RATES: Record<string, number> = {
+  USD: 1,
+  CNY: 0.1436,
+  JPY: 0.0068,
+  EUR: 1.08,
+  GBP: 1.27,
+};
+
 function parseHashTab(): NavTab {
   const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0].toLowerCase();
   if (raw === "stats" || raw === "portfolio") return "stats";
@@ -65,11 +73,14 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const navigate = (tab: NavTab) => {
+  const navigate = useCallback((tab: NavTab) => {
     const path = tab === "collection" ? "#/" : `#/${tab}`;
     if (window.location.hash !== path) window.location.hash = path;
     setActiveTab(tab);
-  };
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => setSelectedReleaseId(null), []);
+  const handleOpenInbox = useCallback(() => navigate("purchases"), [navigate]);
 
   const loadAll = useCallback(async () => {
     try {
@@ -189,7 +200,7 @@ export function App() {
           inboxCount={inbox.length}
           loading={loading}
           onSelectRelease={setSelectedReleaseId}
-          onOpenInbox={() => navigate("purchases")}
+          onOpenInbox={handleOpenInbox}
         />
       )}
 
@@ -239,9 +250,9 @@ export function App() {
         folders={facets.folders}
         fields={facets.fields}
         retailers={retailers}
-        fxRates={syncStatus?.settings.fx_rates ?? { USD: 1, CNY: 0.1436, JPY: 0.0068, EUR: 1.08, GBP: 1.27 }}
+        fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
         discogsConfigured={syncStatus?.discogs_configured ?? false}
-        onClose={() => setSelectedReleaseId(null)}
+        onClose={handleCloseDrawer}
         onChanged={loadAll}
       />
     </Layout>

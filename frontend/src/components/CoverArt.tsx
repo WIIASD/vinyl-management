@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface CoverArtProps {
   src: string | null | undefined;
@@ -8,6 +8,10 @@ interface CoverArtProps {
 
 export function CoverArt({ src, title, className = "" }: CoverArtProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -32,6 +36,7 @@ export function CoverArt({ src, title, className = "" }: CoverArtProps) {
       src={src}
       alt={title}
       loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={`object-cover ${className}`}
