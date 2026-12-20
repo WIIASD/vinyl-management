@@ -1,4 +1,5 @@
 export type ValueSource = "marketplace" | "history" | "purchase" | "raw";
+export type CoverSource = "discogs" | "itunes" | "deezer" | "discogs_master" | "custom_url";
 export type PreorderStatus = "pending" | "shipped" | "arrived";
 export type PriceRefreshMode = "daily" | "weekly" | "rolling";
 export type WantlistPriority = "high" | "normal" | "paused";
@@ -79,6 +80,48 @@ export interface ReleaseValuation {
   gain_pct: number | null;
 }
 
+export interface CoverAuditInfo {
+  status: "ok" | "flagged" | "upgraded";
+  issues: string[];
+  discogs_width: number | null;
+  discogs_height: number | null;
+  aspect_ratio: number | null;
+  likely_vinyl_exclusive: boolean;
+  vinyl_exclusive_reasons: string[];
+}
+
+export interface CoverCandidate {
+  source: "itunes" | "deezer" | "discogs_master";
+  source_url: string;
+  preview_url: string;
+  title: string;
+  artist: string;
+  width: number | null;
+  height: number | null;
+  score: number;
+  storefront: string | null;
+}
+
+export interface CoverCandidatesResponse {
+  release_id: number;
+  query_used: string;
+  audit: CoverAuditInfo;
+  current_source: CoverSource;
+  current_cover_url: string | null;
+  discogs_cover_url: string | null;
+  candidates: CoverCandidate[];
+}
+
+export interface CoverOverrideResponse {
+  release_id: number;
+  source: CoverSource;
+  cover_image: string | null;
+  source_url: string | null;
+  width: number | null;
+  height: number | null;
+  audit: CoverAuditInfo;
+}
+
 export interface ReleaseSummary {
   instance_id: number;
   release_id: number;
@@ -94,6 +137,9 @@ export interface ReleaseSummary {
   formats: FormatInfo[];
   cover_image: string | null;
   thumb: string | null;
+  cover_source?: CoverSource;
+  discogs_cover_image?: string | null;
+  cover_audit?: CoverAuditInfo | null;
   master_id: number | null;
   media_condition: string | null;
   sleeve_condition: string | null;
@@ -284,6 +330,9 @@ export interface WantlistItem {
   formats: FormatInfo[];
   cover_image: string | null;
   thumb: string | null;
+  cover_source?: CoverSource;
+  discogs_cover_image?: string | null;
+  cover_audit?: CoverAuditInfo | null;
   master_id: number | null;
   resource_url: string | null;
   lowest_price: number | null;

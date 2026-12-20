@@ -14,6 +14,7 @@ from app.models import (
     UnassignedRecord,
     UnassignedUpdate,
 )
+from app.services.cover_service import effective_cover_url
 from app.services.note_parser import parse_purchase_note
 
 router = APIRouter(tags=["purchases"])
@@ -24,6 +25,7 @@ async def get_purchase_inbox(request: Request) -> list[InboxItem]:
     store = request.app.state.store
     releases = store.list_releases()
     purchases = store.list_purchases()
+    cover_overrides = store.list_cover_overrides()
     fx_rates = store.get_settings().get("fx_rates", {})
     retailers = store.list_retailers()
 
@@ -33,13 +35,14 @@ async def get_purchase_inbox(request: Request) -> list[InboxItem]:
         if rid in purchases:
             continue
         hint = parse_purchase_note(rel.get("notes_text"), fx_rates, retailers)
+        cover_url, _ = effective_cover_url(rid, rel.get("cover_image"), cover_overrides.get(rid))
         inbox.append(
             InboxItem(
                 release_id=rid,
                 title=rel["title"],
                 artists=rel.get("artists") or [],
                 year=rel.get("year"),
-                cover_image=rel.get("cover_image"),
+                cover_image=cover_url,
                 date_added=rel.get("date_added"),
                 notes_text=rel.get("notes_text"),
                 hint=hint,

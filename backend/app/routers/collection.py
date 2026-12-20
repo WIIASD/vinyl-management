@@ -5,12 +5,14 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from app.models import (
     CollectionFacets,
     CollectionResponse,
+    CoverAuditInfo,
     DiscogsUpdateInput,
     PurchaseInput,
     PurchaseRecord,
     ReleaseDetail,
     ReleaseSummary,
 )
+from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
 from app.services.valuation import compute_release_valuation, extract_format_tags
 
@@ -22,6 +24,7 @@ def _build_release_summary(
     purchase: dict | None,
     last_known_price: float | None,
     floor: float,
+    cover_override: dict | None = None,
 ) -> ReleaseSummary:
     purchase_price = (
         float(purchase["price_usd"]) if purchase and purchase.get("price_usd") is not None else None
@@ -35,6 +38,12 @@ def _build_release_summary(
     track_titles = [
         str(t.get("title", "")).strip() for t in (rel.get("tracklist") or []) if t.get("title")
     ]
+    discogs_cover = rel.get("cover_image") or rel.get("thumb") or None
+    cover_url, cover_source = effective_cover_url(
+        int(rel["release_id"]), discogs_cover, cover_override
+    )
+    thumb_url = cover_url if cover_override else rel.get("thumb")
+    audit = audit_release_cover(rel, cover_override)
     return ReleaseSummary(
         instance_id=rel["instance_id"],
         release_id=rel["release_id"],
@@ -48,8 +57,11 @@ def _build_release_summary(
         styles=rel.get("styles") or [],
         labels=rel.get("labels") or [],
         formats=rel.get("formats") or [],
-        cover_image=rel.get("cover_image"),
-        thumb=rel.get("thumb"),
+        cover_image=cover_url,
+        thumb=thumb_url,
+        cover_source=cover_source,
+        discogs_cover_image=discogs_cover,
+        cover_audit=CoverAuditInfo(**audit),
         master_id=rel.get("master_id"),
         media_condition=rel.get("media_condition"),
         sleeve_condition=rel.get("sleeve_condition"),
@@ -72,6 +84,7 @@ async def list_collection(request: Request) -> CollectionResponse:
     releases = store.list_releases()
     purchases = store.list_purchases()
     last_known = store.get_last_known_prices(floor=floor)
+    cover_overrides = store.list_cover_overrides()
 
     items: list[ReleaseSummary] = []
     genres: set[str] = set()
@@ -82,7 +95,15 @@ async def list_collection(request: Request) -> CollectionResponse:
     for rel in releases:
         rid = int(rel["release_id"])
         purchase = purchases.get(rid)
-        items.append(_build_release_summary(rel, purchase, last_known.get(rid), floor))
+        items.append(
+            _build_release_summary(
+                rel,
+                purchase,
+                last_known.get(rid),
+                floor,
+                cover_override=cover_overrides.get(rid),
+            )
+        )
         genres.update(rel.get("genres") or [])
         styles.update(rel.get("styles") or [])
         formats.update(extract_format_tags(rel.get("formats") or []))
@@ -115,7 +136,10 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     floor = float(store.get_settings().get("price_floor_usd", 2.0))
     purchase = store.get_purchase(release_id)
     last_known = store.get_last_known_prices(floor=floor).get(release_id)
-    summary = _build_release_summary(rel, purchase, last_known, floor)
+    cover_override = store.get_cover_override(release_id)
+    summary = _build_release_summary(
+        rel, purchase, last_known, floor, cover_override=cover_override
+    )
     history = [
         {
             "snapshot_date": s["snapshot_date"],

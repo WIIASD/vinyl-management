@@ -3,11 +3,13 @@ import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   Grid3x3,
+  ImagePlus,
   List,
   Search,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { extractFormatTags, formatPct, formatUsd } from "../lib/format";
@@ -21,6 +23,7 @@ interface CollectionPageProps {
   loading: boolean;
   onSelectRelease: (releaseId: number) => void;
   onOpenInbox: () => void;
+  onRefresh?: () => void;
 }
 
 type SortKey =
@@ -42,6 +45,7 @@ export function CollectionPage({
   loading,
   onSelectRelease,
   onOpenInbox,
+  onRefresh,
 }: CollectionPageProps) {
   const [query, setQuery] = useState("");
   const [styleFilter, setStyleFilter] = useState("ALL");
@@ -53,7 +57,13 @@ export function CollectionPage({
   const [sortBy, setSortBy] = useState<SortKey>("date_added");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const flaggedCoversCount = useMemo(
+    () => items.filter((item) => item.cover_audit?.status === "flagged").length,
+    [items],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -341,6 +351,19 @@ export function CollectionPage({
                 <List className="h-4 w-4" />
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setCoverAuditOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span>Covers</span>
+              {flaggedCoversCount > 0 && (
+                <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950 tabular-nums">
+                  {flaggedCoversCount}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
@@ -478,6 +501,13 @@ export function CollectionPage({
       ) : (
         <ReleaseTable items={filtered} onSelect={onSelectRelease} />
       )}
+
+      <CoverAuditModal
+        open={coverAuditOpen}
+        items={items}
+        onRefresh={() => onRefresh?.()}
+        onClose={() => setCoverAuditOpen(false)}
+      />
     </div>
   );
 }

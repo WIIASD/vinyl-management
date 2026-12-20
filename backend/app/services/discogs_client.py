@@ -209,6 +209,9 @@ class DiscogsClient:
     async def get_release(self, release_id: int) -> dict[str, Any]:
         return await self._request("GET", f"/releases/{release_id}")
 
+    async def get_master(self, master_id: int) -> dict[str, Any]:
+        return await self._request("GET", f"/masters/{master_id}")
+
     async def get_collection_value(self, username: str) -> dict[str, float | None]:
         data = await self._request("GET", f"/users/{username}/collection/value")
         return {

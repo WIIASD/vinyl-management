@@ -184,6 +184,7 @@ def compute_portfolio_stats(
     *,
     floor: float = 2.0,
     limit: int = 10,
+    cover_overrides: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     total_records = len(releases)
     with_purchase: list[tuple[dict[str, Any], dict[str, Any], ReleaseValuation]] = []
@@ -291,16 +292,21 @@ def compute_portfolio_stats(
     traded_gain = traded_market - traded_cost
     traded_gain_pct = (traded_gain / traded_cost * 100.0) if traded_cost > 0 else 0.0
 
+    from app.services.cover_service import effective_cover_url
+
+    overrides = cover_overrides or {}
     movers: list[dict[str, Any]] = []
     for rel, purchase, val in with_purchase:
         if val.traded_market_value is None or val.gain_usd is None or val.gain_pct is None:
             continue
+        rid = int(rel["release_id"])
+        cover_url, _ = effective_cover_url(rid, rel.get("cover_image") or None, overrides.get(rid))
         movers.append(
             {
-                "release_id": int(rel["release_id"]),
+                "release_id": rid,
                 "title": rel["title"],
                 "artists": rel.get("artists") or [],
-                "cover_image": rel.get("cover_image") or None,
+                "cover_image": cover_url,
                 "paid": round(float(purchase["price_usd"]), 2),
                 "current": round(val.traded_market_value, 2),
                 "gain_usd": round(val.gain_usd, 2),

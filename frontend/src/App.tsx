@@ -206,6 +206,7 @@ export function App() {
           loading={loading}
           onSelectRelease={setSelectedReleaseId}
           onOpenInbox={handleOpenInbox}
+          onRefresh={loadAll}
         />
       )}
 
