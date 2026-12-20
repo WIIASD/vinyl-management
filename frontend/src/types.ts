@@ -1,5 +1,11 @@
 export type ValueSource = "marketplace" | "history" | "purchase" | "raw";
-export type CoverSource = "discogs" | "itunes" | "deezer" | "discogs_master" | "custom_url";
+export type CoverSource =
+  | "discogs"
+  | "itunes"
+  | "deezer"
+  | "discogs_master"
+  | "shopify"
+  | "custom_url";
 export type PreorderStatus = "pending" | "shipped" | "arrived";
 export type PriceRefreshMode = "daily" | "weekly" | "rolling";
 export type WantlistPriority = "high" | "normal" | "paused";
@@ -91,7 +97,7 @@ export interface CoverAuditInfo {
 }
 
 export interface CoverCandidate {
-  source: "itunes" | "deezer" | "discogs_master";
+  source: "itunes" | "deezer" | "discogs_master" | "shopify";
   source_url: string;
   preview_url: string;
   title: string;

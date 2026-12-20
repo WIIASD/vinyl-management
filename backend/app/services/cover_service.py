@@ -10,7 +10,7 @@ import struct
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
 
@@ -49,6 +49,30 @@ _BOUTIQUE_VINYL_LABELS = (
     "lost in cult",
     "mutant",
 )
+
+_PUBLISHER_SHOPIFY_STORES: tuple[tuple[str, str, str], ...] = (
+    ("laced", "www.lacedrecords.com", "Laced"),
+    ("black screen", "blackscreenrecords.com", "Black Screen"),
+    ("mana wave", "manawave.co", "Mana Wave"),
+    ("materia", "materia.store", "Materia"),
+    ("iam8bit", "www.iam8bit.com", "iam8bit"),
+    ("mondo", "mondoshop.com", "Mondo"),
+    ("very ok vinyl", "www.veryokvinyl.com", "Very Ok Vinyl"),
+)
+
+_BROAD_VINYL_SHOPIFY_STORES: tuple[tuple[str, str], ...] = (
+    ("lightintheattic.net", "Light in the Attic"),
+    ("cartridgethunder.com", "Cartridge Thunder"),
+    ("www.veryokvinyl.com", "Very Ok Vinyl"),
+    ("arclineusa.com", "ArcLine"),
+)
+
+_HARD_MERCH_RE = re.compile(
+    r"\b(t-shirt|shirt|hoodie|plush|enamel\s+pin|pin\s+set|poster|slipmat|tote)\b",
+    re.I,
+)
+_MEDIA_EXCLUDE_RE = re.compile(r"\b(cassette|cd)\b", re.I)
+_VINYL_KEEP_RE = re.compile(r"\b(vinyl|lp|2xlp|3xlp|4xlp|boxset|box\s+set)\b", re.I)
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _KANA_RE = re.compile(r"[\u3040-\u30ff]")
@@ -386,6 +410,99 @@ def validate_image_url(url: str, *, check_dns: bool = True) -> str:
     return cleaned
 
 
+def _with_query_width(url: str, width: int) -> str:
+    parsed = urlparse(url)
+    params = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k != "width"]
+    params.append(("width", str(width)))
+    return urlunparse(parsed._replace(query=urlencode(params)))
+
+
+def upgrade_cdn_image_url(url: str) -> str | None:
+    """Return an upgraded high-resolution CDN URL variant, or None if unchanged."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path
+    upgraded = cleaned
+
+    if host == "i.ebayimg.com":
+        m = re.search(r"/s-l(\d+)(\.[A-Za-z]+)$", path)
+        if m and int(m.group(1)) < 1200:
+            new_path = re.sub(r"/s-l\d+(\.[A-Za-z]+)$", r"/s-l1600\1", path)
+            upgraded = urlunparse(parsed._replace(path=new_path))
+    elif "cdn.shopify.com" in host or "/cdn/shop/" in path:
+        new_path = re.sub(
+            r"_(?:\d+x\d*|small|medium|compact|grande)(?=\.(?:jpe?g|png|webp)$)",
+            "",
+            path,
+            flags=re.I,
+        )
+        pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        new_pairs: list[tuple[str, str]] = []
+        changed_q = False
+        for k, v in pairs:
+            if k.lower() == "width" and v.isdigit() and int(v) < 1000:
+                new_pairs.append((k, "1200"))
+                changed_q = True
+            else:
+                new_pairs.append((k, v))
+        if new_path != path or changed_q:
+            upgraded = urlunparse(parsed._replace(path=new_path, query=urlencode(new_pairs)))
+    elif "scdn.co" in host or "spotifycdn.com" in host:
+        new_path = path.replace("ab67616d00001e02", "ab67616d0000b273").replace(
+            "ab67616d00004851", "ab67616d0000b273"
+        )
+        if new_path != path:
+            upgraded = urlunparse(parsed._replace(path=new_path))
+    elif "media-amazon.com" in host or "ssl-images-amazon.com" in host:
+
+        def _repl_amazon(match: re.Match[str]) -> str:
+            nums = [int(n) for n in re.findall(r"\d+", match.group(0))]
+            if nums and max(nums) >= 1000:
+                return match.group(0)
+            return "._SL1500_"
+
+        new_path = re.sub(
+            r"\._(?:S[XYLR]\d+|AC_US\d+|UF\d+,\d+)_",
+            _repl_amazon,
+            path,
+        )
+        if new_path != path:
+            upgraded = urlunparse(parsed._replace(path=new_path))
+
+    return upgraded if upgraded != cleaned else None
+
+
+def _select_shopify_stores(
+    release: dict[str, Any],
+    purchase: dict[str, Any] | None = None,
+) -> list[tuple[str, str, bool]]:
+    """Return up to 4 (host, label, is_publisher_match) Shopify vinyl stores."""
+    hay_parts = [str(lbl.get("name") or "") for lbl in (release.get("labels") or [])]
+    if purchase and purchase.get("retailer"):
+        hay_parts.append(str(purchase["retailer"]))
+    hay = " ".join(hay_parts).lower()
+
+    selected: list[tuple[str, str, bool]] = []
+    seen_hosts: set[str] = set()
+
+    for needle, host, label in _PUBLISHER_SHOPIFY_STORES:
+        if needle in hay and host not in seen_hosts:
+            selected.append((host, label, True))
+            seen_hosts.add(host)
+
+    for host, label in _BROAD_VINYL_SHOPIFY_STORES:
+        if len(selected) >= 4:
+            break
+        if host not in seen_hosts:
+            selected.append((host, label, False))
+            seen_hosts.add(host)
+
+    return selected[:4]
+
+
 class CoverService:
     def __init__(
         self,
@@ -535,6 +652,104 @@ class CoverService:
             )
         return results
 
+    async def _search_shopify_store(
+        self,
+        release: dict[str, Any],
+        query: str,
+        host: str,
+        store_label: str,
+        *,
+        is_vinyl_exclusive: bool,
+        is_publisher_match: bool,
+    ) -> list[dict[str, Any]]:
+        client, owns = self._client_ctx()
+        try:
+            resp = await client.get(
+                f"https://{host}/search/suggest.json",
+                params={
+                    "q": query,
+                    "resources[type]": "product",
+                    "resources[limit]": 4,
+                },
+                timeout=8.0,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        finally:
+            if owns:
+                await client.aclose()
+
+        products = ((payload.get("resources") or {}).get("results") or {}).get("products") or []
+        results: list[dict[str, Any]] = []
+        for prod in products:
+            title = str(prod.get("title") or "").strip()
+            ptype = str(prod.get("type") or "").strip()
+            vendor = str(prod.get("vendor") or "").strip()
+            combined = f"{title} {ptype}"
+            if _HARD_MERCH_RE.search(combined) or ptype.lower() in {
+                "apparel",
+                "merch",
+                "clothing",
+                "accessories",
+            }:
+                continue
+            if _MEDIA_EXCLUDE_RE.search(combined) and not _VINYL_KEEP_RE.search(combined):
+                continue
+
+            feat = prod.get("featured_image")
+            raw_url = ""
+            width: int | None = None
+            height: int | None = None
+            aspect_ratio: float | None = None
+            if isinstance(feat, dict):
+                raw_url = str(feat.get("url") or "")
+                if isinstance(feat.get("width"), (int, float)):
+                    width = int(feat["width"])
+                if isinstance(feat.get("height"), (int, float)):
+                    height = int(feat["height"])
+                if isinstance(feat.get("aspect_ratio"), (int, float)):
+                    aspect_ratio = float(feat["aspect_ratio"])
+            if not raw_url:
+                raw_url = str(prod.get("image") or "")
+            if not raw_url:
+                continue
+
+            if raw_url.startswith("//"):
+                raw_url = f"https:{raw_url}"
+            if aspect_ratio is not None and not (0.85 <= aspect_ratio <= 1.18):
+                continue
+
+            if width is None or width > 1400:
+                source_url = _with_query_width(raw_url, 1200)
+                effective_w = 1200
+                effective_h = 1200 if aspect_ratio is None else int(round(1200 / aspect_ratio))
+            else:
+                source_url = raw_url
+                effective_w = width
+                effective_h = height
+
+            preview_url = _with_query_width(raw_url, 400)
+            score = _score_candidate(release, title, vendor, None, effective_w, effective_h)
+            if is_vinyl_exclusive:
+                score = min(1.0, round(score + 0.08, 3))
+            if is_publisher_match:
+                score = min(1.0, round(score + 0.05, 3))
+
+            results.append(
+                {
+                    "source": "shopify",
+                    "source_url": source_url,
+                    "preview_url": preview_url,
+                    "title": title,
+                    "artist": vendor,
+                    "width": effective_w,
+                    "height": effective_h,
+                    "score": score,
+                    "storefront": store_label,
+                }
+            )
+        return results
+
     async def _fetch_discogs_master(self, release: dict[str, Any]) -> list[dict[str, Any]]:
         master_id = release.get("master_id")
         if not master_id or not self.discogs_client.is_configured:
@@ -545,42 +760,98 @@ class CoverService:
             logger.warning("Could not fetch Discogs master %s: %s", master_id, exc)
             return []
 
+        results: list[dict[str, Any]] = []
         images = master.get("images") or []
-        if not images:
-            return []
-        # Prefer primary image first
         ordered = sorted(images, key=lambda img: 0 if img.get("type") == "primary" else 1)
-        img = ordered[0]
-        uri = str(img.get("uri") or "")
-        if not uri:
-            return []
-        preview = str(img.get("uri150") or uri)
-        w = int(img["width"]) if img.get("width") else None
-        h = int(img["height"]) if img.get("height") else None
-        return [
-            {
-                "source": "discogs_master",
-                "source_url": uri,
-                "preview_url": preview,
-                "title": str(master.get("title") or release.get("title") or ""),
-                "artist": ", ".join(str(a) for a in (release.get("artists") or [])),
-                "width": w,
-                "height": h,
-                "score": 0.6,
-                "storefront": "MASTER",
-            }
-        ]
+        for img in ordered:
+            if len(results) >= 2:
+                break
+            uri = str(img.get("uri") or "")
+            if not uri:
+                continue
+            w = int(img["width"]) if img.get("width") else None
+            h = int(img["height"]) if img.get("height") else None
+            if w and h:
+                if max(w, h) < 300:
+                    continue
+                if (min(w, h) / max(w, h)) < 0.85:
+                    continue
+            preview = str(img.get("uri150") or uri)
+            results.append(
+                {
+                    "source": "discogs_master",
+                    "source_url": uri,
+                    "preview_url": preview,
+                    "title": str(master.get("title") or release.get("title") or ""),
+                    "artist": ", ".join(str(a) for a in (release.get("artists") or [])),
+                    "width": w,
+                    "height": h,
+                    "score": 0.62 if len(results) == 0 else 0.56,
+                    "storefront": "MASTER",
+                }
+            )
+
+        current_cover = str(release.get("cover_image") or release.get("thumb") or "")
+        seen_sibling: set[str] = {r["source_url"] for r in results}
+        try:
+            versions = await self.discogs_client.get_master_versions(int(master_id), per_page=10)
+        except DiscogsError as exc:
+            logger.warning("Could not fetch Discogs master %s versions: %s", master_id, exc)
+            versions = []
+
+        sibling_added = 0
+        for ver in versions:
+            if sibling_added >= 2:
+                break
+            thumb = str(ver.get("thumb") or "")
+            if not thumb or "spacer.gif" in thumb:
+                continue
+            if thumb == current_cover or thumb in seen_sibling:
+                continue
+            seen_sibling.add(thumb)
+            sw, sh = parse_discogs_url_dimensions(thumb)
+            results.append(
+                {
+                    "source": "discogs_master",
+                    "source_url": thumb,
+                    "preview_url": thumb,
+                    "title": str(ver.get("title") or release.get("title") or ""),
+                    "artist": str(ver.get("label") or ver.get("country") or ""),
+                    "width": sw,
+                    "height": sh,
+                    "score": 0.52,
+                    "storefront": "SIBLING",
+                }
+            )
+            sibling_added += 1
+
+        return results
 
     async def search_candidates(
         self,
         release: dict[str, Any],
         query: str | None = None,
+        purchase: dict[str, Any] | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
         effective_query = (query or "").strip() or build_search_query(release)
         storefronts = _detect_storefronts(release, effective_query)
+        audit = audit_release_cover(release, None)
+        is_vinyl_exclusive = bool(audit.get("likely_vinyl_exclusive"))
+        shopify_stores = _select_shopify_stores(release, purchase=purchase)
 
         tasks = [self._search_itunes(release, effective_query, sf) for sf in storefronts]
         tasks.append(self._search_deezer(release, effective_query))
+        for host, label, is_pub in shopify_stores:
+            tasks.append(
+                self._search_shopify_store(
+                    release,
+                    effective_query,
+                    host,
+                    label,
+                    is_vinyl_exclusive=is_vinyl_exclusive,
+                    is_publisher_match=is_pub,
+                )
+            )
         tasks.append(self._fetch_discogs_master(release))
 
         outcomes = await asyncio.gather(*tasks, return_exceptions=True)
@@ -598,7 +869,7 @@ class CoverService:
                 candidates.append(cand)
 
         candidates.sort(key=lambda c: (-float(c["score"]), -(int(c.get("width") or 0))))
-        return effective_query, candidates[:12]
+        return effective_query, candidates[:16]
 
     def _remove_cached_files(self, release_id: int) -> None:
         if not self.covers_dir.is_dir():
@@ -609,15 +880,10 @@ class CoverService:
             except OSError:
                 pass
 
-    async def apply_cover(
-        self,
-        release_id: int,
-        *,
-        source: str,
-        source_url: str,
-    ) -> dict[str, Any]:
-        safe_url = validate_image_url(source_url, check_dns=self._check_dns)
-
+    async def _download_and_inspect(
+        self, url: str
+    ) -> tuple[bytes, str, str, int | None, int | None]:
+        safe_url = validate_image_url(url, check_dns=self._check_dns)
         client, owns = self._client_ctx()
         try:
             resp = await client.get(safe_url)
@@ -634,6 +900,32 @@ class CoverService:
                 await client.aclose()
 
         ext, content_type, width, height = inspect_image_bytes(data)
+        return data, ext, content_type, width, height
+
+    async def apply_cover(
+        self,
+        release_id: int,
+        *,
+        source: str,
+        source_url: str,
+    ) -> dict[str, Any]:
+        safe_url = validate_image_url(source_url, check_dns=self._check_dns)
+        upgraded = upgrade_cdn_image_url(safe_url)
+        winning_url = safe_url
+
+        data: bytes | None = None
+        ext = content_type = ""
+        width = height = None
+
+        if upgraded:
+            try:
+                data, ext, content_type, width, height = await self._download_and_inspect(upgraded)
+                winning_url = upgraded
+            except (CoverError, CoverFetchError) as exc:
+                logger.info("HD URL upgrade failed (%s), falling back to original URL", exc)
+
+        if data is None:
+            data, ext, content_type, width, height = await self._download_and_inspect(safe_url)
 
         self.covers_dir.mkdir(parents=True, exist_ok=True)
         self._remove_cached_files(release_id)
@@ -646,7 +938,7 @@ class CoverService:
         return self.store.upsert_cover_override(
             release_id,
             source=source,
-            source_url=safe_url,
+            source_url=winning_url,
             local_filename=filename,
             content_type=content_type,
             width=width,

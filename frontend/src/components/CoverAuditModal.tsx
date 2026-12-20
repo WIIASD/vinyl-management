@@ -321,7 +321,7 @@ export function CoverAuditModal({
                           className="h-16 w-16 rounded-lg ring-1 ring-amber-500/50"
                         />
                         <span className="mt-0.5 block font-mono text-[9px] text-amber-300">
-                          {Math.round(match.score * 100)}% {match.source}
+                          {Math.round(match.score * 100)}% {match.storefront || match.source}
                         </span>
                       </div>
                     ) : (

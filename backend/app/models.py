@@ -8,7 +8,7 @@ ValueSource = Literal["marketplace", "history", "purchase", "raw"]
 PreorderStatus = Literal["pending", "shipped", "arrived"]
 PriceRefreshMode = Literal["daily", "weekly", "rolling"]
 JobType = Literal["light", "prices", "full"]
-CoverSource = Literal["discogs", "itunes", "deezer", "discogs_master", "custom_url"]
+CoverSource = Literal["discogs", "itunes", "deezer", "discogs_master", "shopify", "custom_url"]
 
 
 class CoverAuditInfo(BaseModel):
@@ -22,7 +22,7 @@ class CoverAuditInfo(BaseModel):
 
 
 class CoverCandidate(BaseModel):
-    source: Literal["itunes", "deezer", "discogs_master"]
+    source: Literal["itunes", "deezer", "discogs_master", "shopify"]
     source_url: str
     preview_url: str
     title: str
@@ -44,7 +44,7 @@ class CoverCandidatesResponse(BaseModel):
 
 
 class CoverApplyInput(BaseModel):
-    source: Literal["itunes", "deezer", "discogs_master", "custom_url"]
+    source: Literal["itunes", "deezer", "discogs_master", "shopify", "custom_url"]
     source_url: str = Field(min_length=8, max_length=2000)
 
 

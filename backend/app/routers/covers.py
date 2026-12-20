@@ -47,10 +47,11 @@ async def get_cover_candidates(
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
 
     override = store.get_cover_override(release_id)
+    purchase = store.get_purchase(release_id)
     discogs_cover = rel.get("cover_image") or rel.get("thumb") or None
     current_url, current_source = effective_cover_url(release_id, discogs_cover, override)
     audit = audit_release_cover(rel, override)
-    query_used, candidates = await service.search_candidates(rel, query=q)
+    query_used, candidates = await service.search_candidates(rel, query=q, purchase=purchase)
 
     return CoverCandidatesResponse(
         release_id=release_id,
