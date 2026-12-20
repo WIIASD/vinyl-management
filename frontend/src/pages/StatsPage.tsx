@@ -22,16 +22,18 @@ interface StatsPageProps {
   stats: PortfolioStats | null;
   loading: boolean;
   onSelectRelease: (releaseId: number) => void;
+  onOpenTriage?: () => void;
 }
 
 type RangeKey = "30D" | "90D" | "6M" | "ALL";
 
-export function StatsPage({ stats, loading, onSelectRelease }: StatsPageProps) {
+export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: StatsPageProps) {
   const [range, setRange] = useState<RangeKey>("ALL");
   const [showFallback, setShowFallback] = useState(true);
   const [showRealtime, setShowRealtime] = useState(false);
   const [showCost, setShowCost] = useState(true);
   const [showDiscogsMedian, setShowDiscogsMedian] = useState(true);
+  const [confirmedDatesOnly, setConfirmedDatesOnly] = useState(false);
 
   const visibleSeries = useMemo(() => {
     if (!stats) return [];
@@ -445,10 +447,62 @@ export function StatsPage({ stats, loading, onSelectRelease }: StatsPageProps) {
         </section>
 
         <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 text-sm font-semibold text-white">Acquisitions &amp; Spend by Month</h3>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-white">Acquisitions &amp; Spend by Month</h3>
+            <div className="flex rounded-lg border border-[#2a3347] bg-[#0f131b] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setConfirmedDatesOnly(false)}
+                className={`rounded-md px-2 py-1 font-medium ${
+                  !confirmedDatesOnly
+                    ? "bg-amber-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                All (w/ fallback)
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmedDatesOnly(true)}
+                className={`rounded-md px-2 py-1 font-medium ${
+                  confirmedDatesOnly
+                    ? "bg-amber-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Confirmed dates
+              </button>
+            </div>
+          </div>
+          {stats.records_missing_purchase_date > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              <span className="flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                {stats.records_missing_purchase_date} purchase
+                {stats.records_missing_purchase_date === 1 ? " is" : "s are"} missing a purchase
+                date (using Discogs added date).
+              </span>
+              {onOpenTriage && (
+                <button
+                  type="button"
+                  onClick={onOpenTriage}
+                  className="shrink-0 font-semibold text-amber-300 underline-offset-2 hover:underline"
+                >
+                  Triage dates →
+                </button>
+              )}
+            </div>
+          )}
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={stats.acquisitions_by_month} margin={{ left: 0, right: 8 }}>
+              <ComposedChart
+                data={
+                  confirmedDatesOnly
+                    ? stats.acquisitions_confirmed_by_month
+                    : stats.acquisitions_by_month
+                }
+                margin={{ left: 0, right: 8 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" vertical={false} />
                 <XAxis dataKey="month" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={20} />
                 <YAxis
