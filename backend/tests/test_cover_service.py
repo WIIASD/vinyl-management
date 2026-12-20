@@ -14,8 +14,10 @@ from app.main import create_app
 from app.services.cover_service import (
     CoverError,
     CoverService,
+    _select_shopify_stores,
     audit_release_cover,
     inspect_image_bytes,
+    upgrade_cdn_image_url,
     validate_image_url,
 )
 from app.services.discogs_client import DiscogsClient
@@ -105,6 +107,43 @@ def test_validate_image_url_blocks_private_and_non_http():
     ):
         with pytest.raises(CoverError):
             validate_image_url(bad, check_dns=False)
+
+
+def test_upgrade_cdn_image_url_variants():
+    assert (
+        upgrade_cdn_image_url("https://i.ebayimg.com/images/g/abc/s-l400.jpg")
+        == "https://i.ebayimg.com/images/g/abc/s-l1600.jpg"
+    )
+    assert upgrade_cdn_image_url("https://i.ebayimg.com/images/g/abc/s-l1600.jpg") is None
+    assert (
+        upgrade_cdn_image_url("https://cdn.shopify.com/s/files/1/2/cover_345x.jpg?v=1&width=475")
+        == "https://cdn.shopify.com/s/files/1/2/cover.jpg?v=1&width=1200"
+    )
+    assert (
+        upgrade_cdn_image_url("https://example.com/cdn/shop/files/art.jpg?v=9&width=500")
+        == "https://example.com/cdn/shop/files/art.jpg?v=9&width=1200"
+    )
+    assert (
+        upgrade_cdn_image_url("https://image-cdn-fa.spotifycdn.com/image/ab67616d00001e02abc")
+        == "https://image-cdn-fa.spotifycdn.com/image/ab67616d0000b273abc"
+    )
+    assert (
+        upgrade_cdn_image_url("https://m.media-amazon.com/images/I/abc._AC_US300_.jpg")
+        == "https://m.media-amazon.com/images/I/abc._SL1500_.jpg"
+    )
+    assert upgrade_cdn_image_url("https://example.org/plain.jpg") is None
+
+
+def test_select_shopify_stores_routes_publisher_first_and_caps_at_four():
+    stores = _select_shopify_stores(
+        {"labels": [{"name": "Laced Records"}]},
+        purchase={"retailer": "Black Screen Records"},
+    )
+    assert len(stores) == 4
+    assert stores[0] == ("www.lacedrecords.com", "Laced", True)
+    assert stores[1] == ("blackscreenrecords.com", "Black Screen", True)
+    assert stores[2][2] is False
+    assert stores[3][2] is False
 
 
 @pytest.mark.asyncio
@@ -289,3 +328,156 @@ async def test_cover_service_search_and_routes(tmp_path: Path):
             assert del_res.json()["cover_image"] == "https://i.discogs.com/r/h:600/w:450/old.jpeg"
             assert client.get("/api/covers/500/image").status_code == 404
             assert list((tmp_path / "covers").glob("rel_500.*")) == []
+
+
+@pytest.mark.asyncio
+async def test_shopify_siblings_and_ebay_hd_upgrade_fallback(tmp_path: Path):
+    hd_png = _make_png_bytes(1600, 1600)
+    fallback_png = _make_png_bytes(400, 400)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/search/suggest.json" in url:
+            if "www.lacedrecords.com" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "resources": {
+                            "results": {
+                                "products": [
+                                    {
+                                        "title": "Cool Vinyl Box Set",
+                                        "vendor": "Laced Records",
+                                        "type": "Vinyl",
+                                        "featured_image": {
+                                            "url": "https://cdn.shopify.com/s/files/1/cool.jpg?v=1",
+                                            "width": 2000,
+                                            "height": 2000,
+                                            "aspect_ratio": 1.0,
+                                        },
+                                    },
+                                    {
+                                        "title": "Cool Vinyl T-Shirt",
+                                        "vendor": "Laced Records",
+                                        "type": "Apparel",
+                                        "featured_image": {
+                                            "url": "https://cdn.shopify.com/s/files/1/shirt.jpg",
+                                            "width": 1000,
+                                            "height": 1000,
+                                            "aspect_ratio": 1.0,
+                                        },
+                                    },
+                                    {
+                                        "title": "Cool Vinyl Wide Banner",
+                                        "vendor": "Laced Records",
+                                        "type": "Vinyl",
+                                        "featured_image": {
+                                            "url": "https://cdn.shopify.com/s/files/1/wide.jpg",
+                                            "width": 1600,
+                                            "height": 800,
+                                            "aspect_ratio": 2.0,
+                                        },
+                                    },
+                                ]
+                            }
+                        }
+                    },
+                )
+            return httpx.Response(200, json={"resources": {"results": {"products": []}}})
+        if "itunes.apple.com" in url:
+            return httpx.Response(200, json={"results": []})
+        if "api.deezer.com" in url:
+            return httpx.Response(200, json={"data": []})
+        if "/masters/888/versions" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "versions": [
+                        {
+                            "title": "Cool Vinyl Box Set",
+                            "label": "Laced Records",
+                            "thumb": "https://i.discogs.com/r/h:600/w:600/sibling.jpg",
+                        },
+                        {
+                            "title": "Placeholder",
+                            "thumb": "https://st.discogs.com/spacer.gif",
+                        },
+                    ]
+                },
+            )
+        if "/masters/888" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Cool Vinyl Box Set",
+                    "images": [
+                        {
+                            "type": "primary",
+                            "uri": "https://i.discogs.com/master1.jpg",
+                            "uri150": "https://i.discogs.com/master1_150.jpg",
+                            "width": 600,
+                            "height": 600,
+                        }
+                    ],
+                },
+            )
+        if url == "https://i.ebayimg.com/images/g/ok/s-l1600.jpg":
+            return httpx.Response(200, content=hd_png, headers={"Content-Type": "image/png"})
+        if url == "https://i.ebayimg.com/images/g/miss/s-l1600.jpg":
+            return httpx.Response(404)
+        if url == "https://i.ebayimg.com/images/g/miss/s-l400.jpg":
+            return httpx.Response(200, content=fallback_png, headers={"Content-Type": "image/png"})
+        return httpx.Response(404, text=url)
+
+    transport = httpx.MockTransport(handler)
+    store = VinylStore(tmp_path / "vinyl2.db")
+    discogs_client = DiscogsClient(
+        "mock-token",
+        base_url="https://api.discogs.test",
+        transport=transport,
+        min_interval_seconds=0.0,
+    )
+    release = {
+        "release_id": 900,
+        "title": "Cool Vinyl Box Set",
+        "artists": ["Various"],
+        "labels": [{"name": "Laced Records"}],
+        "formats": [{"name": "Vinyl", "descriptions": ["Box Set"]}],
+        "styles": ["Video Game Music"],
+        "master_id": 888,
+        "cover_image": "https://i.discogs.com/r/h:600/w:600/current.jpg",
+        "tracklist": [],
+    }
+    async with httpx.AsyncClient(transport=transport, follow_redirects=True) as mock_http:
+        service = CoverService(
+            store,
+            discogs_client,
+            covers_dir=tmp_path / "covers",
+            itunes_min_interval=0.0,
+            http_client=mock_http,
+            check_dns=False,
+        )
+        _, candidates = await service.search_candidates(release)
+        shopify = [c for c in candidates if c["source"] == "shopify"]
+        assert len(shopify) == 1
+        assert shopify[0]["title"] == "Cool Vinyl Box Set"
+        assert shopify[0]["storefront"] == "Laced"
+        assert "width=1200" in shopify[0]["source_url"]
+        assert "width=400" in shopify[0]["preview_url"]
+        siblings = [c for c in candidates if c.get("storefront") == "SIBLING"]
+        assert len(siblings) == 1
+        assert siblings[0]["source_url"] == "https://i.discogs.com/r/h:600/w:600/sibling.jpg"
+
+        # Auto-upgrades s-l400 -> s-l1600 when available
+        ov_hd = await service.apply_cover(
+            900, source="custom_url", source_url="https://i.ebayimg.com/images/g/ok/s-l400.jpg"
+        )
+        assert ov_hd["source_url"] == "https://i.ebayimg.com/images/g/ok/s-l1600.jpg"
+        assert ov_hd["width"] == 1600
+
+        # Falls back cleanly when upgraded URL returns 404
+        ov_fb = await service.apply_cover(
+            900, source="custom_url", source_url="https://i.ebayimg.com/images/g/miss/s-l400.jpg"
+        )
+        assert ov_fb["source_url"] == "https://i.ebayimg.com/images/g/miss/s-l400.jpg"
+        assert ov_fb["width"] == 400

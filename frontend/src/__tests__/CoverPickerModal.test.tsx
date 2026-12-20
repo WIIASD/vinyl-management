@@ -58,6 +58,17 @@ const CANDIDATES: CoverCandidatesResponse = {
   discogs_cover_url: "https://i.discogs.com/r/h:600/w:450/old.jpeg",
   candidates: [
     {
+      source: "shopify",
+      source_url: "https://cdn.shopify.com/s/files/1/laced.jpg?width=1200",
+      preview_url: "https://cdn.shopify.com/s/files/1/laced.jpg?width=400",
+      title: "Aria OST Vinyl LP",
+      artist: "Laced Records",
+      width: 1200,
+      height: 1200,
+      score: 0.99,
+      storefront: "Laced",
+    },
+    {
       source: "itunes",
       source_url: "https://is1-ssl.mzstatic.com/jp/1000x1000bb.jpg",
       preview_url: "https://is1-ssl.mzstatic.com/jp/300x300bb.jpg",
@@ -128,10 +139,14 @@ describe("CoverPickerModal", () => {
     );
 
     expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(screen.getByText("Laced")).toBeInTheDocument();
     expect(screen.getByText("96%")).toBeInTheDocument();
+    const googleLink = screen.getByRole("link", { name: /Google Images/i });
+    expect(googleLink.getAttribute("href")).toContain("google.com/search?tbm=isch");
+    expect(googleLink.getAttribute("href")).toContain("vinyl");
 
     // Custom search
-    const searchInput = screen.getByPlaceholderText("Search iTunes / Deezer...");
+    const searchInput = screen.getByPlaceholderText("Search iTunes, Deezer & vinyl stores...");
     await user.clear(searchInput);
     await user.type(searchInput, "Aria Animation");
     await user.click(screen.getByRole("button", { name: "Search" }));
@@ -142,7 +157,22 @@ describe("CoverPickerModal", () => {
       );
     });
 
-    // Apply candidate
+    // Apply Shopify candidate
+    await user.click(screen.getByRole("button", { name: /Aria OST Vinyl LP/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/covers/500",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({
+            source: "shopify",
+            source_url: "https://cdn.shopify.com/s/files/1/laced.jpg?width=1200",
+          }),
+        }),
+      );
+    });
+
+    // Apply iTunes candidate
     await user.click(screen.getByRole("button", { name: /Aria OST Digital/i }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -184,6 +214,6 @@ describe("CoverPickerModal", () => {
         expect.objectContaining({ method: "DELETE" }),
       );
     });
-    expect(onUpdated).toHaveBeenCalledTimes(3);
+    expect(onUpdated).toHaveBeenCalledTimes(4);
   });
 });

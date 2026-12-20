@@ -79,7 +79,7 @@ export const api = {
   applyCover: (
     releaseId: number,
     payload: {
-      source: "itunes" | "deezer" | "discogs_master" | "custom_url";
+      source: "itunes" | "deezer" | "discogs_master" | "shopify" | "custom_url";
       source_url: string;
     },
   ) =>

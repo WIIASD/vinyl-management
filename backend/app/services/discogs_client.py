@@ -212,6 +212,16 @@ class DiscogsClient:
     async def get_master(self, master_id: int) -> dict[str, Any]:
         return await self._request("GET", f"/masters/{master_id}")
 
+    async def get_master_versions(
+        self, master_id: int, *, per_page: int = 10
+    ) -> list[dict[str, Any]]:
+        data = await self._request(
+            "GET",
+            f"/masters/{master_id}/versions",
+            params={"per_page": per_page, "page": 1},
+        )
+        return list(data.get("versions", [])) if isinstance(data, dict) else []
+
     async def get_collection_value(self, username: str) -> dict[str, float | None]:
         data = await self._request("GET", f"/users/{username}/collection/value")
         return {

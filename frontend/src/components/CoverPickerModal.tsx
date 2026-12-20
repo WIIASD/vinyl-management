@@ -1,4 +1,4 @@
-import { Check, Link2, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { Check, ExternalLink, Link2, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
@@ -15,7 +15,8 @@ interface CoverPickerModalProps {
 function sourceLabel(source: string, storefront?: string | null): string {
   if (source === "itunes") return storefront ? `iTunes ${storefront}` : "iTunes";
   if (source === "deezer") return "Deezer";
-  if (source === "discogs_master") return "Discogs Master";
+  if (source === "shopify") return storefront || "Vinyl Store";
+  if (source === "discogs_master") return storefront === "SIBLING" ? "Discogs Sibling" : "Discogs Master";
   if (source === "custom_url") return "Custom URL";
   return "Discogs";
 }
@@ -229,7 +230,7 @@ export function CoverPickerModal({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search iTunes / Deezer..."
+                placeholder="Search iTunes, Deezer & vinyl stores..."
                 className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -250,7 +251,7 @@ export function CoverPickerModal({
             </div>
             {loading ? (
               <div className="py-12 text-center text-xs text-slate-400">
-                Searching iTunes, Deezer, and Discogs Master...
+                Searching iTunes, Deezer, vinyl stores, and Discogs Master...
               </div>
             ) : !data || data.candidates.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#2a3347] py-10 text-center text-xs text-slate-500">
@@ -314,10 +315,25 @@ export function CoverPickerModal({
             onSubmit={handleApplyCustomUrl}
             className="space-y-2 rounded-xl border border-[#222938] bg-[#0f131b] p-3.5"
           >
-            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
-              <Link2 className="h-3.5 w-3.5 text-sky-400" />
-              Paste Custom Image URL
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                <Link2 className="h-3.5 w-3.5 text-sky-400" />
+                Paste Custom Image URL
+              </label>
+              <a
+                href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+                  `${query.trim() || `${release.title} ${release.artists[0] ?? ""}`.trim()} vinyl`,
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[11px] text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+              >
+                Google Images <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Auto-upgrades eBay, Shopify, Amazon &amp; Spotify thumbnails to HD.
+            </p>
             <div className="flex gap-2">
               <input
                 type="url"
