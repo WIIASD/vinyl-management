@@ -22,11 +22,89 @@ Five focused views synced with the URL hash:
   - **Purchase Inbox** surfaces newly synced Discogs releases missing a purchase entry, with deterministic regex suggestions parsed from Discogs notes (USD, CNY, JPY, EUR, GBP + retailer matching).
   - Full CRUD for **Preorders** (with *Arrived → Link Release*) and **Unassigned Purchases** (with *Match to Release*).
 - **Wantlist (`#/wantlist`)**
-  - Cover-art grid with search/filter/sort, Discogs Marketplace shortcuts, and live Remove from Wantlist.
+  - Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync only) via Discogs marketplace stats.
+  - In-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, unread nav badge, and direct lowest-first Marketplace shortcuts.
+  - Grid/Table toggle, filters/sorts, 1-click priority cycling, and a slide-over Detail Drawer with watch settings and change-only price-event charts.
 - **Settings (`#/settings`)**
   - Manual **Light Sync**, **Refresh All Prices**, and **Full Sync + Prices** controls with live progress bar.
   - Built-in daily scheduler with configurable **Price Refresh Cadence**: `daily` (default), `weekly`, or `rolling` batch.
   - Editable FX rates (`CNY`, `JPY`, `EUR`, `GBP`), placeholder price floor, sync run history log, and one-click **JSON / CSV backups**.
+
+## Architecture
+
+### Runtime Architecture
+
+```mermaid
+flowchart TB
+    Browser["Browser Client"]
+    Proxy["Reverse Proxy (Optional TLS / Auth)"]
+    Discogs["Discogs REST API v2 (60 req/min sliding window)"]
+
+    subgraph Host["Docker Host"]
+        subgraph Container["vinyl-management Container (7577 -> 8000)"]
+            SPA["React + TS + Tailwind + Recharts SPA"]
+            API["FastAPI Routers (/api/collection, /stats, /purchases, /wantlist, /sync, /health)"]
+
+            subgraph Services["Backend Services"]
+                Sync["SyncService (Daily incremental sync + collection prices)"]
+                Monitor["WantlistMonitorService (Tiered poller: High 5m, Normal 30m, Paused daily)"]
+                Domain["Valuation Engine, Note Parser, JSON/CSV Importer & Exporter"]
+                Client["DiscogsClient (Shared async lock + interactive priority + retry/backoff)"]
+            end
+        end
+
+        DB[("SQLite WAL: /data/vinyl.db")]
+        Secret[("Read-Only Secret: /run/secrets/discogs.env")]
+    end
+
+    Browser -->|"HTTPS / HTTP"| Proxy
+    Proxy -->|"HTTP :7577"| SPA
+    Proxy -->|"HTTP /api/*"| API
+    SPA -.->|"Served by FastAPI"| API
+
+    API --> Domain
+    API --> Sync
+    API --> Monitor
+    API -->|"Interactive writes (high priority)"| Client
+
+    Sync --> Client
+    Monitor -->|"Background checks (yields to sync & writes)"| Client
+    Client -->|"Authorization: Discogs token"| Discogs
+
+    API --> DB
+    Sync --> DB
+    Monitor --> DB
+    Domain --> DB
+    Secret -.->|"DISCOGS_TOKEN loaded at startup"| Client
+```
+
+#### SQLite Data Separation
+- **Discogs-synced cache (refreshed on sync):** `releases`, `wantlist` (metadata upserts preserve tracked prices), `collection_folders`, `collection_fields`.
+- **User-owned source of truth (never overwritten by sync):** `purchases` (all-in USD paid incl. shipping and tax), `preorders`, `unassigned_purchases`, `wantlist_watch` (priority tier, target price, notes), `settings`.
+- **Time-series & logs:** `price_snapshots` (collection daily), `portfolio_snapshots` (daily totals + official Discogs min/median/max), `wantlist_price_events` (change-only history), `wantlist_alerts` (in-app deal alerts), `sync_runs`.
+
+### CI/CD & Auto-Deployment
+
+```mermaid
+flowchart LR
+    Dev["Feature Branch & PR"] -->|"Push / PR"| GH["GitHub: WIIASD/vinyl-management"]
+
+    subgraph Actions["GitHub Actions (.github/workflows/ci.yml)"]
+        BE["backend: ruff + pytest"]
+        FE["frontend: tsc + vitest + vite build"]
+        INT["docker-integration: multi-stage build + mock Discogs smoke test"]
+        PUB["publish (main & v* tags only)"]
+    end
+
+    GH --> BE
+    GH --> FE
+    BE --> INT
+    FE --> INT
+    INT --> PUB
+
+    PUB -->|"Push :latest & :sha-*"| GHCR["GHCR: ghcr.io/wiiasd/vinyl-management"]
+    GHCR -->|"Auto-pull (Watchtower / Compose)"| Live["Running vinyl-management Container"]
+```
 
 ## Configuration
 
