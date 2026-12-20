@@ -24,6 +24,7 @@ from app.routers import auth, collection, covers, health, purchases, stats, sync
 from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
+from app.services.llm_client import LLMClient
 from app.services.sync_service import SyncService
 from app.services.wantlist_monitor import WantlistMonitorService
 
@@ -35,6 +36,7 @@ def create_app(
     *,
     store: VinylStore | None = None,
     discogs_client: DiscogsClient | None = None,
+    llm_client: LLMClient | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     resolved_store = store or VinylStore(resolved_settings.db_path)
@@ -62,6 +64,12 @@ def create_app(
         resolved_client,
         covers_dir=resolved_settings.data_dir / "covers",
         user_agent=resolved_settings.discogs_user_agent,
+    )
+    resolved_llm = llm_client or LLMClient(
+        resolved_settings.llm_api_key,
+        base_url=resolved_settings.llm_base_url,
+        default_model=resolved_settings.llm_model,
+        timeout_seconds=resolved_settings.llm_timeout_seconds,
     )
 
     @asynccontextmanager
@@ -98,6 +106,7 @@ def create_app(
     app.state.sync_service = resolved_sync
     app.state.wantlist_monitor = resolved_monitor
     app.state.cover_service = resolved_covers
+    app.state.llm_client = resolved_llm
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 

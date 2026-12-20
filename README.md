@@ -20,6 +20,7 @@ Five focused views synced with the URL hash:
   - Clickable Top Winners & Losers, plus breakdowns by Style, Retailer, Release Year, Format/Edition, Genre, and Monthly Acquisitions.
 - **Purchases (`#/purchases`) — Inbox, Preorders & Unassigned**
   - **Purchase Inbox** surfaces newly synced Discogs releases missing a purchase entry, with deterministic regex suggestions parsed from Discogs notes (USD, CNY, JPY, EUR, GBP + retailer matching).
+  - **Missing Purchase Dates Triage** groups priced records lacking a `purchase_date` by retailer, with optional AI screenshot scanning (via OpenRouter / OpenAI-compatible vision model) to extract order dates for review before applying.
   - Full CRUD for **Preorders** (with *Arrived → Link Release*) and **Unassigned Purchases** (with *Match to Release*).
 - **Wantlist (`#/wantlist`)**
   - Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync only) via Discogs marketplace stats.
@@ -133,6 +134,11 @@ All secrets and paths are supplied at runtime via environment variables or a mou
 | `VINYL_AUTH_COOKIE_SECURE` | Force cookie `Secure` flag (auto-detected from `X-Forwarded-Proto` if unset) | auto |
 | `VINYL_READ_ONLY` | Block all state-mutating API endpoints with HTTP `403` | `false` |
 | `VINYL_CSRF_TRUSTED_ORIGINS` | Comma-separated extra trusted origins for CSRF checks | — |
+| `LLM_ENV_FILE` | Optional `.env` file providing `LLM_API_KEY` or `OPENROUTER_API_KEY` | — |
+| `LLM_API_KEY` | API key for OpenAI-compatible LLM provider (falls back to `OPENROUTER_API_KEY`) | — |
+| `LLM_BASE_URL` | API base URL (falls back to `OPENROUTER_API_URL`) | `https://openrouter.ai/api/v1` |
+| `LLM_MODEL` | Vision-capable model ID used for screenshot date triage | `google/gemini-2.5-flash-lite` |
+| `LLM_TIMEOUT_SECONDS` | Request timeout in seconds for LLM API calls | `45` |
 
 ## Legacy JSON/JSONL Data Import (Optional, Read-Only)
 

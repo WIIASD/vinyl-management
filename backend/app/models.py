@@ -584,3 +584,46 @@ class AuthStatusResponse(BaseModel):
     password_login_enabled: bool = False
     read_only: bool = False
     csrf_token: str | None = None
+
+
+TriageConfidence = Literal["high", "medium", "low"]
+
+
+class TriageStatusResponse(BaseModel):
+    llm_configured: bool
+    llm_model: str
+
+
+class ScreenshotTriageInput(BaseModel):
+    image_data_url: str = Field(min_length=20, max_length=16_000_000)
+
+
+class ScreenshotDateMatch(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str] = Field(default_factory=list)
+    retailer: str
+    purchase_date: str
+    confidence: TriageConfidence = "medium"
+    evidence: str = ""
+
+
+class ScreenshotUnmatchedOrder(BaseModel):
+    label: str
+    purchase_date: str | None = None
+    evidence: str = ""
+
+
+class ScreenshotTriageUsage(BaseModel):
+    model: str
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    cost_usd: float | None = None
+
+
+class ScreenshotTriageResponse(BaseModel):
+    matches: list[ScreenshotDateMatch] = Field(default_factory=list)
+    unmatched: list[ScreenshotUnmatchedOrder] = Field(default_factory=list)
+    usage: ScreenshotTriageUsage
+    candidates_considered: int = 0

@@ -4,12 +4,22 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Loader2,
   Search,
+  Sparkles,
+  Upload,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
-import type { ReleaseSummary } from "../types";
+import type {
+  ReleaseSummary,
+  ScreenshotDateMatch,
+  ScreenshotTriageResponse,
+  TriageConfidence,
+} from "../types";
 import { CoverArt } from "./CoverArt";
 
 interface MissingDatesTriageProps {
@@ -20,6 +30,14 @@ interface MissingDatesTriageProps {
 }
 
 const GENERIC_RETAILER_RE = /\b(offline|second\s*hand|discount|retail|pax)\b/i;
+const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+const CONFIDENCE_STYLES: Record<TriageConfidence, string> = {
+  high: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+  medium: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+  low: "border-slate-500/40 bg-slate-500/15 text-slate-300",
+};
 
 function isValidDateParts(year: number, month: number, day: number): boolean {
   if (year < 1990 || year > 2100) return false;
@@ -30,6 +48,28 @@ function isValidDateParts(year: number, month: number, day: number): boolean {
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
+}
+
+function formatScanCost(costUsd: number | null): string | null {
+  if (costUsd === null || !Number.isFinite(costUsd)) return null;
+  if (costUsd === 0) return "$0.00";
+  if (costUsd < 0.01) return `$${costUsd.toFixed(5)}`;
+  return `$${costUsd.toFixed(4)}`;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Could not read screenshot file"));
+      }
+    };
+    reader.onerror = () => reject(new Error("Could not read screenshot file"));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function extractDateHint(
@@ -143,6 +183,7 @@ export function MissingDatesTriage({
   focusToken = 0,
 }: MissingDatesTriageProps) {
   const sectionRef = useRef<HTMLElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState(true);
   const [query, setQuery] = useState("");
   const [retailerFilter, setRetailerFilter] = useState("ALL");
@@ -151,6 +192,37 @@ export function MissingDatesTriage({
   const [groupDates, setGroupDates] = useState<Record<string, string>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Screenshot AI triage state
+  const [llmConfigured, setLlmConfigured] = useState(false);
+  const [llmModel, setLlmModel] = useState("");
+  const [isDragging, setIsDragging] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewName, setPreviewName] = useState<string>("");
+  const [scanResult, setScanResult] = useState<ScreenshotTriageResponse | null>(null);
+  const [matchDates, setMatchDates] = useState<Record<number, string>>({});
+  const [selectedMatches, setSelectedMatches] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getTriageStatus()
+      .then((res) => {
+        if (cancelled) return;
+        setLlmConfigured(Boolean(res?.llm_configured));
+        setLlmModel(typeof res?.llm_model === "string" ? res.llm_model : "");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLlmConfigured(false);
+        setLlmModel("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (focusToken > 0) {
@@ -168,6 +240,14 @@ export function MissingDatesTriage({
     () => pricedReleases.filter((r) => !(r.purchase?.purchase_date ?? "").trim()),
     [pricedReleases],
   );
+
+  const missingById = useMemo(() => {
+    const map = new Map<number, ReleaseSummary>();
+    for (const item of missingItems) {
+      map.set(item.release_id, item);
+    }
+    return map;
+  }, [missingItems]);
 
   const totalPriced = pricedReleases.length;
   const datedCount = totalPriced - missingItems.length;
@@ -227,6 +307,83 @@ export function MissingDatesTriage({
     [filtered],
   );
 
+  const handleScanFile = useCallback(
+    async (file: File) => {
+      if (!llmConfigured || scanning) return;
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+        setScanError("Please upload a PNG, JPEG, or WebP screenshot.");
+        return;
+      }
+      if (file.size > MAX_SCREENSHOT_BYTES) {
+        setScanError("Screenshot exceeds the 10 MB limit.");
+        return;
+      }
+      setScanError(null);
+      setScanning(true);
+      setPreviewName(file.name || "pasted-screenshot");
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        setPreviewUrl(dataUrl);
+        const result = await api.triageScreenshot(dataUrl);
+        setScanResult(result);
+        const nextDates: Record<number, string> = {};
+        const nextSelected: Record<number, boolean> = {};
+        for (const m of result.matches) {
+          nextDates[m.release_id] = m.purchase_date;
+          nextSelected[m.release_id] = m.confidence === "high" || m.confidence === "medium";
+        }
+        setMatchDates(nextDates);
+        setSelectedMatches(nextSelected);
+      } catch (err) {
+        setScanError(err instanceof Error ? err.message : "Failed to scan screenshot");
+      } finally {
+        setScanning(false);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
+      }
+    },
+    [llmConfigured, scanning],
+  );
+
+  useEffect(() => {
+    if (!expanded || !llmConfigured || missingItems.length === 0) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void handleScanFile(file);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [expanded, llmConfigured, missingItems.length, handleScanFile]);
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void handleScanFile(file);
+    }
+  };
+
+  const clearScan = () => {
+    setScanResult(null);
+    setPreviewUrl(null);
+    setPreviewName("");
+    setScanError(null);
+    setMatchDates({});
+    setSelectedMatches({});
+  };
+
   const saveDateForItem = async (item: ReleaseSummary, dateValue: string) => {
     const p = item.purchase;
     const trimmed = dateValue.trim();
@@ -279,6 +436,78 @@ export function MissingDatesTriage({
       setSavingKey(null);
     }
   };
+
+  const removeAppliedFromScan = (appliedIds: Set<number>) => {
+    setScanResult((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        matches: prev.matches.filter((m) => !appliedIds.has(m.release_id)),
+      };
+    });
+    setMatchDates((prev) => {
+      const next = { ...prev };
+      appliedIds.forEach((id) => delete next[id]);
+      return next;
+    });
+    setSelectedMatches((prev) => {
+      const next = { ...prev };
+      appliedIds.forEach((id) => delete next[id]);
+      return next;
+    });
+  };
+
+  const handleApplySingleMatch = async (match: ScreenshotDateMatch) => {
+    const release = missingById.get(match.release_id);
+    const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
+    if (!release || !dateValue) return;
+    setSavingKey(`scan-${match.release_id}`);
+    setScanError(null);
+    try {
+      await saveDateForItem(release, dateValue);
+      removeAppliedFromScan(new Set([match.release_id]));
+      onRefresh();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to apply scanned purchase date");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const selectedMatchList = useMemo(() => {
+    if (!scanResult) return [];
+    return scanResult.matches.filter((m) => {
+      if (!selectedMatches[m.release_id]) return false;
+      const dateValue = (matchDates[m.release_id] ?? m.purchase_date).trim();
+      return Boolean(dateValue && missingById.has(m.release_id));
+    });
+  }, [scanResult, selectedMatches, matchDates, missingById]);
+
+  const handleApplySelectedMatches = async () => {
+    if (selectedMatchList.length === 0) return;
+    setSavingKey("scan-batch");
+    setScanError(null);
+    try {
+      const appliedIds = new Set<number>();
+      await Promise.all(
+        selectedMatchList.map(async (match) => {
+          const release = missingById.get(match.release_id);
+          const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
+          if (!release || !dateValue) return;
+          await saveDateForItem(release, dateValue);
+          appliedIds.add(match.release_id);
+        }),
+      );
+      removeAppliedFromScan(appliedIds);
+      onRefresh();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to apply selected dates");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const formattedScanCost = scanResult ? formatScanCost(scanResult.usage.cost_usd) : null;
 
   const renderRow = (item: ReleaseSummary) => {
     const purchase = item.purchase;
@@ -457,6 +686,267 @@ export function MissingDatesTriage({
             </p>
           ) : (
             <>
+              {/* AI Screenshot Triage Panel */}
+              <div className="rounded-xl border border-[#263044] bg-[#0f131b] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-amber-400" />
+                    <h3 className="text-xs font-semibold text-white">
+                      Scan Buying-History Screenshot (AI)
+                    </h3>
+                    {llmConfigured ? (
+                      <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {llmModel || "Vision LLM"}
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[10px] text-slate-400">
+                        AI not configured
+                      </span>
+                    )}
+                  </div>
+                  {llmConfigured && (
+                    <span className="text-[11px] text-slate-500">
+                      Paste with Ctrl+V / ⌘V, drag & drop, or choose PNG/JPEG/WebP (max 10 MB)
+                    </span>
+                  )}
+                </div>
+
+                {!llmConfigured ? (
+                  <p className="text-[11px] text-slate-500">
+                    Set <code className="text-slate-300">LLM_ENV_FILE</code> or{" "}
+                    <code className="text-slate-300">OPENROUTER_API_KEY</code> on the server to
+                    extract order dates from buying-history screenshots.
+                  </p>
+                ) : (
+                  <>
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDragging(true);
+                      }}
+                      onDragLeave={() => setIsDragging(false)}
+                      onDrop={handleDrop}
+                      className={`flex flex-col gap-3 rounded-xl border border-dashed px-4 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                        isDragging
+                          ? "border-amber-400 bg-amber-500/10"
+                          : "border-[#2a3347] bg-[#131720]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {previewUrl ? (
+                          <img
+                            src={previewUrl}
+                            alt="Uploaded screenshot preview"
+                            className="h-12 w-12 shrink-0 rounded-lg border border-[#2a3347] object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2a3347] bg-[#0f131b] text-slate-400">
+                            <Upload className="h-4 w-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium text-slate-200">
+                            {scanning
+                              ? `Scanning ${previewName || "screenshot"}...`
+                              : previewName || "Drop an order-history screenshot here"}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Detects original order/purchase dates (EN / JA / ZH) for review before
+                            saving.
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          aria-label="Upload buying-history screenshot"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleScanFile(file);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={scanning}
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+                        >
+                          {scanning ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Scanning...
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="h-3.5 w-3.5" />
+                              Upload Screenshot
+                            </>
+                          )}
+                        </button>
+                        {(previewUrl || scanResult) && !scanning && (
+                          <button
+                            type="button"
+                            onClick={clearScan}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {scanError && (
+                      <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                        {scanError}
+                      </div>
+                    )}
+
+                    {scanResult && (
+                      <div className="space-y-2.5 rounded-xl border border-[#2a3347] bg-[#131720] p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-semibold text-white">
+                              Extracted Matches ({scanResult.matches.length})
+                            </span>
+                            {scanResult.usage.total_tokens !== null && (
+                              <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                                {scanResult.usage.total_tokens} tok
+                              </span>
+                            )}
+                            {formattedScanCost && (
+                              <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-emerald-300 tabular-nums">
+                                {formattedScanCost}
+                              </span>
+                            )}
+                          </div>
+                          {scanResult.matches.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={selectedMatchList.length === 0 || savingKey !== null}
+                              onClick={handleApplySelectedMatches}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              {savingKey === "scan-batch"
+                                ? "Applying..."
+                                : `Apply Selected (${selectedMatchList.length})`}
+                            </button>
+                          )}
+                        </div>
+
+                        {scanResult.matches.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-[#2a3347] py-3 text-center text-xs text-slate-400">
+                            No matching missing-date purchases detected in this screenshot.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {scanResult.matches.map((match) => {
+                              const dateVal = matchDates[match.release_id] ?? match.purchase_date;
+                              const isChecked = Boolean(selectedMatches[match.release_id]);
+                              const isApplying = savingKey === `scan-${match.release_id}`;
+                              return (
+                                <div
+                                  key={match.release_id}
+                                  className="flex flex-col gap-2 rounded-lg border border-[#263044] bg-[#0f131b] p-2.5 lg:flex-row lg:items-center"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Select match for ${match.title}`}
+                                      checked={isChecked}
+                                      onChange={(e) =>
+                                        setSelectedMatches((prev) => ({
+                                          ...prev,
+                                          [match.release_id]: e.target.checked,
+                                        }))
+                                      }
+                                      className="mt-1 h-4 w-4 rounded border-[#2a3347] bg-[#131720] accent-amber-500"
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="truncate text-xs font-semibold text-white">
+                                          {match.title}
+                                        </span>
+                                        <span
+                                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${CONFIDENCE_STYLES[match.confidence]}`}
+                                        >
+                                          {match.confidence}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-400">
+                                        {match.artists.join(", ") || "Unknown Artist"} ·{" "}
+                                        {match.retailer}
+                                      </div>
+                                      {match.evidence && (
+                                        <div className="text-[11px] italic text-slate-500">
+                                          “{match.evidence}”
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-2 pl-6 lg:pl-0">
+                                    <input
+                                      type="date"
+                                      aria-label={`Scanned date for ${match.title}`}
+                                      value={dateVal}
+                                      onChange={(e) =>
+                                        setMatchDates((prev) => ({
+                                          ...prev,
+                                          [match.release_id]: e.target.value,
+                                        }))
+                                      }
+                                      className="rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={!dateVal || savingKey !== null}
+                                      onClick={() => handleApplySingleMatch(match)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+                                    >
+                                      {isApplying ? "Applying..." : "Apply"}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {scanResult.unmatched.length > 0 && (
+                          <div className="border-t border-[#222938] pt-2">
+                            <div className="mb-1 text-[11px] font-medium text-slate-500">
+                              Unmatched Orders Visible in Screenshot ({scanResult.unmatched.length})
+                            </div>
+                            <ul className="space-y-1">
+                              {scanResult.unmatched.map((item, idx) => (
+                                <li
+                                  key={`${item.label}-${idx}`}
+                                  className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500"
+                                >
+                                  <span className="text-slate-400">{item.label}</span>
+                                  {item.purchase_date && (
+                                    <span className="font-mono text-slate-400">
+                                      ({item.purchase_date})
+                                    </span>
+                                  )}
+                                  {item.evidence && <span className="italic">“{item.evidence}”</span>}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
               <div className="flex flex-col gap-2 md:flex-row md:items-center">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />

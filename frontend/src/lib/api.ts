@@ -13,8 +13,10 @@ import type {
   PurchaseInput,
   PurchaseRecord,
   ReleaseDetail,
+  ScreenshotTriageResponse,
   SyncRunRecord,
   SyncStatus,
+  TriageStatusResponse,
   UnassignedRecord,
   WantlistAlertRecord,
   WantlistDetail,
@@ -153,6 +155,12 @@ export const api = {
 
   getInbox: () => request<InboxItem[]>("/api/purchases/inbox"),
   getRetailers: () => request<string[]>("/api/purchases/retailers"),
+  getTriageStatus: () => request<TriageStatusResponse>("/api/purchases/triage/status"),
+  triageScreenshot: (imageDataUrl: string) =>
+    request<ScreenshotTriageResponse>("/api/purchases/triage/screenshot", {
+      method: "POST",
+      body: JSON.stringify({ image_data_url: imageDataUrl }),
+    }),
 
   getPreorders: () => request<PreorderRecord[]>("/api/preorders"),
   createPreorder: (payload: {

@@ -15,6 +15,7 @@ services:
       - ENABLE_SCHEDULER=${ENABLE_SCHEDULER:-true}
       - VINYL_READ_ONLY=${VINYL_READ_ONLY:-false}
       - VINYL_CSRF_TRUSTED_ORIGINS=${VINYL_CSRF_TRUSTED_ORIGINS:-}
+      - LLM_MODEL=${LLM_MODEL:-google/gemini-2.5-flash-lite}
     volumes:
       - ${DATA_HOST_DIR:-./data}:/data
       - ${DISCOGS_ENV_PATH:-./discogs.env}:/run/secrets/discogs.env:ro

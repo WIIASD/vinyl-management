@@ -477,3 +477,41 @@ export interface AuthStatusResponse {
   read_only: boolean;
   csrf_token: string | null;
 }
+
+export type TriageConfidence = "high" | "medium" | "low";
+
+export interface TriageStatusResponse {
+  llm_configured: boolean;
+  llm_model: string;
+}
+
+export interface ScreenshotDateMatch {
+  release_id: number;
+  title: string;
+  artists: string[];
+  retailer: string;
+  purchase_date: string;
+  confidence: TriageConfidence;
+  evidence: string;
+}
+
+export interface ScreenshotUnmatchedOrder {
+  label: string;
+  purchase_date: string | null;
+  evidence: string;
+}
+
+export interface ScreenshotTriageUsage {
+  model: string;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  cost_usd: number | null;
+}
+
+export interface ScreenshotTriageResponse {
+  matches: ScreenshotDateMatch[];
+  unmatched: ScreenshotUnmatchedOrder[];
+  usage: ScreenshotTriageUsage;
+  candidates_considered: number;
+}

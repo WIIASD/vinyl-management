@@ -52,6 +52,16 @@ def _parse_positive_int(raw: str | None, default: int) -> int:
     return value if value > 0 else default
 
 
+def _parse_positive_float(raw: str | None, default: float) -> float:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 def _clean_secret(raw: str | None) -> str | None:
     if raw is None:
         return None
@@ -113,6 +123,15 @@ class Settings:
     auth_cookie_secure: bool | None = None
     read_only: bool = False
     csrf_trusted_origins: tuple[str, ...] = ()
+    llm_env_file: Path | None = None
+    llm_api_key: str | None = None
+    llm_base_url: str = "https://openrouter.ai/api/v1"
+    llm_model: str = "google/gemini-2.5-flash-lite"
+    llm_timeout_seconds: float = 45.0
+
+    @property
+    def llm_configured(self) -> bool:
+        return bool(self.llm_api_key)
 
     @property
     def auth_password_configured(self) -> bool:
@@ -192,6 +211,25 @@ def load_settings() -> Settings:
         _first_val("VINYL_CSRF_TRUSTED_ORIGINS", auth_file_values)
     )
 
+    llm_env_raw = os.environ.get("LLM_ENV_FILE", "").strip()
+    llm_env_file = Path(llm_env_raw) if llm_env_raw else None
+    llm_file_values = _read_env_file(llm_env_file) if llm_env_file is not None else {}
+
+    llm_api_key = _clean_secret(
+        _first_val("LLM_API_KEY", llm_file_values)
+        or _first_val("OPENROUTER_API_KEY", llm_file_values)
+    )
+    llm_base_url = (
+        _first_val("LLM_BASE_URL", llm_file_values)
+        or _first_val("OPENROUTER_API_URL", llm_file_values)
+        or "https://openrouter.ai/api/v1"
+    ).rstrip("/")
+    llm_model = _first_val("LLM_MODEL", llm_file_values) or "google/gemini-2.5-flash-lite"
+    llm_timeout_seconds = _parse_positive_float(
+        _first_val("LLM_TIMEOUT_SECONDS", llm_file_values),
+        45.0,
+    )
+
     return Settings(
         data_dir=data_dir,
         db_path=db_path,
@@ -214,4 +252,9 @@ def load_settings() -> Settings:
         auth_cookie_secure=auth_cookie_secure,
         read_only=read_only,
         csrf_trusted_origins=csrf_trusted_origins,
+        llm_env_file=llm_env_file,
+        llm_api_key=llm_api_key,
+        llm_base_url=llm_base_url,
+        llm_model=llm_model,
+        llm_timeout_seconds=llm_timeout_seconds,
     )
