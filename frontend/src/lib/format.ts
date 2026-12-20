@@ -1,0 +1,142 @@
+import type { FormatInfo } from "../types";
+
+export function formatUsd(value: number | null | undefined, showSign = false): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "—";
+  }
+  const abs = Math.abs(value);
+  const formatted = abs.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (value < 0) return `-$${formatted}`;
+  if (showSign && value > 0) return `+$${formatted}`;
+  return `$${formatted}`;
+}
+
+export function formatPct(value: number | null | undefined, showSign = true): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "—";
+  }
+  const sign = showSign && value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(1)}%`;
+}
+
+export function formatDateShort(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return iso.slice(0, 10);
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return "Never";
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return iso;
+  const diffSec = Math.max(0, Math.round((Date.now() - then) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 48) return `${diffHr}h ago`;
+  const diffDay = Math.round(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
+export function extractFormatTags(formats: FormatInfo[]): string[] {
+  const tags = new Set<string>();
+  for (const fmt of formats || []) {
+    const name = (fmt.name || "").trim();
+    const text = (fmt.text || "").trim();
+    const descs = (fmt.descriptions || []).map((d) => String(d).trim()).filter(Boolean);
+    if (name === "Box Set" || descs.includes("Box Set")) tags.add("Box Set");
+    if (name === "Vinyl") {
+      const qty = parseInt(fmt.qty || "1", 10);
+      if (Number.isFinite(qty) && qty >= 2) tags.add(`${qty}×LP`);
+    }
+    for (const d of descs) {
+      if (
+        [
+          "LP",
+          "Limited Edition",
+          "Reissue",
+          "Compilation",
+          "Numbered",
+          "Deluxe Edition",
+          "Single",
+          "45 RPM",
+          "Picture Disc",
+          "EP",
+          '12"',
+          '7"',
+          '10"',
+        ].includes(d)
+      ) {
+        tags.add(d);
+      }
+    }
+    const low = text.toLowerCase();
+    if (
+      [
+        "color",
+        "colour",
+        "splatter",
+        "marble",
+        "clear",
+        "translucent",
+        "transparent",
+        "blue",
+        "red",
+        "green",
+        "pink",
+        "gold",
+        "silver",
+        "white",
+        "orange",
+        "purple",
+        "yellow",
+        "smoke",
+      ].some((w) => low.includes(w))
+    ) {
+      tags.add("Colored Vinyl");
+    }
+    if (low.includes("picture")) tags.add("Picture Disc");
+    if (low.includes("unofficial")) tags.add("Unofficial");
+  }
+  if (tags.size === 0) tags.add("Other");
+  return Array.from(tags).sort();
+}
+
+export function convertCurrencyToUsd(
+  amount: number,
+  currency: string,
+  fxRates: Record<string, number>,
+): number {
+  const rate = fxRates[currency.toUpperCase()] ?? (currency.toUpperCase() === "USD" ? 1 : 0);
+  return Math.round(amount * rate * 100) / 100;
+}
+
+export function computeProportionalLoadedPrice(
+  itemRawPrice: number,
+  orderSubtotal: number,
+  shippingAndTax: number,
+  copiesKept = 1,
+  copiesTotal = 1,
+): number {
+  if (orderSubtotal <= 0 || itemRawPrice < 0) return 0;
+  const allocatedExtras = (itemRawPrice / orderSubtotal) * shippingAndTax;
+  const loadedLine = itemRawPrice + allocatedExtras;
+  const perCopy = copiesTotal > 0 ? loadedLine / copiesTotal : loadedLine;
+  return Math.round(perCopy * copiesKept * 100) / 100;
+}
+
+export function valueSourceLabel(source: string): string {
+  switch (source) {
+    case "marketplace":
+      return "Live";
+    case "history":
+      return "Last known";
+    case "purchase":
+      return "Cost basis";
+    default:
+      return "Unlisted";
+  }
+}

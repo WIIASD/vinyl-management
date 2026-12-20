@@ -1,0 +1,122 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ReleaseDrawer } from "../components/ReleaseDrawer";
+import type { ReleaseDetail } from "../types";
+
+const DETAIL: ReleaseDetail = {
+  instance_id: 10,
+  release_id: 500,
+  folder_id: 1,
+  date_added: "2026-10-01T00:00:00Z",
+  rating: 4,
+  title: "Aria OST",
+  artists: ["Choro Club"],
+  year: 2026,
+  genres: ["Stage & Screen"],
+  styles: ["Anison"],
+  labels: [{ name: "FlyingDog", catno: "FD-1" }],
+  formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }],
+  cover_image: null,
+  thumb: null,
+  master_id: null,
+  media_condition: "Near Mint (NM or M-)",
+  sleeve_condition: "Mint (M)",
+  notes_text: "Mint copy",
+  lowest_price: 55,
+  num_for_sale: 4,
+  price_updated_at: null,
+  track_titles: ["Undine"],
+  purchase: {
+    release_id: 500,
+    price_usd: 45,
+    retailer: "HMV Japan",
+    purchase_date: "2026-09-20",
+    currency: "USD",
+    original_amount: 45,
+    notes: "Preorder",
+    created_at: "",
+    updated_at: "",
+  },
+  valuation: {
+    fallback_value: 55,
+    value_source: "marketplace",
+    traded_market_value: 55,
+    last_known_price: 55,
+    gain_usd: 10,
+    gain_pct: 22.2,
+  },
+  tracklist: [{ position: "A1", title: "Undine", duration: "4:15", type: "track" }],
+  identifiers: [],
+  community: { have: 50, want: 120, rating: 4.8 },
+  videos: [],
+  details_fetched_at: "2026-10-01T00:00:00Z",
+  synced_at: "2026-10-01T00:00:00Z",
+  price_history: [
+    { snapshot_date: "2026-10-01", lowest_price: 50, num_for_sale: 3, source: "discogs" },
+    { snapshot_date: "2026-10-02", lowest_price: 55, num_for_sale: 4, source: "discogs" },
+  ],
+};
+
+describe("ReleaseDrawer", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("loads release detail and submits purchase and Discogs updates", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init || !init.method || init.method === "GET")) {
+        return new Response(JSON.stringify(DETAIL), { status: 200 });
+      }
+      if (url === "/api/collection/500/purchase" && init?.method === "PUT") {
+        return new Response(JSON.stringify(DETAIL.purchase), { status: 200 });
+      }
+      if (url === "/api/collection/500/discogs" && init?.method === "PATCH") {
+        return new Response(JSON.stringify({ ...DETAIL, rating: 5 }), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDrawer
+        releaseId={500}
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1, CNY: 0.1436, JPY: 0.0068 }}
+        discogsConfigured
+        onClose={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(await screen.findByText("Aria OST")).toBeInTheDocument();
+    expect(screen.getByText("Undine")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Save Purchase/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/500/purchase",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+
+    await user.click(screen.getByLabelText("Rate 5 stars"));
+    await user.click(screen.getByRole("button", { name: /Save to Discogs/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/500/discogs",
+        expect.objectContaining({
+          method: "PATCH",
+          body: expect.stringContaining('"rating":5'),
+        }),
+      );
+    });
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+});

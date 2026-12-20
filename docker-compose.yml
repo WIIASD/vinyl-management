@@ -1,0 +1,18 @@
+services:
+  vinyl-management:
+    image: ${IMAGE_TAG:-ghcr.io/wiiasd/vinyl-management:latest}
+    container_name: ${CONTAINER_NAME:-vinyl-dashboard}
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    ports:
+      - "${PORT:-7577}:8000"
+    environment:
+      - DISCOGS_ENV_FILE=/run/secrets/discogs.env
+      - DISCOGS_USERNAME=${DISCOGS_USERNAME:-}
+      - DATA_DIR=/data
+      - TZ=${TZ:-UTC}
+      - ENABLE_SCHEDULER=${ENABLE_SCHEDULER:-true}
+    volumes:
+      - ${DATA_HOST_DIR:-./data}:/data
+      - ${DISCOGS_ENV_PATH:-./discogs.env}:/run/secrets/discogs.env:ro

@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+
+from app.models import (
+    CollectionFacets,
+    CollectionResponse,
+    DiscogsUpdateInput,
+    PurchaseInput,
+    PurchaseRecord,
+    ReleaseDetail,
+    ReleaseSummary,
+)
+from app.services.discogs_client import DiscogsError
+from app.services.valuation import compute_release_valuation, extract_format_tags
+
+router = APIRouter(prefix="/collection", tags=["collection"])
+
+
+def _build_release_summary(
+    rel: dict,
+    purchase: dict | None,
+    last_known_price: float | None,
+    floor: float,
+) -> ReleaseSummary:
+    purchase_price = (
+        float(purchase["price_usd"]) if purchase and purchase.get("price_usd") is not None else None
+    )
+    val = compute_release_valuation(
+        rel.get("lowest_price"),
+        last_known_price,
+        purchase_price,
+        floor=floor,
+    )
+    track_titles = [
+        str(t.get("title", "")).strip() for t in (rel.get("tracklist") or []) if t.get("title")
+    ]
+    return ReleaseSummary(
+        instance_id=rel["instance_id"],
+        release_id=rel["release_id"],
+        folder_id=rel["folder_id"],
+        date_added=rel.get("date_added"),
+        rating=int(rel.get("rating") or 0),
+        title=rel["title"],
+        artists=rel.get("artists") or [],
+        year=rel.get("year"),
+        genres=rel.get("genres") or [],
+        styles=rel.get("styles") or [],
+        labels=rel.get("labels") or [],
+        formats=rel.get("formats") or [],
+        cover_image=rel.get("cover_image"),
+        thumb=rel.get("thumb"),
+        master_id=rel.get("master_id"),
+        media_condition=rel.get("media_condition"),
+        sleeve_condition=rel.get("sleeve_condition"),
+        notes_text=rel.get("notes_text"),
+        lowest_price=rel.get("lowest_price"),
+        num_for_sale=rel.get("num_for_sale"),
+        price_updated_at=rel.get("price_updated_at"),
+        track_titles=track_titles,
+        purchase=PurchaseRecord(**purchase) if purchase else None,
+        valuation=val.to_dict(),
+    )
+
+
+@router.get("", response_model=CollectionResponse)
+async def list_collection(request: Request) -> CollectionResponse:
+    store = request.app.state.store
+    app_settings = store.get_settings()
+    floor = float(app_settings.get("price_floor_usd", 2.0))
+
+    releases = store.list_releases()
+    purchases = store.list_purchases()
+    last_known = store.get_last_known_prices(floor=floor)
+
+    items: list[ReleaseSummary] = []
+    genres: set[str] = set()
+    styles: set[str] = set()
+    formats: set[str] = set()
+    retailers: set[str] = set()
+
+    for rel in releases:
+        rid = int(rel["release_id"])
+        purchase = purchases.get(rid)
+        items.append(_build_release_summary(rel, purchase, last_known.get(rid), floor))
+        genres.update(rel.get("genres") or [])
+        styles.update(rel.get("styles") or [])
+        formats.update(extract_format_tags(rel.get("formats") or []))
+        if purchase and purchase.get("retailer"):
+            retailers.add(str(purchase["retailer"]))
+
+    facets = CollectionFacets(
+        genres=sorted(genres),
+        styles=sorted(styles),
+        retailers=sorted(retailers),
+        formats=sorted(formats),
+        folders=store.list_folders(),
+        fields=store.list_fields(),
+    )
+    return CollectionResponse(
+        items=items,
+        facets=facets,
+        total=len(items),
+        price_floor_usd=floor,
+    )
+
+
+@router.get("/{release_id}", response_model=ReleaseDetail)
+async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
+    store = request.app.state.store
+    rel = store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+
+    floor = float(store.get_settings().get("price_floor_usd", 2.0))
+    purchase = store.get_purchase(release_id)
+    last_known = store.get_last_known_prices(floor=floor).get(release_id)
+    summary = _build_release_summary(rel, purchase, last_known, floor)
+    history = [
+        {
+            "snapshot_date": s["snapshot_date"],
+            "lowest_price": s["lowest_price"],
+            "num_for_sale": s["num_for_sale"],
+            "source": s.get("source") or "discogs",
+        }
+        for s in store.list_price_snapshots(release_id=release_id)
+    ]
+
+    return ReleaseDetail(
+        **summary.model_dump(),
+        tracklist=rel.get("tracklist") or [],
+        identifiers=rel.get("identifiers") or [],
+        community=rel.get("community") or {},
+        videos=rel.get("videos") or [],
+        details_fetched_at=rel.get("details_fetched_at"),
+        synced_at=rel.get("synced_at"),
+        price_history=history,
+    )
+
+
+@router.patch("/{release_id}/discogs", response_model=ReleaseDetail)
+async def update_release_discogs(
+    release_id: int,
+    payload: DiscogsUpdateInput,
+    request: Request,
+) -> ReleaseDetail:
+    store = request.app.state.store
+    client = request.app.state.discogs_client
+    sync_service = request.app.state.sync_service
+
+    rel = store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    if not client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs token is not configured")
+
+    try:
+        username = await sync_service.resolve_username()
+    except DiscogsError as exc:
+        status = 502 if exc.status_code is None or exc.status_code >= 500 else exc.status_code
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    current_folder = int(rel["folder_id"])
+    instance_id = int(rel["instance_id"])
+    target_folder = int(payload.folder_id) if payload.folder_id is not None else current_folder
+
+    try:
+        # 1. Update rating / folder on Discogs first
+        rating_arg = payload.rating if payload.rating is not None else None
+        new_folder_arg = (
+            target_folder
+            if (payload.folder_id is not None and target_folder != current_folder)
+            else None
+        )
+        if rating_arg is not None or new_folder_arg is not None:
+            await client.update_instance(
+                username,
+                current_folder,
+                release_id,
+                instance_id,
+                rating=rating_arg,
+                new_folder_id=new_folder_arg,
+            )
+
+        # 2. Update custom fields (1=Media, 2=Sleeve, 3=Notes) using effective folder_id
+        effective_folder = target_folder
+        if payload.media_condition is not None:
+            await client.update_custom_field(
+                username,
+                effective_folder,
+                release_id,
+                instance_id,
+                1,
+                payload.media_condition.strip(),
+            )
+        if payload.sleeve_condition is not None:
+            await client.update_custom_field(
+                username,
+                effective_folder,
+                release_id,
+                instance_id,
+                2,
+                payload.sleeve_condition.strip(),
+            )
+        if payload.notes_text is not None:
+            await client.update_custom_field(
+                username, effective_folder, release_id, instance_id, 3, payload.notes_text.strip()
+            )
+    except DiscogsError as exc:
+        status = 502 if exc.status_code is None or exc.status_code >= 500 else exc.status_code
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    # 3. Persist locally only after Discogs succeeds
+    store.update_release_discogs_fields(
+        instance_id,
+        rating=payload.rating,
+        folder_id=payload.folder_id,
+        media_condition=payload.media_condition,
+        sleeve_condition=payload.sleeve_condition,
+        notes_text=payload.notes_text,
+    )
+    return await get_release_detail(release_id, request)
+
+
+@router.delete("/{release_id}", status_code=204)
+async def delete_release(
+    release_id: int,
+    request: Request,
+    delete_purchase: bool = Query(default=False),
+) -> Response:
+    store = request.app.state.store
+    client = request.app.state.discogs_client
+    sync_service = request.app.state.sync_service
+
+    rel = store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    if not client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs token is not configured")
+
+    try:
+        username = await sync_service.resolve_username()
+        await client.delete_instance(
+            username,
+            int(rel["folder_id"]),
+            release_id,
+            int(rel["instance_id"]),
+        )
+    except DiscogsError as exc:
+        status = 502 if exc.status_code is None or exc.status_code >= 500 else exc.status_code
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    store.delete_release_by_instance(int(rel["instance_id"]))
+    if delete_purchase:
+        store.delete_purchase(release_id)
+    return Response(status_code=204)
+
+
+@router.put("/{release_id}/purchase", response_model=PurchaseRecord)
+async def upsert_purchase(
+    release_id: int,
+    payload: PurchaseInput,
+    request: Request,
+) -> PurchaseRecord:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found in collection")
+    saved = store.upsert_purchase(
+        release_id,
+        price_usd=payload.price_usd,
+        retailer=payload.retailer,
+        purchase_date=payload.purchase_date,
+        currency=payload.currency,
+        original_amount=payload.original_amount,
+        notes=payload.notes,
+    )
+    return PurchaseRecord(**saved)
+
+
+@router.delete("/{release_id}/purchase", status_code=204)
+async def delete_purchase(release_id: int, request: Request) -> Response:
+    store = request.app.state.store
+    removed = store.delete_purchase(release_id)
+    if not removed:
+        raise HTTPException(
+            status_code=404, detail=f"No purchase entry found for release {release_id}"
+        )
+    return Response(status_code=204)

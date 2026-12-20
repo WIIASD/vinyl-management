@@ -1,0 +1,145 @@
+import {
+  BarChart3,
+  Disc3,
+  Heart,
+  Library,
+  RefreshCw,
+  Settings,
+  ShoppingBag,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { formatRelativeTime } from "../lib/format";
+import type { NavTab, SyncStatus } from "../types";
+
+interface LayoutProps {
+  activeTab: NavTab;
+  onNavigate: (tab: NavTab) => void;
+  inboxCount: number;
+  syncStatus: SyncStatus | null;
+  onQuickSync: () => void;
+  children: ReactNode;
+}
+
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Library }> = [
+  { id: "collection", label: "Collection", icon: Library },
+  { id: "stats", label: "Portfolio", icon: BarChart3 },
+  { id: "purchases", label: "Purchases", icon: ShoppingBag },
+  { id: "wantlist", label: "Wantlist", icon: Heart },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+export function Layout({
+  activeTab,
+  onNavigate,
+  inboxCount,
+  syncStatus,
+  onQuickSync,
+  children,
+}: LayoutProps) {
+  const running = syncStatus?.progress.running ?? false;
+  const pct =
+    running && syncStatus?.progress.total
+      ? Math.round((syncStatus.progress.current / syncStatus.progress.total) * 100)
+      : 0;
+  const lastFinished = syncStatus?.last_run?.finished_at;
+
+  return (
+    <div className="min-h-screen bg-[#0b0d12] text-slate-100">
+      <header className="sticky top-0 z-30 border-b border-[#222938]/90 bg-[#0b0d12]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate("collection")}
+              className="flex items-center gap-2.5 text-left"
+            >
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 ring-1 ring-amber-500/30">
+                <Disc3 className={`h-5 w-5 text-amber-400 ${running ? "animate-spin" : ""}`} />
+              </div>
+              <div className="hidden sm:block">
+                <div className="text-sm font-semibold tracking-tight text-white">Vinyl Dashboard</div>
+                <div className="text-[11px] text-slate-400">
+                  {syncStatus?.discogs_username || "Discogs"} Collection
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <nav className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.id)}
+                  className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "bg-amber-500 text-slate-950 shadow-sm"
+                      : "text-slate-300 hover:bg-[#1c2231] hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">{item.label}</span>
+                  {item.id === "purchases" && inboxCount > 0 && (
+                    <span
+                      className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        active ? "bg-slate-950 text-amber-400" : "bg-amber-500 text-slate-950"
+                      }`}
+                    >
+                      {inboxCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2.5">
+            {running ? (
+              <div className="hidden items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-300 lg:flex">
+                <RefreshCw className="h-3 w-3 animate-spin" />
+                <span className="max-w-[180px] truncate">{syncStatus?.progress.message || "Syncing..."}</span>
+                {syncStatus?.progress.total ? <span className="font-mono tabular-nums">{pct}%</span> : null}
+              </div>
+            ) : (
+              <div className="hidden items-center gap-1.5 rounded-full border border-[#222938] bg-[#131720] px-2.5 py-1 text-[11px] text-slate-400 lg:flex">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    syncStatus?.last_run?.status === "failed"
+                      ? "bg-rose-400"
+                      : syncStatus?.last_run?.status === "success"
+                        ? "bg-emerald-400"
+                        : "bg-slate-500"
+                  }`}
+                />
+                <span>Synced {formatRelativeTime(lastFinished)}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onQuickSync}
+              disabled={running || !syncStatus?.discogs_configured}
+              title="Run quick collection sync"
+              className="flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#131720] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">{running ? "Syncing" : "Sync"}</span>
+            </button>
+          </div>
+        </div>
+        {running && syncStatus?.progress.total ? (
+          <div className="h-0.5 w-full bg-[#1a2030]">
+            <div
+              className="h-full bg-amber-500 transition-all duration-300"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        ) : null}
+      </header>
+
+      <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">{children}</main>
+    </div>
+  );
+}

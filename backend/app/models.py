@@ -1,0 +1,424 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+ValueSource = Literal["marketplace", "history", "purchase", "raw"]
+PreorderStatus = Literal["pending", "shipped", "arrived"]
+PriceRefreshMode = Literal["daily", "weekly", "rolling"]
+JobType = Literal["light", "prices", "full"]
+
+
+class LabelInfo(BaseModel):
+    name: str
+    catno: str | None = None
+
+
+class FormatInfo(BaseModel):
+    name: str | None = None
+    qty: str | None = None
+    text: str | None = None
+    descriptions: list[str] = Field(default_factory=list)
+
+
+class TrackItem(BaseModel):
+    position: str = ""
+    title: str = ""
+    duration: str = ""
+    type: str = "track"
+
+
+class IdentifierItem(BaseModel):
+    type: str = ""
+    value: str = ""
+
+
+class CommunityInfo(BaseModel):
+    have: int | None = None
+    want: int | None = None
+    rating: float | None = None
+
+
+class VideoItem(BaseModel):
+    title: str = ""
+    url: str = ""
+
+
+class PurchaseRecord(BaseModel):
+    release_id: int
+    price_usd: float
+    retailer: str
+    purchase_date: str | None = None
+    currency: str = "USD"
+    original_amount: float | None = None
+    notes: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class PurchaseInput(BaseModel):
+    price_usd: float = Field(ge=0)
+    retailer: str = Field(min_length=1, max_length=200)
+    purchase_date: str | None = None
+    currency: str = "USD"
+    original_amount: float | None = None
+    notes: str | None = None
+
+
+class DiscogsUpdateInput(BaseModel):
+    rating: int | None = Field(default=None, ge=0, le=5)
+    folder_id: int | None = Field(default=None, ge=1)
+    media_condition: str | None = None
+    sleeve_condition: str | None = None
+    notes_text: str | None = None
+
+
+class ReleaseValuationModel(BaseModel):
+    fallback_value: float
+    value_source: ValueSource
+    traded_market_value: float | None = None
+    last_known_price: float | None = None
+    gain_usd: float | None = None
+    gain_pct: float | None = None
+
+
+class ReleaseSummary(BaseModel):
+    instance_id: int
+    release_id: int
+    folder_id: int
+    date_added: str | None = None
+    rating: int = 0
+    title: str
+    artists: list[str]
+    year: int | None = None
+    genres: list[str]
+    styles: list[str]
+    labels: list[LabelInfo]
+    formats: list[FormatInfo]
+    cover_image: str | None = None
+    thumb: str | None = None
+    master_id: int | None = None
+    media_condition: str | None = None
+    sleeve_condition: str | None = None
+    notes_text: str | None = None
+    lowest_price: float | None = None
+    num_for_sale: int | None = None
+    price_updated_at: str | None = None
+    track_titles: list[str] = Field(default_factory=list)
+    purchase: PurchaseRecord | None = None
+    valuation: ReleaseValuationModel
+
+
+class PriceSnapshotPoint(BaseModel):
+    snapshot_date: str
+    lowest_price: float | None = None
+    num_for_sale: int | None = None
+    source: str = "discogs"
+
+
+class ReleaseDetail(ReleaseSummary):
+    tracklist: list[TrackItem]
+    identifiers: list[IdentifierItem]
+    community: CommunityInfo
+    videos: list[VideoItem]
+    details_fetched_at: str | None = None
+    synced_at: str | None = None
+    price_history: list[PriceSnapshotPoint] = Field(default_factory=list)
+
+
+class FolderInfo(BaseModel):
+    folder_id: int
+    name: str
+    count: int = 0
+
+
+class FieldInfo(BaseModel):
+    field_id: int
+    name: str
+    field_type: str
+    options: list[str] = Field(default_factory=list)
+    position: int = 0
+
+
+class CollectionFacets(BaseModel):
+    genres: list[str]
+    styles: list[str]
+    retailers: list[str]
+    formats: list[str]
+    folders: list[FolderInfo]
+    fields: list[FieldInfo]
+
+
+class CollectionResponse(BaseModel):
+    items: list[ReleaseSummary]
+    facets: CollectionFacets
+    total: int
+    price_floor_usd: float
+
+
+class PortfolioSeriesPoint(BaseModel):
+    date: str
+    fallback_value: float
+    realtime_value: float
+    cost_basis: float
+    priced_count: int
+    item_count: int
+    discogs_min: float | None = None
+    discogs_median: float | None = None
+    discogs_max: float | None = None
+
+
+class MoverItem(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str]
+    cover_image: str | None = None
+    paid: float
+    current: float
+    gain_usd: float
+    gain_pct: float
+    value_source: ValueSource
+
+
+class BreakdownItem(BaseModel):
+    label: str
+    count: int
+    spend_usd: float = 0.0
+    value_usd: float = 0.0
+
+
+class AcquisitionPoint(BaseModel):
+    month: str
+    count: int
+    spend_usd: float
+
+
+class PortfolioStats(BaseModel):
+    total_records: int
+    records_with_purchase: int
+    records_missing_purchase: int
+    total_cost_usd: float
+    fallback_value_usd: float
+    realtime_listings_usd: float
+    traded_cost_usd: float
+    traded_market_usd: float
+    traded_gain_usd: float
+    traded_gain_pct: float
+    discogs_min_usd: float | None = None
+    discogs_median_usd: float | None = None
+    discogs_max_usd: float | None = None
+    discogs_value_date: str | None = None
+    avg_cost_usd: float
+    avg_value_usd: float
+    preorders_count: int
+    preorders_spend_usd: float
+    unassigned_count: int
+    unassigned_spend_usd: float
+    price_floor_usd: float
+    winners: list[MoverItem]
+    losers: list[MoverItem]
+    series: list[PortfolioSeriesPoint]
+    by_style: list[BreakdownItem]
+    by_genre: list[BreakdownItem]
+    by_year: list[BreakdownItem]
+    by_decade: list[BreakdownItem]
+    by_retailer: list[BreakdownItem]
+    by_format: list[BreakdownItem]
+    acquisitions_by_month: list[AcquisitionPoint]
+    flatline_start: str | None = None
+    flatline_end: str | None = None
+
+
+class ParsedNoteHint(BaseModel):
+    suggested_price_usd: float | None = None
+    detected_currency: str | None = None
+    detected_amount: float | None = None
+    suggested_retailer: str | None = None
+    confidence: Literal["high", "medium", "low"] = "low"
+
+
+class InboxItem(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str]
+    year: int | None = None
+    cover_image: str | None = None
+    date_added: str | None = None
+    notes_text: str | None = None
+    hint: ParsedNoteHint
+
+
+class PreorderRecord(BaseModel):
+    id: int
+    title: str
+    price_usd: float
+    retailer: str
+    order_date: str | None = None
+    status: PreorderStatus = "pending"
+    notes: str | None = None
+    linked_release_id: int | None = None
+    created_at: str
+    updated_at: str
+
+
+class PreorderInput(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    price_usd: float = Field(ge=0)
+    retailer: str = Field(min_length=1, max_length=200)
+    order_date: str | None = None
+    status: PreorderStatus = "pending"
+    notes: str | None = None
+
+
+class PreorderUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    price_usd: float | None = Field(default=None, ge=0)
+    retailer: str | None = Field(default=None, min_length=1, max_length=200)
+    order_date: str | None = None
+    status: PreorderStatus | None = None
+    notes: str | None = None
+
+
+class PreorderArriveInput(BaseModel):
+    release_id: int
+    price_usd: float | None = Field(default=None, ge=0)
+    retailer: str | None = None
+    purchase_date: str | None = None
+    notes: str | None = None
+    remove_preorder: bool = False
+
+
+class UnassignedRecord(BaseModel):
+    id: int
+    title: str
+    price_usd: float
+    retailer: str
+    purchase_date: str | None = None
+    notes: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class UnassignedInput(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    price_usd: float = Field(ge=0)
+    retailer: str = Field(min_length=1, max_length=200)
+    purchase_date: str | None = None
+    notes: str | None = None
+
+
+class UnassignedUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    price_usd: float | None = Field(default=None, ge=0)
+    retailer: str | None = Field(default=None, min_length=1, max_length=200)
+    purchase_date: str | None = None
+    notes: str | None = None
+
+
+class UnassignedAssignInput(BaseModel):
+    release_id: int
+    price_usd: float | None = Field(default=None, ge=0)
+    retailer: str | None = None
+    purchase_date: str | None = None
+    notes: str | None = None
+
+
+class WantlistItem(BaseModel):
+    want_id: int
+    release_id: int
+    date_added: str | None = None
+    title: str
+    artists: list[str]
+    year: int | None = None
+    genres: list[str]
+    styles: list[str]
+    labels: list[LabelInfo]
+    formats: list[FormatInfo]
+    cover_image: str | None = None
+    thumb: str | None = None
+    master_id: int | None = None
+    resource_url: str | None = None
+    lowest_price: float | None = None
+    num_for_sale: int | None = None
+    synced_at: str | None = None
+
+
+class SyncRunRecord(BaseModel):
+    id: int
+    job_type: str
+    status: str
+    started_at: str
+    finished_at: str | None = None
+    items_synced: int = 0
+    deep_fetched: int = 0
+    prices_refreshed: int = 0
+    wantlist_synced: int = 0
+    new_releases: int = 0
+    error_message: str | None = None
+
+
+class SyncProgress(BaseModel):
+    running: bool = False
+    job_type: str | None = None
+    phase: str | None = None
+    current: int = 0
+    total: int = 0
+    started_at: str | None = None
+    message: str = ""
+
+
+class AppSettings(BaseModel):
+    price_floor_usd: float = 2.0
+    fx_rates: dict[str, float]
+    daily_sync_hour: int = Field(ge=0, le=23)
+    daily_sync_minute: int = Field(ge=0, le=59)
+    price_refresh_mode: PriceRefreshMode = "daily"
+    price_refresh_weekday: int = Field(ge=0, le=6)
+    rolling_batch_size: int = Field(ge=1, le=500)
+    scheduler_enabled: bool = True
+
+
+class SettingsUpdate(BaseModel):
+    price_floor_usd: float | None = Field(default=None, ge=0)
+    fx_rates: dict[str, float] | None = None
+    daily_sync_hour: int | None = Field(default=None, ge=0, le=23)
+    daily_sync_minute: int | None = Field(default=None, ge=0, le=59)
+    price_refresh_mode: PriceRefreshMode | None = None
+    price_refresh_weekday: int | None = Field(default=None, ge=0, le=6)
+    rolling_batch_size: int | None = Field(default=None, ge=1, le=500)
+    scheduler_enabled: bool | None = None
+
+
+class SyncStatus(BaseModel):
+    progress: SyncProgress
+    last_run: SyncRunRecord | None = None
+    discogs_configured: bool
+    discogs_username: str | None = None
+    scheduler_active: bool
+    timezone: str
+    settings: AppSettings
+
+
+class SyncTriggerRequest(BaseModel):
+    job_type: JobType = "full"
+
+
+class HealthResponse(BaseModel):
+    status: str
+    db_ready: bool
+    discogs_configured: bool
+    discogs_username: str | None = None
+    total_records: int
+    last_sync_at: str | None = None
+
+
+class ImportSummary(BaseModel):
+    releases_imported: int = 0
+    purchases_imported: int = 0
+    price_snapshots_imported: int = 0
+    wantlist_imported: int = 0
+    preorders_imported: int = 0
+    unassigned_imported: int = 0
+    portfolio_snapshots_created: int = 0
+    details: dict[str, Any] = Field(default_factory=dict)

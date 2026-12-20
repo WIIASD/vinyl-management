@@ -1,0 +1,333 @@
+export type ValueSource = "marketplace" | "history" | "purchase" | "raw";
+export type PreorderStatus = "pending" | "shipped" | "arrived";
+export type PriceRefreshMode = "daily" | "weekly" | "rolling";
+export type JobType = "light" | "prices" | "full";
+export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
+
+export interface LabelInfo {
+  name: string;
+  catno: string | null;
+}
+
+export interface FormatInfo {
+  name: string | null;
+  qty: string | null;
+  text: string | null;
+  descriptions: string[];
+}
+
+export interface TrackItem {
+  position: string;
+  title: string;
+  duration: string;
+  type: string;
+}
+
+export interface IdentifierItem {
+  type: string;
+  value: string;
+}
+
+export interface CommunityInfo {
+  have: number | null;
+  want: number | null;
+  rating: number | null;
+}
+
+export interface VideoItem {
+  title: string;
+  url: string;
+}
+
+export interface PurchaseRecord {
+  release_id: number;
+  price_usd: number;
+  retailer: string;
+  purchase_date: string | null;
+  currency: string;
+  original_amount: number | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PurchaseInput {
+  price_usd: number;
+  retailer: string;
+  purchase_date?: string | null;
+  currency?: string;
+  original_amount?: number | null;
+  notes?: string | null;
+}
+
+export interface DiscogsUpdateInput {
+  rating?: number;
+  folder_id?: number;
+  media_condition?: string;
+  sleeve_condition?: string;
+  notes_text?: string;
+}
+
+export interface ReleaseValuation {
+  fallback_value: number;
+  value_source: ValueSource;
+  traded_market_value: number | null;
+  last_known_price: number | null;
+  gain_usd: number | null;
+  gain_pct: number | null;
+}
+
+export interface ReleaseSummary {
+  instance_id: number;
+  release_id: number;
+  folder_id: number;
+  date_added: string | null;
+  rating: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  genres: string[];
+  styles: string[];
+  labels: LabelInfo[];
+  formats: FormatInfo[];
+  cover_image: string | null;
+  thumb: string | null;
+  master_id: number | null;
+  media_condition: string | null;
+  sleeve_condition: string | null;
+  notes_text: string | null;
+  lowest_price: number | null;
+  num_for_sale: number | null;
+  price_updated_at: string | null;
+  track_titles: string[];
+  purchase: PurchaseRecord | null;
+  valuation: ReleaseValuation;
+}
+
+export interface PriceSnapshotPoint {
+  snapshot_date: string;
+  lowest_price: number | null;
+  num_for_sale: number | null;
+  source: string;
+}
+
+export interface ReleaseDetail extends ReleaseSummary {
+  tracklist: TrackItem[];
+  identifiers: IdentifierItem[];
+  community: CommunityInfo;
+  videos: VideoItem[];
+  details_fetched_at: string | null;
+  synced_at: string | null;
+  price_history: PriceSnapshotPoint[];
+}
+
+export interface FolderInfo {
+  folder_id: number;
+  name: string;
+  count: number;
+}
+
+export interface FieldInfo {
+  field_id: number;
+  name: string;
+  field_type: string;
+  options: string[];
+  position: number;
+}
+
+export interface CollectionFacets {
+  genres: string[];
+  styles: string[];
+  retailers: string[];
+  formats: string[];
+  folders: FolderInfo[];
+  fields: FieldInfo[];
+}
+
+export interface CollectionResponse {
+  items: ReleaseSummary[];
+  facets: CollectionFacets;
+  total: number;
+  price_floor_usd: number;
+}
+
+export interface PortfolioSeriesPoint {
+  date: string;
+  fallback_value: number;
+  realtime_value: number;
+  cost_basis: number;
+  priced_count: number;
+  item_count: number;
+  discogs_min: number | null;
+  discogs_median: number | null;
+  discogs_max: number | null;
+}
+
+export interface MoverItem {
+  release_id: number;
+  title: string;
+  artists: string[];
+  cover_image: string | null;
+  paid: number;
+  current: number;
+  gain_usd: number;
+  gain_pct: number;
+  value_source: ValueSource;
+}
+
+export interface BreakdownItem {
+  label: string;
+  count: number;
+  spend_usd: number;
+  value_usd: number;
+}
+
+export interface AcquisitionPoint {
+  month: string;
+  count: number;
+  spend_usd: number;
+}
+
+export interface PortfolioStats {
+  total_records: number;
+  records_with_purchase: number;
+  records_missing_purchase: number;
+  total_cost_usd: number;
+  fallback_value_usd: number;
+  realtime_listings_usd: number;
+  traded_cost_usd: number;
+  traded_market_usd: number;
+  traded_gain_usd: number;
+  traded_gain_pct: number;
+  discogs_min_usd: number | null;
+  discogs_median_usd: number | null;
+  discogs_max_usd: number | null;
+  discogs_value_date: string | null;
+  avg_cost_usd: number;
+  avg_value_usd: number;
+  preorders_count: number;
+  preorders_spend_usd: number;
+  unassigned_count: number;
+  unassigned_spend_usd: number;
+  price_floor_usd: number;
+  winners: MoverItem[];
+  losers: MoverItem[];
+  series: PortfolioSeriesPoint[];
+  by_style: BreakdownItem[];
+  by_genre: BreakdownItem[];
+  by_year: BreakdownItem[];
+  by_decade: BreakdownItem[];
+  by_retailer: BreakdownItem[];
+  by_format: BreakdownItem[];
+  acquisitions_by_month: AcquisitionPoint[];
+  flatline_start: string | null;
+  flatline_end: string | null;
+}
+
+export interface ParsedNoteHint {
+  suggested_price_usd: number | null;
+  detected_currency: string | null;
+  detected_amount: number | null;
+  suggested_retailer: string | null;
+  confidence: "high" | "medium" | "low";
+}
+
+export interface InboxItem {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  cover_image: string | null;
+  date_added: string | null;
+  notes_text: string | null;
+  hint: ParsedNoteHint;
+}
+
+export interface PreorderRecord {
+  id: number;
+  title: string;
+  price_usd: number;
+  retailer: string;
+  order_date: string | null;
+  status: PreorderStatus;
+  notes: string | null;
+  linked_release_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UnassignedRecord {
+  id: number;
+  title: string;
+  price_usd: number;
+  retailer: string;
+  purchase_date: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WantlistItem {
+  want_id: number;
+  release_id: number;
+  date_added: string | null;
+  title: string;
+  artists: string[];
+  year: number | null;
+  genres: string[];
+  styles: string[];
+  labels: LabelInfo[];
+  formats: FormatInfo[];
+  cover_image: string | null;
+  thumb: string | null;
+  master_id: number | null;
+  resource_url: string | null;
+  lowest_price: number | null;
+  num_for_sale: number | null;
+  synced_at: string | null;
+}
+
+export interface SyncRunRecord {
+  id: number;
+  job_type: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  items_synced: number;
+  deep_fetched: number;
+  prices_refreshed: number;
+  wantlist_synced: number;
+  new_releases: number;
+  error_message: string | null;
+}
+
+export interface SyncProgress {
+  running: boolean;
+  job_type: string | null;
+  phase: string | null;
+  current: number;
+  total: number;
+  started_at: string | null;
+  message: string;
+}
+
+export interface AppSettings {
+  price_floor_usd: number;
+  fx_rates: Record<string, number>;
+  daily_sync_hour: number;
+  daily_sync_minute: number;
+  price_refresh_mode: PriceRefreshMode;
+  price_refresh_weekday: number;
+  rolling_batch_size: number;
+  scheduler_enabled: boolean;
+}
+
+export interface SyncStatus {
+  progress: SyncProgress;
+  last_run: SyncRunRecord | null;
+  discogs_configured: boolean;
+  discogs_username: string;
+  scheduler_active: boolean;
+  timezone: string;
+  settings: AppSettings;
+}
