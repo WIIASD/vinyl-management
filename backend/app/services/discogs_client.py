@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 import httpx
 
@@ -58,6 +58,8 @@ class DiscogsClient:
         self._sleep = sleep_fn
         self._last_request_at = 0.0
         self._ratelimit_remaining: int | None = None
+        self._request_lock = asyncio.Lock()
+        self._interactive_waiters = 0
 
     @property
     def is_configured(self) -> bool:
@@ -90,6 +92,7 @@ class DiscogsClient:
         *,
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
+        priority: Literal["high", "background"] = "high",
     ) -> Any:
         headers = self._headers()
         url = f"{self.base_url}/{path.lstrip('/')}"
@@ -100,58 +103,78 @@ class DiscogsClient:
             transport=self._transport,
         ) as client:
             for attempt in range(self.max_retries + 1):
-                await self._pace()
+                if priority == "high":
+                    self._interactive_waiters += 1
+                    try:
+                        await self._request_lock.acquire()
+                    finally:
+                        self._interactive_waiters = max(0, self._interactive_waiters - 1)
+                else:
+                    while self._interactive_waiters > 0:
+                        await self._sleep(0.1)
+                    await self._request_lock.acquire()
+
+                retry_sleep = 0.0
                 try:
-                    response = await client.request(
-                        method,
-                        url,
-                        headers=headers,
-                        params=params,
-                        json=json_body,
-                    )
-                except httpx.RequestError as exc:
-                    last_error = exc
-                    if attempt < self.max_retries:
-                        await self._sleep(2.0 ** (attempt + 1))
-                        continue
-                    raise DiscogsError(f"Discogs network error on {method} {path}: {exc}") from exc
-
-                remaining_hdr = response.headers.get("X-Discogs-Ratelimit-Remaining")
-                if remaining_hdr is not None:
+                    await self._pace()
                     try:
-                        self._ratelimit_remaining = int(remaining_hdr)
-                    except ValueError:
-                        pass
-
-                if response.status_code in RETRYABLE_STATUSES and attempt < self.max_retries:
-                    if response.status_code == 429:
-                        retry_after = response.headers.get("Retry-After")
-                        try:
-                            wait_s = float(retry_after) if retry_after else 60.0
-                        except ValueError:
-                            wait_s = 60.0
-                        await self._sleep(wait_s)
+                        response = await client.request(
+                            method,
+                            url,
+                            headers=headers,
+                            params=params,
+                            json=json_body,
+                        )
+                    except httpx.RequestError as exc:
+                        last_error = exc
+                        if attempt < self.max_retries:
+                            retry_sleep = 2.0 ** (attempt + 1)
+                        else:
+                            raise DiscogsError(
+                                f"Discogs network error on {method} {path}: {exc}"
+                            ) from exc
                     else:
-                        await self._sleep(2.0 ** (attempt + 1))
-                    continue
+                        remaining_hdr = response.headers.get("X-Discogs-Ratelimit-Remaining")
+                        if remaining_hdr is not None:
+                            try:
+                                self._ratelimit_remaining = int(remaining_hdr)
+                            except ValueError:
+                                pass
 
-                if response.status_code >= 400:
-                    detail = ""
-                    try:
-                        data = response.json()
-                        if isinstance(data, dict) and data.get("message"):
-                            detail = str(data["message"])
-                    except Exception:
-                        detail = response.text[:200]
-                    raise DiscogsError(
-                        f"Discogs API {response.status_code} on {method} {path}: "
-                        f"{detail or 'request failed'}",
-                        status_code=response.status_code,
-                    )
+                        if (
+                            response.status_code in RETRYABLE_STATUSES
+                            and attempt < self.max_retries
+                        ):
+                            if response.status_code == 429:
+                                retry_after = response.headers.get("Retry-After")
+                                try:
+                                    retry_sleep = float(retry_after) if retry_after else 60.0
+                                except ValueError:
+                                    retry_sleep = 60.0
+                            else:
+                                retry_sleep = 2.0 ** (attempt + 1)
+                        elif response.status_code >= 400:
+                            detail = ""
+                            try:
+                                data = response.json()
+                                if isinstance(data, dict) and data.get("message"):
+                                    detail = str(data["message"])
+                            except Exception:
+                                detail = response.text[:200]
+                            raise DiscogsError(
+                                f"Discogs API {response.status_code} on {method} {path}: "
+                                f"{detail or 'request failed'}",
+                                status_code=response.status_code,
+                            )
+                        elif response.status_code == 204 or not response.content:
+                            return None
+                        else:
+                            return response.json()
+                finally:
+                    self._request_lock.release()
 
-                if response.status_code == 204 or not response.content:
-                    return None
-                return response.json()
+                if retry_sleep > 0:
+                    await self._sleep(retry_sleep)
 
         raise DiscogsError(f"Discogs request failed on {method} {path}: {last_error}")
 
@@ -194,11 +217,18 @@ class DiscogsClient:
             "maximum": parse_currency_amount(data.get("maximum")),
         }
 
-    async def get_marketplace_stats(self, release_id: int, currency: str = "USD") -> dict[str, Any]:
+    async def get_marketplace_stats(
+        self,
+        release_id: int,
+        currency: str = "USD",
+        *,
+        priority: Literal["high", "background"] = "high",
+    ) -> dict[str, Any]:
         data = await self._request(
             "GET",
             f"/marketplace/stats/{release_id}",
             params={"curr_abbr": currency},
+            priority=priority,
         )
         raw_lp = data.get("lowest_price") if isinstance(data, dict) else None
         lowest_price: float | None = None
@@ -207,9 +237,11 @@ class DiscogsClient:
         elif raw_lp is not None:
             lowest_price = parse_currency_amount(raw_lp)
         num_for_sale = data.get("num_for_sale") if isinstance(data, dict) else None
+        blocked = bool(data.get("blocked_from_sale", False)) if isinstance(data, dict) else False
         return {
             "lowest_price": lowest_price,
             "num_for_sale": int(num_for_sale) if num_for_sale is not None else None,
+            "blocked_from_sale": blocked,
         }
 
     async def get_wantlist(self, username: str) -> list[dict[str, Any]]:

@@ -79,7 +79,12 @@ def make_discogs_handler(state: MockDiscogsState):
                                 "position": 2,
                                 "options": ["Mint (M)", "Near Mint (NM or M-)"],
                             },
-                            {"id": 3, "name": "Notes", "type": "textarea", "position": 3},
+                            {
+                                "id": 3,
+                                "name": "Notes",
+                                "type": "textarea",
+                                "position": 3,
+                            },
                         ]
                     },
                 )
@@ -87,14 +92,21 @@ def make_discogs_handler(state: MockDiscogsState):
                 self._send_json(
                     200,
                     {
-                        "pagination": {"page": 1, "pages": 1, "per_page": 100, "items": 1},
+                        "pagination": {
+                            "page": 1,
+                            "pages": 1,
+                            "per_page": 100,
+                            "items": 1,
+                        },
                         "releases": [
                             {
                                 "instance_id": 1001,
                                 "folder_id": 1,
                                 "date_added": "2026-10-01T00:00:00Z",
                                 "rating": 0,
-                                "notes": [{"field_id": 3, "value": "Demo Shop. Total 85.00$"}],
+                                "notes": [
+                                    {"field_id": 3, "value": "Demo Shop. Total 85.00$"}
+                                ],
                                 "basic_information": {
                                     "id": 5001,
                                     "title": "Sample OST",
@@ -102,7 +114,9 @@ def make_discogs_handler(state: MockDiscogsState):
                                     "year": 2025,
                                     "genres": ["Stage & Screen"],
                                     "styles": ["Soundtrack"],
-                                    "labels": [{"name": "Demo Label", "catno": "DL-01"}],
+                                    "labels": [
+                                        {"name": "Demo Label", "catno": "DL-01"}
+                                    ],
                                     "formats": [
                                         {
                                             "name": "Vinyl",
@@ -127,7 +141,11 @@ def make_discogs_handler(state: MockDiscogsState):
                             {"position": "A1", "title": "Opening", "duration": "3:12"}
                         ],
                         "identifiers": [{"type": "Barcode", "value": "123456"}],
-                        "community": {"have": 50, "want": 120, "rating": {"average": 4.9}},
+                        "community": {
+                            "have": 50,
+                            "want": 120,
+                            "rating": {"average": 4.9},
+                        },
                         "lowest_price": 110.0,
                         "num_for_sale": 4,
                         "videos": [],
@@ -137,7 +155,12 @@ def make_discogs_handler(state: MockDiscogsState):
                 self._send_json(
                     200,
                     {
-                        "pagination": {"page": 1, "pages": 1, "per_page": 100, "items": 1},
+                        "pagination": {
+                            "page": 1,
+                            "pages": 1,
+                            "per_page": 100,
+                            "items": 1,
+                        },
                         "wants": [
                             {
                                 "id": 7001,
@@ -171,6 +194,15 @@ def make_discogs_handler(state: MockDiscogsState):
                     {
                         "num_for_sale": 5,
                         "lowest_price": {"value": 125.0, "currency": "USD"},
+                        "blocked_from_sale": False,
+                    },
+                )
+            elif path == "/marketplace/stats/7001":
+                self._send_json(
+                    200,
+                    {
+                        "num_for_sale": 2,
+                        "lowest_price": {"value": 68.0, "currency": "USD"},
                         "blocked_from_sale": False,
                     },
                 )
@@ -256,7 +288,9 @@ def main() -> None:
         assert "<title>Vinyl Dashboard</title>" in html
 
         # Full sync triggers auto-discovery of demo_user + deep fetch + price stats + wantlist
-        code, trig = _http_json(base_url, "POST", "/api/sync/trigger", {"job_type": "full"})
+        code, trig = _http_json(
+            base_url, "POST", "/api/sync/trigger", {"job_type": "full"}
+        )
         assert code == 202
         assert trig["job_type"] == "full"
 
@@ -329,7 +363,9 @@ def main() -> None:
         assert code == 204
 
         # Settings & exports
-        code, s = _http_json(base_url, "PATCH", "/api/settings", {"price_refresh_mode": "weekly"})
+        code, s = _http_json(
+            base_url, "PATCH", "/api/settings", {"price_refresh_mode": "weekly"}
+        )
         assert code == 200
         assert s["price_refresh_mode"] == "weekly"
 
@@ -341,7 +377,25 @@ def main() -> None:
         assert code == 200
         assert "Sample OST" in csv_text
 
-        # Wantlist delete synced to mock Discogs
+        # Wantlist price tracking, watch update, status, and delete synced to mock Discogs
+        code, wl_status = _http_json(base_url, "GET", "/api/wantlist/status")
+        assert code == 200
+        assert wl_status["total_count"] == 1
+
+        code, watched = _http_json(
+            base_url,
+            "PATCH",
+            "/api/wantlist/7001/watch",
+            {"priority": "high", "target_price_usd": 75.0},
+        )
+        assert code == 200
+        assert watched["priority"] == "high"
+
+        code, refreshed = _http_json(base_url, "POST", "/api/wantlist/7001/refresh")
+        assert code == 200
+        assert refreshed["lowest_price"] == 68.0
+        assert refreshed["is_target_hit"] is True
+
         code, _ = _http_json(base_url, "DELETE", "/api/wantlist/7001")
         assert code == 204
         assert state.deleted_wants == ["/users/demo_user/wants/7001"]

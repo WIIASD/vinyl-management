@@ -17,6 +17,8 @@ class MockDiscogs:
         self.updated_fields: list[tuple] = []
         self.deleted_instances: list[tuple] = []
         self.deleted_wants: list[tuple] = []
+        self.stats_price = 80.0
+        self.stats_for_sale = 2
 
     async def update_instance(
         self, username, folder_id, release_id, instance_id, *, rating=None, new_folder_id=None
@@ -54,8 +56,12 @@ class MockDiscogs:
     async def get_collection_value(self, username):
         return {"minimum": 50.0, "median": 75.0, "maximum": 100.0}
 
-    async def get_marketplace_stats(self, release_id, currency="USD"):
-        return {"lowest_price": 80.0, "num_for_sale": 2}
+    async def get_marketplace_stats(self, release_id, currency="USD", *, priority="high"):
+        return {
+            "lowest_price": self.stats_price,
+            "num_for_sale": self.stats_for_sale,
+            "blocked_from_sale": False,
+        }
 
 
 def _build_client(tmp_path: Path):
@@ -204,6 +210,42 @@ def test_full_api_lifecycle(tmp_path: Path):
     assert r.status_code == 200
     assert r.json()["price_usd"] == 42.0
     assert client.get("/api/unassigned").json() == []
+
+    # Wantlist monitor status, watch config, refresh & alert ack flow
+    wl_status = client.get("/api/wantlist/status").json()
+    assert wl_status["total_count"] == 1
+    assert wl_status["priced_count"] == 0
+
+    r = client.patch(
+        "/api/wantlist/7001/watch",
+        json={"priority": "high", "target_price_usd": 75.0, "notes": "NM+ with OBI"},
+    )
+    assert r.status_code == 200
+    assert r.json()["priority"] == "high"
+    assert r.json()["target_price_usd"] == 75.0
+
+    # First check is silent baseline ($100)
+    mock_discogs.stats_price = 100.0
+    r = client.post("/api/wantlist/7001/refresh")
+    assert r.status_code == 200
+    assert r.json()["lowest_price"] == 100.0
+    assert client.get("/api/wantlist/alerts").json() == []
+
+    # Second check drops below target ($70 <= $75) -> target_hit alert
+    mock_discogs.stats_price = 70.0
+    r = client.post("/api/wantlist/7001/refresh")
+    assert r.status_code == 200
+    assert r.json()["is_target_hit"] is True
+    alerts = client.get("/api/wantlist/alerts?unacknowledged_only=true").json()
+    assert len(alerts) == 1
+    assert alerts[0]["alert_type"] == "target_hit"
+
+    # Acknowledge single alert
+    assert client.post(f"/api/wantlist/alerts/{alerts[0]['id']}/ack").status_code == 200
+    assert client.get("/api/wantlist/alerts?unacknowledged_only=true").json() == []
+
+    # Ack-all endpoint works cleanly
+    assert client.post("/api/wantlist/alerts/ack-all").json() == {"acknowledged": 0}
 
     # Wantlist list & delete
     assert len(client.get("/api/wantlist").json()) == 1

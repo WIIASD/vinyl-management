@@ -15,6 +15,7 @@ from app.routers import collection, health, purchases, stats, sync, wantlist
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.sync_service import SyncService
+from app.services.wantlist_monitor import WantlistMonitorService
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,13 @@ def create_app(
         timezone_name=resolved_settings.timezone_name,
         enable_scheduler=resolved_settings.enable_scheduler,
     )
+    resolved_monitor = WantlistMonitorService(
+        resolved_store,
+        resolved_client,
+        resolved_sync,
+        enable_scheduler=resolved_settings.enable_scheduler,
+    )
+    resolved_sync.wantlist_monitor = resolved_monitor
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -52,9 +60,11 @@ def create_app(
             )
             import_legacy_json_dir(resolved_store, resolved_settings.legacy_vinyl_dir)
         resolved_sync.start_scheduler()
+        resolved_monitor.start()
         try:
             yield
         finally:
+            await resolved_monitor.stop()
             await resolved_sync.stop_scheduler()
 
     app = FastAPI(
@@ -70,6 +80,7 @@ def create_app(
     app.state.store = resolved_store
     app.state.discogs_client = resolved_client
     app.state.sync_service = resolved_sync
+    app.state.wantlist_monitor = resolved_monitor
 
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")

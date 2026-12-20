@@ -13,7 +13,11 @@ import type {
   SyncRunRecord,
   SyncStatus,
   UnassignedRecord,
+  WantlistAlertRecord,
+  WantlistDetail,
   WantlistItem,
+  WantlistMonitorStatus,
+  WantlistWatchUpdate,
 } from "../types";
 
 export class ApiError extends Error {
@@ -159,6 +163,41 @@ export const api = {
     }),
 
   getWantlist: () => request<WantlistItem[]>("/api/wantlist"),
+  getWantlistStatus: () => request<WantlistMonitorStatus>("/api/wantlist/status"),
+  getWantlistDetail: (releaseId: number) =>
+    request<WantlistDetail>(`/api/wantlist/${releaseId}`),
+  updateWantlistWatch: (releaseId: number, payload: WantlistWatchUpdate) =>
+    request<WantlistDetail>(`/api/wantlist/${releaseId}/watch`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  refreshWantlistItem: (releaseId: number, silent = false) =>
+    request<WantlistDetail>(`/api/wantlist/${releaseId}/refresh?silent=${silent}`, {
+      method: "POST",
+    }),
+  refreshWantlistAll: (opts: { silent?: boolean; only_unpriced?: boolean } = {}) =>
+    request<{ status: string; silent: boolean; only_unpriced: boolean }>(
+      "/api/wantlist/refresh",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          silent: Boolean(opts.silent),
+          only_unpriced: Boolean(opts.only_unpriced),
+        }),
+      },
+    ),
+  getWantlistAlerts: (unacknowledgedOnly = false, limit = 100) =>
+    request<WantlistAlertRecord[]>(
+      `/api/wantlist/alerts?unacknowledged_only=${unacknowledgedOnly}&limit=${limit}`,
+    ),
+  ackWantlistAlert: (alertId: number) =>
+    request<{ acknowledged: boolean }>(`/api/wantlist/alerts/${alertId}/ack`, {
+      method: "POST",
+    }),
+  ackAllWantlistAlerts: () =>
+    request<{ acknowledged: number }>("/api/wantlist/alerts/ack-all", {
+      method: "POST",
+    }),
   deleteWantlistItem: (releaseId: number) =>
     request<void>(`/api/wantlist/${releaseId}`, { method: "DELETE" }),
 

@@ -1,6 +1,8 @@
 export type ValueSource = "marketplace" | "history" | "purchase" | "raw";
 export type PreorderStatus = "pending" | "shipped" | "arrived";
 export type PriceRefreshMode = "daily" | "weekly" | "rolling";
+export type WantlistPriority = "high" | "normal" | "paused";
+export type WantlistAlertType = "target_hit" | "back_in_stock" | "price_drop" | "new_low";
 export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
 
@@ -284,7 +286,79 @@ export interface WantlistItem {
   resource_url: string | null;
   lowest_price: number | null;
   num_for_sale: number | null;
+  price_updated_at: string | null;
+  prev_lowest_price: number | null;
+  all_time_low: number | null;
+  all_time_high: number | null;
+  blocked_from_sale: boolean;
   synced_at: string | null;
+  priority: WantlistPriority;
+  target_price_usd: number | null;
+  alert_on_back_in_stock: boolean;
+  alert_on_drop_pct: number | null;
+  notes: string | null;
+  last_alerted_price: number | null;
+  last_alerted_at: string | null;
+  price_delta_usd: number | null;
+  price_delta_pct: number | null;
+  is_target_hit: boolean;
+  is_all_time_low: boolean;
+}
+
+export interface WantlistWatchUpdate {
+  priority?: WantlistPriority;
+  target_price_usd?: number | null;
+  alert_on_back_in_stock?: boolean;
+  alert_on_drop_pct?: number | null;
+  notes?: string | null;
+}
+
+export interface WantlistPriceEvent {
+  id: number;
+  observed_at: string;
+  release_id: number;
+  lowest_price: number | null;
+  num_for_sale: number | null;
+}
+
+export interface WantlistAlertRecord {
+  id: number;
+  release_id: number;
+  title: string;
+  alert_type: WantlistAlertType;
+  old_price: number | null;
+  new_price: number | null;
+  target_price: number | null;
+  num_for_sale: number | null;
+  acknowledged: boolean;
+  created_at: string;
+}
+
+export interface WantlistDetail extends WantlistItem {
+  price_events: WantlistPriceEvent[];
+  alerts: WantlistAlertRecord[];
+}
+
+export interface WantlistMonitorProgress {
+  running: boolean;
+  current: number;
+  total: number;
+  silent: boolean;
+  started_at: string | null;
+  message: string;
+}
+
+export interface WantlistMonitorStatus {
+  progress: WantlistMonitorProgress;
+  monitor_active: boolean;
+  discogs_configured: boolean;
+  unacknowledged_alerts: number;
+  high_priority_count: number;
+  normal_priority_count: number;
+  paused_priority_count: number;
+  priced_count: number;
+  total_count: number;
+  last_checked_at: string | null;
 }
 
 export interface SyncRunRecord {
@@ -320,6 +394,11 @@ export interface AppSettings {
   price_refresh_weekday: number;
   rolling_batch_size: number;
   scheduler_enabled: boolean;
+  wantlist_monitor_enabled: boolean;
+  wantlist_high_interval_minutes: number;
+  wantlist_normal_interval_minutes: number;
+  wantlist_drop_pct_threshold: number;
+  wantlist_alert_cooldown_hours: number;
 }
 
 export interface SyncStatus {
