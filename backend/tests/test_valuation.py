@@ -136,5 +136,13 @@ def test_compute_portfolio_stats_and_flatline_detection():
     assert stats["discogs_median_usd"] == 150.0
     assert stats["preorders_count"] == 1
     assert stats["unassigned_count"] == 1
+    assert stats["records_missing_purchase_date"] == 1
+    assert stats["acquisitions_by_month"] == [
+        {"month": "2026-05", "count": 2, "spend_usd": 90.0},
+        {"month": "2026-06", "count": 1, "spend_usd": 40.0},
+    ]
+    assert stats["acquisitions_confirmed_by_month"] == [
+        {"month": "2026-05", "count": 2, "spend_usd": 90.0},
+    ]
     assert stats["flatline_start"] == "2026-10-01"
     assert stats["flatline_end"] == "2026-10-09"

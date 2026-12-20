@@ -198,6 +198,7 @@ class PortfolioStats(BaseModel):
     total_records: int
     records_with_purchase: int
     records_missing_purchase: int
+    records_missing_purchase_date: int = 0
     total_cost_usd: float
     fallback_value_usd: float
     realtime_listings_usd: float
@@ -226,6 +227,7 @@ class PortfolioStats(BaseModel):
     by_retailer: list[BreakdownItem]
     by_format: list[BreakdownItem]
     acquisitions_by_month: list[AcquisitionPoint]
+    acquisitions_confirmed_by_month: list[AcquisitionPoint] = Field(default_factory=list)
     flatline_start: str | None = None
     flatline_end: str | None = None
 

@@ -214,6 +214,10 @@ def compute_portfolio_stats(
         lambda: {"count": 0, "spend": 0.0, "value": 0.0}
     )
     acq_buckets: dict[str, dict[str, Any]] = defaultdict(lambda: {"count": 0, "spend": 0.0})
+    confirmed_acq_buckets: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"count": 0, "spend": 0.0}
+    )
+    missing_purchase_date_count = 0
 
     for rel in releases:
         rid = int(rel["release_id"])
@@ -245,6 +249,13 @@ def compute_portfolio_stats(
             retailer_buckets[ret]["count"] += 1
             retailer_buckets[ret]["spend"] += paid
             retailer_buckets[ret]["value"] += val.fallback_value
+            p_date = (purchase.get("purchase_date") or "").strip()
+            if p_date and len(p_date) >= 7:
+                cmk = p_date[:7]
+                confirmed_acq_buckets[cmk]["count"] += 1
+                confirmed_acq_buckets[cmk]["spend"] += paid
+            else:
+                missing_purchase_date_count += 1
         else:
             missing_count += 1
 
@@ -397,6 +408,7 @@ def compute_portfolio_stats(
         "total_records": total_records,
         "records_with_purchase": len(with_purchase),
         "records_missing_purchase": missing_count,
+        "records_missing_purchase_date": missing_purchase_date_count,
         "total_cost_usd": round(total_cost, 2),
         "fallback_value_usd": round(fallback_total, 2),
         "realtime_listings_usd": round(realtime_total, 2),
@@ -427,6 +439,10 @@ def compute_portfolio_stats(
         "acquisitions_by_month": [
             {"month": k, "count": v["count"], "spend_usd": round(v["spend"], 2)}
             for k, v in sorted(acq_buckets.items())
+        ],
+        "acquisitions_confirmed_by_month": [
+            {"month": k, "count": v["count"], "spend_usd": round(v["spend"], 2)}
+            for k, v in sorted(confirmed_acq_buckets.items())
         ],
         "flatline_start": flatline_start,
         "flatline_end": flatline_end,

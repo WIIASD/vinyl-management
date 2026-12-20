@@ -194,6 +194,7 @@ export interface PortfolioStats {
   total_records: number;
   records_with_purchase: number;
   records_missing_purchase: number;
+  records_missing_purchase_date: number;
   total_cost_usd: number;
   fallback_value_usd: number;
   realtime_listings_usd: number;
@@ -222,6 +223,7 @@ export interface PortfolioStats {
   by_retailer: BreakdownItem[];
   by_format: BreakdownItem[];
   acquisitions_by_month: AcquisitionPoint[];
+  acquisitions_confirmed_by_month: AcquisitionPoint[];
   flatline_start: string | null;
   flatline_end: string | null;
 }

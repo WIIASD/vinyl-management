@@ -66,6 +66,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null);
+  const [focusTriageToken, setFocusTriageToken] = useState(0);
 
   useEffect(() => {
     const onHash = () => setActiveTab(parseHashTab());
@@ -81,6 +82,10 @@ export function App() {
 
   const handleCloseDrawer = useCallback(() => setSelectedReleaseId(null), []);
   const handleOpenInbox = useCallback(() => navigate("purchases"), [navigate]);
+  const handleOpenTriage = useCallback(() => {
+    navigate("purchases");
+    setFocusTriageToken((n) => n + 1);
+  }, [navigate]);
 
   const loadAll = useCallback(async () => {
     try {
@@ -205,7 +210,12 @@ export function App() {
       )}
 
       {activeTab === "stats" && (
-        <StatsPage stats={stats} loading={loading} onSelectRelease={setSelectedReleaseId} />
+        <StatsPage
+          stats={stats}
+          loading={loading}
+          onSelectRelease={setSelectedReleaseId}
+          onOpenTriage={handleOpenTriage}
+        />
       )}
 
       {activeTab === "purchases" && (
@@ -217,6 +227,7 @@ export function App() {
           retailers={retailers}
           onRefresh={loadAll}
           onSelectRelease={setSelectedReleaseId}
+          focusTriageToken={focusTriageToken}
         />
       )}
 

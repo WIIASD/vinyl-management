@@ -1,6 +1,7 @@
 import { Check, Inbox, Link2, Package, Plus, Trash2, Unlink } from "lucide-react";
 import { useState } from "react";
 import { CoverArt } from "../components/CoverArt";
+import { MissingDatesTriage } from "../components/MissingDatesTriage";
 import { ReleasePickerModal } from "../components/ReleasePickerModal";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
@@ -20,6 +21,7 @@ interface PurchasesPageProps {
   retailers: string[];
   onRefresh: () => void;
   onSelectRelease: (releaseId: number) => void;
+  focusTriageToken?: number;
 }
 
 export function PurchasesPage({
@@ -30,6 +32,7 @@ export function PurchasesPage({
   retailers,
   onRefresh,
   onSelectRelease,
+  focusTriageToken = 0,
 }: PurchasesPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -290,6 +293,13 @@ export function PurchasesPage({
           </div>
         )}
       </section>
+
+      <MissingDatesTriage
+        releases={releases}
+        onRefresh={onRefresh}
+        onSelectRelease={onSelectRelease}
+        focusToken={focusTriageToken}
+      />
 
       {/* Preorders */}
       <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
