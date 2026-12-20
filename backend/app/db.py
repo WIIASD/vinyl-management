@@ -227,6 +227,17 @@ CREATE TABLE IF NOT EXISTS unassigned_purchases (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cover_overrides (
+    release_id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    local_filename TEXT,
+    content_type TEXT,
+    width INTEGER,
+    height INTEGER,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS collection_fields (
     field_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -1570,3 +1581,70 @@ class VinylStore:
                 "ORDER BY id DESC LIMIT 1"
             ).fetchone()
         return str(row["finished_at"]) if row and row["finished_at"] else None
+
+    # ── Cover Overrides ──────────────────────────────────────────────────────
+    def list_cover_overrides(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM cover_overrides").fetchall()
+        return {int(r["release_id"]): dict(r) for r in rows}
+
+    def get_cover_override(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM cover_overrides WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_cover_override(
+        self,
+        release_id: int,
+        *,
+        source: str,
+        source_url: str,
+        local_filename: str | None = None,
+        content_type: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO cover_overrides (
+                    release_id, source, source_url, local_filename,
+                    content_type, width, height, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    source = excluded.source,
+                    source_url = excluded.source_url,
+                    local_filename = excluded.local_filename,
+                    content_type = excluded.content_type,
+                    width = excluded.width,
+                    height = excluded.height,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    release_id,
+                    source,
+                    source_url,
+                    local_filename,
+                    content_type,
+                    width,
+                    height,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM cover_overrides WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return dict(row)
+
+    def delete_cover_override(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM cover_overrides WHERE release_id = ?", (release_id,)
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute("DELETE FROM cover_overrides WHERE release_id = ?", (release_id,))
+        return dict(row)

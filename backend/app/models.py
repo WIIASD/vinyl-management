@@ -8,6 +8,54 @@ ValueSource = Literal["marketplace", "history", "purchase", "raw"]
 PreorderStatus = Literal["pending", "shipped", "arrived"]
 PriceRefreshMode = Literal["daily", "weekly", "rolling"]
 JobType = Literal["light", "prices", "full"]
+CoverSource = Literal["discogs", "itunes", "deezer", "discogs_master", "custom_url"]
+
+
+class CoverAuditInfo(BaseModel):
+    status: Literal["ok", "flagged", "upgraded"]
+    issues: list[str] = Field(default_factory=list)
+    discogs_width: int | None = None
+    discogs_height: int | None = None
+    aspect_ratio: float | None = None
+    likely_vinyl_exclusive: bool = False
+    vinyl_exclusive_reasons: list[str] = Field(default_factory=list)
+
+
+class CoverCandidate(BaseModel):
+    source: Literal["itunes", "deezer", "discogs_master"]
+    source_url: str
+    preview_url: str
+    title: str
+    artist: str = ""
+    width: int | None = None
+    height: int | None = None
+    score: float = 0.0
+    storefront: str | None = None
+
+
+class CoverCandidatesResponse(BaseModel):
+    release_id: int
+    query_used: str
+    audit: CoverAuditInfo
+    current_source: CoverSource
+    current_cover_url: str | None = None
+    discogs_cover_url: str | None = None
+    candidates: list[CoverCandidate]
+
+
+class CoverApplyInput(BaseModel):
+    source: Literal["itunes", "deezer", "discogs_master", "custom_url"]
+    source_url: str = Field(min_length=8, max_length=2000)
+
+
+class CoverOverrideResponse(BaseModel):
+    release_id: int
+    source: CoverSource
+    cover_image: str | None = None
+    source_url: str | None = None
+    width: int | None = None
+    height: int | None = None
+    audit: CoverAuditInfo
 
 
 class LabelInfo(BaseModel):
@@ -98,6 +146,9 @@ class ReleaseSummary(BaseModel):
     formats: list[FormatInfo]
     cover_image: str | None = None
     thumb: str | None = None
+    cover_source: CoverSource = "discogs"
+    discogs_cover_image: str | None = None
+    cover_audit: CoverAuditInfo | None = None
     master_id: int | None = None
     media_condition: str | None = None
     sleeve_condition: str | None = None
@@ -343,6 +394,9 @@ class WantlistItem(BaseModel):
     formats: list[FormatInfo]
     cover_image: str | None = None
     thumb: str | None = None
+    cover_source: CoverSource = "discogs"
+    discogs_cover_image: str | None = None
+    cover_audit: CoverAuditInfo | None = None
     master_id: int | None = None
     resource_url: str | None = None
     lowest_price: float | None = None

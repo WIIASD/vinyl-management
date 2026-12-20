@@ -1,0 +1,189 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoverPickerModal } from "../components/CoverPickerModal";
+import type { CoverCandidatesResponse, ReleaseSummary } from "../types";
+
+const RELEASE: ReleaseSummary = {
+  instance_id: 1,
+  release_id: 500,
+  folder_id: 1,
+  date_added: "2026-09-01T00:00:00Z",
+  rating: 4,
+  title: "Aria OST",
+  artists: ["Choro Club"],
+  year: 2025,
+  genres: ["Stage & Screen"],
+  styles: ["Anison"],
+  labels: [],
+  formats: [],
+  cover_image: "/api/covers/500/image?v=1",
+  thumb: "/api/covers/500/image?v=1",
+  cover_source: "itunes",
+  discogs_cover_image: "https://i.discogs.com/r/h:600/w:450/old.jpeg",
+  cover_audit: {
+    status: "upgraded",
+    issues: ["non_square"],
+    discogs_width: 450,
+    discogs_height: 600,
+    aspect_ratio: 0.75,
+    likely_vinyl_exclusive: false,
+    vinyl_exclusive_reasons: [],
+  },
+  master_id: 777,
+  media_condition: null,
+  sleeve_condition: null,
+  notes_text: null,
+  lowest_price: 55,
+  num_for_sale: 2,
+  price_updated_at: null,
+  track_titles: [],
+  purchase: null,
+  valuation: {
+    fallback_value: 55,
+    value_source: "marketplace",
+    traded_market_value: 55,
+    last_known_price: 55,
+    gain_usd: null,
+    gain_pct: null,
+  },
+};
+
+const CANDIDATES: CoverCandidatesResponse = {
+  release_id: 500,
+  query_used: "Aria OST Choro Club",
+  audit: RELEASE.cover_audit!,
+  current_source: "itunes",
+  current_cover_url: "/api/covers/500/image?v=1",
+  discogs_cover_url: "https://i.discogs.com/r/h:600/w:450/old.jpeg",
+  candidates: [
+    {
+      source: "itunes",
+      source_url: "https://is1-ssl.mzstatic.com/jp/1000x1000bb.jpg",
+      preview_url: "https://is1-ssl.mzstatic.com/jp/300x300bb.jpg",
+      title: "Aria OST Digital",
+      artist: "Choro Club",
+      width: 1000,
+      height: 1000,
+      score: 0.96,
+      storefront: "JP",
+    },
+  ],
+};
+
+describe("CoverPickerModal", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("loads candidates, searches, applies candidate/custom URL, and resets cover", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/covers/500/candidates")) {
+        return new Response(JSON.stringify(CANDIDATES), { status: 200 });
+      }
+      if (url === "/api/covers/500" && init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            source: "itunes",
+            cover_image: "/api/covers/500/image?v=2",
+            source_url: "https://is1-ssl.mzstatic.com/jp/1000x1000bb.jpg",
+            width: 1000,
+            height: 1000,
+            audit: RELEASE.cover_audit,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/covers/500" && init?.method === "DELETE") {
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            source: "discogs",
+            cover_image: RELEASE.discogs_cover_image,
+            source_url: RELEASE.discogs_cover_image,
+            width: 450,
+            height: 600,
+            audit: { ...RELEASE.cover_audit, status: "flagged" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onUpdated = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <CoverPickerModal
+        open
+        release={RELEASE}
+        onUpdated={onUpdated}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(screen.getByText("96%")).toBeInTheDocument();
+
+    // Custom search
+    const searchInput = screen.getByPlaceholderText("Search iTunes / Deezer...");
+    await user.clear(searchInput);
+    await user.type(searchInput, "Aria Animation");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/covers/500/candidates?q=Aria%20Animation",
+        expect.anything(),
+      );
+    });
+
+    // Apply candidate
+    await user.click(screen.getByRole("button", { name: /Aria OST Digital/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/covers/500",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({
+            source: "itunes",
+            source_url: "https://is1-ssl.mzstatic.com/jp/1000x1000bb.jpg",
+          }),
+        }),
+      );
+    });
+
+    // Apply custom URL
+    await user.type(
+      screen.getByPlaceholderText(/https:\/\/\.\.\./),
+      "https://example.com/custom.jpg",
+    );
+    await user.click(screen.getByRole("button", { name: /Apply URL/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/covers/500",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({
+            source: "custom_url",
+            source_url: "https://example.com/custom.jpg",
+          }),
+        }),
+      );
+    });
+
+    // Reset to Discogs
+    await user.click(screen.getByRole("button", { name: /Reset to Discogs/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/covers/500",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+    expect(onUpdated).toHaveBeenCalledTimes(3);
+  });
+});

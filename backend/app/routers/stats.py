@@ -25,5 +25,6 @@ async def get_stats(
         unassigned=store.list_unassigned(),
         floor=floor,
         limit=limit,
+        cover_overrides=store.list_cover_overrides(),
     )
     return PortfolioStats(**stats)

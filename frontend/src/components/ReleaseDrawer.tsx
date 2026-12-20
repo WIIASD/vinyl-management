@@ -1,6 +1,7 @@
 import {
   Check,
   ExternalLink,
+  ImagePlus,
   Music2,
   Save,
   Star,
@@ -15,6 +16,7 @@ import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavi
 import type { FieldInfo, FolderInfo, ReleaseDetail } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
+import { CoverPickerModal } from "./CoverPickerModal";
 import { DrawerPriceChart } from "./DrawerPriceChart";
 import { FxShippingCalc } from "./FxShippingCalc";
 
@@ -80,6 +82,7 @@ export function ReleaseDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteAlsoPurchase, setDeleteAlsoPurchase] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(releaseId !== null);
@@ -298,11 +301,33 @@ export function ReleaseDrawer({
             <>
               {/* Hero */}
               <div className="flex flex-col gap-5 sm:flex-row">
-                <CoverArt
-                  src={detail.cover_image || detail.thumb}
-                  title={detail.title}
-                  className="h-44 w-44 shrink-0 rounded-xl shadow-lg ring-1 ring-white/10"
-                />
+                <div className="flex shrink-0 flex-col gap-2">
+                  <CoverArt
+                    src={detail.cover_image || detail.thumb}
+                    title={detail.title}
+                    className="h-44 w-44 shrink-0 rounded-xl shadow-lg ring-1 ring-white/10"
+                  />
+                  <div className="flex items-center justify-between gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCoverPickerOpen(true)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#2a3347] bg-[#131720] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
+                    >
+                      <ImagePlus className="h-3 w-3" />
+                      Change Cover
+                    </button>
+                    {detail.cover_audit?.status === "flagged" && (
+                      <span className="rounded-md bg-amber-500/20 px-1.5 py-1 text-[10px] font-semibold text-amber-300">
+                        Flag
+                      </span>
+                    )}
+                    {detail.cover_source && detail.cover_source !== "discogs" && (
+                      <span className="rounded-md bg-emerald-500/20 px-1.5 py-1 text-[10px] font-semibold text-emerald-300">
+                        HD
+                      </span>
+                    )}
+                  </div>
+                </div>
                 <div className="min-w-0 flex-1 space-y-2">
                   <h2 className="text-xl font-bold leading-tight text-white">{detail.title}</h2>
                   <p className="text-sm font-medium text-amber-300">
@@ -683,6 +708,22 @@ export function ReleaseDrawer({
           )}
         </div>
       </aside>
+
+      <CoverPickerModal
+        open={coverPickerOpen}
+        release={detail}
+        onUpdated={() => {
+          if (detail) {
+            api
+              .getRelease(detail.release_id)
+              .then((refreshed) => setDetail(refreshed))
+              .catch(() => {});
+          }
+          onChanged();
+          showToast("Cover updated");
+        }}
+        onClose={() => setCoverPickerOpen(false)}
+      />
 
       <ConfirmDialog
         open={confirmDelete}

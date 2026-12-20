@@ -1,6 +1,8 @@
 import type {
   AppSettings,
   CollectionResponse,
+  CoverCandidatesResponse,
+  CoverOverrideResponse,
   DiscogsUpdateInput,
   InboxItem,
   JobType,
@@ -69,6 +71,26 @@ export const api = {
     }),
   deletePurchase: (releaseId: number) =>
     request<void>(`/api/collection/${releaseId}/purchase`, { method: "DELETE" }),
+
+  getCoverCandidates: (releaseId: number, query?: string) =>
+    request<CoverCandidatesResponse>(
+      `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,
+    ),
+  applyCover: (
+    releaseId: number,
+    payload: {
+      source: "itunes" | "deezer" | "discogs_master" | "custom_url";
+      source_url: string;
+    },
+  ) =>
+    request<CoverOverrideResponse>(`/api/covers/${releaseId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  resetCover: (releaseId: number) =>
+    request<CoverOverrideResponse>(`/api/covers/${releaseId}`, {
+      method: "DELETE",
+    }),
 
   getStats: (limit = 10) => request<PortfolioStats>(`/api/stats?limit=${limit}`),
 
