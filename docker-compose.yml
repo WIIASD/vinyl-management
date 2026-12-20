@@ -13,6 +13,8 @@ services:
       - DATA_DIR=/data
       - TZ=${TZ:-UTC}
       - ENABLE_SCHEDULER=${ENABLE_SCHEDULER:-true}
+      - VINYL_READ_ONLY=${VINYL_READ_ONLY:-false}
+      - VINYL_CSRF_TRUSTED_ORIGINS=${VINYL_CSRF_TRUSTED_ORIGINS:-}
     volumes:
       - ${DATA_HOST_DIR:-./data}:/data
       - ${DISCOGS_ENV_PATH:-./discogs.env}:/run/secrets/discogs.env:ro

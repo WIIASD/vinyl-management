@@ -3,6 +3,7 @@ import {
   Disc3,
   Heart,
   Library,
+  LogOut,
   RefreshCw,
   Settings,
   ShoppingBag,
@@ -18,6 +19,10 @@ interface LayoutProps {
   wantlistAlertCount: number;
   syncStatus: SyncStatus | null;
   onQuickSync: () => void;
+  authUsername?: string | null;
+  showLogout?: boolean;
+  onLogout?: () => void;
+  readOnly?: boolean;
   children: ReactNode;
 }
 
@@ -36,6 +41,10 @@ export function Layout({
   wantlistAlertCount,
   syncStatus,
   onQuickSync,
+  authUsername,
+  showLogout = false,
+  onLogout,
+  readOnly = false,
   children,
 }: LayoutProps) {
   const running = syncStatus?.progress.running ?? false;
@@ -128,16 +137,32 @@ export function Layout({
                 <span>Synced {formatRelativeTime(lastFinished)}</span>
               </div>
             )}
+            {readOnly && (
+              <span className="hidden rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 sm:inline-flex">
+                Read-only
+              </span>
+            )}
             <button
               type="button"
               onClick={onQuickSync}
-              disabled={running || !syncStatus?.discogs_configured}
+              disabled={running || readOnly || !syncStatus?.discogs_configured}
               title="Run quick collection sync"
               className="flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#131720] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               <span className="hidden sm:inline">{running ? "Syncing" : "Sync"}</span>
             </button>
+            {showLogout && onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title={authUsername ? `Sign out (${authUsername})` : "Sign out"}
+                className="flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#131720] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Sign out</span>
+              </button>
+            )}
           </div>
         </div>
         {running && syncStatus?.progress.total ? (

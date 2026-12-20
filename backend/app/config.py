@@ -31,6 +31,64 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _parse_optional_bool(raw: str | None) -> bool | None:
+    if raw is None or not raw.strip():
+        return None
+    lower = raw.strip().lower()
+    if lower in {"1", "true", "yes", "on"}:
+        return True
+    if lower in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+def _parse_positive_int(raw: str | None, default: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _clean_secret(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    return cleaned or None
+
+
+def _parse_origins(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    from urllib.parse import urlsplit
+
+    origins: list[str] = []
+    for item in raw.split(","):
+        candidate = item.strip()
+        if not candidate:
+            continue
+        parts = urlsplit(candidate)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname:
+            continue
+        host = parts.hostname.lower()
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        try:
+            port = parts.port
+        except ValueError:
+            continue
+        if port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+            normalized = f"{scheme}://{host}"
+        else:
+            normalized = f"{scheme}://{host}:{port}"
+        if normalized not in origins:
+            origins.append(normalized)
+    return tuple(origins)
+
+
 @dataclass
 class Settings:
     data_dir: Path
@@ -44,6 +102,37 @@ class Settings:
     discogs_api_base: str = "https://api.discogs.com"
     discogs_user_agent: str = "VinylManagement/1.0"
     timezone_name: str = "UTC"
+    auth_env_file: Path | None = None
+    auth_username: str = "admin"
+    auth_password: str | None = None
+    auth_password_hash: str | None = None
+    auth_api_token: str | None = None
+    auth_trusted_header: str | None = None
+    auth_session_secret: str | None = None
+    auth_session_ttl_seconds: int = 86400 * 7
+    auth_cookie_secure: bool | None = None
+    read_only: bool = False
+    csrf_trusted_origins: tuple[str, ...] = ()
+
+    @property
+    def auth_password_configured(self) -> bool:
+        return bool(self.auth_password or self.auth_password_hash)
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(
+            self.auth_password_configured or self.auth_api_token or self.auth_trusted_header
+        )
+
+
+def _first_val(key: str, file_values: dict[str, str]) -> str | None:
+    env_val = os.environ.get(key)
+    if env_val is not None and env_val.strip() != "":
+        return env_val.strip()
+    file_val = file_values.get(key)
+    if file_val is not None and file_val.strip() != "":
+        return file_val.strip()
+    return None
 
 
 def load_settings() -> Settings:
@@ -81,6 +170,28 @@ def load_settings() -> Settings:
     enable_scheduler = _parse_bool(os.environ.get("ENABLE_SCHEDULER"), default=True)
     timezone_name = os.environ.get("TZ", "UTC").strip() or "UTC"
 
+    auth_env_raw = os.environ.get("VINYL_AUTH_ENV_FILE", "").strip()
+    auth_env_file = Path(auth_env_raw) if auth_env_raw else None
+    auth_file_values = _read_env_file(auth_env_file) if auth_env_file is not None else {}
+
+    auth_username = _first_val("VINYL_AUTH_USERNAME", auth_file_values) or "admin"
+    auth_password = _clean_secret(_first_val("VINYL_AUTH_PASSWORD", auth_file_values))
+    auth_password_hash = _clean_secret(_first_val("VINYL_AUTH_PASSWORD_HASH", auth_file_values))
+    auth_api_token = _clean_secret(_first_val("VINYL_AUTH_TOKEN", auth_file_values))
+    auth_trusted_header = _clean_secret(_first_val("VINYL_AUTH_TRUSTED_HEADER", auth_file_values))
+    auth_session_secret = _clean_secret(_first_val("VINYL_AUTH_SESSION_SECRET", auth_file_values))
+    auth_session_ttl_seconds = _parse_positive_int(
+        _first_val("VINYL_AUTH_SESSION_TTL_SECONDS", auth_file_values),
+        86400 * 7,
+    )
+    auth_cookie_secure = _parse_optional_bool(
+        _first_val("VINYL_AUTH_COOKIE_SECURE", auth_file_values)
+    )
+    read_only = _parse_bool(_first_val("VINYL_READ_ONLY", auth_file_values), default=False)
+    csrf_trusted_origins = _parse_origins(
+        _first_val("VINYL_CSRF_TRUSTED_ORIGINS", auth_file_values)
+    )
+
     return Settings(
         data_dir=data_dir,
         db_path=db_path,
@@ -92,4 +203,15 @@ def load_settings() -> Settings:
         enable_scheduler=enable_scheduler,
         discogs_api_base=discogs_api_base,
         timezone_name=timezone_name,
+        auth_env_file=auth_env_file,
+        auth_username=auth_username,
+        auth_password=auth_password,
+        auth_password_hash=auth_password_hash,
+        auth_api_token=auth_api_token,
+        auth_trusted_header=auth_trusted_header,
+        auth_session_secret=auth_session_secret,
+        auth_session_ttl_seconds=auth_session_ttl_seconds,
+        auth_cookie_secure=auth_cookie_secure,
+        read_only=read_only,
+        csrf_trusted_origins=csrf_trusted_origins,
     )

@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AuthStatusResponse,
   CollectionResponse,
   CoverCandidatesResponse,
   CoverOverrideResponse,
@@ -22,6 +23,32 @@ import type {
   WantlistWatchUpdate,
 } from "../types";
 
+const CSRF_COOKIE_NAME = "vinyl_csrf";
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+let csrfToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setCsrfToken(token: string | null) {
+  csrfToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined" || !document.cookie) return null;
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -31,12 +58,21 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const headers: Record<string, string> = {
+    ...(init?.body ? { "Content-Type": "application/json" } : {}),
+    ...((init?.headers as Record<string, string> | undefined) || {}),
+  };
+  if (MUTATING_METHODS.has(method) && !path.startsWith("/api/auth/login")) {
+    const token = csrfToken || readCookie(CSRF_COOKIE_NAME);
+    if (token && !headers["X-CSRF-Token"]) {
+      headers["X-CSRF-Token"] = token;
+    }
+  }
   const res = await fetch(path, {
     ...init,
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers || {}),
-    },
+    credentials: "same-origin",
+    headers,
   });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
@@ -46,6 +82,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore non-json error body
     }
+    if (res.status === 401 && !path.startsWith("/api/auth/") && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     throw new ApiError(message, res.status);
   }
   if (res.status === 204) return undefined as T;
@@ -53,6 +92,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getAuthStatus: async () => {
+    const status = await request<AuthStatusResponse>("/api/auth/status");
+    setCsrfToken(status.csrf_token || readCookie(CSRF_COOKIE_NAME));
+    return status;
+  },
+  login: async (username: string, password: string) => {
+    const status = await request<AuthStatusResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    setCsrfToken(status.csrf_token || readCookie(CSRF_COOKIE_NAME));
+    return status;
+  },
+  logout: async () => {
+    await request<{ status: string }>("/api/auth/logout", { method: "POST" });
+    setCsrfToken(null);
+  },
+
   getCollection: () => request<CollectionResponse>("/api/collection"),
   getRelease: (releaseId: number) => request<ReleaseDetail>(`/api/collection/${releaseId}`),
   updateDiscogs: (releaseId: number, payload: DiscogsUpdateInput) =>

@@ -282,6 +282,27 @@ def main() -> None:
         assert health["status"] == "ok"
         assert health["discogs_configured"] is True
 
+        # Auth status & CSRF protection (auth disabled by default, CSRF always on)
+        code, auth_status = _http_json(base_url, "GET", "/api/auth/status")
+        assert code == 200
+        assert auth_status["auth_enabled"] is False
+        assert auth_status["authenticated"] is True
+
+        cross_req = urllib.request.Request(
+            f"{base_url}/api/settings",
+            data=json.dumps({"price_refresh_mode": "weekly"}).encode("utf-8"),
+            method="PATCH",
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "https://evil.example",
+            },
+        )
+        try:
+            urllib.request.urlopen(cross_req, timeout=10)
+            raise AssertionError("Expected 403 for cross-origin PATCH /api/settings")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403, f"Expected 403, got {err.code}"
+
         # SPA HTML
         code, html = _http_text(base_url, "/")
         assert code == 200

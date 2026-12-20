@@ -569,3 +569,18 @@ class ImportSummary(BaseModel):
     unassigned_imported: int = 0
     portfolio_snapshots_created: int = 0
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=500)
+
+
+class AuthStatusResponse(BaseModel):
+    auth_enabled: bool
+    authenticated: bool
+    username: str | None = None
+    auth_method: str | None = None
+    password_login_enabled: bool = False
+    read_only: bool = False
+    csrf_token: str | None = None

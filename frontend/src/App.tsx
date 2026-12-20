@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { Layout } from "./components/Layout";
+import { LoginScreen } from "./components/LoginScreen";
 import { ReleaseDrawer } from "./components/ReleaseDrawer";
-import { api } from "./lib/api";
+import { api, setUnauthorizedHandler } from "./lib/api";
 import { CollectionPage } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StatsPage } from "./pages/StatsPage";
 import { WantlistPage } from "./pages/WantlistPage";
 import type {
+  AuthStatusResponse,
   CollectionFacets,
   InboxItem,
   JobType,
@@ -63,10 +65,46 @@ export function App() {
   const [wantlistStatus, setWantlistStatus] = useState<WantlistMonitorStatus | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null);
   const [focusTriageToken, setFocusTriageToken] = useState(0);
+
+  const authRequired = Boolean(authStatus?.auth_enabled && !authStatus.authenticated);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthStatus((cur) =>
+        cur ? { ...cur, authenticated: false, username: null, auth_method: null, csrf_token: null } : cur,
+      );
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const checkAuth = useCallback(async () => {
+    try {
+      const next = await api.getAuthStatus();
+      setAuthStatus(next);
+    } catch {
+      setAuthStatus({
+        auth_enabled: false,
+        authenticated: true,
+        username: null,
+        auth_method: null,
+        password_login_enabled: false,
+        read_only: false,
+        csrf_token: null,
+      });
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
 
   useEffect(() => {
     const onHash = () => setActiveTab(parseHashTab());
@@ -123,8 +161,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!authChecked || authRequired) return;
     loadAll();
-  }, [loadAll]);
+  }, [authChecked, authRequired, loadAll]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // still re-check auth state below
+    }
+    await checkAuth();
+  }, [checkAuth]);
 
   // Poll sync progress while a sync job is active
   useEffect(() => {
@@ -182,6 +230,27 @@ export function App() {
     }
   };
 
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0b0d12] text-sm text-slate-400">
+        Loading...
+      </div>
+    );
+  }
+
+  if (authRequired) {
+    return (
+      <LoginScreen
+        passwordLoginEnabled={Boolean(authStatus?.password_login_enabled)}
+        onSuccess={(next) => {
+          setLoading(true);
+          setError(null);
+          setAuthStatus(next);
+        }}
+      />
+    );
+  }
+
   return (
     <Layout
       activeTab={activeTab}
@@ -190,6 +259,10 @@ export function App() {
       wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
       onQuickSync={() => handleTriggerSync("light")}
+      authUsername={authStatus?.username}
+      showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
+      onLogout={handleLogout}
+      readOnly={Boolean(authStatus?.read_only)}
     >
       {error && (
         <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">

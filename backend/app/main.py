@@ -1,17 +1,26 @@
 from __future__ import annotations
 
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import (
+    CSRF_HEADER_NAME,
+    MUTATING_METHODS,
+    LoginRateLimiter,
+    authenticate_request,
+    resolve_session_secret,
+    validate_csrf_origin,
+)
 from app.config import Settings, load_settings
 from app.db import VinylStore
-from app.routers import collection, covers, health, purchases, stats, sync, wantlist
+from app.routers import auth, collection, covers, health, purchases, stats, sync, wantlist
 from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
@@ -89,7 +98,62 @@ def create_app(
     app.state.sync_service = resolved_sync
     app.state.wantlist_monitor = resolved_monitor
     app.state.cover_service = resolved_covers
+    app.state.session_secret = resolve_session_secret(resolved_settings)
+    app.state.login_rate_limiter = LoginRateLimiter()
 
+    public_api_paths = frozenset({"/api/health", "/api/auth/status"})
+    auth_exempt_paths = frozenset(
+        {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+    )
+    read_only_exempt_paths = frozenset({"/api/auth/login", "/api/auth/logout"})
+
+    @app.middleware("http")
+    async def security_middleware(request: Request, call_next):
+        path = request.url.path
+        if not path.startswith("/api/") and path != "/api":
+            return await call_next(request)
+
+        if request.method == "GET" and path in public_api_paths:
+            return await call_next(request)
+
+        settings_obj: Settings = app.state.settings
+        authenticated, username, auth_method, csrf_token = authenticate_request(
+            request, settings_obj, app.state.session_secret
+        )
+        request.state.authenticated = authenticated
+        request.state.auth_username = username
+        request.state.auth_method = auth_method
+        request.state.csrf_token = csrf_token
+
+        if settings_obj.auth_enabled and path not in auth_exempt_paths and not authenticated:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+
+        if request.method in MUTATING_METHODS:
+            if auth_method != "bearer":
+                origin_error = validate_csrf_origin(request, settings_obj.csrf_trusted_origins)
+                if origin_error:
+                    return JSONResponse(status_code=403, content={"detail": origin_error})
+
+                if auth_method == "session" and path != "/api/auth/login":
+                    provided_csrf = request.headers.get(CSRF_HEADER_NAME) or ""
+                    if not csrf_token or not hmac.compare_digest(
+                        provided_csrf.encode("utf-8"),
+                        csrf_token.encode("utf-8"),
+                    ):
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": "Invalid or missing CSRF token"},
+                        )
+
+            if settings_obj.read_only and path not in read_only_exempt_paths:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Dashboard is running in read-only mode"},
+                )
+
+        return await call_next(request)
+
+    app.include_router(auth.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
     app.include_router(covers.router, prefix="/api")
