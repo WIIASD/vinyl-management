@@ -49,6 +49,23 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
     [visibleSeries],
   );
 
+  const flatlineMeta = useMemo(() => {
+    if (!stats?.flatline_start || !stats?.flatline_end || visibleSeries.length === 0) {
+      return { inView: false, isCurrentStall: false, x1: undefined, x2: undefined };
+    }
+    const firstVisible = visibleSeries[0].date;
+    const lastVisible = visibleSeries[visibleSeries.length - 1].date;
+    const latestDate = stats.series[stats.series.length - 1]?.date ?? null;
+    const inView = stats.flatline_end >= firstVisible && stats.flatline_start <= lastVisible;
+    const isCurrentStall = Boolean(latestDate && stats.flatline_end === latestDate);
+    return {
+      inView,
+      isCurrentStall,
+      x1: stats.flatline_start < firstVisible ? firstVisible : stats.flatline_start,
+      x2: stats.flatline_end > lastVisible ? lastVisible : stats.flatline_end,
+    };
+  }, [stats, visibleSeries]);
+
   if (loading || !stats) {
     return <div className="py-20 text-center text-sm text-slate-400">Loading portfolio metrics...</div>;
   }
@@ -187,16 +204,28 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
           )}
         </div>
 
-        {stats.flatline_start && stats.flatline_end && (
+        {stats.flatline_start && stats.flatline_end && flatlineMeta.inView && (
           <div className="mb-3 flex items-center gap-2 rounded-xl border border-slate-700/70 bg-[#0f131b] px-3 py-2 text-[11px] text-slate-400">
-            <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <span>
-              Market prices remained unchanged from{" "}
-              <span className="font-mono text-slate-200">{stats.flatline_start}</span> to{" "}
-              <span className="font-mono text-slate-200">{stats.flatline_end}</span>. Run{" "}
-              <strong className="text-amber-300">Refresh All Prices</strong> in Settings to record
-              live snapshots.
-            </span>
+            <Info
+              className={`h-3.5 w-3.5 shrink-0 ${
+                flatlineMeta.isCurrentStall ? "text-amber-400" : "text-slate-500"
+              }`}
+            />
+            {flatlineMeta.isCurrentStall ? (
+              <span>
+                Market prices have remained unchanged from{" "}
+                <span className="font-mono text-slate-200">{stats.flatline_start}</span> to{" "}
+                <span className="font-mono text-slate-200">{stats.flatline_end}</span>. Run{" "}
+                <strong className="text-amber-300">Refresh All Prices</strong> in Settings to record
+                live snapshots.
+              </span>
+            ) : (
+              <span>
+                Historical note: recorded market snapshots were unchanged from{" "}
+                <span className="font-mono text-slate-300">{stats.flatline_start}</span> to{" "}
+                <span className="font-mono text-slate-300">{stats.flatline_end}</span> (shaded).
+              </span>
+            )}
           </div>
         )}
 
@@ -225,10 +254,10 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                 }}
                 formatter={(val: number, name: string) => [formatUsd(val), name]}
               />
-              {stats.flatline_start && stats.flatline_end && (
+              {flatlineMeta.inView && flatlineMeta.x1 && flatlineMeta.x2 && (
                 <ReferenceArea
-                  x1={stats.flatline_start}
-                  x2={stats.flatline_end}
+                  x1={flatlineMeta.x1}
+                  x2={flatlineMeta.x2}
                   fill="#64748b"
                   fillOpacity={0.08}
                 />
