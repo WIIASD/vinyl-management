@@ -1284,3 +1284,32 @@ def test_manual_triage_match_edit_bundle_link_and_receipt_patch(tmp_path: Path) 
             ).status_code
             == 403
         )
+
+
+def test_get_archived_receipt_file_unicode_filename(tmp_path: Path) -> None:
+    data_dir = tmp_path / "uni_receipt"
+    with _build_client(data_dir, llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+        receipts_dir: Path = client.app.state.triage_queue.receipts_dir
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+        local_name = "deadbeef01234567.pdf"
+        pdf_bytes = b"%PDF-1.4\n%unicode test\n"
+        (receipts_dir / local_name).write_bytes(pdf_bytes)
+
+        receipt = store.get_or_create_purchase_receipt(
+            sha256="deadbeef01234567" * 4,
+            filename="收据_订单2026.pdf",
+            content_type="application/pdf",
+            file_ext="pdf",
+            local_filename=local_name,
+            byte_size=len(pdf_bytes),
+        )
+
+        res = client.get(f"/api/receipts/{int(receipt['id'])}/file")
+        assert res.status_code == 200
+        assert res.headers["content-type"] == "application/pdf"
+        assert res.headers["x-content-type-options"] == "nosniff"
+        cd = res.headers["content-disposition"]
+        assert "filename*=UTF-8''" in cd
+        cd.encode("latin-1")
+        assert res.content == pdf_bytes

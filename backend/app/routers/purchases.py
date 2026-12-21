@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
@@ -255,6 +256,26 @@ async def clear_triage_queue(request: Request) -> TriageQueueStateResponse:
     return TriageQueueStateResponse(**state)
 
 
+def _build_inline_content_disposition(raw_name: str, fallback_name: str) -> str:
+    safe_name = (
+        raw_name.replace("\r", "")
+        .replace("\n", "")
+        .replace('"', "_")
+        .replace("\\", "_")
+        .strip()[:180]
+    )
+    fallback = Path(fallback_name).name or "receipt"
+    if not safe_name:
+        return f'inline; filename="{fallback}"'
+    ascii_name = "".join(ch for ch in safe_name if 32 <= ord(ch) <= 126).strip()
+    ascii_stem = Path(ascii_name).stem.strip(" ._-")
+    if not ascii_name or not any(ch.isalnum() for ch in ascii_stem):
+        ascii_name = fallback
+    if ascii_name == safe_name:
+        return f'inline; filename="{ascii_name}"'
+    return f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(safe_name, safe='')}"
+
+
 @router.get("/receipts/{receipt_id}/file")
 async def get_archived_receipt_file(receipt_id: int, request: Request) -> FileResponse:
     receipt = request.app.state.store.get_purchase_receipt(receipt_id)
@@ -270,13 +291,12 @@ async def get_archived_receipt_file(receipt_id: int, request: Request) -> FileRe
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Receipt file not found on disk")
     raw_name = str(receipt.get("filename") or local_filename)
-    safe_name = raw_name.replace("\r", "").replace("\n", "").replace('"', "'")[:180]
     content_type = str(receipt.get("content_type") or "application/octet-stream")
     return FileResponse(
         path=str(target),
         media_type=content_type,
         headers={
-            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Content-Disposition": _build_inline_content_disposition(raw_name, local_filename),
             "X-Content-Type-Options": "nosniff",
         },
     )
