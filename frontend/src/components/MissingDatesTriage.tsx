@@ -17,8 +17,8 @@ import { formatDateShort, formatUsd } from "../lib/format";
 import type {
   ReleaseSummary,
   ScreenshotDateMatch,
-  ScreenshotTriageResponse,
   TriageConfidence,
+  TriageQueueStateResponse,
 } from "../types";
 import { CoverArt } from "./CoverArt";
 
@@ -32,6 +32,9 @@ interface MissingDatesTriageProps {
 const GENERIC_RETAILER_RE = /\b(offline|second\s*hand|discount|retail|pax)\b/i;
 const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 const MAX_BATCH_FILES = 20;
+const MAX_REQUEST_IMAGES = 3;
+const MAX_REQUEST_B64_CHARS = 6_000_000;
+const POLL_INTERVAL_MS = 1500;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 const CONFIDENCE_RANK: Record<TriageConfidence, number> = {
@@ -46,75 +49,12 @@ const CONFIDENCE_STYLES: Record<TriageConfidence, string> = {
   low: "border-slate-500/40 bg-slate-500/15 text-slate-300",
 };
 
-interface ScreenshotPreviewItem {
-  id: string;
-  name: string;
-  url: string;
-  status: "queued" | "scanning" | "done" | "error";
-}
-
-function sumOptionalNumber(a: number | null, b: number | null): number | null {
-  if (a === null && b === null) return null;
-  return (a ?? 0) + (b ?? 0);
-}
-
-export function mergeTriageResults(
-  prev: ScreenshotTriageResponse | null,
-  incoming: ScreenshotTriageResponse,
-): ScreenshotTriageResponse {
-  if (!prev) {
-    return {
-      ...incoming,
-      matches: [...incoming.matches].sort(
-        (a, b) =>
-          CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence] ||
-          a.title.localeCompare(b.title),
-      ),
-      unmatched: incoming.unmatched.slice(0, 30),
-    };
-  }
-
-  const matchesById = new Map<number, ScreenshotDateMatch>();
-  for (const m of prev.matches) {
-    matchesById.set(m.release_id, m);
-  }
-  for (const m of incoming.matches) {
-    const existing = matchesById.get(m.release_id);
-    if (!existing || CONFIDENCE_RANK[m.confidence] > CONFIDENCE_RANK[existing.confidence]) {
-      matchesById.set(m.release_id, m);
-    }
-  }
-
-  const unmatchedKeys = new Set<string>();
-  const unmatched = [];
-  for (const item of [...prev.unmatched, ...incoming.unmatched]) {
-    const key = `${item.label.toLowerCase()}|${item.purchase_date ?? ""}`;
-    if (unmatchedKeys.has(key)) continue;
-    unmatchedKeys.add(key);
-    unmatched.push(item);
-    if (unmatched.length >= 30) break;
-  }
-
-  return {
-    matches: Array.from(matchesById.values()).sort(
-      (a, b) =>
-        CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence] ||
-        a.title.localeCompare(b.title),
-    ),
-    unmatched,
-    usage: {
-      model: incoming.usage.model || prev.usage.model,
-      prompt_tokens: sumOptionalNumber(prev.usage.prompt_tokens, incoming.usage.prompt_tokens),
-      completion_tokens: sumOptionalNumber(
-        prev.usage.completion_tokens,
-        incoming.usage.completion_tokens,
-      ),
-      total_tokens: sumOptionalNumber(prev.usage.total_tokens, incoming.usage.total_tokens),
-      cost_usd: sumOptionalNumber(prev.usage.cost_usd, incoming.usage.cost_usd),
-    },
-    candidates_considered: Math.max(prev.candidates_considered, incoming.candidates_considered),
-  };
-}
+const ITEM_STATUS_STYLES: Record<string, string> = {
+  queued: "border-[#2a3347] bg-[#131720] text-slate-300",
+  scanning: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+  done: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
+  error: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+};
 
 function isValidDateParts(year: number, month: number, day: number): boolean {
   if (year < 1990 || year > 2100) return false;
@@ -147,6 +87,38 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error("Could not read screenshot file"));
     reader.readAsDataURL(file);
   });
+}
+
+function chunkUploadImages(
+  images: Array<{ filename: string; image_data_url: string }>,
+): Array<Array<{ filename: string; image_data_url: string }>> {
+  const chunks: Array<Array<{ filename: string; image_data_url: string }>> = [];
+  let current: Array<{ filename: string; image_data_url: string }> = [];
+  let currentSize = 0;
+
+  for (const img of images) {
+    const len = img.image_data_url.length;
+    if (
+      current.length > 0 &&
+      (current.length >= MAX_REQUEST_IMAGES || currentSize + len > MAX_REQUEST_B64_CHARS)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentSize = 0;
+    }
+    current.push(img);
+    currentSize += len;
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+function isValidQueueResponse(data: unknown): data is TriageQueueStateResponse {
+  if (!data || typeof data !== "object") return false;
+  const obj = data as Partial<TriageQueueStateResponse>;
+  return Array.isArray(obj.items) && Array.isArray(obj.matches) && Boolean(obj.counts);
 }
 
 export function extractDateHint(
@@ -261,6 +233,9 @@ export function MissingDatesTriage({
 }: MissingDatesTriageProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const prevConfidenceRef = useRef<Map<number, TriageConfidence>>(new Map());
+  const mountedRef = useRef(true);
+
   const [expanded, setExpanded] = useState(true);
   const [query, setQuery] = useState("");
   const [retailerFilter, setRetailerFilter] = useState("ALL");
@@ -270,41 +245,86 @@ export function MissingDatesTriage({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Screenshot AI triage state
-  const scanResultRef = useRef<ScreenshotTriageResponse | null>(null);
+  // Persistent screenshot AI triage queue state
   const [llmConfigured, setLlmConfigured] = useState(false);
   const [llmModel, setLlmModel] = useState("");
   const [isDragging, setIsDragging] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [scanProgress, setScanProgress] = useState<{
-    current: number;
-    total: number;
-    filename: string;
-  } | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const [previews, setPreviews] = useState<ScreenshotPreviewItem[]>([]);
-  const [scanResult, setScanResult] = useState<ScreenshotTriageResponse | null>(null);
+  const [queueState, setQueueState] = useState<TriageQueueStateResponse | null>(null);
   const [matchDates, setMatchDates] = useState<Record<number, string>>({});
   const [selectedMatches, setSelectedMatches] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
-    let cancelled = false;
-    api
-      .getTriageStatus()
-      .then((res) => {
-        if (cancelled) return;
-        setLlmConfigured(Boolean(res?.llm_configured));
-        setLlmModel(typeof res?.llm_model === "string" ? res.llm_model : "");
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setLlmConfigured(false);
-        setLlmModel("");
-      });
+    mountedRef.current = true;
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
     };
   }, []);
+
+  const applyQueueState = useCallback((next: TriageQueueStateResponse) => {
+    if (!mountedRef.current) return;
+    setQueueState(next);
+    setLlmConfigured(Boolean(next.llm_configured));
+    setLlmModel(typeof next.llm_model === "string" ? next.llm_model : "");
+
+    const prevConf = prevConfidenceRef.current;
+    const nextConf = new Map<number, TriageConfidence>();
+    const nextDatesPatch: Record<number, string> = {};
+    const nextSelectedPatch: Record<number, boolean> = {};
+    const removedIds: number[] = [];
+
+    for (const match of next.matches) {
+      nextConf.set(match.release_id, match.confidence);
+      const oldConf = prevConf.get(match.release_id);
+      if (!oldConf || CONFIDENCE_RANK[match.confidence] > CONFIDENCE_RANK[oldConf]) {
+        nextDatesPatch[match.release_id] = match.purchase_date;
+        nextSelectedPatch[match.release_id] =
+          match.confidence === "high" || match.confidence === "medium";
+      }
+    }
+    for (const oldId of prevConf.keys()) {
+      if (!nextConf.has(oldId)) {
+        removedIds.push(oldId);
+      }
+    }
+    prevConfidenceRef.current = nextConf;
+
+    if (Object.keys(nextDatesPatch).length > 0 || removedIds.length > 0) {
+      setMatchDates((prev) => {
+        const updated = { ...prev, ...nextDatesPatch };
+        for (const id of removedIds) delete updated[id];
+        return updated;
+      });
+      setSelectedMatches((prev) => {
+        const updated = { ...prev, ...nextSelectedPatch };
+        for (const id of removedIds) delete updated[id];
+        return updated;
+      });
+    }
+  }, []);
+
+  const refreshQueue = useCallback(async () => {
+    try {
+      const res = await api.getTriageQueue();
+      if (!isValidQueueResponse(res)) return;
+      applyQueueState(res);
+    } catch {
+      // Silently ignore initial/poll failures so manual triage continues to work
+    }
+  }, [applyQueueState]);
+
+  useEffect(() => {
+    void refreshQueue();
+  }, [refreshQueue]);
+
+  useEffect(() => {
+    if (!queueState?.running) return;
+    const timer = window.setInterval(() => {
+      void refreshQueue();
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [queueState?.running, refreshQueue]);
 
   useEffect(() => {
     if (focusToken > 0) {
@@ -391,7 +411,7 @@ export function MissingDatesTriage({
 
   const handleScanFiles = useCallback(
     async (fileList: File[]) => {
-      if (!llmConfigured || scanning || fileList.length === 0) return;
+      if (!llmConfigured || uploading || fileList.length === 0) return;
       const errors: string[] = [];
       let queue = fileList;
       if (queue.length > MAX_BATCH_FILES) {
@@ -422,94 +442,47 @@ export function MissingDatesTriage({
       }
 
       setScanError(null);
-      setScanning(true);
+      setUploading(true);
       try {
-        const batchEntries: ScreenshotPreviewItem[] = [];
+        const encoded: Array<{ filename: string; image_data_url: string }> = [];
         for (let i = 0; i < validFiles.length; i += 1) {
           const file = validFiles[i];
           const label = file.name || `screenshot-${i + 1}`;
           try {
             const url = await readFileAsDataUrl(file);
-            batchEntries.push({
-              id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}`,
-              name: label,
-              url,
-              status: "queued",
-            });
+            encoded.push({ filename: label, image_data_url: url });
           } catch (err) {
             errors.push(`${label}: ${err instanceof Error ? err.message : "Could not read file"}`);
           }
         }
 
-        if (batchEntries.length === 0) {
-          setScanError(errors.join(" "));
-          return;
-        }
-
-        setPreviews((prev) => [...prev, ...batchEntries]);
-        let runningResult = scanResultRef.current;
-
-        for (let i = 0; i < batchEntries.length; i += 1) {
-          const entry = batchEntries[i];
-          setScanProgress({
-            current: i + 1,
-            total: batchEntries.length,
-            filename: entry.name,
-          });
-          setPreviews((prev) =>
-            prev.map((p) => (p.id === entry.id ? { ...p, status: "scanning" } : p)),
-          );
+        const chunks = chunkUploadImages(encoded);
+        for (const chunk of chunks) {
           try {
-            const incoming = await api.triageScreenshot(entry.url);
-            const prevById = new Map((runningResult?.matches ?? []).map((m) => [m.release_id, m]));
-            const merged = mergeTriageResults(runningResult, incoming);
-            runningResult = merged;
-            scanResultRef.current = merged;
-            setScanResult(merged);
-
-            const updatesDates: Record<number, string> = {};
-            const updatesSelected: Record<number, boolean> = {};
-            for (const m of merged.matches) {
-              const prevMatch = prevById.get(m.release_id);
-              if (
-                !prevMatch ||
-                CONFIDENCE_RANK[m.confidence] > CONFIDENCE_RANK[prevMatch.confidence]
-              ) {
-                updatesDates[m.release_id] = m.purchase_date;
-                updatesSelected[m.release_id] =
-                  m.confidence === "high" || m.confidence === "medium";
-              }
+            const nextState = await api.enqueueTriageScreenshots(chunk);
+            if (isValidQueueResponse(nextState)) {
+              applyQueueState(nextState);
             }
-            if (Object.keys(updatesDates).length > 0) {
-              setMatchDates((prev) => ({ ...prev, ...updatesDates }));
-              setSelectedMatches((prev) => ({ ...prev, ...updatesSelected }));
-            }
-
-            setPreviews((prev) =>
-              prev.map((p) => (p.id === entry.id ? { ...p, status: "done" } : p)),
-            );
           } catch (err) {
-            setPreviews((prev) =>
-              prev.map((p) => (p.id === entry.id ? { ...p, status: "error" } : p)),
-            );
             errors.push(
-              `${entry.name}: ${err instanceof Error ? err.message : "Failed to scan screenshot"}`,
+              err instanceof Error ? err.message : "Failed to enqueue screenshots for scanning",
             );
           }
         }
 
-        if (errors.length > 0) {
+        if (errors.length > 0 && mountedRef.current) {
           setScanError(errors.join(" "));
         }
       } finally {
-        setScanning(false);
-        setScanProgress(null);
+        if (mountedRef.current) {
+          setUploading(false);
+        }
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
         }
       }
     },
-    [llmConfigured, scanning],
+    [llmConfigured, uploading, applyQueueState],
   );
 
   useEffect(() => {
@@ -542,14 +515,19 @@ export function MissingDatesTriage({
     }
   };
 
-  const clearScan = () => {
-    scanResultRef.current = null;
-    setScanResult(null);
-    setPreviews([]);
-    setScanProgress(null);
+  const clearScan = async () => {
+    setSavingKey("scan-clear");
     setScanError(null);
-    setMatchDates({});
-    setSelectedMatches({});
+    try {
+      const next = await api.clearTriageQueue();
+      if (isValidQueueResponse(next)) {
+        applyQueueState(next);
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to clear triage queue");
+    } finally {
+      setSavingKey(null);
+    }
   };
 
   const saveDateForItem = async (item: ReleaseSummary, dateValue: string) => {
@@ -578,6 +556,7 @@ export function MissingDatesTriage({
         return next;
       });
       onRefresh();
+      void refreshQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save purchase date");
     } finally {
@@ -598,6 +577,7 @@ export function MissingDatesTriage({
         return next;
       });
       onRefresh();
+      void refreshQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to apply batch purchase date");
     } finally {
@@ -605,26 +585,17 @@ export function MissingDatesTriage({
     }
   };
 
-  const removeAppliedFromScan = (appliedIds: Set<number>) => {
-    const prev = scanResultRef.current;
-    const next = prev
-      ? {
-          ...prev,
-          matches: prev.matches.filter((m) => !appliedIds.has(m.release_id)),
-        }
-      : null;
-    scanResultRef.current = next;
-    setScanResult(next);
-    setMatchDates((prevDates) => {
-      const nextDates = { ...prevDates };
-      appliedIds.forEach((id) => delete nextDates[id]);
-      return nextDates;
-    });
-    setSelectedMatches((prevSelected) => {
-      const nextSelected = { ...prevSelected };
-      appliedIds.forEach((id) => delete nextSelected[id]);
-      return nextSelected;
-    });
+  const handleDismissMatch = async (releaseId: number) => {
+    setSavingKey(`dismiss-${releaseId}`);
+    setScanError(null);
+    try {
+      await api.dismissTriageMatch(releaseId);
+      await refreshQueue();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to dismiss match");
+    } finally {
+      setSavingKey(null);
+    }
   };
 
   const handleApplySingleMatch = async (match: ScreenshotDateMatch) => {
@@ -635,8 +606,8 @@ export function MissingDatesTriage({
     setScanError(null);
     try {
       await saveDateForItem(release, dateValue);
-      removeAppliedFromScan(new Set([match.release_id]));
       onRefresh();
+      await refreshQueue();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to apply scanned purchase date");
     } finally {
@@ -644,32 +615,38 @@ export function MissingDatesTriage({
     }
   };
 
+  const scanMatches = queueState?.matches ?? [];
+  const scanUnmatched = queueState?.unmatched ?? [];
+  const queueItems = queueState?.items ?? [];
+  const queueCounts = queueState?.counts;
+  const isQueueRunning = Boolean(queueState?.running);
+  const hasQueueContent = Boolean(
+    queueItems.length > 0 || scanMatches.length > 0 || scanUnmatched.length > 0,
+  );
+
   const selectedMatchList = useMemo(() => {
-    if (!scanResult) return [];
-    return scanResult.matches.filter((m) => {
+    return scanMatches.filter((m) => {
       if (!selectedMatches[m.release_id]) return false;
       const dateValue = (matchDates[m.release_id] ?? m.purchase_date).trim();
       return Boolean(dateValue && missingById.has(m.release_id));
     });
-  }, [scanResult, selectedMatches, matchDates, missingById]);
+  }, [scanMatches, selectedMatches, matchDates, missingById]);
 
   const handleApplySelectedMatches = async () => {
     if (selectedMatchList.length === 0) return;
     setSavingKey("scan-batch");
     setScanError(null);
     try {
-      const appliedIds = new Set<number>();
       await Promise.all(
         selectedMatchList.map(async (match) => {
           const release = missingById.get(match.release_id);
           const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
           if (!release || !dateValue) return;
           await saveDateForItem(release, dateValue);
-          appliedIds.add(match.release_id);
         }),
       );
-      removeAppliedFromScan(appliedIds);
       onRefresh();
+      await refreshQueue();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to apply selected dates");
     } finally {
@@ -677,7 +654,7 @@ export function MissingDatesTriage({
     }
   };
 
-  const formattedScanCost = scanResult ? formatScanCost(scanResult.usage.cost_usd) : null;
+  const formattedScanCost = queueState ? formatScanCost(queueState.usage.cost_usd) : null;
 
   const renderRow = (item: ReleaseSummary) => {
     const purchase = item.purchase;
@@ -904,51 +881,26 @@ export function MissingDatesTriage({
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        {previews.length > 0 ? (
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {previews.slice(0, 6).map((preview) => {
-                              const ringClass =
-                                preview.status === "scanning"
-                                  ? "ring-2 ring-amber-400"
-                                  : preview.status === "done"
-                                    ? "ring-2 ring-emerald-500/80"
-                                    : preview.status === "error"
-                                      ? "ring-2 ring-rose-500/80"
-                                      : "ring-1 ring-[#2a3347]";
-                              return (
-                                <img
-                                  key={preview.id}
-                                  src={preview.url}
-                                  alt={preview.name}
-                                  title={`${preview.name} (${preview.status})`}
-                                  className={`h-10 w-10 rounded-lg object-cover ${ringClass}`}
-                                />
-                              );
-                            })}
-                            {previews.length > 6 && (
-                              <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#2a3347] bg-[#0f131b] font-mono text-[11px] font-semibold text-slate-300">
-                                +{previews.length - 6}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2a3347] bg-[#0f131b] text-slate-400">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2a3347] bg-[#0f131b] text-slate-400">
+                          {isQueueRunning || uploading ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+                          ) : (
                             <Upload className="h-4 w-4" />
-                          </div>
-                        )}
+                          )}
+                        </div>
                         <div className="min-w-0">
                           <div className="truncate text-xs font-medium text-slate-200">
-                            {scanning && scanProgress
-                              ? scanProgress.total > 1
-                                ? `Scanning ${scanProgress.current}/${scanProgress.total}: ${scanProgress.filename}...`
-                                : `Scanning ${scanProgress.filename}...`
-                              : previews.length > 0
-                                ? `${previews.length} screenshot${previews.length === 1 ? "" : "s"} scanned`
-                                : "Drop one or more order-history screenshots here"}
+                            {uploading
+                              ? "Uploading screenshots..."
+                              : isQueueRunning && queueCounts
+                                ? `Processing queue: ${queueCounts.done}/${queueCounts.total} done (${queueCounts.scanning} scanning, ${queueCounts.queued} queued)...`
+                                : queueItems.length > 0 && queueCounts
+                                  ? `${queueCounts.done} scanned${queueCounts.error > 0 ? ` · ${queueCounts.error} failed` : ""}`
+                                  : "Drop one or more order-history screenshots here"}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            Detects original order/purchase dates (EN / JA / ZH) for review before
-                            saving.
+                            Scans run in the background (3 screenshots/batch) and stay saved if you
+                            switch tabs.
                           </div>
                         </div>
                       </div>
@@ -968,16 +920,14 @@ export function MissingDatesTriage({
                         />
                         <button
                           type="button"
-                          disabled={scanning}
+                          disabled={uploading}
                           onClick={() => fileInputRef.current?.click()}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
                         >
-                          {scanning ? (
+                          {uploading ? (
                             <>
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              {scanProgress && scanProgress.total > 1
-                                ? `Scanning ${scanProgress.current}/${scanProgress.total}...`
-                                : "Scanning..."}
+                              Uploading...
                             </>
                           ) : (
                             <>
@@ -986,11 +936,12 @@ export function MissingDatesTriage({
                             </>
                           )}
                         </button>
-                        {(previews.length > 0 || scanResult) && !scanning && (
+                        {hasQueueContent && (
                           <button
                             type="button"
-                            onClick={clearScan}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                            disabled={savingKey === "scan-clear"}
+                            onClick={() => void clearScan()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white disabled:opacity-50"
                           >
                             <X className="h-3.5 w-3.5" />
                             Clear
@@ -999,31 +950,55 @@ export function MissingDatesTriage({
                       </div>
                     </div>
 
+                    {queueItems.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {queueItems.slice(0, 10).map((item) => (
+                          <span
+                            key={item.id}
+                            title={item.error_message || `${item.filename} (${item.status})`}
+                            className={`inline-flex max-w-[180px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
+                          >
+                            {item.status === "scanning" && (
+                              <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
+                            )}
+                            <span className="truncate">{item.filename}</span>
+                            <span className="shrink-0 uppercase opacity-80">{item.status}</span>
+                          </span>
+                        ))}
+                        {queueItems.length > 10 && (
+                          <span className="rounded-full border border-[#2a3347] bg-[#131720] px-2 py-0.5 font-mono text-[10px] text-slate-400">
+                            +{queueItems.length - 10} more
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {scanError && (
                       <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
                         {scanError}
                       </div>
                     )}
 
-                    {scanResult && (
+                    {hasQueueContent && (
                       <div className="space-y-2.5 rounded-xl border border-[#2a3347] bg-[#131720] p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span className="font-semibold text-white">
-                              Extracted Matches ({scanResult.matches.length})
+                              Extracted Matches ({scanMatches.length})
                             </span>
-                            {scanResult.usage.total_tokens !== null && (
-                              <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
-                                {scanResult.usage.total_tokens} tok
-                              </span>
-                            )}
+                            {queueState?.usage.total_tokens !== null &&
+                              queueState?.usage.total_tokens !== undefined && (
+                                <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                                  {queueState.usage.total_tokens} tok
+                                </span>
+                              )}
                             {formattedScanCost && (
                               <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-emerald-300 tabular-nums">
                                 {formattedScanCost}
                               </span>
                             )}
                           </div>
-                          {scanResult.matches.length > 0 && (
+                          {scanMatches.length > 0 && (
                             <button
                               type="button"
                               disabled={selectedMatchList.length === 0 || savingKey !== null}
@@ -1038,16 +1013,19 @@ export function MissingDatesTriage({
                           )}
                         </div>
 
-                        {scanResult.matches.length === 0 ? (
+                        {scanMatches.length === 0 ? (
                           <p className="rounded-lg border border-dashed border-[#2a3347] py-3 text-center text-xs text-slate-400">
-                            No matching missing-date purchases detected in this screenshot.
+                            {isQueueRunning
+                              ? "Scanning screenshots for matching purchases..."
+                              : "No matching missing-date purchases detected."}
                           </p>
                         ) : (
                           <div className="space-y-2">
-                            {scanResult.matches.map((match) => {
+                            {scanMatches.map((match) => {
                               const dateVal = matchDates[match.release_id] ?? match.purchase_date;
                               const isChecked = Boolean(selectedMatches[match.release_id]);
                               const isApplying = savingKey === `scan-${match.release_id}`;
+                              const isDismissing = savingKey === `dismiss-${match.release_id}`;
                               return (
                                 <div
                                   key={match.release_id}
@@ -1110,6 +1088,19 @@ export function MissingDatesTriage({
                                     >
                                       {isApplying ? "Applying..." : "Apply"}
                                     </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Dismiss match for ${match.title}`}
+                                      disabled={savingKey !== null}
+                                      onClick={() => void handleDismissMatch(match.release_id)}
+                                      className="inline-flex items-center justify-center rounded-lg border border-[#2a3347] p-1 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                                    >
+                                      {isDismissing ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <X className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
                                   </div>
                                 </div>
                               );
@@ -1117,13 +1108,13 @@ export function MissingDatesTriage({
                           </div>
                         )}
 
-                        {scanResult.unmatched.length > 0 && (
+                        {scanUnmatched.length > 0 && (
                           <div className="border-t border-[#222938] pt-2">
                             <div className="mb-1 text-[11px] font-medium text-slate-500">
-                              Unmatched Orders Visible in Screenshot ({scanResult.unmatched.length})
+                              Unmatched Orders Visible in Screenshot ({scanUnmatched.length})
                             </div>
                             <ul className="space-y-1">
-                              {scanResult.unmatched.map((item, idx) => (
+                              {scanUnmatched.map((item, idx) => (
                                 <li
                                   key={`${item.label}-${idx}`}
                                   className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500"

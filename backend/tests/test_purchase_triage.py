@@ -497,3 +497,256 @@ def test_triage_endpoints_full_matrix(tmp_path: Path) -> None:
         json={"image_data_url": _make_png_data_url()},
     )
     assert err_res.status_code == 502
+
+
+def _wait_for_queue_idle(client: TestClient, timeout_s: float = 5.0) -> dict:
+    import time
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        res = client.get("/api/purchases/triage/queue")
+        assert res.status_code == 200
+        body = res.json()
+        if not body["running"]:
+            return body
+        time.sleep(0.05)
+    raise AssertionError("Triage queue did not become idle in time")
+
+
+def test_triage_queue_micro_batches_persistence_dismiss_and_auto_prune(tmp_path: Path) -> None:
+    call_image_counts: list[int] = []
+
+    def batch_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        user_parts = body["messages"][1]["content"]
+        img_count = sum(1 for p in user_parts if p.get("type") == "image_url")
+        call_image_counts.append(img_count)
+        if len(call_image_counts) == 1:
+            reply = {
+                "matches": [
+                    {
+                        "release_id": 201,
+                        "purchase_date": "2026-06-01",
+                        "confidence": "medium",
+                        "evidence": "First batch",
+                    }
+                ],
+                "unmatched": [
+                    {"label": "Extra Vinyl", "purchase_date": "2026-05-01", "evidence": "x"}
+                ],
+            }
+            usage = {
+                "prompt_tokens": 600,
+                "completion_tokens": 90,
+                "total_tokens": 690,
+                "cost": 0.00009,
+            }
+        else:
+            reply = {
+                "matches": [
+                    {
+                        "release_id": 201,
+                        "purchase_date": "2026-06-05",
+                        "confidence": "high",
+                        "evidence": "Clearer second batch",
+                    }
+                ],
+                "unmatched": [
+                    {"label": "Extra Vinyl", "purchase_date": "2026-05-01", "evidence": "dup"}
+                ],
+            }
+            usage = {
+                "prompt_tokens": 300,
+                "completion_tokens": 40,
+                "total_tokens": 340,
+                "cost": 0.00004,
+            }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": usage,
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(batch_handler))
+    png = _make_png_data_url()
+    with _build_client(tmp_path / "queue", llm_client=llm) as client:
+        # Enqueue 4 images -> expects 2 LLM calls: 3 + 1
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "images": [{"filename": f"s{i}.png", "image_data_url": png} for i in range(1, 5)]
+            },
+        )
+        assert enq.status_code == 202
+        final_state = _wait_for_queue_idle(client)
+
+        assert sorted(call_image_counts, reverse=True) == [3, 1]
+        assert final_state["counts"] == {
+            "queued": 0,
+            "scanning": 0,
+            "done": 4,
+            "error": 0,
+            "total": 4,
+        }
+        assert len(final_state["matches"]) == 1
+        assert final_state["matches"][0]["release_id"] == 201
+        assert final_state["matches"][0]["purchase_date"] == "2026-06-05"
+        assert final_state["matches"][0]["confidence"] == "high"
+        assert len(final_state["unmatched"]) == 1
+        assert final_state["usage"]["prompt_tokens"] == 900
+        assert final_state["usage"]["completion_tokens"] == 130
+        assert final_state["usage"]["total_tokens"] == 1030
+        assert final_state["usage"]["cost_usd"] == pytest.approx(0.00013, abs=1e-8)
+
+        # Temp files should be deleted after completion
+        queue_dir = tmp_path / "queue" / "triage_queue"
+        assert list(queue_dir.iterdir()) == []
+
+        # Dismiss match
+        dismiss = client.delete("/api/purchases/triage/queue/matches/201")
+        assert dismiss.status_code == 204
+        assert client.delete("/api/purchases/triage/queue/matches/201").status_code == 404
+        assert client.get("/api/purchases/triage/queue").json()["matches"] == []
+
+        # Re-enqueue one image and confirm applying purchase_date auto-prunes match
+        enq2 = client.post(
+            "/api/purchases/triage/queue",
+            json={"images": [{"filename": "s5.png", "image_data_url": png}]},
+        )
+        assert enq2.status_code == 202
+        state2 = _wait_for_queue_idle(client)
+        assert len(state2["matches"]) == 1
+
+        save_res = client.put(
+            "/api/collection/201/purchase",
+            json={
+                "price_usd": 57.3,
+                "retailer": "Xianyu",
+                "purchase_date": "2026-06-05",
+                "currency": "CNY",
+                "original_amount": 399.0,
+                "notes": "Order #XY12345",
+            },
+        )
+        assert save_res.status_code == 200
+        assert client.get("/api/purchases/triage/queue").json()["matches"] == []
+
+        # Clear removes queue items & unmatched
+        cleared = client.delete("/api/purchases/triage/queue")
+        assert cleared.status_code == 200
+        assert cleared.json()["counts"]["total"] == 0
+        assert cleared.json()["unmatched"] == []
+
+
+def test_triage_queue_fallback_on_batch_error_and_security_matrix(tmp_path: Path) -> None:
+    attempts: list[int] = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        user_parts = body["messages"][1]["content"]
+        img_count = sum(1 for p in user_parts if p.get("type") == "image_url")
+        attempts.append(img_count)
+        if img_count > 1:
+            return httpx.Response(500, json={"error": {"message": "multi-image failed"}})
+        # First single fallback succeeds, second fails
+        if attempts.count(1) == 1:
+            reply = {
+                "matches": [
+                    {
+                        "release_id": 201,
+                        "purchase_date": "2026-06-05",
+                        "confidence": "high",
+                        "evidence": "Fallback ok",
+                    }
+                ],
+                "unmatched": [],
+            }
+            return httpx.Response(
+                200,
+                json={
+                    "model": "google/gemini-2.5-flash-lite",
+                    "choices": [
+                        {"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}
+                    ],
+                    "usage": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 20,
+                        "total_tokens": 120,
+                        "cost": 0.00002,
+                    },
+                },
+            )
+        return httpx.Response(502, json={"error": {"message": "bad image"}})
+
+    png = _make_png_data_url()
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(fallback_handler))
+    with _build_client(tmp_path / "fb", llm_client=llm) as client:
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "images": [
+                    {"filename": "good.png", "image_data_url": png},
+                    {"filename": "bad.png", "image_data_url": png},
+                ]
+            },
+        )
+        assert enq.status_code == 202
+        final_state = _wait_for_queue_idle(client)
+        assert attempts == [2, 1, 1]
+        assert final_state["counts"]["done"] == 1
+        assert final_state["counts"]["error"] == 1
+        assert len(final_state["matches"]) == 1
+        assert final_state["matches"][0]["release_id"] == 201
+
+        # Cross-origin POST & DELETE blocked
+        assert (
+            client.post(
+                "/api/purchases/triage/queue",
+                json={"images": [{"filename": "x.png", "image_data_url": png}]},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.delete(
+                "/api/purchases/triage/queue",
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+        # Invalid image -> 400
+        assert (
+            client.post(
+                "/api/purchases/triage/queue",
+                json={
+                    "images": [
+                        {"filename": "bad.png", "image_data_url": "data:image/png;base64,!!!"}
+                    ]
+                },
+            ).status_code
+            == 400
+        )
+
+    # Unconfigured -> 503
+    with _build_client(tmp_path / "unconf_q", llm_client=LLMClient(None)) as unconf_client:
+        assert (
+            unconf_client.post(
+                "/api/purchases/triage/queue",
+                json={"images": [{"filename": "x.png", "image_data_url": png}]},
+            ).status_code
+            == 503
+        )
+
+    # read_only=True -> 403
+    with _build_client(tmp_path / "ro_q", llm_client=llm, read_only=True) as ro_client:
+        assert (
+            ro_client.post(
+                "/api/purchases/triage/queue",
+                json={"images": [{"filename": "x.png", "image_data_url": png}]},
+            ).status_code
+            == 403
+        )
+        assert ro_client.delete("/api/purchases/triage/queue").status_code == 403

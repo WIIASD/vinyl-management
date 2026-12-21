@@ -627,3 +627,48 @@ class ScreenshotTriageResponse(BaseModel):
     unmatched: list[ScreenshotUnmatchedOrder] = Field(default_factory=list)
     usage: ScreenshotTriageUsage
     candidates_considered: int = 0
+
+
+TriageQueueItemStatus = Literal["queued", "scanning", "done", "error"]
+
+
+class TriageQueueImageInput(BaseModel):
+    filename: str = Field(default="screenshot", max_length=200)
+    image_data_url: str = Field(min_length=20, max_length=16_000_000)
+
+
+class TriageQueueEnqueueInput(BaseModel):
+    images: list[TriageQueueImageInput] = Field(min_length=1, max_length=20)
+
+
+class TriageQueueItemRecord(BaseModel):
+    id: int
+    filename: str
+    status: TriageQueueItemStatus
+    match_count: int = 0
+    unmatched_count: int = 0
+    total_tokens: int | None = None
+    cost_usd: float | None = None
+    model: str | None = None
+    error_message: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class TriageQueueCounts(BaseModel):
+    queued: int = 0
+    scanning: int = 0
+    done: int = 0
+    error: int = 0
+    total: int = 0
+
+
+class TriageQueueStateResponse(BaseModel):
+    llm_configured: bool
+    llm_model: str
+    running: bool = False
+    counts: TriageQueueCounts
+    items: list[TriageQueueItemRecord] = Field(default_factory=list)
+    matches: list[ScreenshotDateMatch] = Field(default_factory=list)
+    unmatched: list[ScreenshotUnmatchedOrder] = Field(default_factory=list)
+    usage: ScreenshotTriageUsage

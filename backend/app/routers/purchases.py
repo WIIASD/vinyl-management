@@ -11,6 +11,8 @@ from app.models import (
     PurchaseRecord,
     ScreenshotTriageInput,
     ScreenshotTriageResponse,
+    TriageQueueEnqueueInput,
+    TriageQueueStateResponse,
     TriageStatusResponse,
     UnassignedAssignInput,
     UnassignedInput,
@@ -20,7 +22,10 @@ from app.models import (
 from app.services.cover_service import CoverError, effective_cover_url
 from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.note_parser import parse_purchase_note
-from app.services.purchase_triage import extract_purchase_dates_from_screenshot
+from app.services.purchase_triage import (
+    build_missing_date_candidates,
+    extract_purchase_dates_from_screenshot,
+)
 
 router = APIRouter(tags=["purchases"])
 
@@ -85,34 +90,7 @@ async def triage_purchase_screenshot(
             ),
         )
 
-    store = request.app.state.store
-    releases = store.list_releases()
-    purchases = store.list_purchases()
-
-    candidates: list[dict] = []
-    for rel in releases:
-        rid = int(rel["release_id"])
-        purchase = purchases.get(rid)
-        if not purchase or (purchase.get("purchase_date") or "").strip():
-            continue
-        note_parts: list[str] = []
-        for raw_note in (purchase.get("notes") or "", rel.get("notes_text") or ""):
-            cleaned = raw_note.strip()
-            if cleaned and cleaned not in note_parts:
-                note_parts.append(cleaned)
-        combined_notes = " | ".join(note_parts)
-        candidates.append(
-            {
-                "release_id": rid,
-                "title": rel["title"],
-                "artists": rel.get("artists") or [],
-                "retailer": purchase.get("retailer") or "",
-                "price_usd": float(purchase.get("price_usd") or 0.0),
-                "notes": combined_notes,
-                "date_added": rel.get("date_added") or "",
-            }
-        )
-    candidates.sort(key=lambda c: c["date_added"], reverse=True)
+    candidates = build_missing_date_candidates(request.app.state.store)
 
     try:
         result = await extract_purchase_dates_from_screenshot(
@@ -128,6 +106,47 @@ async def triage_purchase_screenshot(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return ScreenshotTriageResponse(**result)
+
+
+@router.get("/purchases/triage/queue", response_model=TriageQueueStateResponse)
+async def get_triage_queue(request: Request) -> TriageQueueStateResponse:
+    return TriageQueueStateResponse(**request.app.state.triage_queue.get_state())
+
+
+@router.post(
+    "/purchases/triage/queue",
+    response_model=TriageQueueStateResponse,
+    status_code=202,
+)
+async def enqueue_triage_queue(
+    payload: TriageQueueEnqueueInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    queue_service = request.app.state.triage_queue
+    images = [(img.filename, img.image_data_url) for img in payload.images]
+    try:
+        state = queue_service.enqueue(images)
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except (ValueError, CoverError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return TriageQueueStateResponse(**state)
+
+
+@router.delete("/purchases/triage/queue/matches/{release_id}", status_code=204)
+async def dismiss_triage_match(release_id: int, request: Request) -> Response:
+    if not request.app.state.store.delete_triage_match(release_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"No pending triage match for release {release_id}",
+        )
+    return Response(status_code=204)
+
+
+@router.delete("/purchases/triage/queue", response_model=TriageQueueStateResponse)
+async def clear_triage_queue(request: Request) -> TriageQueueStateResponse:
+    state = await request.app.state.triage_queue.clear()
+    return TriageQueueStateResponse(**state)
 
 
 # ── Preorders ────────────────────────────────────────────────────────────────

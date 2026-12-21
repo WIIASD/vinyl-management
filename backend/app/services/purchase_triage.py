@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from app.db import VinylStore
 from app.services.cover_service import inspect_image_bytes
 from app.services.llm_client import LLMClient
 
@@ -23,7 +24,7 @@ _US_DATE_RE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*$")
 _CJK_DATE_RE = re.compile(r"^\s*(\d{4})年(\d{1,2})月(\d{1,2})日?\s*$")
 
 _SYSTEM_PROMPT = (
-    "You extract original ORDER / PURCHASE dates from order-history screenshots "
+    "You extract original ORDER / PURCHASE dates from one or more order-history screenshots "
     "(English, Japanese, or Chinese) and match them to a candidate list of vinyl records "
     "that are missing purchase dates.\n"
     "Rules:\n"
@@ -33,6 +34,8 @@ _SYSTEM_PROMPT = (
     "- Use title, artist, retailer, total price, and order numbers/notes to match accurately.\n"
     "- Never invent a release_id. Put unmatched visible music/vinyl orders in `unmatched`, "
     "capped at 10 items (skip unrelated non-music orders when many appear).\n"
+    "- If no orders or dates are readable in a screenshot, return empty arrays; never fabricate "
+    "placeholder orders.\n"
     "- Keep each `evidence` string short (<= 80 characters).\n"
     "- Output strictly a JSON object matching:\n"
     '{"matches": [{"release_id": 123, "purchase_date": "YYYY-MM-DD", '
@@ -81,8 +84,8 @@ _TRIAGE_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
-def decode_and_validate_image_data_url(image_data_url: str) -> str:
-    """Validate a base64 image data URL and return a normalized data URL."""
+def decode_image_data_url_bytes(image_data_url: str) -> tuple[bytes, str, str]:
+    """Validate a base64 image data URL and return (raw_bytes, ext, content_type)."""
     cleaned = (image_data_url or "").strip()
     match = _DATA_URL_RE.match(cleaned)
     if not match:
@@ -94,9 +97,46 @@ def decode_and_validate_image_data_url(image_data_url: str) -> str:
     except (binascii.Error, ValueError) as exc:
         raise ValueError("Image data URL contains invalid base64 payload") from exc
 
-    _ext, content_type, _w, _h = inspect_image_bytes(raw_bytes)
+    ext, content_type, _w, _h = inspect_image_bytes(raw_bytes)
+    return raw_bytes, ext, content_type
+
+
+def decode_and_validate_image_data_url(image_data_url: str) -> str:
+    """Validate a base64 image data URL and return a normalized data URL."""
+    raw_bytes, _ext, content_type = decode_image_data_url_bytes(image_data_url)
     normalized_b64 = base64.b64encode(raw_bytes).decode("ascii")
     return f"data:{content_type};base64,{normalized_b64}"
+
+
+def build_missing_date_candidates(store: VinylStore) -> list[dict[str, Any]]:
+    """Build deduped missing-date candidate dicts sorted by newest date_added first."""
+    releases = store.list_releases()
+    purchases = store.list_purchases()
+    candidates: list[dict[str, Any]] = []
+    for rel in releases:
+        rid = int(rel["release_id"])
+        purchase = purchases.get(rid)
+        if not purchase or (purchase.get("purchase_date") or "").strip():
+            continue
+        note_parts: list[str] = []
+        for raw_note in (purchase.get("notes") or "", rel.get("notes_text") or ""):
+            cleaned = raw_note.strip()
+            if cleaned and cleaned not in note_parts:
+                note_parts.append(cleaned)
+        combined_notes = " | ".join(note_parts)
+        candidates.append(
+            {
+                "release_id": rid,
+                "title": rel["title"],
+                "artists": rel.get("artists") or [],
+                "retailer": purchase.get("retailer") or "",
+                "price_usd": float(purchase.get("price_usd") or 0.0),
+                "notes": combined_notes,
+                "date_added": rel.get("date_added") or "",
+            }
+        )
+    candidates.sort(key=lambda c: c["date_added"], reverse=True)
+    return candidates
 
 
 def normalize_iso_date(raw: Any) -> str | None:
@@ -167,13 +207,20 @@ def _compact_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]
     return compact
 
 
-async def extract_purchase_dates_from_screenshot(
+async def extract_purchase_dates_from_screenshots(
     llm_client: LLMClient,
-    image_data_url: str,
+    images: list[tuple[str, str]],
     candidates: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Send a buying-history screenshot and missing-date candidates to the vision LLM."""
-    normalized_data_url = decode_and_validate_image_data_url(image_data_url)
+    """Send one or more buying-history screenshots and candidates to the vision LLM."""
+    if not images:
+        raise ValueError("At least one screenshot image is required")
+
+    normalized_images: list[tuple[str, str]] = [
+        (str(label or f"screenshot-{idx}"), decode_and_validate_image_data_url(data_url))
+        for idx, (label, data_url) in enumerate(images, 1)
+    ]
+
     compact = _compact_candidates(candidates)
     valid_by_id = {int(c["release_id"]): c for c in compact}
 
@@ -192,30 +239,35 @@ async def extract_purchase_dates_from_screenshot(
         }
 
     candidates_json = json.dumps(compact, ensure_ascii=False)
+    count_label = (
+        "this screenshot"
+        if len(normalized_images) == 1
+        else f"all {len(normalized_images)} screenshots below"
+    )
+    user_content: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": (
+                "Candidate releases missing purchase_date (JSON):\n"
+                f"{candidates_json}\n\n"
+                f"Match any visible order dates in {count_label} to these candidates."
+            ),
+        }
+    ]
+    for idx, (label, normalized_url) in enumerate(normalized_images, 1):
+        if len(normalized_images) > 1:
+            user_content.append({"type": "text", "text": f"Screenshot {idx} ({label}):"})
+        user_content.append({"type": "image_url", "image_url": {"url": normalized_url}})
+
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": _SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": [
-                {
-                    "type": "text",
-                    "text": (
-                        "Candidate releases missing purchase_date (JSON):\n"
-                        f"{candidates_json}\n\n"
-                        "Match any visible order dates in the screenshot to these candidates."
-                    ),
-                },
-                {
-                    "type": "image_url",
-                    "image_url": {"url": normalized_data_url},
-                },
-            ],
-        },
+        {"role": "user", "content": user_content},
     ]
 
+    max_tokens = 4096 if len(normalized_images) == 1 else 6144
     parsed, usage = await llm_client.chat_json(
         messages,
-        max_tokens=4096,
+        max_tokens=max_tokens,
         temperature=0.0,
         json_schema=_TRIAGE_JSON_SCHEMA,
     )
@@ -297,3 +349,16 @@ async def extract_purchase_dates_from_screenshot(
         "usage": usage,
         "candidates_considered": len(valid_by_id),
     }
+
+
+async def extract_purchase_dates_from_screenshot(
+    llm_client: LLMClient,
+    image_data_url: str,
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Single-image wrapper kept for backward compatibility."""
+    return await extract_purchase_dates_from_screenshots(
+        llm_client,
+        [("screenshot", image_data_url)],
+        candidates,
+    )
