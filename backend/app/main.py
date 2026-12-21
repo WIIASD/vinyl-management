@@ -76,7 +76,7 @@ def create_app(
     resolved_triage_queue = triage_queue or TriageQueueService(
         resolved_store,
         resolved_llm,
-        queue_dir=resolved_settings.data_dir / "triage_queue",
+        receipts_dir=resolved_settings.data_dir / "receipts",
     )
 
     @asynccontextmanager

@@ -165,6 +165,28 @@ export interface PriceSnapshotPoint {
   source: string;
 }
 
+export interface ReleaseReceiptRecord {
+  id: number;
+  release_id: number;
+  receipt_id: number;
+  filename: string;
+  content_type: string;
+  byte_size: number;
+  file_url: string;
+  purchase_date: string | null;
+  order_number: string | null;
+  retailer_detected: string | null;
+  currency: string | null;
+  item_price: number | null;
+  shipping_cost: number | null;
+  tax_amount: number | null;
+  order_total: number | null;
+  confidence: TriageConfidence;
+  evidence: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ReleaseDetail extends ReleaseSummary {
   tracklist: TrackItem[];
   identifiers: IdentifierItem[];
@@ -173,6 +195,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   details_fetched_at: string | null;
   synced_at: string | null;
   price_history: PriceSnapshotPoint[];
+  receipts?: ReleaseReceiptRecord[];
 }
 
 export interface FolderInfo {
@@ -493,6 +516,16 @@ export interface ScreenshotDateMatch {
   purchase_date: string;
   confidence: TriageConfidence;
   evidence: string;
+  receipt_id?: number | null;
+  receipt_filename?: string | null;
+  receipt_url?: string | null;
+  order_number?: string | null;
+  retailer_detected?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
 }
 
 export interface ScreenshotUnmatchedOrder {
@@ -522,6 +555,9 @@ export interface TriageQueueItemRecord {
   id: number;
   filename: string;
   status: TriageQueueItemStatus;
+  receipt_id?: number | null;
+  content_type?: string | null;
+  receipt_url?: string | null;
   match_count: number;
   unmatched_count: number;
   total_tokens: number | null;

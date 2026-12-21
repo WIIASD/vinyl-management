@@ -131,6 +131,8 @@ export const api = {
     }),
   deletePurchase: (releaseId: number) =>
     request<void>(`/api/collection/${releaseId}/purchase`, { method: "DELETE" }),
+  deleteReleaseReceipt: (releaseId: number, receiptId: number) =>
+    request<void>(`/api/collection/${releaseId}/receipts/${receiptId}`, { method: "DELETE" }),
 
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(
@@ -167,6 +169,11 @@ export const api = {
     request<TriageQueueStateResponse>("/api/purchases/triage/queue", {
       method: "POST",
       body: JSON.stringify({ images }),
+    }),
+  applyTriageMatches: (items: Array<{ release_id: number; purchase_date: string }>) =>
+    request<TriageQueueStateResponse>("/api/purchases/triage/queue/apply", {
+      method: "POST",
+      body: JSON.stringify({ items }),
     }),
   dismissTriageMatch: (releaseId: number) =>
     request<void>(`/api/purchases/triage/queue/matches/${releaseId}`, {

@@ -601,9 +601,9 @@ def test_triage_queue_micro_batches_persistence_dismiss_and_auto_prune(tmp_path:
         assert final_state["usage"]["total_tokens"] == 1030
         assert final_state["usage"]["cost_usd"] == pytest.approx(0.00013, abs=1e-8)
 
-        # Temp files should be deleted after completion
-        queue_dir = tmp_path / "queue" / "triage_queue"
-        assert list(queue_dir.iterdir()) == []
+        # Archived file lives under receipts/ (SHA-256 deduplicated)
+        receipts_dir = tmp_path / "queue" / "receipts"
+        assert len(list(receipts_dir.iterdir())) == 1
 
         # Dismiss match
         dismiss = client.delete("/api/purchases/triage/queue/matches/201")
@@ -611,7 +611,7 @@ def test_triage_queue_micro_batches_persistence_dismiss_and_auto_prune(tmp_path:
         assert client.delete("/api/purchases/triage/queue/matches/201").status_code == 404
         assert client.get("/api/purchases/triage/queue").json()["matches"] == []
 
-        # Re-enqueue one image and confirm applying purchase_date auto-prunes match
+        # Re-enqueue one image and confirm applying purchase_date auto-prunes match & links receipt
         enq2 = client.post(
             "/api/purchases/triage/queue",
             json={"images": [{"filename": "s5.png", "image_data_url": png}]},
@@ -633,12 +633,136 @@ def test_triage_queue_micro_batches_persistence_dismiss_and_auto_prune(tmp_path:
         )
         assert save_res.status_code == 200
         assert client.get("/api/purchases/triage/queue").json()["matches"] == []
+        assert len(client.get("/api/collection/201").json()["receipts"]) == 1
 
-        # Clear removes queue items & unmatched
+        # Clear removes queue items & unmatched, while preserving linked receipt
         cleared = client.delete("/api/purchases/triage/queue")
         assert cleared.status_code == 200
         assert cleared.json()["counts"]["total"] == 0
         assert cleared.json()["unmatched"] == []
+        assert len(list(receipts_dir.iterdir())) == 1
+
+
+def _make_pdf_data_url() -> tuple[bytes, str]:
+    raw = b"%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n"
+    return raw, f"data:application/pdf;base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> None:
+    pdf_bytes, pdf_url = _make_pdf_data_url()
+    png_url = _make_png_data_url()
+    captured: dict = {}
+
+    def mixed_handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content.decode("utf-8")))
+        reply = {
+            "matches": [
+                {
+                    "release_id": 201,
+                    "purchase_date": "2026-06-05",
+                    "confidence": "high",
+                    "evidence": "Order #XY12345 total 399 CNY",
+                    "source_file_index": 2,
+                    "order_number": "XY12345",
+                    "retailer_detected": "Xianyu",
+                    "currency": "cny",
+                    "item_price": 350.0,
+                    "shipping_cost": 49.0,
+                    "tax_amount": 0.0,
+                    "order_total": 399.0,
+                }
+            ],
+            "unmatched": [],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 500,
+                    "completion_tokens": 90,
+                    "total_tokens": 590,
+                    "cost": 0.00009,
+                },
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(mixed_handler))
+    with _build_client(tmp_path / "pdfq", llm_client=llm) as client:
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "images": [
+                    {"filename": "blank.png", "image_data_url": png_url},
+                    {"filename": "receipt.pdf", "image_data_url": pdf_url},
+                ]
+            },
+        )
+        assert enq.status_code == 202
+        state = _wait_for_queue_idle(client)
+
+        # Verify OpenRouter payload used native PDF plugin & file part
+        assert captured["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}]
+        user_parts = captured["messages"][1]["content"]
+        assert any(p.get("type") == "image_url" for p in user_parts)
+        assert any(
+            p.get("type") == "file" and p["file"]["filename"] == "receipt.pdf" for p in user_parts
+        )
+
+        # Verify source_file_index=2 linked receipt.pdf & extracted order details
+        assert len(state["matches"]) == 1
+        m = state["matches"][0]
+        assert m["receipt_filename"] == "receipt.pdf"
+        assert m["order_number"] == "XY12345"
+        assert m["currency"] == "CNY"
+        assert m["item_price"] == 350.0
+        assert m["shipping_cost"] == 49.0
+        assert m["tax_amount"] == 0.0
+        assert m["order_total"] == 399.0
+        receipt_id = m["receipt_id"]
+        assert receipt_id is not None
+
+        receipts_dir = tmp_path / "pdfq" / "receipts"
+        assert len(list(receipts_dir.iterdir())) == 2
+
+        # Apply via batch apply endpoint
+        applied = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={"items": [{"release_id": 201, "purchase_date": "2026-06-04"}]},
+        )
+        assert applied.status_code == 200
+        assert applied.json()["matches"] == []
+
+        # Collection detail includes archived receipt + order details
+        detail = client.get("/api/collection/201").json()
+        assert len(detail["receipts"]) == 1
+        rr = detail["receipts"][0]
+        assert rr["filename"] == "receipt.pdf"
+        assert rr["content_type"] == "application/pdf"
+        assert rr["purchase_date"] == "2026-06-04"
+        assert rr["order_number"] == "XY12345"
+        assert rr["order_total"] == 399.0
+        assert rr["file_url"] == f"/api/receipts/{receipt_id}/file"
+
+        # Serve archived PDF inline with nosniff
+        file_res = client.get(rr["file_url"])
+        assert file_res.status_code == 200
+        assert file_res.headers["content-type"] == "application/pdf"
+        assert file_res.headers["x-content-type-options"] == "nosniff"
+        assert file_res.content == pdf_bytes
+
+        # Clear prunes unlinked blank.png but preserves linked receipt.pdf
+        assert client.delete("/api/purchases/triage/queue").status_code == 200
+        remaining_files = [p.name for p in receipts_dir.iterdir()]
+        assert len(remaining_files) == 1
+        assert remaining_files[0].endswith(".pdf")
+
+        # Deleting the release receipt unlinks and deletes the now-orphaned PDF
+        assert client.delete(f"/api/collection/201/receipts/{receipt_id}").status_code == 204
+        assert client.delete(f"/api/collection/201/receipts/{receipt_id}").status_code == 404
+        assert list(receipts_dir.iterdir()) == []
+        assert client.get("/api/collection/201").json()["receipts"] == []
 
 
 def test_triage_queue_fallback_on_batch_error_and_security_matrix(tmp_path: Path) -> None:

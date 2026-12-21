@@ -290,6 +290,13 @@ describe("MissingDatesTriage", () => {
               purchase_date: "2026-06-05",
               confidence: "high",
               evidence: "Order placed 2026-06-05",
+              receipt_id: 11,
+              receipt_filename: "orders.png",
+              receipt_url: "/api/receipts/11/file",
+              order_number: "XY12345",
+              item_price: 50,
+              shipping_cost: 7.3,
+              order_total: 57.3,
             },
             {
               release_id: 301,
@@ -349,9 +356,9 @@ describe("MissingDatesTriage", () => {
         uploaded = true;
         return new Response(JSON.stringify(queueDone()), { status: 202 });
       }
-      if (url === "/api/collection/201/purchase" && init?.method === "PUT") {
+      if (url === "/api/purchases/triage/queue/apply" && init?.method === "POST") {
         applied = true;
-        return new Response(JSON.stringify({}), { status: 200 });
+        return new Response(JSON.stringify(queueDone()), { status: 200 });
       }
       return new Response(JSON.stringify({}), { status: 200 });
     });
@@ -371,7 +378,7 @@ describe("MissingDatesTriage", () => {
     expect(await screen.findByText("google/gemini-2.5-flash-lite")).toBeInTheDocument();
 
     const fileInput = screen.getByLabelText(
-      "Upload buying-history screenshots",
+      "Upload buying-history screenshots or PDFs",
     ) as HTMLInputElement;
     expect(fileInput.multiple).toBe(true);
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -381,6 +388,11 @@ describe("MissingDatesTriage", () => {
     expect(await screen.findByText("Extracted Matches (2)")).toBeInTheDocument();
     expect(screen.getByText("530 tok")).toBeInTheDocument();
     expect(screen.getByText("$0.00008")).toBeInTheDocument();
+    expect(screen.getByText("Order #XY12345")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View Receipt" })).toHaveAttribute(
+      "href",
+      "/api/receipts/11/file",
+    );
     expect(screen.getByText("Unknown Vinyl Order")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Apply Selected (1)" })).toBeInTheDocument();
 
@@ -392,16 +404,11 @@ describe("MissingDatesTriage", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/collection/201/purchase",
+        "/api/purchases/triage/queue/apply",
         expect.objectContaining({
-          method: "PUT",
+          method: "POST",
           body: JSON.stringify({
-            price_usd: 57.3,
-            retailer: "Xianyu",
-            purchase_date: "2026-06-04",
-            currency: "CNY",
-            original_amount: 399,
-            notes: "Ordered 2026-06-06 | Order #XY12345",
+            items: [{ release_id: 201, purchase_date: "2026-06-04" }],
           }),
         }),
       );
@@ -519,14 +526,15 @@ describe("MissingDatesTriage", () => {
     expect(await screen.findByText("google/gemini-2.5-flash-lite")).toBeInTheDocument();
 
     const fileInput = screen.getByLabelText(
-      "Upload buying-history screenshots",
+      "Upload buying-history screenshots or PDFs",
     ) as HTMLInputElement;
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]);
     const files = [
       new File([pngBytes], "orders-1.png", { type: "image/png" }),
       new File([pngBytes], "orders-2.png", { type: "image/png" }),
       new File([pngBytes], "orders-3.png", { type: "image/png" }),
-      new File([pngBytes], "orders-4.png", { type: "image/png" }),
+      new File([pdfBytes], "receipt-4.pdf", { type: "application/pdf" }),
     ];
     await user.upload(fileInput, files);
 

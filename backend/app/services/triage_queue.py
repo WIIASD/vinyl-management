@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from app.db import VinylStore
 from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.purchase_triage import (
     build_missing_date_candidates,
-    decode_image_data_url_bytes,
+    decode_receipt_data_url_bytes,
     extract_purchase_dates_from_screenshots,
+    normalize_iso_date,
 )
 
 logger = logging.getLogger(__name__)
@@ -22,16 +23,20 @@ _EXT_TO_MIME = {
     "jpg": "image/jpeg",
     "jpeg": "image/jpeg",
     "webp": "image/webp",
+    "pdf": "application/pdf",
 }
 
 
-def _safe_unlink(path_str: str | None) -> None:
-    if not path_str:
+def safe_unlink_in_dir(base_dir: Path, filename: str | None) -> None:
+    if not filename:
         return
     try:
-        Path(path_str).unlink(missing_ok=True)
-    except OSError:
-        logger.warning("Failed to remove temporary triage image: %s", path_str)
+        resolved_base = base_dir.resolve()
+        candidate = (resolved_base / Path(filename).name).resolve()
+        candidate.relative_to(resolved_base)
+        candidate.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        logger.warning("Failed to remove receipt file: %s", filename)
 
 
 def _split_int(value: int | None, count: int) -> list[int | None]:
@@ -48,33 +53,33 @@ def _split_float(value: float | None, count: int) -> list[float | None]:
     return [share for _ in range(count)]
 
 
-def _read_image_as_data_url(path_str: str | None) -> str:
+def _read_file_as_data_url(path_str: str | None, content_type_hint: str | None = None) -> str:
     if not path_str:
-        raise ValueError("Queued screenshot file path is missing")
+        raise ValueError("Queued receipt file path is missing")
     path = Path(path_str)
     if not path.is_file():
-        raise ValueError("Queued screenshot file is missing on disk")
+        raise ValueError("Queued receipt file is missing on disk")
     ext = path.suffix.lstrip(".").lower()
-    mime = _EXT_TO_MIME.get(ext, "image/png")
+    mime = content_type_hint or _EXT_TO_MIME.get(ext, "image/png")
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{encoded}"
 
 
 class TriageQueueService:
-    """Persistent SQLite-backed background queue for batched screenshot date extraction."""
+    """Persistent SQLite-backed background queue with permanent receipt archiving."""
 
     def __init__(
         self,
         store: VinylStore,
         llm_client: LLMClient,
         *,
-        queue_dir: Path,
+        receipts_dir: Path,
         batch_size: int = 3,
         max_concurrency: int = 2,
     ) -> None:
         self.store = store
         self.llm_client = llm_client
-        self.queue_dir = Path(queue_dir)
+        self.receipts_dir = Path(receipts_dir)
         self.batch_size = max(1, int(batch_size))
         self.max_concurrency = max(1, int(max_concurrency))
         self._worker_task: asyncio.Task[None] | None = None
@@ -106,49 +111,77 @@ class TriageQueueService:
         if self._worker_task is None or self._worker_task.done():
             self._worker_task = asyncio.create_task(self._run_worker())
 
-    def enqueue(self, images: list[tuple[str, str]]) -> dict[str, Any]:
+    def enqueue(self, files: list[tuple[str, str]]) -> dict[str, Any]:
         if not self.llm_client.is_configured:
             raise LLMNotConfiguredError(
                 "LLM provider is not configured. "
                 "Set LLM_ENV_FILE or LLM_API_KEY / OPENROUTER_API_KEY."
             )
-        if not images:
-            raise ValueError("At least one screenshot image is required")
+        if not files:
+            raise ValueError("At least one screenshot or PDF receipt is required")
 
-        # Validate every image before writing anything to disk or DB
-        validated: list[tuple[str, bytes, str]] = []
-        for idx, (filename, data_url) in enumerate(images, 1):
-            raw_bytes, ext, _mime = decode_image_data_url_bytes(data_url)
-            safe_name = (filename or f"screenshot-{idx}").strip()[:180] or f"screenshot-{idx}"
-            validated.append((safe_name, raw_bytes, ext))
+        # Validate every attachment before writing anything to disk or DB
+        validated: list[tuple[str, bytes, str, str, str]] = []
+        for idx, (filename, data_url) in enumerate(files, 1):
+            raw_bytes, ext, content_type = decode_receipt_data_url_bytes(data_url)
+            safe_name = (filename or f"receipt-{idx}.{ext}").strip()[:180] or f"receipt-{idx}.{ext}"
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            validated.append((safe_name, raw_bytes, ext, content_type, digest))
 
-        self.queue_dir.mkdir(parents=True, exist_ok=True)
-        to_insert: list[dict[str, str]] = []
-        written_paths: list[str] = []
-        try:
-            for safe_name, raw_bytes, ext in validated:
-                dest = self.queue_dir / f"{uuid4().hex}.{ext}"
+        self.receipts_dir.mkdir(parents=True, exist_ok=True)
+        to_insert: list[dict[str, Any]] = []
+        for safe_name, raw_bytes, ext, content_type, digest in validated:
+            local_filename = f"{digest[:16]}.{ext}"
+            dest = self.receipts_dir / local_filename
+            if not dest.is_file():
                 dest.write_bytes(raw_bytes)
-                written_paths.append(str(dest))
-                to_insert.append({"filename": safe_name, "file_path": str(dest)})
-            self.store.enqueue_triage_items(to_insert)
-        except Exception:
-            for p in written_paths:
-                _safe_unlink(p)
-            raise
+            receipt = self.store.get_or_create_purchase_receipt(
+                sha256=digest,
+                filename=safe_name,
+                content_type=content_type,
+                file_ext=ext,
+                local_filename=local_filename,
+                byte_size=len(raw_bytes),
+            )
+            to_insert.append(
+                {
+                    "filename": safe_name,
+                    "file_path": str(dest),
+                    "receipt_id": int(receipt["id"]),
+                    "content_type": content_type,
+                }
+            )
 
+        self.store.enqueue_triage_items(to_insert)
         self._ensure_worker()
+        return self.get_state()
+
+    def apply_matches(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        for entry in items:
+            release_id = int(entry["release_id"])
+            raw_date = str(entry.get("purchase_date") or "")
+            norm_date = normalize_iso_date(raw_date)
+            if not norm_date:
+                raise ValueError(f"Invalid purchase date for release {release_id}: {raw_date!r}")
+            purchase = self.store.get_purchase(release_id)
+            if not purchase:
+                raise LookupError(f"No purchase entry found for release {release_id}")
+            self.store.upsert_purchase(
+                release_id,
+                price_usd=float(purchase["price_usd"]),
+                retailer=str(purchase["retailer"]),
+                purchase_date=norm_date,
+                currency=str(purchase.get("currency") or "USD"),
+                original_amount=purchase.get("original_amount"),
+                notes=purchase.get("notes"),
+            )
         return self.get_state()
 
     async def clear(self) -> dict[str, Any]:
         await self._cancel_tasks()
-        paths = self.store.clear_triage_queue()
-        for path_str in paths:
-            _safe_unlink(path_str)
-        if self.queue_dir.is_dir():
-            for leftover in self.queue_dir.iterdir():
-                if leftover.is_file():
-                    _safe_unlink(str(leftover))
+        orphan_filenames = self.store.clear_triage_queue()
+        for local_filename in orphan_filenames:
+            safe_unlink_in_dir(self.receipts_dir, local_filename)
         return self.get_state()
 
     async def _run_worker(self) -> None:
@@ -181,47 +214,47 @@ class TriageQueueService:
 
     async def _process_batch(self, batch: list[dict[str, Any]]) -> None:
         candidates = build_missing_date_candidates(self.store)
-        loaded_images: list[tuple[dict[str, Any], str]] = []
+        loaded_items: list[tuple[dict[str, Any], str]] = []
 
         for item in batch:
             try:
-                data_url = _read_image_as_data_url(item.get("file_path"))
-                loaded_images.append((item, data_url))
+                data_url = _read_file_as_data_url(
+                    item.get("file_path"),
+                    item.get("content_type"),
+                )
+                loaded_items.append((item, data_url))
             except ValueError as exc:
                 self.store.fail_triage_item(int(item["id"]), str(exc))
-                _safe_unlink(item.get("file_path"))
 
-        if not loaded_images:
+        if not loaded_items:
             return
 
-        payload_images = [(str(item["filename"]), data_url) for item, data_url in loaded_images]
+        payload_attachments = [(str(item["filename"]), data_url) for item, data_url in loaded_items]
         try:
             result = await extract_purchase_dates_from_screenshots(
                 self.llm_client,
-                payload_images,
+                payload_attachments,
                 candidates,
             )
-            self._persist_success(loaded_images, result)
+            self._persist_success(loaded_items, result)
         except asyncio.CancelledError:
             raise
         except (LLMError, LLMNotConfiguredError, ValueError) as exc:
-            if len(loaded_images) > 1:
+            if len(loaded_items) > 1:
                 logger.warning(
-                    "Multi-image triage micro-batch (%d items) failed (%s); falling back 1-by-1",
-                    len(loaded_images),
+                    "Multi-file triage micro-batch (%d items) failed (%s); falling back 1-by-1",
+                    len(loaded_items),
                     exc,
                 )
-                for item, data_url in loaded_images:
+                for item, data_url in loaded_items:
                     await self._process_single_fallback(item, data_url, candidates)
             else:
-                item, _url = loaded_images[0]
+                item, _url = loaded_items[0]
                 self.store.fail_triage_item(int(item["id"]), str(exc))
-                _safe_unlink(item.get("file_path"))
         except Exception as exc:
             logger.exception("Unexpected error processing triage batch")
-            for item, _url in loaded_images:
+            for item, _url in loaded_items:
                 self.store.fail_triage_item(int(item["id"]), f"Unexpected error: {exc}"[:240])
-                _safe_unlink(item.get("file_path"))
 
     async def _process_single_fallback(
         self,
@@ -241,32 +274,59 @@ class TriageQueueService:
             raise
         except Exception as exc:
             self.store.fail_triage_item(item_id, str(exc))
-            _safe_unlink(item.get("file_path"))
 
     def _persist_success(
         self,
-        loaded_images: list[tuple[dict[str, Any], str]],
+        loaded_items: list[tuple[dict[str, Any], str]],
         result: dict[str, Any],
     ) -> None:
         matches = result.get("matches") or []
         unmatched = result.get("unmatched") or []
         usage = result.get("usage") or {}
-        source_id = int(loaded_images[0][0]["id"])
+        raw_extracted = result.get("raw_extracted")
 
-        self.store.upsert_triage_matches(matches, source_item_id=source_id)
-        self.store.upsert_triage_unmatched(unmatched, source_item_id=source_id)
+        if isinstance(raw_extracted, dict):
+            for item, _url in loaded_items:
+                if item.get("receipt_id") is not None:
+                    self.store.update_receipt_extracted_json(int(item["receipt_id"]), raw_extracted)
 
-        count = len(loaded_images)
+        enriched_matches: list[dict[str, Any]] = []
+        match_counts_by_item: dict[int, int] = {}
+        total_loaded = len(loaded_items)
+        for match in matches:
+            src_idx = int(match.get("source_file_index") or 1)
+            if src_idx < 1 or src_idx > total_loaded:
+                src_idx = 1
+            src_item = loaded_items[src_idx - 1][0]
+            src_item_id = int(src_item["id"])
+            src_receipt_id = (
+                int(src_item["receipt_id"]) if src_item.get("receipt_id") is not None else None
+            )
+            match_counts_by_item[src_item_id] = match_counts_by_item.get(src_item_id, 0) + 1
+            enriched_matches.append(
+                {
+                    **match,
+                    "source_item_id": src_item_id,
+                    "receipt_id": src_receipt_id,
+                }
+            )
+
+        default_source_id = int(loaded_items[0][0]["id"])
+        self.store.upsert_triage_matches(enriched_matches, source_item_id=default_source_id)
+        self.store.upsert_triage_unmatched(unmatched, source_item_id=default_source_id)
+
+        count = len(loaded_items)
         prompt_shares = _split_int(usage.get("prompt_tokens"), count)
         completion_shares = _split_int(usage.get("completion_tokens"), count)
         total_shares = _split_int(usage.get("total_tokens"), count)
         cost_shares = _split_float(usage.get("cost_usd"), count)
         model = usage.get("model") or self.llm_client.default_model
 
-        for idx, (item, _url) in enumerate(loaded_images):
+        for idx, (item, _url) in enumerate(loaded_items):
+            item_id = int(item["id"])
             self.store.complete_triage_item(
-                int(item["id"]),
-                match_count=len(matches) if idx == 0 else 0,
+                item_id,
+                match_count=match_counts_by_item.get(item_id, 0),
                 unmatched_count=len(unmatched) if idx == 0 else 0,
                 prompt_tokens=prompt_shares[idx],
                 completion_tokens=completion_shares[idx],
@@ -274,7 +334,6 @@ class TriageQueueService:
                 cost_usd=cost_shares[idx],
                 model=model,
             )
-            _safe_unlink(item.get("file_path"))
 
     def get_state(self) -> dict[str, Any]:
         raw_items = self.store.list_triage_queue_items()
@@ -311,11 +370,17 @@ class TriageQueueService:
                 has_cost = True
             if row.get("model"):
                 last_model = str(row["model"])
+            receipt_id = int(row["receipt_id"]) if row.get("receipt_id") is not None else None
             items_out.append(
                 {
                     "id": int(row["id"]),
                     "filename": str(row["filename"]),
                     "status": status,
+                    "receipt_id": receipt_id,
+                    "content_type": row.get("content_type"),
+                    "receipt_url": (
+                        f"/api/receipts/{receipt_id}/file" if receipt_id is not None else None
+                    ),
                     "match_count": int(row.get("match_count") or 0),
                     "unmatched_count": int(row.get("unmatched_count") or 0),
                     "total_tokens": row.get("total_tokens"),

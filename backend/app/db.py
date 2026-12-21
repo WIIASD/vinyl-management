@@ -271,11 +271,47 @@ CREATE TABLE IF NOT EXISTS settings (
     value_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS purchase_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha256 TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    file_ext TEXT NOT NULL,
+    local_filename TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    extracted_json TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS release_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    release_id INTEGER NOT NULL,
+    receipt_id INTEGER NOT NULL REFERENCES purchase_receipts(id) ON DELETE CASCADE,
+    purchase_date TEXT,
+    order_number TEXT,
+    retailer_detected TEXT,
+    currency TEXT,
+    item_price REAL,
+    shipping_cost REAL,
+    tax_amount REAL,
+    order_total REAL,
+    confidence TEXT NOT NULL DEFAULT 'medium',
+    evidence TEXT NOT NULL DEFAULT '',
+    raw_details_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(release_id, receipt_id)
+);
+CREATE INDEX IF NOT EXISTS idx_release_receipts_release_id
+    ON release_receipts(release_id);
+
 CREATE TABLE IF NOT EXISTS triage_queue_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     filename TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'queued',
     file_path TEXT,
+    receipt_id INTEGER,
+    content_type TEXT,
     match_count INTEGER NOT NULL DEFAULT 0,
     unmatched_count INTEGER NOT NULL DEFAULT 0,
     prompt_tokens INTEGER,
@@ -299,6 +335,15 @@ CREATE TABLE IF NOT EXISTS triage_matches (
     confidence TEXT NOT NULL DEFAULT 'medium',
     evidence TEXT NOT NULL DEFAULT '',
     source_item_id INTEGER,
+    receipt_id INTEGER,
+    order_number TEXT,
+    retailer_detected TEXT,
+    currency TEXT,
+    item_price REAL,
+    shipping_cost REAL,
+    tax_amount REAL,
+    order_total REAL,
+    raw_details_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -395,6 +440,33 @@ class VinylStore:
             ):
                 if col_name not in wl_cols:
                     conn.execute(f"ALTER TABLE wantlist ADD COLUMN {col_name} {col_def}")
+            # Idempotent migrations for pre-existing triage queue tables
+            tq_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(triage_queue_items)").fetchall()
+            }
+            for col_name, col_def in (
+                ("receipt_id", "INTEGER"),
+                ("content_type", "TEXT"),
+            ):
+                if col_name not in tq_cols:
+                    conn.execute(f"ALTER TABLE triage_queue_items ADD COLUMN {col_name} {col_def}")
+            tm_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(triage_matches)").fetchall()
+            }
+            for col_name, col_def in (
+                ("receipt_id", "INTEGER"),
+                ("order_number", "TEXT"),
+                ("retailer_detected", "TEXT"),
+                ("currency", "TEXT"),
+                ("item_price", "REAL"),
+                ("shipping_cost", "REAL"),
+                ("tax_amount", "REAL"),
+                ("order_total", "REAL"),
+                ("raw_details_json", "TEXT"),
+            ):
+                if col_name not in tm_cols:
+                    conn.execute(f"ALTER TABLE triage_matches ADD COLUMN {col_name} {col_def}")
             field_count = conn.execute("SELECT COUNT(*) FROM collection_fields").fetchone()[0]
             if field_count == 0:
                 conn.executemany(
@@ -774,6 +846,50 @@ class VinylStore:
                 ),
             )
             if (purchase_date or "").strip():
+                pending = conn.execute(
+                    "SELECT * FROM triage_matches WHERE release_id = ?", (release_id,)
+                ).fetchone()
+                if pending and pending["receipt_id"] is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO release_receipts (
+                            release_id, receipt_id, purchase_date, order_number,
+                            retailer_detected, currency, item_price, shipping_cost,
+                            tax_amount, order_total, confidence, evidence,
+                            raw_details_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(release_id, receipt_id) DO UPDATE SET
+                            purchase_date = excluded.purchase_date,
+                            order_number = excluded.order_number,
+                            retailer_detected = excluded.retailer_detected,
+                            currency = excluded.currency,
+                            item_price = excluded.item_price,
+                            shipping_cost = excluded.shipping_cost,
+                            tax_amount = excluded.tax_amount,
+                            order_total = excluded.order_total,
+                            confidence = excluded.confidence,
+                            evidence = excluded.evidence,
+                            raw_details_json = excluded.raw_details_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            release_id,
+                            int(pending["receipt_id"]),
+                            (purchase_date or "").strip(),
+                            pending["order_number"],
+                            pending["retailer_detected"],
+                            pending["currency"],
+                            pending["item_price"],
+                            pending["shipping_cost"],
+                            pending["tax_amount"],
+                            pending["order_total"],
+                            pending["confidence"] or "medium",
+                            pending["evidence"] or "",
+                            pending["raw_details_json"],
+                            now,
+                            now,
+                        ),
+                    )
                 conn.execute("DELETE FROM triage_matches WHERE release_id = ?", (release_id,))
             row = conn.execute(
                 "SELECT * FROM purchases WHERE release_id = ?", (release_id,)
@@ -1695,8 +1811,165 @@ class VinylStore:
             conn.execute("DELETE FROM cover_overrides WHERE release_id = ?", (release_id,))
         return dict(row)
 
+    # ── Purchase Receipt Archive ─────────────────────────────────────────────
+    def get_or_create_purchase_receipt(
+        self,
+        *,
+        sha256: str,
+        filename: str,
+        content_type: str,
+        file_ext: str,
+        local_filename: str,
+        byte_size: int,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO purchase_receipts (
+                    sha256, filename, content_type, file_ext, local_filename,
+                    byte_size, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sha256, filename, content_type, file_ext, local_filename, byte_size, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM purchase_receipts WHERE sha256 = ?", (sha256,)
+            ).fetchone()
+        return dict(row)
+
+    def get_purchase_receipt(self, receipt_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM purchase_receipts WHERE id = ?", (receipt_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def update_receipt_extracted_json(self, receipt_id: int, extracted: dict[str, Any]) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE purchase_receipts SET extracted_json = ? WHERE id = ?",
+                (_dumps(extracted), receipt_id),
+            )
+
+    def upsert_release_receipt(
+        self,
+        release_id: int,
+        receipt_id: int,
+        *,
+        purchase_date: str | None = None,
+        order_number: str | None = None,
+        retailer_detected: str | None = None,
+        currency: str | None = None,
+        item_price: float | None = None,
+        shipping_cost: float | None = None,
+        tax_amount: float | None = None,
+        order_total: float | None = None,
+        confidence: str = "medium",
+        evidence: str = "",
+        raw_details_json: str | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO release_receipts (
+                    release_id, receipt_id, purchase_date, order_number,
+                    retailer_detected, currency, item_price, shipping_cost,
+                    tax_amount, order_total, confidence, evidence,
+                    raw_details_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(release_id, receipt_id) DO UPDATE SET
+                    purchase_date = excluded.purchase_date,
+                    order_number = excluded.order_number,
+                    retailer_detected = excluded.retailer_detected,
+                    currency = excluded.currency,
+                    item_price = excluded.item_price,
+                    shipping_cost = excluded.shipping_cost,
+                    tax_amount = excluded.tax_amount,
+                    order_total = excluded.order_total,
+                    confidence = excluded.confidence,
+                    evidence = excluded.evidence,
+                    raw_details_json = excluded.raw_details_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    release_id,
+                    receipt_id,
+                    purchase_date,
+                    order_number,
+                    retailer_detected,
+                    currency,
+                    item_price,
+                    shipping_cost,
+                    tax_amount,
+                    order_total,
+                    confidence,
+                    evidence,
+                    raw_details_json,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM release_receipts WHERE release_id = ? AND receipt_id = ?",
+                (release_id, receipt_id),
+            ).fetchone()
+        return dict(row)
+
+    def list_release_receipts(self, release_id: int) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT rr.*,
+                       pr.filename AS filename,
+                       pr.content_type AS content_type,
+                       pr.byte_size AS byte_size,
+                       pr.local_filename AS local_filename
+                FROM release_receipts rr
+                JOIN purchase_receipts pr ON pr.id = rr.receipt_id
+                WHERE rr.release_id = ?
+                ORDER BY rr.updated_at DESC, rr.id DESC
+                """,
+                (release_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_release_receipt(self, release_id: int, receipt_id: int) -> tuple[bool, str | None]:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM release_receipts WHERE release_id = ? AND receipt_id = ?",
+                (release_id, receipt_id),
+            )
+            if cur.rowcount == 0:
+                return False, None
+            still_linked = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM release_receipts WHERE receipt_id = ?", (receipt_id,)
+                ).fetchone()[0]
+            )
+            still_queued = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM triage_queue_items WHERE receipt_id = ?", (receipt_id,)
+                ).fetchone()[0]
+            )
+            still_matched = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM triage_matches WHERE receipt_id = ?", (receipt_id,)
+                ).fetchone()[0]
+            )
+            orphan_filename: str | None = None
+            if still_linked == 0 and still_queued == 0 and still_matched == 0:
+                row = conn.execute(
+                    "SELECT local_filename FROM purchase_receipts WHERE id = ?", (receipt_id,)
+                ).fetchone()
+                if row:
+                    orphan_filename = str(row["local_filename"])
+                conn.execute("DELETE FROM purchase_receipts WHERE id = ?", (receipt_id,))
+        return True, orphan_filename
+
     # ── Screenshot Triage Queue ──────────────────────────────────────────────
-    def enqueue_triage_items(self, items: list[dict[str, str]]) -> list[dict[str, Any]]:
+    def enqueue_triage_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not items:
             return []
         now = utc_now_iso()
@@ -1706,10 +1979,18 @@ class VinylStore:
                 cur = conn.execute(
                     """
                     INSERT INTO triage_queue_items (
-                        filename, status, file_path, created_at, updated_at
-                    ) VALUES (?, 'queued', ?, ?, ?)
+                        filename, status, file_path, receipt_id, content_type,
+                        created_at, updated_at
+                    ) VALUES (?, 'queued', ?, ?, ?, ?, ?)
                     """,
-                    (item["filename"], item["file_path"], now, now),
+                    (
+                        item["filename"],
+                        item["file_path"],
+                        item.get("receipt_id"),
+                        item.get("content_type"),
+                        now,
+                        now,
+                    ),
                 )
                 inserted_ids.append(int(cur.lastrowid))
             placeholders = ",".join("?" for _ in inserted_ids)
@@ -1827,12 +2108,21 @@ class VinylStore:
                     )
                     if _TRIAGE_CONFIDENCE_RANK[incoming_conf] <= existing_rank:
                         continue
+                raw_details = match.get("raw_details")
+                raw_details_json = (
+                    _dumps(raw_details)
+                    if isinstance(raw_details, dict)
+                    else (str(raw_details) if raw_details else None)
+                )
                 conn.execute(
                     """
                     INSERT INTO triage_matches (
                         release_id, title, artists_json, retailer, purchase_date,
-                        confidence, evidence, source_item_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        confidence, evidence, source_item_id, receipt_id,
+                        order_number, retailer_detected, currency, item_price,
+                        shipping_cost, tax_amount, order_total, raw_details_json,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(release_id) DO UPDATE SET
                         title = excluded.title,
                         artists_json = excluded.artists_json,
@@ -1841,6 +2131,15 @@ class VinylStore:
                         confidence = excluded.confidence,
                         evidence = excluded.evidence,
                         source_item_id = excluded.source_item_id,
+                        receipt_id = excluded.receipt_id,
+                        order_number = excluded.order_number,
+                        retailer_detected = excluded.retailer_detected,
+                        currency = excluded.currency,
+                        item_price = excluded.item_price,
+                        shipping_cost = excluded.shipping_cost,
+                        tax_amount = excluded.tax_amount,
+                        order_total = excluded.order_total,
+                        raw_details_json = excluded.raw_details_json,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -1851,7 +2150,16 @@ class VinylStore:
                         str(match["purchase_date"]),
                         incoming_conf,
                         str(match.get("evidence") or "")[:240],
-                        source_item_id,
+                        match.get("source_item_id") or source_item_id,
+                        match.get("receipt_id"),
+                        match.get("order_number"),
+                        match.get("retailer_detected"),
+                        match.get("currency"),
+                        match.get("item_price"),
+                        match.get("shipping_cost"),
+                        match.get("tax_amount"),
+                        match.get("order_total"),
+                        raw_details_json,
                         now,
                         now,
                     ),
@@ -1906,8 +2214,9 @@ class VinylStore:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT tm.*
+                SELECT tm.*, pr.filename AS receipt_filename
                 FROM triage_matches tm
+                LEFT JOIN purchase_receipts pr ON pr.id = tm.receipt_id
                 WHERE NOT EXISTS (
                     SELECT 1 FROM purchases p
                     WHERE p.release_id = tm.release_id
@@ -1924,6 +2233,20 @@ class VinylStore:
                 "purchase_date": r["purchase_date"],
                 "confidence": r["confidence"],
                 "evidence": r["evidence"] or "",
+                "receipt_id": int(r["receipt_id"]) if r["receipt_id"] is not None else None,
+                "receipt_filename": r["receipt_filename"],
+                "receipt_url": (
+                    f"/api/receipts/{int(r['receipt_id'])}/file"
+                    if r["receipt_id"] is not None
+                    else None
+                ),
+                "order_number": r["order_number"],
+                "retailer_detected": r["retailer_detected"],
+                "currency": r["currency"],
+                "item_price": r["item_price"],
+                "shipping_cost": r["shipping_cost"],
+                "tax_amount": r["tax_amount"],
+                "order_total": r["order_total"],
             }
             for r in rows
         ]
@@ -1956,14 +2279,25 @@ class VinylStore:
 
     def clear_triage_queue(self) -> list[str]:
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT file_path FROM triage_queue_items WHERE file_path IS NOT NULL"
-            ).fetchall()
-            paths = [str(r["file_path"]) for r in rows if r["file_path"]]
             conn.execute("DELETE FROM triage_queue_items")
             conn.execute("DELETE FROM triage_matches")
             conn.execute("DELETE FROM triage_unmatched")
-        return paths
+            orphan_rows = conn.execute(
+                """
+                SELECT id, local_filename
+                FROM purchase_receipts
+                WHERE id NOT IN (SELECT DISTINCT receipt_id FROM release_receipts)
+                """
+            ).fetchall()
+            orphan_files = [str(r["local_filename"]) for r in orphan_rows if r["local_filename"]]
+            if orphan_rows:
+                orphan_ids = [int(r["id"]) for r in orphan_rows]
+                placeholders = ",".join("?" for _ in orphan_ids)
+                conn.execute(
+                    f"DELETE FROM purchase_receipts WHERE id IN ({placeholders})",
+                    orphan_ids,
+                )
+        return orphan_files
 
     def recover_interrupted_triage_items(self) -> list[dict[str, Any]]:
         now = utc_now_iso()
