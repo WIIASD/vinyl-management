@@ -526,6 +526,8 @@ export interface ScreenshotDateMatch {
   shipping_cost?: number | null;
   tax_amount?: number | null;
   order_total?: number | null;
+  existing_purchase_date?: string | null;
+  already_dated?: boolean;
 }
 
 export interface ScreenshotUnmatchedOrder {
@@ -550,11 +552,20 @@ export interface ScreenshotTriageResponse {
 }
 
 export type TriageQueueItemStatus = "queued" | "scanning" | "done" | "error";
+export type TriageScope = "missing_dates" | "missing_receipts";
+
+export interface TriageReceiptCoverage {
+  total_priced: number;
+  with_receipt: number;
+  missing_receipt: number;
+  missing_date: number;
+}
 
 export interface TriageQueueItemRecord {
   id: number;
   filename: string;
   status: TriageQueueItemStatus;
+  scope?: TriageScope;
   receipt_id?: number | null;
   content_type?: string | null;
   receipt_url?: string | null;
@@ -581,6 +592,7 @@ export interface TriageQueueStateResponse {
   llm_model: string;
   running: boolean;
   counts: TriageQueueCounts;
+  coverage?: TriageReceiptCoverage;
   items: TriageQueueItemRecord[];
   matches: ScreenshotDateMatch[];
   unmatched: ScreenshotUnmatchedOrder[];

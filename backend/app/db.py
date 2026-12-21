@@ -312,6 +312,7 @@ CREATE TABLE IF NOT EXISTS triage_queue_items (
     file_path TEXT,
     receipt_id INTEGER,
     content_type TEXT,
+    scope TEXT NOT NULL DEFAULT 'missing_dates',
     match_count INTEGER NOT NULL DEFAULT 0,
     unmatched_count INTEGER NOT NULL DEFAULT 0,
     prompt_tokens INTEGER,
@@ -448,6 +449,7 @@ class VinylStore:
             for col_name, col_def in (
                 ("receipt_id", "INTEGER"),
                 ("content_type", "TEXT"),
+                ("scope", "TEXT NOT NULL DEFAULT 'missing_dates'"),
             ):
                 if col_name not in tq_cols:
                     conn.execute(f"ALTER TABLE triage_queue_items ADD COLUMN {col_name} {col_def}")
@@ -1979,15 +1981,16 @@ class VinylStore:
                 cur = conn.execute(
                     """
                     INSERT INTO triage_queue_items (
-                        filename, status, file_path, receipt_id, content_type,
+                        filename, status, file_path, receipt_id, content_type, scope,
                         created_at, updated_at
-                    ) VALUES (?, 'queued', ?, ?, ?, ?, ?)
+                    ) VALUES (?, 'queued', ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         item["filename"],
                         item["file_path"],
                         item.get("receipt_id"),
                         item.get("content_type"),
+                        str(item.get("scope") or "missing_dates"),
                         now,
                         now,
                     ),
@@ -2002,14 +2005,34 @@ class VinylStore:
 
     def claim_next_triage_batch(self, limit: int = 3) -> list[dict[str, Any]]:
         now = utc_now_iso()
+        max_batch = max(1, limit)
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id FROM triage_queue_items WHERE status = 'queued' ORDER BY id ASC LIMIT ?",
-                (max(1, limit),),
+                "SELECT id, filename, content_type, scope FROM triage_queue_items "
+                "WHERE status = 'queued' ORDER BY id ASC LIMIT ?",
+                (max(max_batch, 3),),
             ).fetchall()
             if not rows:
                 return []
-            ids = [int(r["id"]) for r in rows]
+
+            def _is_pdf(r: sqlite3.Row) -> bool:
+                ct = str(r["content_type"] or "").lower()
+                fn = str(r["filename"] or "").lower()
+                return ct == "application/pdf" or fn.endswith(".pdf")
+
+            first = rows[0]
+            if _is_pdf(first):
+                ids = [int(first["id"])]
+            else:
+                first_scope = str(first["scope"] or "missing_dates")
+                ids = []
+                for row in rows:
+                    if len(ids) >= max_batch:
+                        break
+                    if _is_pdf(row) or str(row["scope"] or "missing_dates") != first_scope:
+                        break
+                    ids.append(int(row["id"]))
+
             placeholders = ",".join("?" for _ in ids)
             conn.execute(
                 f"""
@@ -2210,46 +2233,87 @@ class VinylStore:
             rows = conn.execute("SELECT * FROM triage_queue_items ORDER BY id ASC").fetchall()
         return [dict(r) for r in rows]
 
+    def get_receipt_coverage(self) -> dict[str, int]:
+        with self.connect() as conn:
+            total_priced = int(conn.execute("SELECT COUNT(*) FROM purchases").fetchone()[0])
+            missing_date = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM purchases WHERE TRIM(COALESCE(purchase_date, '')) = ''"
+                ).fetchone()[0]
+            )
+            with_receipt = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT rr.release_id)
+                    FROM release_receipts rr
+                    JOIN purchases p ON p.release_id = rr.release_id
+                    """
+                ).fetchone()[0]
+            )
+        return {
+            "total_priced": total_priced,
+            "with_receipt": with_receipt,
+            "missing_receipt": max(0, total_priced - with_receipt),
+            "missing_date": missing_date,
+        }
+
     def list_triage_matches(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT tm.*, pr.filename AS receipt_filename
+                SELECT tm.*,
+                       pr.filename AS receipt_filename,
+                       p.purchase_date AS existing_purchase_date
                 FROM triage_matches tm
                 LEFT JOIN purchase_receipts pr ON pr.id = tm.receipt_id
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM purchases p
-                    WHERE p.release_id = tm.release_id
-                      AND TRIM(COALESCE(p.purchase_date, '')) != ''
+                LEFT JOIN purchases p ON p.release_id = tm.release_id
+                WHERE (
+                    tm.receipt_id IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM release_receipts rr
+                        WHERE rr.release_id = tm.release_id
+                          AND rr.receipt_id = tm.receipt_id
+                    )
+                ) OR (
+                    tm.receipt_id IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM purchases p2
+                        WHERE p2.release_id = tm.release_id
+                          AND TRIM(COALESCE(p2.purchase_date, '')) != ''
+                    )
                 )
                 """
             ).fetchall()
-        items = [
-            {
-                "release_id": int(r["release_id"]),
-                "title": r["title"],
-                "artists": _loads(r["artists_json"], []),
-                "retailer": r["retailer"],
-                "purchase_date": r["purchase_date"],
-                "confidence": r["confidence"],
-                "evidence": r["evidence"] or "",
-                "receipt_id": int(r["receipt_id"]) if r["receipt_id"] is not None else None,
-                "receipt_filename": r["receipt_filename"],
-                "receipt_url": (
-                    f"/api/receipts/{int(r['receipt_id'])}/file"
-                    if r["receipt_id"] is not None
-                    else None
-                ),
-                "order_number": r["order_number"],
-                "retailer_detected": r["retailer_detected"],
-                "currency": r["currency"],
-                "item_price": r["item_price"],
-                "shipping_cost": r["shipping_cost"],
-                "tax_amount": r["tax_amount"],
-                "order_total": r["order_total"],
-            }
-            for r in rows
-        ]
+        items = []
+        for r in rows:
+            existing_date = str(r["existing_purchase_date"] or "").strip() or None
+            items.append(
+                {
+                    "release_id": int(r["release_id"]),
+                    "title": r["title"],
+                    "artists": _loads(r["artists_json"], []),
+                    "retailer": r["retailer"],
+                    "purchase_date": r["purchase_date"],
+                    "confidence": r["confidence"],
+                    "evidence": r["evidence"] or "",
+                    "receipt_id": int(r["receipt_id"]) if r["receipt_id"] is not None else None,
+                    "receipt_filename": r["receipt_filename"],
+                    "receipt_url": (
+                        f"/api/receipts/{int(r['receipt_id'])}/file"
+                        if r["receipt_id"] is not None
+                        else None
+                    ),
+                    "order_number": r["order_number"],
+                    "retailer_detected": r["retailer_detected"],
+                    "currency": r["currency"],
+                    "item_price": r["item_price"],
+                    "shipping_cost": r["shipping_cost"],
+                    "tax_amount": r["tax_amount"],
+                    "order_total": r["order_total"],
+                    "existing_purchase_date": existing_date,
+                    "already_dated": existing_date is not None,
+                }
+            )
         items.sort(
             key=lambda m: (
                 -_TRIAGE_CONFIDENCE_RANK.get(str(m["confidence"]).lower(), 2),
@@ -2261,7 +2325,15 @@ class VinylStore:
     def list_triage_unmatched(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT label, purchase_date, evidence FROM triage_unmatched ORDER BY id ASC"
+                """
+                SELECT u.label, u.purchase_date, u.evidence
+                FROM triage_unmatched u
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM triage_matches tm
+                    WHERE LOWER(TRIM(tm.title)) = LOWER(TRIM(u.label))
+                )
+                ORDER BY u.id ASC
+                """
             ).fetchall()
         return [
             {

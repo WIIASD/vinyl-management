@@ -17,6 +17,7 @@ import type {
   SyncRunRecord,
   SyncStatus,
   TriageQueueStateResponse,
+  TriageScope,
   TriageStatusResponse,
   UnassignedRecord,
   WantlistAlertRecord,
@@ -165,10 +166,13 @@ export const api = {
       body: JSON.stringify({ image_data_url: imageDataUrl }),
     }),
   getTriageQueue: () => request<TriageQueueStateResponse>("/api/purchases/triage/queue"),
-  enqueueTriageScreenshots: (images: Array<{ filename: string; image_data_url: string }>) =>
+  enqueueTriageScreenshots: (
+    images: Array<{ filename: string; image_data_url: string }>,
+    scope: TriageScope = "missing_receipts",
+  ) =>
     request<TriageQueueStateResponse>("/api/purchases/triage/queue", {
       method: "POST",
-      body: JSON.stringify({ images }),
+      body: JSON.stringify({ images, scope }),
     }),
   applyTriageMatches: (items: Array<{ release_id: number; purchase_date: string }>) =>
     request<TriageQueueStateResponse>("/api/purchases/triage/queue/apply", {

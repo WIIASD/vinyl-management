@@ -20,6 +20,7 @@ import type {
   ScreenshotDateMatch,
   TriageConfidence,
   TriageQueueStateResponse,
+  TriageScope,
 } from "../types";
 import { CoverArt } from "./CoverArt";
 
@@ -262,6 +263,7 @@ export function MissingDatesTriage({
   const [error, setError] = useState<string | null>(null);
 
   // Persistent screenshot AI triage queue state
+  const [scanScope, setScanScope] = useState<TriageScope>("missing_receipts");
   const [llmConfigured, setLlmConfigured] = useState(false);
   const [llmModel, setLlmModel] = useState("");
   const [isDragging, setIsDragging] = useState(false);
@@ -294,7 +296,10 @@ export function MissingDatesTriage({
       nextConf.set(match.release_id, match.confidence);
       const oldConf = prevConf.get(match.release_id);
       if (!oldConf || CONFIDENCE_RANK[match.confidence] > CONFIDENCE_RANK[oldConf]) {
-        nextDatesPatch[match.release_id] = match.purchase_date;
+        nextDatesPatch[match.release_id] =
+          match.already_dated && match.existing_purchase_date
+            ? match.existing_purchase_date
+            : match.purchase_date;
         nextSelectedPatch[match.release_id] =
           match.confidence === "high" || match.confidence === "medium";
       }
@@ -354,18 +359,18 @@ export function MissingDatesTriage({
     [releases],
   );
 
+  const pricedById = useMemo(() => {
+    const map = new Map<number, ReleaseSummary>();
+    for (const item of pricedReleases) {
+      map.set(item.release_id, item);
+    }
+    return map;
+  }, [pricedReleases]);
+
   const missingItems = useMemo(
     () => pricedReleases.filter((r) => !(r.purchase?.purchase_date ?? "").trim()),
     [pricedReleases],
   );
-
-  const missingById = useMemo(() => {
-    const map = new Map<number, ReleaseSummary>();
-    for (const item of missingItems) {
-      map.set(item.release_id, item);
-    }
-    return map;
-  }, [missingItems]);
 
   const totalPriced = pricedReleases.length;
   const datedCount = totalPriced - missingItems.length;
@@ -483,7 +488,7 @@ export function MissingDatesTriage({
         const chunks = chunkUploadImages(encoded);
         for (const chunk of chunks) {
           try {
-            const nextState = await api.enqueueTriageScreenshots(chunk);
+            const nextState = await api.enqueueTriageScreenshots(chunk, scanScope);
             if (isValidQueueResponse(nextState)) {
               applyQueueState(nextState);
             }
@@ -506,11 +511,11 @@ export function MissingDatesTriage({
         }
       }
     },
-    [llmConfigured, uploading, applyQueueState],
+    [llmConfigured, uploading, applyQueueState, scanScope],
   );
 
   useEffect(() => {
-    if (!expanded || !llmConfigured || missingItems.length === 0) return;
+    if (!expanded || !llmConfigured || totalPriced === 0) return;
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
@@ -528,7 +533,7 @@ export function MissingDatesTriage({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [expanded, llmConfigured, missingItems.length, handleScanFiles]);
+  }, [expanded, llmConfigured, totalPriced, handleScanFiles]);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -623,8 +628,12 @@ export function MissingDatesTriage({
   };
 
   const handleApplySingleMatch = async (match: ScreenshotDateMatch) => {
-    const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
-    if (!missingById.has(match.release_id) || !dateValue) return;
+    const defaultDate =
+      match.already_dated && match.existing_purchase_date
+        ? match.existing_purchase_date
+        : match.purchase_date;
+    const dateValue = (matchDates[match.release_id] ?? defaultDate).trim();
+    if (!pricedById.has(match.release_id) || !dateValue) return;
     setSavingKey(`scan-${match.release_id}`);
     setScanError(null);
     try {
@@ -648,6 +657,7 @@ export function MissingDatesTriage({
   const scanUnmatched = queueState?.unmatched ?? [];
   const queueItems = queueState?.items ?? [];
   const queueCounts = queueState?.counts;
+  const coverage = queueState?.coverage;
   const isQueueRunning = Boolean(queueState?.running);
   const hasQueueContent = Boolean(
     queueItems.length > 0 || scanMatches.length > 0 || scanUnmatched.length > 0,
@@ -656,20 +666,30 @@ export function MissingDatesTriage({
   const selectedMatchList = useMemo(() => {
     return scanMatches.filter((m) => {
       if (!selectedMatches[m.release_id]) return false;
-      const dateValue = (matchDates[m.release_id] ?? m.purchase_date).trim();
-      return Boolean(dateValue && missingById.has(m.release_id));
+      const defaultDate =
+        m.already_dated && m.existing_purchase_date
+          ? m.existing_purchase_date
+          : m.purchase_date;
+      const dateValue = (matchDates[m.release_id] ?? defaultDate).trim();
+      return Boolean(dateValue && pricedById.has(m.release_id));
     });
-  }, [scanMatches, selectedMatches, matchDates, missingById]);
+  }, [scanMatches, selectedMatches, matchDates, pricedById]);
 
   const handleApplySelectedMatches = async () => {
     if (selectedMatchList.length === 0) return;
     setSavingKey("scan-batch");
     setScanError(null);
     try {
-      const payload = selectedMatchList.map((match) => ({
-        release_id: match.release_id,
-        purchase_date: (matchDates[match.release_id] ?? match.purchase_date).trim(),
-      }));
+      const payload = selectedMatchList.map((match) => {
+        const defaultDate =
+          match.already_dated && match.existing_purchase_date
+            ? match.existing_purchase_date
+            : match.purchase_date;
+        return {
+          release_id: match.release_id,
+          purchase_date: (matchDates[match.release_id] ?? defaultDate).trim(),
+        };
+      });
       const next = await api.applyTriageMatches(payload);
       if (isValidQueueResponse(next)) {
         applyQueueState(next);
@@ -857,16 +877,10 @@ export function MissingDatesTriage({
 
       {expanded && (
         <div className="mt-4 space-y-4">
-          {missingItems.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 py-5 text-center text-xs text-emerald-400">
-              All {totalPriced} purchases have a purchase date recorded.
-            </p>
-          ) : (
-            <>
-              {/* AI Screenshot Triage Panel */}
+          {totalPriced > 0 && (
               <div className="rounded-xl border border-[#263044] bg-[#0f131b] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Sparkles className="h-4 w-4 text-amber-400" />
                     <h3 className="text-xs font-semibold text-white">
                       Scan Buying-History Screenshots / PDFs (AI)
@@ -880,12 +894,43 @@ export function MissingDatesTriage({
                         AI not configured
                       </span>
                     )}
+                    {coverage && (
+                      <span className="rounded-full bg-[#1a2030] px-2 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                        {coverage.with_receipt}/{coverage.total_priced} receipts
+                      </span>
+                    )}
                   </div>
                   {llmConfigured && (
-                    <span className="text-[11px] text-slate-500">
-                      Paste images (Ctrl+V / ⌘V), drag & drop, or choose PNG/JPEG/WebP (10 MB) or
-                      PDF (15 MB)
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div
+                        className="flex rounded-lg border border-[#2a3347] bg-[#131720] p-0.5 text-[11px]"
+                        role="group"
+                        aria-label="Receipt scan scope"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setScanScope("missing_receipts")}
+                          className={`rounded-md px-2 py-1 font-medium ${
+                            scanScope === "missing_receipts"
+                              ? "bg-amber-500 text-slate-950"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          All Missing Receipts ({coverage?.missing_receipt ?? totalPriced})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setScanScope("missing_dates")}
+                          className={`rounded-md px-2 py-1 font-medium ${
+                            scanScope === "missing_dates"
+                              ? "bg-amber-500 text-slate-950"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          Missing Dates Only ({coverage?.missing_date ?? missingItems.length})
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
 
@@ -929,8 +974,8 @@ export function MissingDatesTriage({
                                   : "Drop order-history screenshots or PDF receipts here"}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            Runs in the background (3 files/batch). Matched receipts and order
-                            details are archived with the record.
+                            PDFs scan 1 per call; screenshots batch 3 per call. Matched receipts &
+                            order details are archived with each record.
                           </div>
                         </div>
                       </div>
@@ -1084,6 +1129,27 @@ export function MissingDatesTriage({
                                         >
                                           {match.confidence}
                                         </span>
+                                        {match.already_dated && (
+                                          <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                                            Receipt backfill
+                                          </span>
+                                        )}
+                                        {match.already_dated &&
+                                          match.existing_purchase_date &&
+                                          match.purchase_date !== match.existing_purchase_date && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setMatchDates((prev) => ({
+                                                  ...prev,
+                                                  [match.release_id]: match.purchase_date,
+                                                }))
+                                              }
+                                              className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300 hover:bg-amber-500/20"
+                                            >
+                                              Receipt date: {match.purchase_date}
+                                            </button>
+                                          )}
                                       </div>
                                       <div className="text-[11px] text-slate-400">
                                         {match.artists.join(", ") || "Unknown Artist"} ·{" "}
@@ -1211,7 +1277,14 @@ export function MissingDatesTriage({
                   </>
                 )}
               </div>
+          )}
 
+          {missingItems.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 py-5 text-center text-xs text-emerald-400">
+              All {totalPriced} purchases have a purchase date recorded.
+            </p>
+          ) : (
+            <>
               <div className="flex flex-col gap-2 md:flex-row md:items-center">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />

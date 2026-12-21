@@ -11,7 +11,7 @@ from app.db import VinylStore
 from app.services.cover_service import inspect_image_bytes
 from app.services.llm_client import LLMClient
 
-MAX_CANDIDATES = 120
+MAX_CANDIDATES = 250
 MAX_UNMATCHED = 30
 MAX_PDF_BYTES = 15 * 1024 * 1024
 _CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
@@ -28,13 +28,20 @@ _SYSTEM_PROMPT = (
     "You extract original ORDER / PURCHASE dates and structured order details from one or more "
     "order-history screenshots or PDF receipts/invoices (Shopify, Gmail print-to-PDF, Amazon, "
     "Discogs, PlayAsia, Xianyu, etc., in English, Japanese, or Chinese) and match them to a "
-    "candidate list of vinyl records that are missing purchase dates.\n"
+    "candidate list of vinyl records (missing purchase dates and/or missing archived receipts).\n"
     "Rules:\n"
     "- Always use the ORDER / PURCHASE date, NOT the ship date, delivery date, arrival date, "
     "or release date.\n"
+    "- Some candidates may already include `existing_date` (receipt backfill mode); still match "
+    "them so the receipt and order details can be linked.\n"
     "- Only emit a match if it corresponds to a release_id in the provided candidates list.\n"
-    "- Set `source_file_index` to the 1-based attachment index where the order appears.\n"
-    "- Use title, artist, retailer, total price, and order numbers/notes to match accurately.\n"
+    "- Match primarily by album/soundtrack TITLE and ARTIST (plus retailer/order number when "
+    "shown). Do NOT reject or mis-match a release just because the candidate's `price_usd` "
+    "differs from a multi-item receipt's `order_total` (e.g. a split ledger price on a "
+    "multi-item order).\n"
+    "- Set `source_file_index` to the 1-based attachment index where the order appears (1..N). "
+    "Never set `source_file_index` to 0 — only report orders actually printed inside an attached "
+    "file, never echo candidates that do not appear in the attachment.\n"
     "- Extract nullable order fields when clearly visible: `order_number`, `retailer_detected`, "
     "`currency` (3-letter code like USD/JPY/CNY/EUR/GBP), `item_price`, `shipping_cost`, "
     "`tax_amount`, and `order_total`. Return null for any field not clearly shown.\n"
@@ -146,16 +153,35 @@ def decode_and_validate_image_data_url(image_data_url: str) -> str:
     return f"data:{content_type};base64,{normalized_b64}"
 
 
-def build_missing_date_candidates(store: VinylStore) -> list[dict[str, Any]]:
-    """Build deduped missing-date candidate dicts sorted by newest date_added first."""
+def build_triage_candidates(
+    store: VinylStore,
+    *,
+    scope: str = "missing_dates",
+) -> list[dict[str, Any]]:
+    """Build candidate dicts for missing-date triage or full receipt backfill."""
     releases = store.list_releases()
     purchases = store.list_purchases()
+    linked_ids: set[int] = set()
+    if scope == "missing_receipts":
+        with store.connect() as conn:
+            linked_ids = {
+                int(r["release_id"])
+                for r in conn.execute("SELECT DISTINCT release_id FROM release_receipts").fetchall()
+            }
+
     candidates: list[dict[str, Any]] = []
     for rel in releases:
         rid = int(rel["release_id"])
         purchase = purchases.get(rid)
-        if not purchase or (purchase.get("purchase_date") or "").strip():
+        if not purchase:
             continue
+        existing_date = (purchase.get("purchase_date") or "").strip() or None
+        if scope == "missing_receipts":
+            if rid in linked_ids:
+                continue
+        else:
+            if existing_date:
+                continue
         note_parts: list[str] = []
         for raw_note in (purchase.get("notes") or "", rel.get("notes_text") or ""):
             cleaned = raw_note.strip()
@@ -170,11 +196,30 @@ def build_missing_date_candidates(store: VinylStore) -> list[dict[str, Any]]:
                 "retailer": purchase.get("retailer") or "",
                 "price_usd": float(purchase.get("price_usd") or 0.0),
                 "notes": combined_notes,
+                "existing_date": existing_date,
                 "date_added": rel.get("date_added") or "",
             }
         )
+    if scope == "missing_receipts":
+        # Prioritize missing-date items first, then newest date_added desc within each group
+        missing_group = sorted(
+            [c for c in candidates if not c["existing_date"]],
+            key=lambda c: c["date_added"],
+            reverse=True,
+        )
+        dated_group = sorted(
+            [c for c in candidates if c["existing_date"]],
+            key=lambda c: c["date_added"],
+            reverse=True,
+        )
+        return missing_group + dated_group
     candidates.sort(key=lambda c: c["date_added"], reverse=True)
     return candidates
+
+
+def build_missing_date_candidates(store: VinylStore) -> list[dict[str, Any]]:
+    """Build deduped missing-date candidate dicts sorted by newest date_added first."""
+    return build_triage_candidates(store, scope="missing_dates")
 
 
 def normalize_iso_date(raw: Any) -> str | None:
@@ -269,21 +314,24 @@ def _normalize_source_index(raw: Any, total: int) -> int:
 
 
 def _compact_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    capped = candidates[:MAX_CANDIDATES]
+    note_limit = 90 if len(capped) > 50 else 120
     compact: list[dict[str, Any]] = []
-    for item in candidates[:MAX_CANDIDATES]:
+    for item in capped:
         notes = str(item.get("notes") or "").strip()
-        if len(notes) > 120:
-            notes = notes[:117] + "..."
-        compact.append(
-            {
-                "release_id": int(item["release_id"]),
-                "title": str(item.get("title") or ""),
-                "artists": [str(a) for a in (item.get("artists") or [])[:4]],
-                "retailer": str(item.get("retailer") or ""),
-                "price_usd": round(float(item.get("price_usd") or 0.0), 2),
-                "notes": notes,
-            }
-        )
+        if len(notes) > note_limit:
+            notes = notes[: note_limit - 3] + "..."
+        row: dict[str, Any] = {
+            "release_id": int(item["release_id"]),
+            "title": str(item.get("title") or ""),
+            "artists": [str(a) for a in (item.get("artists") or [])[:4]],
+            "retailer": str(item.get("retailer") or ""),
+            "price_usd": round(float(item.get("price_usd") or 0.0), 2),
+            "notes": notes,
+        }
+        if item.get("existing_date"):
+            row["existing_date"] = str(item["existing_date"])
+        compact.append(row)
     return compact
 
 
@@ -441,13 +489,20 @@ async def extract_purchase_dates_from_screenshots(
             ):
                 matches_by_id[rid] = candidate_match
 
+    matched_titles = {str(m["title"]).strip().lower() for m in matches_by_id.values()}
     raw_unmatched = parsed.get("unmatched")
     if isinstance(raw_unmatched, list):
         for entry in raw_unmatched:
             if not isinstance(entry, dict):
                 continue
+            src_raw = entry.get("source_file_index")
+            if isinstance(src_raw, int) and not isinstance(src_raw, bool):
+                if src_raw < 1 or src_raw > total_attachments:
+                    continue
             label = str(entry.get("label") or entry.get("title") or "").strip()[:160]
             if not label:
+                continue
+            if label.lower() in matched_titles:
                 continue
             unmatched.append(
                 {

@@ -639,6 +639,8 @@ class ScreenshotDateMatch(BaseModel):
     shipping_cost: float | None = None
     tax_amount: float | None = None
     order_total: float | None = None
+    existing_purchase_date: str | None = None
+    already_dated: bool = False
 
 
 class ScreenshotUnmatchedOrder(BaseModel):
@@ -663,6 +665,14 @@ class ScreenshotTriageResponse(BaseModel):
 
 
 TriageQueueItemStatus = Literal["queued", "scanning", "done", "error"]
+TriageScope = Literal["missing_dates", "missing_receipts"]
+
+
+class TriageReceiptCoverage(BaseModel):
+    total_priced: int = 0
+    with_receipt: int = 0
+    missing_receipt: int = 0
+    missing_date: int = 0
 
 
 class TriageQueueImageInput(BaseModel):
@@ -672,6 +682,7 @@ class TriageQueueImageInput(BaseModel):
 
 class TriageQueueEnqueueInput(BaseModel):
     images: list[TriageQueueImageInput] = Field(min_length=1, max_length=20)
+    scope: TriageScope = "missing_receipts"
 
 
 class TriageQueueApplyItem(BaseModel):
@@ -687,6 +698,7 @@ class TriageQueueItemRecord(BaseModel):
     id: int
     filename: str
     status: TriageQueueItemStatus
+    scope: TriageScope = "missing_dates"
     receipt_id: int | None = None
     content_type: str | None = None
     receipt_url: str | None = None
@@ -713,6 +725,7 @@ class TriageQueueStateResponse(BaseModel):
     llm_model: str
     running: bool = False
     counts: TriageQueueCounts
+    coverage: TriageReceiptCoverage = Field(default_factory=TriageReceiptCoverage)
     items: list[TriageQueueItemRecord] = Field(default_factory=list)
     matches: list[ScreenshotDateMatch] = Field(default_factory=list)
     unmatched: list[ScreenshotUnmatchedOrder] = Field(default_factory=list)
