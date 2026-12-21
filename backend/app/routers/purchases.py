@@ -95,11 +95,12 @@ async def triage_purchase_screenshot(
         purchase = purchases.get(rid)
         if not purchase or (purchase.get("purchase_date") or "").strip():
             continue
-        combined_notes = " | ".join(
-            part.strip()
-            for part in (purchase.get("notes") or "", rel.get("notes_text") or "")
-            if part and part.strip()
-        )
+        note_parts: list[str] = []
+        for raw_note in (purchase.get("notes") or "", rel.get("notes_text") or ""):
+            cleaned = raw_note.strip()
+            if cleaned and cleaned not in note_parts:
+                note_parts.append(cleaned)
+        combined_notes = " | ".join(note_parts)
         candidates.append(
             {
                 "release_id": rid,

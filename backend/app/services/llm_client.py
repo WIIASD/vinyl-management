@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
 
 class LLMNotConfiguredError(RuntimeError):
@@ -17,16 +21,64 @@ class LLMError(RuntimeError):
     """Raised when an upstream LLM request fails or returns invalid JSON."""
 
 
+def _coerce_json_object(parsed: Any) -> dict[str, Any] | None:
+    if isinstance(parsed, dict):
+        return parsed
+    if (
+        isinstance(parsed, list)
+        and parsed
+        and all(isinstance(item, dict) for item in parsed)
+        and any(("release_id" in item or "purchase_date" in item) for item in parsed)
+    ):
+        return {"matches": parsed, "unmatched": []}
+    return None
+
+
+def _try_parse_json_obj(candidate: str) -> dict[str, Any] | None:
+    if not candidate:
+        return None
+
+    for strict in (True, False):
+        try:
+            coerced = _coerce_json_object(json.loads(candidate, strict=strict))
+            if coerced is not None:
+                return coerced
+        except json.JSONDecodeError:
+            pass
+
+    cleaned = _TRAILING_COMMA_RE.sub(r"\1", candidate)
+    if cleaned != candidate:
+        try:
+            coerced = _coerce_json_object(json.loads(cleaned, strict=False))
+            if coerced is not None:
+                return coerced
+        except json.JSONDecodeError:
+            pass
+
+    decoder = json.JSONDecoder(strict=False)
+    for source in (candidate, cleaned) if cleaned != candidate else (candidate,):
+        brace_idx = source.find("{")
+        if brace_idx == -1:
+            continue
+        try:
+            parsed, _end = decoder.raw_decode(source, brace_idx)
+        except json.JSONDecodeError:
+            continue
+        coerced = _coerce_json_object(parsed)
+        if coerced is not None:
+            return coerced
+
+    return None
+
+
 def extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse a JSON object from model output, stripping optional markdown fences."""
+    """Parse a JSON object from model output, tolerating fences and minor quirks."""
     text = (raw_text or "").strip()
     if not text:
         raise LLMError("LLM returned an empty response")
 
-    candidates: list[str] = [text]
-    fence_match = _CODE_FENCE_RE.search(text)
-    if fence_match:
-        candidates.insert(0, fence_match.group(1).strip())
+    candidates: list[str] = [m.group(1).strip() for m in _CODE_FENCE_RE.finditer(text)]
+    candidates.append(text)
 
     start = text.find("{")
     end = text.rfind("}")
@@ -34,13 +86,8 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
         candidates.append(text[start : end + 1])
 
     for candidate in candidates:
-        if not candidate:
-            continue
-        try:
-            parsed = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(parsed, dict):
+        parsed = _try_parse_json_obj(candidate)
+        if parsed is not None:
             return parsed
 
     raise LLMError("LLM response did not contain a valid JSON object")
@@ -105,6 +152,23 @@ class LLMClient:
     def is_configured(self) -> bool:
         return bool(self.api_key)
 
+    async def _post_completion(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                return await client.post(url, json=payload, headers=headers)
+        except httpx.TimeoutException as exc:
+            raise LLMError(f"LLM request timed out after {self.timeout_seconds:g}s") from exc
+        except httpx.RequestError as exc:
+            raise LLMError(f"LLM request failed: {exc.__class__.__name__}") from exc
+
     async def chat_json(
         self,
         messages: list[dict[str, Any]],
@@ -112,6 +176,7 @@ class LLMClient:
         max_tokens: int = 1200,
         temperature: float = 0.0,
         model: str | None = None,
+        json_schema: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         if not self.api_key:
             raise LLMNotConfiguredError(
@@ -119,12 +184,17 @@ class LLMClient:
             )
 
         target_model = (model or self.default_model).strip()
+        response_format: dict[str, Any] = (
+            {"type": "json_schema", "json_schema": json_schema}
+            if json_schema is not None
+            else {"type": "json_object"}
+        )
         payload = {
             "model": target_model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
+            "response_format": response_format,
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -133,16 +203,16 @@ class LLMClient:
         }
 
         url = f"{self.base_url}/chat/completions"
-        try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout_seconds,
-                transport=self._transport,
-            ) as client:
-                resp = await client.post(url, json=payload, headers=headers)
-        except httpx.TimeoutException as exc:
-            raise LLMError(f"LLM request timed out after {self.timeout_seconds:g}s") from exc
-        except httpx.RequestError as exc:
-            raise LLMError(f"LLM request failed: {exc.__class__.__name__}") from exc
+        resp = await self._post_completion(url, payload, headers)
+
+        if resp.status_code == 400 and json_schema is not None:
+            logger.warning(
+                "LLM model %s rejected json_schema with HTTP 400 (%s); retrying with json_object",
+                target_model,
+                _extract_error_detail(resp),
+            )
+            fallback_payload = {**payload, "response_format": {"type": "json_object"}}
+            resp = await self._post_completion(url, fallback_payload, headers)
 
         if resp.status_code >= 400:
             detail = _extract_error_detail(resp)
@@ -157,11 +227,16 @@ class LLMClient:
             raise LLMError("LLM API returned unexpected response shape")
 
         choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise LLMError("LLM API returned no completion choices")
 
-        message = choices[0].get("message") if isinstance(choices[0], dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
+        choice0 = choices[0]
+        finish_reason = choice0.get("finish_reason")
+        native_finish_reason = choice0.get("native_finish_reason")
+        message = choice0.get("message") if isinstance(choice0.get("message"), dict) else {}
+        refusal = message.get("refusal")
+        content = message.get("content")
+
         if isinstance(content, list):
             text_parts = [
                 str(part.get("text") or "")
@@ -171,10 +246,13 @@ class LLMClient:
             raw_text = "\n".join(text_parts)
         elif isinstance(content, str):
             raw_text = content
+        elif refusal:
+            raise LLMError(f"LLM refused request: {str(refusal)[:200]}")
         else:
             raise LLMError("LLM completion message had no text content")
 
-        parsed = extract_json_object(raw_text)
+        if not raw_text.strip() and refusal:
+            raise LLMError(f"LLM refused request: {str(refusal)[:200]}")
 
         raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         usage: dict[str, Any] = {
@@ -184,4 +262,26 @@ class LLMClient:
             "total_tokens": _optional_int(raw_usage.get("total_tokens")),
             "cost_usd": _optional_float(raw_usage.get("cost")),
         }
+
+        try:
+            parsed = extract_json_object(raw_text)
+        except LLMError:
+            logger.warning(
+                "LLM JSON parse failed: model=%s finish_reason=%s native_finish_reason=%s "
+                "len=%d usage=%s head=%r tail=%r",
+                usage["model"],
+                finish_reason,
+                native_finish_reason,
+                len(raw_text),
+                usage,
+                raw_text[:300],
+                raw_text[-200:],
+            )
+            if finish_reason == "length" or native_finish_reason == "MAX_TOKENS":
+                raise LLMError(
+                    "LLM response was truncated before finishing JSON "
+                    "(try cropping the screenshot to fewer orders)."
+                )
+            raise
+
         return parsed, usage
