@@ -363,6 +363,57 @@ CREATE TABLE IF NOT EXISTS triage_unmatched (
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
 
+_RECEIPT_UPDATE_FIELDS = frozenset(
+    {
+        "purchase_date",
+        "order_number",
+        "retailer_detected",
+        "currency",
+        "item_price",
+        "shipping_cost",
+        "tax_amount",
+        "order_total",
+        "evidence",
+    }
+)
+
+
+def _clean_receipt_updates(
+    updates: dict[str, Any], *, require_date: bool = False
+) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for key, value in updates.items():
+        if key not in _RECEIPT_UPDATE_FIELDS:
+            continue
+        if key == "purchase_date":
+            text = str(value or "").strip()
+            if not text:
+                if require_date:
+                    raise ValueError("purchase_date cannot be empty")
+                cleaned[key] = None
+            else:
+                cleaned[key] = text[:32]
+        elif key == "order_number":
+            text = str(value or "").strip()
+            cleaned[key] = text[:120] if text else None
+        elif key == "retailer_detected":
+            text = str(value or "").strip()
+            cleaned[key] = text[:120] if text else None
+        elif key == "currency":
+            text = str(value or "").strip().upper()
+            cleaned[key] = text[:8] if text else None
+        elif key == "evidence":
+            cleaned[key] = str(value or "").strip()[:240]
+        else:
+            if value is None:
+                cleaned[key] = None
+            else:
+                num = float(value)
+                if num < 0:
+                    raise ValueError(f"{key} cannot be negative")
+                cleaned[key] = round(num, 2)
+    return cleaned
+
 
 def _normalize_match_title(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
@@ -1951,6 +2002,48 @@ class VinylStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def update_release_receipt(
+        self,
+        release_id: int,
+        receipt_id: int,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        cleaned = _clean_receipt_updates(updates, require_date=False)
+        now = utc_now_iso()
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM release_receipts WHERE release_id = ? AND receipt_id = ?",
+                (release_id, receipt_id),
+            ).fetchone()
+            if not existing:
+                return None
+            if cleaned:
+                set_clauses = [f"{col} = ?" for col in cleaned]
+                set_clauses.append("updated_at = ?")
+                params = [*cleaned.values(), now, release_id, receipt_id]
+                conn.execute(
+                    f"""
+                    UPDATE release_receipts
+                    SET {", ".join(set_clauses)}
+                    WHERE release_id = ? AND receipt_id = ?
+                    """,
+                    params,
+                )
+            row = conn.execute(
+                """
+                SELECT rr.*,
+                       pr.filename AS filename,
+                       pr.content_type AS content_type,
+                       pr.byte_size AS byte_size,
+                       pr.local_filename AS local_filename
+                FROM release_receipts rr
+                JOIN purchase_receipts pr ON pr.id = rr.receipt_id
+                WHERE rr.release_id = ? AND rr.receipt_id = ?
+                """,
+                (release_id, receipt_id),
+            ).fetchone()
+        return dict(row) if row else None
+
     def delete_release_receipt(self, release_id: int, receipt_id: int) -> tuple[bool, str | None]:
         with self.connect() as conn:
             cur = conn.execute(
@@ -2373,6 +2466,119 @@ class VinylStore:
             for r in unmatched_rows
             if not _label_matches_known_title(_normalize_match_title(str(r["label"])), known_titles)
         ]
+
+    def create_manual_triage_match(
+        self,
+        release_id: int,
+        receipt_id: int,
+        *,
+        purchase_date: str,
+        order_number: str | None = None,
+        retailer_detected: str | None = None,
+        currency: str | None = None,
+        item_price: float | None = None,
+        shipping_cost: float | None = None,
+        tax_amount: float | None = None,
+        order_total: float | None = None,
+        evidence: str = "Manually linked to receipt",
+    ) -> None:
+        release = self.get_release_by_id(release_id)
+        if not release:
+            raise LookupError(f"Release {release_id} not found in collection")
+        purchase = self.get_purchase(release_id)
+        if not purchase:
+            raise LookupError(f"No purchase entry found for release {release_id}")
+        receipt = self.get_purchase_receipt(receipt_id)
+        if not receipt:
+            raise LookupError(f"Receipt {receipt_id} not found")
+
+        cleaned = _clean_receipt_updates(
+            {
+                "purchase_date": purchase_date,
+                "order_number": order_number,
+                "retailer_detected": retailer_detected,
+                "currency": currency,
+                "item_price": item_price,
+                "shipping_cost": shipping_cost,
+                "tax_amount": tax_amount,
+                "order_total": order_total,
+                "evidence": evidence,
+            },
+            require_date=True,
+        )
+        now = utc_now_iso()
+        with self.connect() as conn:
+            q_row = conn.execute(
+                "SELECT id FROM triage_queue_items WHERE receipt_id = ? ORDER BY id DESC LIMIT 1",
+                (receipt_id,),
+            ).fetchone()
+            source_item_id = int(q_row["id"]) if q_row else None
+            conn.execute(
+                """
+                INSERT INTO triage_matches (
+                    release_id, title, artists_json, retailer, purchase_date,
+                    confidence, evidence, source_item_id, receipt_id,
+                    order_number, retailer_detected, currency, item_price,
+                    shipping_cost, tax_amount, order_total, raw_details_json,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'high', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    title = excluded.title,
+                    artists_json = excluded.artists_json,
+                    retailer = excluded.retailer,
+                    purchase_date = excluded.purchase_date,
+                    confidence = 'high',
+                    evidence = excluded.evidence,
+                    source_item_id = excluded.source_item_id,
+                    receipt_id = excluded.receipt_id,
+                    order_number = excluded.order_number,
+                    retailer_detected = excluded.retailer_detected,
+                    currency = excluded.currency,
+                    item_price = excluded.item_price,
+                    shipping_cost = excluded.shipping_cost,
+                    tax_amount = excluded.tax_amount,
+                    order_total = excluded.order_total,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    release_id,
+                    str(release.get("title") or ""),
+                    _dumps(release.get("artists") or []),
+                    str(purchase.get("retailer") or ""),
+                    cleaned["purchase_date"],
+                    cleaned.get("evidence") or "Manually linked to receipt",
+                    source_item_id,
+                    receipt_id,
+                    cleaned.get("order_number"),
+                    cleaned.get("retailer_detected"),
+                    cleaned.get("currency"),
+                    cleaned.get("item_price"),
+                    cleaned.get("shipping_cost"),
+                    cleaned.get("tax_amount"),
+                    cleaned.get("order_total"),
+                    now,
+                    now,
+                ),
+            )
+
+    def update_triage_match(self, release_id: int, updates: dict[str, Any]) -> bool:
+        cleaned = _clean_receipt_updates(updates, require_date=True)
+        now = utc_now_iso()
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT release_id FROM triage_matches WHERE release_id = ?", (release_id,)
+            ).fetchone()
+            if not existing:
+                return False
+            if cleaned:
+                set_clauses = [f"{col} = ?" for col in cleaned]
+                set_clauses.append("updated_at = ?")
+                params = [*cleaned.values(), now, release_id]
+                conn.execute(
+                    f"UPDATE triage_matches SET {', '.join(set_clauses)} WHERE release_id = ?",
+                    params,
+                )
+        return True
 
     def delete_triage_match(self, release_id: int) -> bool:
         with self.connect() as conn:

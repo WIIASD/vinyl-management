@@ -694,6 +694,27 @@ class TriageQueueApplyInput(BaseModel):
     items: list[TriageQueueApplyItem] = Field(min_length=1, max_length=100)
 
 
+class TriageMatchUpdateInput(BaseModel):
+    purchase_date: str | None = Field(default=None, max_length=32)
+    order_number: str | None = Field(default=None, max_length=120)
+    retailer_detected: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    evidence: str | None = Field(default=None, max_length=240)
+
+
+class TriageMatchCreateInput(TriageMatchUpdateInput):
+    release_id: int
+    receipt_id: int
+
+
+class ReleaseReceiptUpdateInput(TriageMatchUpdateInput):
+    pass
+
+
 class TriageQueueItemRecord(BaseModel):
     id: int
     filename: str

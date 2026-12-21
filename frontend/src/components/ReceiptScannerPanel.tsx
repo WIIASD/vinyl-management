@@ -1,4 +1,4 @@
-import { Check, FileText, Loader2, Sparkles, Upload, X } from "lucide-react";
+import { Check, Divide, FileText, Loader2, Pencil, Plus, Sparkles, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { api } from "../lib/api";
@@ -10,6 +10,7 @@ import type {
   TriageQueueStateResponse,
   TriageScope,
 } from "../types";
+import { ReleasePickerModal } from "./ReleasePickerModal";
 
 interface ReceiptScannerPanelProps {
   releases: ReleaseSummary[];
@@ -17,6 +18,25 @@ interface ReceiptScannerPanelProps {
   onQueueStateChange: (next: TriageQueueStateResponse) => void;
   onRefreshQueue: () => Promise<void>;
   onRefreshCollection: () => void;
+}
+
+interface LinkTarget {
+  receiptId: number;
+  filename: string;
+  purchaseDate?: string | null;
+  orderNumber?: string | null;
+  retailerDetected?: string | null;
+  currency?: string | null;
+  orderTotal?: number | null;
+}
+
+interface BundleGroup {
+  receiptId: number;
+  label: string;
+  orderNumber: string | null;
+  currency: string | null;
+  orderTotal: number | null;
+  matches: ScreenshotDateMatch[];
 }
 
 const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
@@ -64,6 +84,46 @@ function formatScanCost(costUsd: number | null): string | null {
   if (costUsd === 0) return "$0.00";
   if (costUsd < 0.01) return `$${costUsd.toFixed(5)}`;
   return `$${costUsd.toFixed(4)}`;
+}
+
+function parseOptionalNonNegFloat(raw: string, label: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new Error(`${label} must be a non-negative number.`);
+  }
+  return Math.round(num * 100) / 100;
+}
+
+export function splitAmountEqually(total: number, count: number): number[] {
+  if (count <= 0) return [];
+  const cents = Math.round(total * 100);
+  const base = Math.floor(cents / count);
+  const rem = cents - base * count;
+  return Array.from({ length: count }, (_, idx) => (base + (idx < rem ? 1 : 0)) / 100);
+}
+
+function resolveBundleTotal(
+  values: Array<number | null | undefined>,
+  orderTotal: number | null,
+  fallbackToOrderTotal: boolean,
+): number | null {
+  const nums = values.filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+  if (nums.length === 0) {
+    return fallbackToOrderTotal && orderTotal !== null && Number.isFinite(orderTotal)
+      ? orderTotal
+      : null;
+  }
+  if (nums.length === 1) {
+    return nums[0];
+  }
+  const sum = nums.reduce((acc, v) => acc + v, 0);
+  const allEqual = nums.every((v) => Math.abs(v - nums[0]) < 0.005);
+  if (allEqual && orderTotal !== null && orderTotal > 0 && sum > orderTotal + 0.01) {
+    return nums[0];
+  }
+  return sum;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -131,6 +191,19 @@ export function ReceiptScannerPanel({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [matchDates, setMatchDates] = useState<Record<number, string>>({});
   const [selectedMatches, setSelectedMatches] = useState<Record<number, boolean>>({});
+
+  // Inline match detail editor
+  const [editingMatchId, setEditingMatchId] = useState<number | null>(null);
+  const [editCurrency, setEditCurrency] = useState("");
+  const [editItemPrice, setEditItemPrice] = useState("");
+  const [editShipping, setEditShipping] = useState("");
+  const [editTax, setEditTax] = useState("");
+  const [editOrderTotal, setEditOrderTotal] = useState("");
+  const [editOrderNumber, setEditOrderNumber] = useState("");
+  const [editRetailer, setEditRetailer] = useState("");
+
+  // Manual bundle / missed-match linking modal
+  const [linkTarget, setLinkTarget] = useState<LinkTarget | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -326,8 +399,149 @@ export function ReceiptScannerPanel({
       if (isValidQueueResponse(next)) {
         onQueueStateChange(next);
       }
+      setEditingMatchId(null);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to clear triage queue");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const openMatchEditor = (match: ScreenshotDateMatch) => {
+    setScanError(null);
+    if (editingMatchId === match.release_id) {
+      setEditingMatchId(null);
+      return;
+    }
+    setEditingMatchId(match.release_id);
+    setEditCurrency(match.currency ?? "");
+    setEditItemPrice(match.item_price != null ? String(match.item_price) : "");
+    setEditShipping(match.shipping_cost != null ? String(match.shipping_cost) : "");
+    setEditTax(match.tax_amount != null ? String(match.tax_amount) : "");
+    setEditOrderTotal(match.order_total != null ? String(match.order_total) : "");
+    setEditOrderNumber(match.order_number ?? "");
+    setEditRetailer(match.retailer_detected ?? "");
+  };
+
+  const handleSaveMatchDetails = async (releaseId: number) => {
+    setScanError(null);
+    let payload;
+    try {
+      payload = {
+        currency: editCurrency.trim() || null,
+        item_price: parseOptionalNonNegFloat(editItemPrice, "Item price"),
+        shipping_cost: parseOptionalNonNegFloat(editShipping, "Shipping"),
+        tax_amount: parseOptionalNonNegFloat(editTax, "Tax"),
+        order_total: parseOptionalNonNegFloat(editOrderTotal, "Order total"),
+        order_number: editOrderNumber.trim() || null,
+        retailer_detected: editRetailer.trim() || null,
+      };
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Invalid numeric value");
+      return;
+    }
+
+    setSavingKey(`edit-${releaseId}`);
+    try {
+      const next = await api.updateTriageMatch(releaseId, payload);
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+      } else {
+        await onRefreshQueue();
+      }
+      setEditingMatchId(null);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to save match details");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleLinkRecordToReceipt = async (rel: ReleaseSummary) => {
+    if (!linkTarget) return;
+    setSavingKey(`link-${linkTarget.receiptId}`);
+    setScanError(null);
+    try {
+      const next = await api.createTriageMatch({
+        release_id: rel.release_id,
+        receipt_id: linkTarget.receiptId,
+        purchase_date: linkTarget.purchaseDate ?? undefined,
+        order_number: linkTarget.orderNumber ?? null,
+        retailer_detected: linkTarget.retailerDetected ?? null,
+        currency: linkTarget.currency ?? null,
+        order_total: linkTarget.orderTotal ?? null,
+        evidence: "Manually linked to receipt",
+      });
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+      } else {
+        await onRefreshQueue();
+      }
+      setLinkTarget(null);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to link record to receipt");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleSplitBundle = async (bundle: BundleGroup) => {
+    const count = bundle.matches.length;
+    if (count < 2) return;
+    const itemTotal = resolveBundleTotal(
+      bundle.matches.map((m) => m.item_price),
+      bundle.orderTotal,
+      true,
+    );
+    const shippingTotal = resolveBundleTotal(
+      bundle.matches.map((m) => m.shipping_cost),
+      bundle.orderTotal,
+      false,
+    );
+    const taxTotal = resolveBundleTotal(
+      bundle.matches.map((m) => m.tax_amount),
+      bundle.orderTotal,
+      false,
+    );
+
+    if (itemTotal === null && shippingTotal === null && taxTotal === null) {
+      setScanError("No item price, shipping, tax, or order total available to split.");
+      return;
+    }
+
+    const itemShares = itemTotal !== null ? splitAmountEqually(itemTotal, count) : null;
+    const shippingShares = shippingTotal !== null ? splitAmountEqually(shippingTotal, count) : null;
+    const taxShares = taxTotal !== null ? splitAmountEqually(taxTotal, count) : null;
+
+    setSavingKey(`split-${bundle.receiptId}`);
+    setScanError(null);
+    try {
+      let latestState: TriageQueueStateResponse | null = null;
+      for (let i = 0; i < bundle.matches.length; i += 1) {
+        const match = bundle.matches[i];
+        const patch: {
+          item_price?: number;
+          shipping_cost?: number;
+          tax_amount?: number;
+        } = {};
+        if (itemShares) patch.item_price = itemShares[i];
+        if (shippingShares) patch.shipping_cost = shippingShares[i];
+        if (taxShares) patch.tax_amount = taxShares[i];
+        const next = await api.updateTriageMatch(match.release_id, patch);
+        if (isValidQueueResponse(next)) {
+          latestState = next;
+        }
+      }
+      if (latestState) {
+        onQueueStateChange(latestState);
+      } else {
+        await onRefreshQueue();
+      }
+      if (editingMatchId !== null && bundle.matches.some((m) => m.release_id === editingMatchId)) {
+        setEditingMatchId(null);
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to split bundle amounts");
     } finally {
       setSavingKey(null);
     }
@@ -338,6 +552,9 @@ export function ReceiptScannerPanel({
     setScanError(null);
     try {
       await api.dismissTriageMatch(releaseId);
+      if (editingMatchId === releaseId) {
+        setEditingMatchId(null);
+      }
       await onRefreshQueue();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to dismiss match");
@@ -364,6 +581,9 @@ export function ReceiptScannerPanel({
       } else {
         await onRefreshQueue();
       }
+      if (editingMatchId === match.release_id) {
+        setEditingMatchId(null);
+      }
       onRefreshCollection();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to apply scanned purchase date");
@@ -380,6 +600,38 @@ export function ReceiptScannerPanel({
   const hasQueueContent = Boolean(
     queueItems.length > 0 || scanMatches.length > 0 || scanUnmatched.length > 0,
   );
+
+  const sharedBundles = useMemo<BundleGroup[]>(() => {
+    const grouped = new Map<number, ScreenshotDateMatch[]>();
+    for (const match of scanMatches) {
+      if (match.receipt_id == null) continue;
+      const list = grouped.get(match.receipt_id) ?? [];
+      list.push(match);
+      grouped.set(match.receipt_id, list);
+    }
+    const result: BundleGroup[] = [];
+    for (const [receiptId, matches] of grouped.entries()) {
+      if (matches.length < 2) continue;
+      const first = matches[0];
+      result.push({
+        receiptId,
+        label: first.receipt_filename || `Receipt #${receiptId}`,
+        orderNumber: matches.find((m) => m.order_number)?.order_number ?? null,
+        currency: matches.find((m) => m.currency)?.currency ?? null,
+        orderTotal: matches.find((m) => m.order_total != null)?.order_total ?? null,
+        matches,
+      });
+    }
+    return result;
+  }, [scanMatches]);
+
+  const linkableReleases = useMemo(() => {
+    if (!linkTarget) return [];
+    const linkedIds = new Set(
+      scanMatches.filter((m) => m.receipt_id === linkTarget.receiptId).map((m) => m.release_id),
+    );
+    return pricedReleases.filter((r) => !linkedIds.has(r.release_id));
+  }, [linkTarget, pricedReleases, scanMatches]);
 
   const selectedMatchList = useMemo(() => {
     return scanMatches.filter((m) => {
@@ -414,6 +666,7 @@ export function ReceiptScannerPanel({
       } else {
         await onRefreshQueue();
       }
+      setEditingMatchId(null);
       onRefreshCollection();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to apply selected dates");
@@ -591,13 +844,34 @@ export function ReceiptScannerPanel({
                   <span
                     key={item.id}
                     title={item.error_message || `${item.filename} (${item.status})`}
-                    className={`inline-flex max-w-[180px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
+                    className={`inline-flex max-w-[220px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
                   >
                     {item.status === "scanning" && (
                       <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
                     )}
                     <span className="truncate">{item.filename}</span>
                     <span className="shrink-0 uppercase opacity-80">{item.status}</span>
+                    {item.status === "done" && item.receipt_id != null && (
+                      <button
+                        type="button"
+                        aria-label={`Link record to ${item.filename}`}
+                        onClick={() => {
+                          const existing = scanMatches.find((m) => m.receipt_id === item.receipt_id);
+                          setLinkTarget({
+                            receiptId: item.receipt_id as number,
+                            filename: item.filename,
+                            purchaseDate: existing?.purchase_date ?? null,
+                            orderNumber: existing?.order_number ?? null,
+                            retailerDetected: existing?.retailer_detected ?? null,
+                            currency: existing?.currency ?? null,
+                            orderTotal: existing?.order_total ?? null,
+                          });
+                        }}
+                        className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-white/10 text-current hover:bg-amber-500 hover:text-slate-950"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                      </button>
+                    )}
                   </span>
                 ))}
                 {queueItems.length > 10 && (
@@ -651,6 +925,51 @@ export function ReceiptScannerPanel({
             )}
           </div>
 
+          {sharedBundles.length > 0 && (
+            <div className="space-y-2">
+              {sharedBundles.map((bundle) => {
+                const isSplitting = savingKey === `split-${bundle.receiptId}`;
+                return (
+                  <div
+                    key={bundle.receiptId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-amber-200">
+                      <span className="font-semibold">{bundle.label}</span>
+                      <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                        {bundle.matches.length} records linked
+                      </span>
+                      {bundle.orderNumber && (
+                        <span className="font-mono text-[10px] text-slate-300">
+                          Order #{bundle.orderNumber}
+                        </span>
+                      )}
+                      {bundle.orderTotal != null && (
+                        <span className="font-mono text-[10px] text-emerald-300">
+                          Total {formatOrderAmount(bundle.orderTotal, bundle.currency)}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Split bundle equally for ${bundle.label}`}
+                      disabled={savingKey !== null}
+                      onClick={() => void handleSplitBundle(bundle)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-[#0f131b] px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
+                    >
+                      {isSplitting ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Divide className="h-3 w-3" />
+                      )}
+                      Split equally
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {scanMatches.length === 0 ? (
             <p className="rounded-xl border border-dashed border-[#2a3347] py-4 text-center text-xs text-slate-400">
               {isQueueRunning
@@ -664,145 +983,289 @@ export function ReceiptScannerPanel({
                 const isChecked = Boolean(selectedMatches[match.release_id]);
                 const isApplying = savingKey === `scan-${match.release_id}`;
                 const isDismissing = savingKey === `dismiss-${match.release_id}`;
+                const isEditing = editingMatchId === match.release_id;
+                const isSavingEdit = savingKey === `edit-${match.release_id}`;
                 return (
                   <div
                     key={match.release_id}
-                    className="flex flex-col gap-2.5 rounded-xl border border-[#263044] bg-[#0f131b] p-3 lg:flex-row lg:items-center"
+                    className="space-y-2.5 rounded-xl border border-[#263044] bg-[#0f131b] p-3"
                   >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select match for ${match.title}`}
-                        checked={isChecked}
-                        onChange={(e) =>
-                          setSelectedMatches((prev) => ({
-                            ...prev,
-                            [match.release_id]: e.target.checked,
-                          }))
-                        }
-                        className="mt-1 h-4 w-4 rounded border-[#2a3347] bg-[#131720] accent-amber-500"
-                      />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-xs font-semibold text-white">
-                            {match.title}
-                          </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${CONFIDENCE_STYLES[match.confidence]}`}
-                          >
-                            {match.confidence}
-                          </span>
-                          {match.already_dated && (
-                            <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-                              Receipt backfill
+                    <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select match for ${match.title}`}
+                          checked={isChecked}
+                          onChange={(e) =>
+                            setSelectedMatches((prev) => ({
+                              ...prev,
+                              [match.release_id]: e.target.checked,
+                            }))
+                          }
+                          className="mt-1 h-4 w-4 rounded border-[#2a3347] bg-[#131720] accent-amber-500"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-xs font-semibold text-white">
+                              {match.title}
                             </span>
-                          )}
-                          {match.already_dated &&
-                            match.existing_purchase_date &&
-                            match.purchase_date !== match.existing_purchase_date && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setMatchDates((prev) => ({
-                                    ...prev,
-                                    [match.release_id]: match.purchase_date,
-                                  }))
-                                }
-                                className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300 hover:bg-amber-500/20"
-                              >
-                                Receipt date: {match.purchase_date}
-                              </button>
-                            )}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {match.artists.join(", ") || "Unknown Artist"} · {match.retailer}
-                        </div>
-                        {(match.order_number ||
-                          match.item_price != null ||
-                          match.shipping_cost != null ||
-                          match.tax_amount != null ||
-                          match.order_total != null ||
-                          match.receipt_url) && (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
-                            {match.order_number && (
-                              <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                Order #{match.order_number}
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${CONFIDENCE_STYLES[match.confidence]}`}
+                            >
+                              {match.confidence}
+                            </span>
+                            {match.already_dated && (
+                              <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                                Receipt backfill
                               </span>
                             )}
-                            {match.item_price != null && (
-                              <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                Item {formatOrderAmount(match.item_price, match.currency)}
-                              </span>
-                            )}
-                            {match.shipping_cost != null && (
-                              <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                Ship {formatOrderAmount(match.shipping_cost, match.currency)}
-                              </span>
-                            )}
-                            {match.tax_amount != null && (
-                              <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                Tax {formatOrderAmount(match.tax_amount, match.currency)}
-                              </span>
-                            )}
-                            {match.order_total != null && (
-                              <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
-                                Total {formatOrderAmount(match.order_total, match.currency)}
-                              </span>
-                            )}
-                            {match.receipt_url && (
-                              <a
-                                href={match.receipt_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded border border-[#2a3347] bg-[#131720] px-1.5 py-0.5 text-sky-300 hover:border-sky-500/40"
-                              >
-                                <FileText className="h-2.5 w-2.5" />
-                                View Receipt
-                              </a>
-                            )}
+                            {match.already_dated &&
+                              match.existing_purchase_date &&
+                              match.purchase_date !== match.existing_purchase_date && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setMatchDates((prev) => ({
+                                      ...prev,
+                                      [match.release_id]: match.purchase_date,
+                                    }))
+                                  }
+                                  className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300 hover:bg-amber-500/20"
+                                >
+                                  Receipt date: {match.purchase_date}
+                                </button>
+                              )}
                           </div>
+                          <div className="text-[11px] text-slate-400">
+                            {match.artists.join(", ") || "Unknown Artist"} · {match.retailer}
+                          </div>
+                          {(match.order_number ||
+                            match.item_price != null ||
+                            match.shipping_cost != null ||
+                            match.tax_amount != null ||
+                            match.order_total != null ||
+                            match.receipt_url) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                              {match.order_number && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Order #{match.order_number}
+                                </span>
+                              )}
+                              {match.item_price != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Item {formatOrderAmount(match.item_price, match.currency)}
+                                </span>
+                              )}
+                              {match.shipping_cost != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Ship {formatOrderAmount(match.shipping_cost, match.currency)}
+                                </span>
+                              )}
+                              {match.tax_amount != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Tax {formatOrderAmount(match.tax_amount, match.currency)}
+                                </span>
+                              )}
+                              {match.order_total != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
+                                  Total {formatOrderAmount(match.order_total, match.currency)}
+                                </span>
+                              )}
+                              {match.receipt_url && (
+                                <a
+                                  href={match.receipt_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded border border-[#2a3347] bg-[#131720] px-1.5 py-0.5 text-sky-300 hover:border-sky-500/40"
+                                >
+                                  <FileText className="h-2.5 w-2.5" />
+                                  View Receipt
+                                </a>
+                              )}
+                            </div>
+                          )}
+                          {match.evidence && (
+                            <div className="text-[11px] italic text-slate-500">
+                              “{match.evidence}”
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-6 lg:pl-0">
+                        <input
+                          type="date"
+                          aria-label={`Scanned date for ${match.title}`}
+                          value={dateVal}
+                          onChange={(e) =>
+                            setMatchDates((prev) => ({
+                              ...prev,
+                              [match.release_id]: e.target.value,
+                            }))
+                          }
+                          className="rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Edit details for ${match.title}`}
+                          disabled={savingKey !== null}
+                          onClick={() => openMatchEditor(match)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-40 ${
+                            isEditing
+                              ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                              : "border-[#2a3347] text-slate-300 hover:border-amber-500/40 hover:text-white"
+                          }`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                        {match.receipt_id != null && (
+                          <button
+                            type="button"
+                            aria-label={`Add another record to receipt for ${match.title}`}
+                            disabled={savingKey !== null}
+                            onClick={() =>
+                              setLinkTarget({
+                                receiptId: match.receipt_id as number,
+                                filename: match.receipt_filename || `Receipt #${match.receipt_id}`,
+                                purchaseDate: match.purchase_date,
+                                orderNumber: match.order_number ?? null,
+                                retailerDetected: match.retailer_detected ?? null,
+                                currency: match.currency ?? null,
+                                orderTotal: match.order_total ?? null,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                          >
+                            <Plus className="h-3 w-3" />
+                            Add Record
+                          </button>
                         )}
-                        {match.evidence && (
-                          <div className="text-[11px] italic text-slate-500">“{match.evidence}”</div>
-                        )}
+                        <button
+                          type="button"
+                          disabled={!dateVal || savingKey !== null}
+                          onClick={() => handleApplySingleMatch(match)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+                        >
+                          {isApplying ? "Applying..." : "Apply"}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Dismiss match for ${match.title}`}
+                          disabled={savingKey !== null}
+                          onClick={() => void handleDismissMatch(match.release_id)}
+                          className="inline-flex items-center justify-center rounded-lg border border-[#2a3347] p-1 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                        >
+                          {isDismissing ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <X className="h-3.5 w-3.5" />
+                          )}
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2 pl-6 lg:pl-0">
-                      <input
-                        type="date"
-                        aria-label={`Scanned date for ${match.title}`}
-                        value={dateVal}
-                        onChange={(e) =>
-                          setMatchDates((prev) => ({
-                            ...prev,
-                            [match.release_id]: e.target.value,
-                          }))
-                        }
-                        className="rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={!dateVal || savingKey !== null}
-                        onClick={() => handleApplySingleMatch(match)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+                    {isEditing && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSaveMatchDetails(match.release_id);
+                        }}
+                        className="space-y-2 border-t border-[#222938] pt-2.5"
                       >
-                        {isApplying ? "Applying..." : "Apply"}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Dismiss match for ${match.title}`}
-                        disabled={savingKey !== null}
-                        onClick={() => void handleDismissMatch(match.release_id)}
-                        className="inline-flex items-center justify-center rounded-lg border border-[#2a3347] p-1 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
-                      >
-                        {isDismissing ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <X className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Currency</span>
+                            <input
+                              type="text"
+                              placeholder="USD"
+                              value={editCurrency}
+                              onChange={(e) => setEditCurrency(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Item Price</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editItemPrice}
+                              onChange={(e) => setEditItemPrice(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Shipping</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editShipping}
+                              onChange={(e) => setEditShipping(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Tax</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editTax}
+                              onChange={(e) => setEditTax(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Order Total</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editOrderTotal}
+                              onChange={(e) => setEditOrderTotal(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Order #</span>
+                            <input
+                              type="text"
+                              value={editOrderNumber}
+                              onChange={(e) => setEditOrderNumber(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400">Retailer</span>
+                            <input
+                              type="text"
+                              value={editRetailer}
+                              onChange={(e) => setEditRetailer(e.target.value)}
+                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingMatchId(null)}
+                            className="rounded-lg border border-[#2a3347] px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isSavingEdit}
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                          >
+                            <Check className="h-3 w-3" />
+                            {isSavingEdit ? "Saving..." : "Save Details"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
                 );
               })}
@@ -832,6 +1295,19 @@ export function ReceiptScannerPanel({
           )}
         </section>
       )}
+
+      <ReleasePickerModal
+        open={linkTarget !== null}
+        title="Link Record to Receipt"
+        subtitle={
+          linkTarget
+            ? `${linkTarget.filename}${linkTarget.orderNumber ? ` · Order #${linkTarget.orderNumber}` : ""}`
+            : undefined
+        }
+        releases={linkableReleases}
+        onPick={(rel) => void handleLinkRecordToReceipt(rel)}
+        onClose={() => setLinkTarget(null)}
+      />
     </div>
   );
 }

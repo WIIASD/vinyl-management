@@ -7,12 +7,15 @@ import type {
   DiscogsUpdateInput,
   InboxItem,
   JobType,
+  ManualTriageMatchInput,
   PortfolioStats,
   PreorderRecord,
   PreorderStatus,
   PurchaseInput,
   PurchaseRecord,
+  ReceiptDetailsUpdateInput,
   ReleaseDetail,
+  ReleaseReceiptRecord,
   ScreenshotTriageResponse,
   SyncRunRecord,
   SyncStatus,
@@ -132,6 +135,15 @@ export const api = {
     }),
   deletePurchase: (releaseId: number) =>
     request<void>(`/api/collection/${releaseId}/purchase`, { method: "DELETE" }),
+  updateReleaseReceipt: (
+    releaseId: number,
+    receiptId: number,
+    payload: ReceiptDetailsUpdateInput,
+  ) =>
+    request<ReleaseReceiptRecord>(`/api/collection/${releaseId}/receipts/${receiptId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   deleteReleaseReceipt: (releaseId: number, receiptId: number) =>
     request<void>(`/api/collection/${releaseId}/receipts/${receiptId}`, { method: "DELETE" }),
 
@@ -178,6 +190,16 @@ export const api = {
     request<TriageQueueStateResponse>("/api/purchases/triage/queue/apply", {
       method: "POST",
       body: JSON.stringify({ items }),
+    }),
+  createTriageMatch: (payload: ManualTriageMatchInput) =>
+    request<TriageQueueStateResponse>("/api/purchases/triage/queue/matches", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateTriageMatch: (releaseId: number, payload: ReceiptDetailsUpdateInput) =>
+    request<TriageQueueStateResponse>(`/api/purchases/triage/queue/matches/${releaseId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
   dismissTriageMatch: (releaseId: number) =>
     request<void>(`/api/purchases/triage/queue/matches/${releaseId}`, {
