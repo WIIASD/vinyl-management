@@ -185,4 +185,128 @@ describe("CollectionPage", () => {
     expect(screen.queryByText("Offline Vinyl LP")).not.toBeInTheDocument();
     expect(screen.queryByText("Nier Automata Vinyl")).not.toBeInTheDocument();
   });
+
+  it("filters by cleaned artist and franchise, groups by franchise and artist, and opens franchise manager", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/series/status") {
+        return new Response(
+          JSON.stringify({
+            llm_configured: true,
+            llm_model: "google/gemini-2.5-flash-lite",
+            total_releases: 5,
+            tagged_count: 3,
+            standalone_count: 1,
+            untagged_count: 1,
+            manual_count: 0,
+            series: [
+              { name: "Demon Slayer", media_type: "anime", count: 2, manual_count: 0 },
+              { name: "Celeste", media_type: "game", count: 1, manual_count: 0 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const groupedItems: ReleaseSummary[] = [
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 1,
+        release_id: 1,
+        title: "Demon Slayer OST",
+        artists: ["Yuki Kajiura", "Go Shiina"],
+        series: { name: "Demon Slayer", media_type: "anime", source: "ai", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 2,
+        release_id: 2,
+        title: "Gurenge Single",
+        artists: ["Lisa (68)"],
+        series: { name: "Demon Slayer", media_type: "anime", source: "ai", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 3,
+        title: "Celeste OST",
+        artists: ["Lena Raine"],
+        series: { name: "Celeste", media_type: "game", source: "ai", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 4,
+        release_id: 4,
+        title: "Second Lisa Single",
+        artists: ["Lisa (68)"],
+        series: null,
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 5,
+        release_id: 5,
+        title: "Compilation LP",
+        artists: ["Various"],
+        series: null,
+      },
+    ];
+
+    render(
+      <CollectionPage
+        items={groupedItems}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    // Cleaned artist dropdown collapses Lisa (68) -> Lisa (2)
+    const artistSelect = screen.getByLabelText("Filter by artist");
+    await user.selectOptions(artistSelect, "Lisa");
+    expect(screen.getByText("Gurenge Single")).toBeInTheDocument();
+    expect(screen.getByText("Second Lisa Single")).toBeInTheDocument();
+    expect(screen.queryByText("Celeste OST")).not.toBeInTheDocument();
+
+    await user.selectOptions(artistSelect, "ALL");
+
+    // Franchise dropdown includes Standalone / Untagged
+    const seriesSelect = screen.getByLabelText("Filter by franchise");
+    await user.selectOptions(seriesSelect, "__UNTAGGED__");
+    expect(screen.getByText("Second Lisa Single")).toBeInTheDocument();
+    expect(screen.getByText("Compilation LP")).toBeInTheDocument();
+    expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
+
+    await user.selectOptions(seriesSelect, "ALL");
+
+    // Group by Franchise defaults to 2+ groups, hides 1-record Celeste until toggled, collapses untagged
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    expect(screen.getByRole("heading", { name: "Demon Slayer" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Celeste" })).not.toBeInTheDocument();
+    expect(screen.getByText("Standalone / Untagged (2)")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Include 1-Record/i }));
+    expect(screen.getByRole("heading", { name: "Celeste" })).toBeInTheDocument();
+
+    // Expand Standalone / Untagged bucket
+    await user.click(screen.getByRole("button", { name: /Standalone \/ Untagged \(2\)/i }));
+    expect(screen.getByText("Compilation LP")).toBeInTheDocument();
+
+    // Group by Artist clusters Lisa (2) and puts Various in collapsed bucket
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    await user.click(screen.getByRole("button", { name: "2+ Records Only" }));
+    expect(screen.getByRole("heading", { name: "Lisa" })).toBeInTheDocument();
+    expect(screen.getByText("Various Artists (1)")).toBeInTheDocument();
+
+    // Open Franchise Manager modal
+    await user.click(screen.getByRole("button", { name: /Franchises/i }));
+    expect(await screen.findByText("Franchise / Series Manager")).toBeInTheDocument();
+    expect(await screen.findByText("Auto-Tag Untagged (AI)")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });

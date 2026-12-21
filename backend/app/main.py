@@ -20,7 +20,7 @@ from app.auth import (
 )
 from app.config import Settings, load_settings
 from app.db import VinylStore
-from app.routers import auth, collection, covers, health, purchases, stats, sync, wantlist
+from app.routers import auth, collection, covers, health, purchases, series, stats, sync, wantlist
 from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
@@ -175,6 +175,7 @@ def create_app(
     app.include_router(auth.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
+    app.include_router(series.router, prefix="/api")
     app.include_router(covers.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")
     app.include_router(purchases.router, prefix="/api")

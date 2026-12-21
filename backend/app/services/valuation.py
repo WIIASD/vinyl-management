@@ -1,10 +1,34 @@
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
 from app.models import ValueSource
+
+_DISCOGS_ARTIST_NUM_RE = re.compile(r"\s*\(\d+\)\s*$")
+
+
+def clean_artist_name(raw: str) -> str:
+    """Strip trailing Discogs disambiguation suffix (e.g. ' (2)') and trim."""
+    return _DISCOGS_ARTIST_NUM_RE.sub("", str(raw or "")).strip()
+
+
+def extract_clean_artists(artists: list[str] | None) -> list[str]:
+    """Return cleaned, case-insensitively deduplicated artist names."""
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in artists or []:
+        name = clean_artist_name(raw)
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(name)
+    return cleaned
 
 
 @dataclass

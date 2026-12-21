@@ -159,6 +159,7 @@ export interface ReleaseSummary {
   track_titles: string[];
   purchase: PurchaseRecord | null;
   receipt_count?: number;
+  series?: SeriesTag | null;
   valuation: ReleaseValuation;
 }
 
@@ -221,6 +222,8 @@ export interface CollectionFacets {
   styles: string[];
   retailers: string[];
   formats: string[];
+  artists?: string[];
+  series?: string[];
   folders: FolderInfo[];
   fields: FieldInfo[];
 }
@@ -619,4 +622,61 @@ export interface ReceiptDetailsUpdateInput {
 export interface ManualTriageMatchInput extends ReceiptDetailsUpdateInput {
   release_id: number;
   receipt_id: number;
+}
+
+export type SeriesMediaType = "anime" | "game" | "movie" | "tv" | "other";
+export type SeriesSource = "ai" | "manual";
+
+export interface SeriesTag {
+  name: string;
+  media_type: SeriesMediaType;
+  source: SeriesSource;
+  confidence: TriageConfidence;
+}
+
+export interface SeriesGroupSummary {
+  name: string;
+  media_type: SeriesMediaType;
+  count: number;
+  manual_count: number;
+}
+
+export interface SeriesStatusResponse {
+  llm_configured: boolean;
+  llm_model: string;
+  total_releases: number;
+  tagged_count: number;
+  standalone_count: number;
+  untagged_count: number;
+  manual_count: number;
+  series: SeriesGroupSummary[];
+}
+
+export interface SeriesAssignmentItem {
+  release_id: number;
+  title: string;
+  series_name: string | null;
+  media_type: SeriesMediaType;
+  confidence: TriageConfidence;
+}
+
+export interface SeriesAutoTagResponse {
+  processed: number;
+  tagged: number;
+  standalone: number;
+  skipped_manual: number;
+  series_count: number;
+  usage: ScreenshotTriageUsage;
+  assignments: SeriesAssignmentItem[];
+}
+
+export interface ReleaseSeriesResponse {
+  release_id: number;
+  series: SeriesTag | null;
+}
+
+export interface SeriesRenameResponse {
+  old_name: string;
+  new_name: string | null;
+  updated: number;
 }

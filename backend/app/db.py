@@ -360,6 +360,16 @@ CREATE TABLE IF NOT EXISTS triage_unmatched (
     source_item_id INTEGER,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS release_series (
+    release_id INTEGER PRIMARY KEY,
+    series_name TEXT,
+    media_type TEXT NOT NULL DEFAULT 'other',
+    source TEXT NOT NULL DEFAULT 'manual',
+    confidence TEXT NOT NULL DEFAULT 'high',
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_release_series_name ON release_series(series_name);
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
@@ -2682,3 +2692,223 @@ class VinylStore:
                 "SELECT * FROM triage_queue_items WHERE status = 'queued' ORDER BY id ASC"
             ).fetchall()
         return [dict(r) for r in queued]
+
+    # ── Release Series / Franchise Tags ──────────────────────────────────────
+    @staticmethod
+    def _clean_series_fields(
+        series_name: str | None,
+        media_type: str = "other",
+        source: str = "manual",
+        confidence: str = "high",
+    ) -> tuple[str | None, str, str, str]:
+        cleaned_name = str(series_name).strip()[:120] if series_name is not None else ""
+        norm_name = cleaned_name or None
+        valid_media = {"anime", "game", "movie", "tv", "other"}
+        norm_media = media_type.strip().lower() if isinstance(media_type, str) else "other"
+        if norm_media not in valid_media:
+            norm_media = "other"
+        norm_source = source if source in {"ai", "manual"} else "manual"
+        norm_conf = confidence if confidence in {"high", "medium", "low"} else "high"
+        return norm_name, norm_media, norm_source, norm_conf
+
+    def list_release_series(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM release_series").fetchall()
+        return {int(row["release_id"]): dict(row) for row in rows}
+
+    def get_release_series(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM release_series WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_release_series(
+        self,
+        release_id: int,
+        *,
+        series_name: str | None,
+        media_type: str = "other",
+        source: str = "manual",
+        confidence: str = "high",
+    ) -> dict[str, Any]:
+        norm_name, norm_media, norm_source, norm_conf = self._clean_series_fields(
+            series_name, media_type=media_type, source=source, confidence=confidence
+        )
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO release_series (
+                    release_id, series_name, media_type, source, confidence, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    series_name = excluded.series_name,
+                    media_type = excluded.media_type,
+                    source = excluded.source,
+                    confidence = excluded.confidence,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, norm_name, norm_media, norm_source, norm_conf, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM release_series WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return dict(row)
+
+    def bulk_upsert_ai_series(
+        self,
+        entries: list[dict[str, Any]],
+        *,
+        overwrite_ai: bool = False,
+    ) -> tuple[int, int]:
+        now = utc_now_iso()
+        tagged_count = 0
+        standalone_count = 0
+        with self.connect() as conn:
+            existing = {
+                int(r["release_id"]): str(r["source"])
+                for r in conn.execute("SELECT release_id, source FROM release_series").fetchall()
+            }
+            for entry in entries:
+                rid = int(entry["release_id"])
+                if rid in existing:
+                    if existing[rid] == "manual" or not overwrite_ai:
+                        continue
+                norm_name, norm_media, _src, norm_conf = self._clean_series_fields(
+                    entry.get("series_name"),
+                    media_type=str(entry.get("media_type") or "other"),
+                    source="ai",
+                    confidence=str(entry.get("confidence") or "medium"),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO release_series (
+                        release_id, series_name, media_type, source, confidence, updated_at
+                    ) VALUES (?, ?, ?, 'ai', ?, ?)
+                    ON CONFLICT(release_id) DO UPDATE SET
+                        series_name = excluded.series_name,
+                        media_type = excluded.media_type,
+                        source = 'ai',
+                        confidence = excluded.confidence,
+                        updated_at = excluded.updated_at
+                    """,
+                    (rid, norm_name, norm_media, norm_conf, now),
+                )
+                existing[rid] = "ai"
+                if norm_name:
+                    tagged_count += 1
+                else:
+                    standalone_count += 1
+        return tagged_count, standalone_count
+
+    def rename_or_merge_series(
+        self,
+        old_name: str,
+        new_name: str,
+        *,
+        media_type: str | None = None,
+    ) -> int:
+        old_clean = old_name.strip()
+        if not old_clean:
+            return 0
+        new_clean = new_name.strip()[:120]
+        now = utc_now_iso()
+        valid_media = {"anime", "game", "movie", "tv", "other"}
+        norm_media = (
+            media_type.strip().lower()
+            if isinstance(media_type, str) and media_type.strip().lower() in valid_media
+            else None
+        )
+        with self.connect() as conn:
+            if not new_clean:
+                cur = conn.execute(
+                    """
+                    UPDATE release_series
+                    SET series_name = NULL,
+                        source = 'manual',
+                        confidence = 'high',
+                        updated_at = ?
+                    WHERE series_name IS NOT NULL
+                      AND LOWER(TRIM(series_name)) = LOWER(?)
+                    """,
+                    (now, old_clean),
+                )
+            elif norm_media is not None:
+                cur = conn.execute(
+                    """
+                    UPDATE release_series
+                    SET series_name = ?,
+                        media_type = ?,
+                        source = 'manual',
+                        confidence = 'high',
+                        updated_at = ?
+                    WHERE series_name IS NOT NULL
+                      AND LOWER(TRIM(series_name)) = LOWER(?)
+                    """,
+                    (new_clean, norm_media, now, old_clean),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE release_series
+                    SET series_name = ?,
+                        source = 'manual',
+                        confidence = 'high',
+                        updated_at = ?
+                    WHERE series_name IS NOT NULL
+                      AND LOWER(TRIM(series_name)) = LOWER(?)
+                    """,
+                    (new_clean, now, old_clean),
+                )
+            return int(cur.rowcount)
+
+    def list_distinct_series(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    rs.series_name AS name,
+                    rs.media_type AS media_type,
+                    rs.source AS source
+                FROM release_series rs
+                INNER JOIN (SELECT DISTINCT release_id FROM releases) rel
+                    ON rel.release_id = rs.release_id
+                WHERE rs.series_name IS NOT NULL AND TRIM(rs.series_name) != ''
+                """
+            ).fetchall()
+        grouped: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            name = str(row["name"]).strip()
+            if not name:
+                continue
+            bucket = grouped.get(name)
+            if bucket is None:
+                bucket = {
+                    "name": name,
+                    "media_counts": {},
+                    "count": 0,
+                    "manual_count": 0,
+                }
+                grouped[name] = bucket
+            bucket["count"] += 1
+            if str(row["source"]) == "manual":
+                bucket["manual_count"] += 1
+            mtype = str(row["media_type"] or "other")
+            bucket["media_counts"][mtype] = bucket["media_counts"].get(mtype, 0) + 1
+        result: list[dict[str, Any]] = []
+        for bucket in grouped.values():
+            dominant_media = max(
+                bucket["media_counts"].items(),
+                key=lambda kv: (kv[1], kv[0] != "other"),
+            )[0]
+            result.append(
+                {
+                    "name": bucket["name"],
+                    "media_type": dominant_media,
+                    "count": bucket["count"],
+                    "manual_count": bucket["manual_count"],
+                }
+            )
+        result.sort(key=lambda item: (-item["count"], item["name"].lower()))
+        return result

@@ -31,6 +31,8 @@ const EMPTY_FACETS: CollectionFacets = {
   styles: [],
   retailers: [],
   formats: [],
+  artists: [],
+  series: [],
   folders: [],
   fields: [],
 };
@@ -102,6 +104,11 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null);
+  const [pendingCollectionFilter, setPendingCollectionFilter] = useState<{
+    kind: "series" | "artist";
+    value: string;
+    seq: number;
+  } | null>(null);
 
   const authRequired = Boolean(authStatus?.auth_enabled && !authStatus.authenticated);
 
@@ -177,6 +184,28 @@ export function App() {
   const handleOpenTriage = useCallback(
     () => navigatePurchasesSubTab("triage"),
     [navigatePurchasesSubTab],
+  );
+  const handleFilterSeries = useCallback(
+    (seriesName: string) => {
+      navigate("collection");
+      setPendingCollectionFilter((cur) => ({
+        kind: "series",
+        value: seriesName,
+        seq: (cur?.seq ?? 0) + 1,
+      }));
+    },
+    [navigate],
+  );
+  const handleFilterArtist = useCallback(
+    (artistName: string) => {
+      navigate("collection");
+      setPendingCollectionFilter((cur) => ({
+        kind: "artist",
+        value: artistName,
+        seq: (cur?.seq ?? 0) + 1,
+      }));
+    },
+    [navigate],
   );
 
   const loadAll = useCallback(async () => {
@@ -331,6 +360,7 @@ export function App() {
           stats={stats}
           inboxCount={inbox.length}
           loading={loading}
+          externalFilter={pendingCollectionFilter}
           onSelectRelease={setSelectedReleaseId}
           onOpenInbox={handleOpenInbox}
           onRefresh={loadAll}
@@ -390,10 +420,13 @@ export function App() {
         folders={facets.folders}
         fields={facets.fields}
         retailers={retailers}
+        seriesOptions={facets.series ?? []}
         fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
         discogsConfigured={syncStatus?.discogs_configured ?? false}
         onClose={handleCloseDrawer}
         onChanged={loadAll}
+        onFilterSeries={handleFilterSeries}
+        onFilterArtist={handleFilterArtist}
       />
     </Layout>
   );

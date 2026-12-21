@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from app.db import VinylStore
+from app.services.llm_client import LLMClient
+from app.services.valuation import extract_clean_artists
+
+BATCH_SIZE = 50
+_VALID_MEDIA_TYPES = frozenset({"anime", "game", "movie", "tv", "other"})
+_VALID_CONFIDENCES = frozenset({"high", "medium", "low"})
+_NULL_SENTINELS = frozenset({"", "null", "none", "n/a", "na", "standalone"})
+
+_SYSTEM_PROMPT = (
+    "You classify vinyl records by the broad media franchise / IP they belong to "
+    "(anime, video game, movie, or TV series).\n"
+    "Rules:\n"
+    "- Prefer broad canonical English franchise umbrella names rather than splitting "
+    "seasons, arcs, subtitles, or spin-offs into separate franchises (for example: "
+    '"Mobile Suit Gundam", "Demon Slayer", "NieR", "The Legend of Zelda", '
+    '"Attack on Titan", "Hollow Knight", "Monster Hunter", "Celeste", '
+    '"Death Stranding", "Evangelion", "Ori", "Minecraft", "Cowboy Bebop", "Aria").\n'
+    "- Include anime/game opening & ending theme singles, character-band albums, "
+    "and tribute/piano/orchestral arrangement albums under their parent anime or game "
+    "franchise even when the franchise name does not appear in the album title. "
+    "Use artist, track titles, year, and styles to recognize them.\n"
+    "- Return series_name: null for regular studio pop/rock/folk albums, artist "
+    "greatest-hits compilations spanning unrelated works, and multi-movie composer "
+    "anthologies. Never use a recording artist's or film director's name as a franchise name.\n"
+    "- Always reuse the EXACT spelling from `existing_series` when a release belongs "
+    "to one of those franchises.\n"
+    "- Emit one entry for every `release_id` provided in `releases`, copying the exact integer "
+    "`release_id`. Set `media_type` to one of anime, game, movie, tv, or other "
+    '(use "other" when series_name is null). Set `confidence` to high, medium, or low.\n'
+    "- Output strictly a JSON object matching the schema."
+)
+
+_SERIES_JSON_SCHEMA: dict[str, Any] = {
+    "name": "release_series_classification",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "assignments": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "release_id": {"type": "integer"},
+                        "series_name": {"type": ["string", "null"]},
+                        "media_type": {
+                            "type": "string",
+                            "enum": ["anime", "game", "movie", "tv", "other"],
+                        },
+                        "confidence": {
+                            "type": "string",
+                            "enum": ["high", "medium", "low"],
+                        },
+                    },
+                    "required": ["release_id", "series_name", "media_type", "confidence"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["assignments"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _normalize_series_name(
+    raw_name: Any,
+    canonical_names: dict[str, str],
+) -> str | None:
+    if raw_name is None:
+        return None
+    text = str(raw_name).strip()[:120]
+    if text.casefold() in _NULL_SENTINELS:
+        return None
+    key = text.casefold()
+    existing = canonical_names.get(key)
+    if existing is not None:
+        return existing
+    canonical_names[key] = text
+    return text
+
+
+def _build_release_payload(rel: dict[str, Any]) -> dict[str, Any]:
+    track_titles = [
+        str(t.get("title", "")).strip()
+        for t in (rel.get("tracklist") or [])
+        if isinstance(t, dict) and str(t.get("title", "")).strip()
+    ][:6]
+    return {
+        "release_id": int(rel["release_id"]),
+        "title": str(rel.get("title") or "").strip(),
+        "artists": extract_clean_artists(rel.get("artists") or []),
+        "year": rel.get("year"),
+        "styles": [str(s).strip() for s in (rel.get("styles") or []) if str(s).strip()][:6],
+        "tracks": track_titles,
+    }
+
+
+def _sum_optional_int(a: int | None, b: int | None) -> int | None:
+    if a is None and b is None:
+        return None
+    return (a or 0) + (b or 0)
+
+
+def _sum_optional_float(a: float | None, b: float | None) -> float | None:
+    if a is None and b is None:
+        return None
+    return round((a or 0.0) + (b or 0.0), 8)
+
+
+async def auto_tag_collection_series(
+    store: VinylStore,
+    llm_client: LLMClient,
+    *,
+    mode: Literal["untagged", "retag_ai"] = "untagged",
+    batch_size: int = BATCH_SIZE,
+) -> dict[str, Any]:
+    """Classify collection releases into canonical broad media franchises using an LLM."""
+    all_releases = store.list_releases()
+    unique_releases: dict[int, dict[str, Any]] = {}
+    for rel in all_releases:
+        rid = int(rel["release_id"])
+        if rid not in unique_releases:
+            unique_releases[rid] = rel
+
+    existing_rows = store.list_release_series()
+    skipped_manual = sum(
+        1
+        for rid in unique_releases
+        if rid in existing_rows and str(existing_rows[rid].get("source")) == "manual"
+    )
+
+    targets: list[dict[str, Any]] = []
+    for rid, rel in unique_releases.items():
+        row = existing_rows.get(rid)
+        if row is None:
+            targets.append(rel)
+        elif mode == "retag_ai" and str(row.get("source")) != "manual":
+            targets.append(rel)
+
+    if not targets:
+        return {
+            "processed": 0,
+            "tagged": 0,
+            "standalone": 0,
+            "skipped_manual": skipped_manual,
+            "series_count": len(store.list_distinct_series()),
+            "usage": {
+                "model": llm_client.default_model,
+                "prompt_tokens": None,
+                "completion_tokens": None,
+                "total_tokens": None,
+                "cost_usd": None,
+            },
+            "assignments": [],
+        }
+
+    # Seed canonical names so new items snap to existing naming
+    canonical_names: dict[str, str] = {}
+    for rid, row in existing_rows.items():
+        if rid not in unique_releases:
+            continue
+        if mode == "retag_ai" and str(row.get("source")) != "manual":
+            continue
+        raw_name = row.get("series_name")
+        if raw_name and str(raw_name).strip():
+            name = str(raw_name).strip()
+            canonical_names.setdefault(name.casefold(), name)
+
+    # Sort deterministically by title so batch boundaries are stable
+    targets.sort(key=lambda r: (str(r.get("title") or "").casefold(), int(r["release_id"])))
+    effective_batch_size = max(1, int(batch_size))
+
+    all_entries: list[dict[str, Any]] = []
+    assignments_out: list[dict[str, Any]] = []
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    cost_usd: float | None = None
+    model_used = llm_client.default_model
+
+    for start in range(0, len(targets), effective_batch_size):
+        chunk = targets[start : start + effective_batch_size]
+        chunk_by_id = {int(r["release_id"]): r for r in chunk}
+        user_payload = {
+            "existing_series": sorted(canonical_names.values(), key=str.casefold),
+            "releases": [_build_release_payload(rel) for rel in chunk],
+        }
+        messages = [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ]
+        parsed, usage = await llm_client.chat_json(
+            messages,
+            max_tokens=4096,
+            temperature=0.0,
+            json_schema=_SERIES_JSON_SCHEMA,
+        )
+        model_used = str(usage.get("model") or model_used)
+        prompt_tokens = _sum_optional_int(prompt_tokens, usage.get("prompt_tokens"))
+        completion_tokens = _sum_optional_int(completion_tokens, usage.get("completion_tokens"))
+        total_tokens = _sum_optional_int(total_tokens, usage.get("total_tokens"))
+        cost_usd = _sum_optional_float(cost_usd, usage.get("cost_usd"))
+
+        raw_assignments = parsed.get("assignments")
+        if not isinstance(raw_assignments, list):
+            raw_assignments = []
+
+        seen_in_chunk: set[int] = set()
+        for item in raw_assignments:
+            if not isinstance(item, dict):
+                continue
+            try:
+                rid = int(item.get("release_id"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
+            if rid not in chunk_by_id or rid in seen_in_chunk:
+                continue
+            seen_in_chunk.add(rid)
+
+            series_name = _normalize_series_name(item.get("series_name"), canonical_names)
+            raw_media = str(item.get("media_type") or "other").strip().lower()
+            media_type = raw_media if raw_media in _VALID_MEDIA_TYPES else "other"
+            if series_name is None:
+                media_type = "other"
+            raw_conf = str(item.get("confidence") or "medium").strip().lower()
+            confidence = raw_conf if raw_conf in _VALID_CONFIDENCES else "medium"
+
+            entry = {
+                "release_id": rid,
+                "series_name": series_name,
+                "media_type": media_type,
+                "confidence": confidence,
+            }
+            all_entries.append(entry)
+            assignments_out.append(
+                {
+                    **entry,
+                    "title": str(chunk_by_id[rid].get("title") or ""),
+                }
+            )
+
+    tagged_count, standalone_count = store.bulk_upsert_ai_series(
+        all_entries,
+        overwrite_ai=(mode == "retag_ai"),
+    )
+
+    return {
+        "processed": len(all_entries),
+        "tagged": tagged_count,
+        "standalone": standalone_count,
+        "skipped_manual": skipped_manual,
+        "series_count": len(store.list_distinct_series()),
+        "usage": {
+            "model": model_used,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+            "cost_usd": cost_usd,
+        },
+        "assignments": assignments_out,
+    }
