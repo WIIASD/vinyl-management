@@ -76,6 +76,7 @@ export function ReleaseDrawer({
   const [purchaseNotes, setPurchaseNotes] = useState("");
   const [purchaseCurrency, setPurchaseCurrency] = useState("USD");
   const [origAmount, setOrigAmount] = useState<number | null>(null);
+  const [noReceipt, setNoReceipt] = useState(false);
   const [savingPurchase, setSavingPurchase] = useState(false);
 
   // Discogs form
@@ -145,6 +146,7 @@ export function ReleaseDrawer({
         setPurchaseNotes(data.purchase?.notes ?? "");
         setPurchaseCurrency(data.purchase?.currency ?? "USD");
         setOrigAmount(data.purchase?.original_amount ?? null);
+        setNoReceipt(Boolean(data.purchase?.no_receipt));
 
         setRating(data.rating || 0);
         setFolderId(data.folder_id || 1);
@@ -198,6 +200,7 @@ export function ReleaseDrawer({
         currency: purchaseCurrency,
         original_amount: origAmount ?? price,
         notes: purchaseNotes.trim() || null,
+        no_receipt: noReceipt,
       });
       const refreshed = await api.getRelease(detail.release_id);
       setDetail(refreshed);
@@ -222,6 +225,7 @@ export function ReleaseDrawer({
       setRetailer("");
       setPurchaseDate("");
       setPurchaseNotes("");
+      setNoReceipt(false);
       onChanged();
       showToast("Purchase cleared");
     } catch (err) {
@@ -510,6 +514,15 @@ export function ReleaseDrawer({
                       placeholder="Order #, shipping breakdown, condition..."
                       className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                     />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={noReceipt}
+                      onChange={(e) => setNoReceipt(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#2a3347] bg-[#0f131b] accent-amber-500"
+                    />
+                    In-person / no receipt expected
                   </label>
                   <FxShippingCalc
                     fxRates={fxRates}

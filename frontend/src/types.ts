@@ -57,6 +57,7 @@ export interface PurchaseRecord {
   currency: string;
   original_amount: number | null;
   notes: string | null;
+  no_receipt?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -68,6 +69,7 @@ export interface PurchaseInput {
   currency?: string;
   original_amount?: number | null;
   notes?: string | null;
+  no_receipt?: boolean;
 }
 
 export interface DiscogsUpdateInput {
@@ -559,6 +561,7 @@ export type TriageScope = "missing_dates" | "missing_receipts";
 export interface TriageReceiptCoverage {
   total_priced: number;
   with_receipt: number;
+  no_receipt?: number;
   missing_receipt: number;
   missing_date: number;
 }

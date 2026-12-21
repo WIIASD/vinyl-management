@@ -769,6 +769,7 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
         assert state["coverage"] == {
             "total_priced": 2,
             "with_receipt": 0,
+            "no_receipt": 0,
             "missing_receipt": 2,
             "missing_date": 1,
         }
@@ -809,6 +810,7 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
         assert applied.json()["coverage"] == {
             "total_priced": 2,
             "with_receipt": 2,
+            "no_receipt": 0,
             "missing_receipt": 0,
             "missing_date": 0,
         }
@@ -1313,3 +1315,86 @@ def test_get_archived_receipt_file_unicode_filename(tmp_path: Path) -> None:
         assert "filename*=UTF-8''" in cd
         cd.encode("latin-1")
         assert res.content == pdf_bytes
+
+
+def test_no_receipt_flag_excludes_from_missing_receipts_and_preserves_on_omit(
+    tmp_path: Path,
+) -> None:
+    from app.services.purchase_triage import build_triage_candidates
+
+    with _build_client(tmp_path / "no_rc", llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+
+        # Mark 201 as in-person / no receipt expected
+        r1 = client.put(
+            "/api/collection/201/purchase",
+            json={
+                "price_usd": 57.3,
+                "retailer": "Offline Second Hand",
+                "purchase_date": "2026-06-06",
+                "currency": "USD",
+                "original_amount": 57.3,
+                "notes": "Cash in person",
+                "no_receipt": True,
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["no_receipt"] is True
+
+        col_items = {
+            item["release_id"]: item for item in client.get("/api/collection").json()["items"]
+        }
+        assert col_items[201]["purchase"]["no_receipt"] is True
+        assert col_items[202]["purchase"]["no_receipt"] is False
+
+        cov = client.get("/api/purchases/triage/queue").json()["coverage"]
+        assert cov == {
+            "total_priced": 2,
+            "with_receipt": 0,
+            "no_receipt": 1,
+            "missing_receipt": 1,
+            "missing_date": 0,
+        }
+
+        cands = build_triage_candidates(store, scope="missing_receipts")
+        assert [c["release_id"] for c in cands] == [202]
+
+        # Updating purchase omitting no_receipt must preserve True
+        r2 = client.put(
+            "/api/collection/201/purchase",
+            json={
+                "price_usd": 57.3,
+                "retailer": "Offline Second Hand",
+                "purchase_date": "2026-06-07",
+                "currency": "USD",
+                "original_amount": 57.3,
+                "notes": "Date tweaked",
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["no_receipt"] is True
+
+        # Explicitly clearing no_receipt returns it to missing_receipts scope
+        r3 = client.put(
+            "/api/collection/201/purchase",
+            json={
+                "price_usd": 57.3,
+                "retailer": "Offline Second Hand",
+                "purchase_date": "2026-06-07",
+                "currency": "USD",
+                "original_amount": 57.3,
+                "notes": "Found receipt",
+                "no_receipt": False,
+            },
+        )
+        assert r3.status_code == 200
+        assert r3.json()["no_receipt"] is False
+        cov_after = client.get("/api/purchases/triage/queue").json()["coverage"]
+        assert cov_after["no_receipt"] == 0
+        assert cov_after["missing_receipt"] == 2
+        assert {
+            c["release_id"] for c in build_triage_candidates(store, scope="missing_receipts")
+        } == {
+            201,
+            202,
+        }

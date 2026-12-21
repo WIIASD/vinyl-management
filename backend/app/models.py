@@ -101,6 +101,7 @@ class PurchaseRecord(BaseModel):
     currency: str = "USD"
     original_amount: float | None = None
     notes: str | None = None
+    no_receipt: bool = False
     created_at: str
     updated_at: str
 
@@ -112,6 +113,7 @@ class PurchaseInput(BaseModel):
     currency: str = "USD"
     original_amount: float | None = None
     notes: str | None = None
+    no_receipt: bool | None = None
 
 
 class DiscogsUpdateInput(BaseModel):
@@ -672,6 +674,7 @@ TriageScope = Literal["missing_dates", "missing_receipts"]
 class TriageReceiptCoverage(BaseModel):
     total_priced: int = 0
     with_receipt: int = 0
+    no_receipt: int = 0
     missing_receipt: int = 0
     missing_date: int = 0
 

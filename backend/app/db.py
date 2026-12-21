@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS purchases (
     currency TEXT DEFAULT 'USD',
     original_amount REAL,
     notes TEXT,
+    no_receipt INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -493,6 +494,14 @@ class VinylStore:
     def init_db(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Idempotent migration for pre-existing purchases tables
+            p_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(purchases)").fetchall()
+            }
+            if "no_receipt" not in p_cols:
+                conn.execute(
+                    "ALTER TABLE purchases ADD COLUMN no_receipt INTEGER NOT NULL DEFAULT 0"
+                )
             # Idempotent migration for pre-existing wantlist tables
             wl_cols = {
                 str(r["name"]) for r in conn.execute("PRAGMA table_info(wantlist)").fetchall()
@@ -854,7 +863,9 @@ class VinylStore:
     # ── Purchases ────────────────────────────────────────────────────────────
     @staticmethod
     def _row_to_purchase(row: sqlite3.Row) -> dict[str, Any]:
-        return dict(row)
+        data = dict(row)
+        data["no_receipt"] = bool(data.get("no_receipt"))
+        return data
 
     def list_purchases(self) -> dict[int, dict[str, Any]]:
         with self.connect() as conn:
@@ -878,19 +889,25 @@ class VinylStore:
         currency: str = "USD",
         original_amount: float | None = None,
         notes: str | None = None,
+        no_receipt: bool | None = None,
     ) -> dict[str, Any]:
         now = utc_now_iso()
         with self.connect() as conn:
             existing = conn.execute(
-                "SELECT created_at FROM purchases WHERE release_id = ?", (release_id,)
+                "SELECT created_at, no_receipt FROM purchases WHERE release_id = ?", (release_id,)
             ).fetchone()
             created_at = existing["created_at"] if existing else now
+            effective_no_receipt = (
+                int(bool(no_receipt))
+                if no_receipt is not None
+                else (int(existing["no_receipt"]) if existing else 0)
+            )
             conn.execute(
                 """
                 INSERT INTO purchases (
                     release_id, price_usd, retailer, purchase_date, currency,
-                    original_amount, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    original_amount, notes, no_receipt, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(release_id) DO UPDATE SET
                     price_usd = excluded.price_usd,
                     retailer = excluded.retailer,
@@ -898,6 +915,7 @@ class VinylStore:
                     currency = excluded.currency,
                     original_amount = excluded.original_amount,
                     notes = excluded.notes,
+                    no_receipt = excluded.no_receipt,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -908,6 +926,7 @@ class VinylStore:
                     (currency or "USD").upper(),
                     original_amount,
                     notes.strip() if notes else None,
+                    effective_no_receipt,
                     created_at,
                     now,
                 ),
@@ -956,6 +975,10 @@ class VinylStore:
                             now,
                             now,
                         ),
+                    )
+                    conn.execute(
+                        "UPDATE purchases SET no_receipt = 0 WHERE release_id = ?",
+                        (release_id,),
                     )
                 conn.execute("DELETE FROM triage_matches WHERE release_id = ?", (release_id,))
             row = conn.execute(
@@ -2364,10 +2387,24 @@ class VinylStore:
                     """
                 ).fetchone()[0]
             )
+            no_receipt = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM purchases p
+                    WHERE p.no_receipt = 1
+                      AND NOT EXISTS (
+                          SELECT 1 FROM release_receipts rr
+                          WHERE rr.release_id = p.release_id
+                      )
+                    """
+                ).fetchone()[0]
+            )
         return {
             "total_priced": total_priced,
             "with_receipt": with_receipt,
-            "missing_receipt": max(0, total_priced - with_receipt),
+            "no_receipt": no_receipt,
+            "missing_receipt": max(0, total_priced - with_receipt - no_receipt),
             "missing_date": missing_date,
         }
 

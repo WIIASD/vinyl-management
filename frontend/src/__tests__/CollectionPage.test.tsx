@@ -140,6 +140,19 @@ describe("CollectionPage", () => {
         receipt_count: 0,
       },
       { ...SAMPLE_ITEMS[1], receipt_count: 0 },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 4,
+        release_id: 404,
+        title: "Offline Vinyl LP",
+        purchase: {
+          ...SAMPLE_ITEMS[0].purchase!,
+          release_id: 404,
+          retailer: "Offline Second Hand",
+          no_receipt: true,
+        },
+        receipt_count: 0,
+      },
     ];
 
     render(
@@ -158,11 +171,18 @@ describe("CollectionPage", () => {
     await user.selectOptions(statusSelect, "MISSING_RECEIPT");
     expect(screen.getByText("Missing Receipt LP")).toBeInTheDocument();
     expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offline Vinyl LP")).not.toBeInTheDocument();
     expect(screen.queryByText("Nier Automata Vinyl")).not.toBeInTheDocument();
+
+    await user.selectOptions(statusSelect, "NO_RECEIPT");
+    expect(screen.getByText("Offline Vinyl LP")).toBeInTheDocument();
+    expect(screen.queryByText("Missing Receipt LP")).not.toBeInTheDocument();
+    expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
 
     await user.selectOptions(statusSelect, "HAS_RECEIPT");
     expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
     expect(screen.queryByText("Missing Receipt LP")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offline Vinyl LP")).not.toBeInTheDocument();
     expect(screen.queryByText("Nier Automata Vinyl")).not.toBeInTheDocument();
   });
 });

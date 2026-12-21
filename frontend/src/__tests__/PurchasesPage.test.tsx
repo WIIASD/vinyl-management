@@ -1039,4 +1039,74 @@ describe("PurchasesPage", () => {
     await user.click(screen.getByRole("button", { name: "Toggle missing scope list" }));
     expect(screen.queryByPlaceholderText(/Filter missing records/i)).not.toBeInTheDocument();
   });
+
+  it("excludes no_receipt records from missing scope and marks records no receipt in 1 click", async () => {
+    let putBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue") {
+        return new Response(
+          JSON.stringify({
+            ...emptyQueueResponse(),
+            coverage: {
+              total_priced: 3,
+              with_receipt: 1,
+              no_receipt: 1,
+              missing_receipt: 1,
+              missing_date: 0,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/collection/201/purchase" && init?.method === "PUT") {
+        putBody = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        return new Response(JSON.stringify({ ...putBody, release_id: 201 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const mixed: ReleaseSummary[] = [
+      { ...RELEASES[0], receipt_count: 1 },
+      { ...RELEASES[1], receipt_count: 0 },
+      {
+        ...RELEASES[2],
+        receipt_count: 0,
+        purchase: { ...RELEASES[2].purchase!, no_receipt: true },
+      },
+    ];
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={mixed}
+        retailers={["Amazon", "Xianyu", "PlayAsia"]}
+        onRefresh={onRefresh}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("1/2 receipts")).toBeInTheDocument();
+    expect(screen.getByText("1 no receipt")).toBeInTheDocument();
+    expect(screen.getByText("Missing Receipts Scope (1)")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Toggle missing scope list" }));
+    expect(screen.getByText("Fog Hill OST")).toBeInTheDocument();
+    expect(screen.queryByText("Aria Due")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Mark Fog Hill OST as no receipt" }));
+    await waitFor(() => {
+      expect(putBody).toMatchObject({
+        price_usd: 57.3,
+        retailer: "Xianyu",
+        no_receipt: true,
+      });
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
 });

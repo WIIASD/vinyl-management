@@ -53,7 +53,7 @@ export function CollectionPage({
   const [retailerFilter, setRetailerFilter] = useState("ALL");
   const [formatFilter, setFormatFilter] = useState("ALL");
   const [purchaseFilter, setPurchaseFilter] = useState<
-    "ALL" | "PRICED" | "MISSING" | "HAS_RECEIPT" | "MISSING_RECEIPT" | "MISSING_DATE"
+    "ALL" | "PRICED" | "MISSING" | "HAS_RECEIPT" | "MISSING_RECEIPT" | "NO_RECEIPT" | "MISSING_DATE"
   >("ALL");
   const [minRating, setMinRating] = useState(0);
   const [sortBy, setSortBy] = useState<SortKey>("date_added");
@@ -109,9 +109,13 @@ export function CollectionPage({
       if (purchaseFilter === "PRICED" && !item.purchase) return false;
       if (purchaseFilter === "MISSING" && item.purchase) return false;
       if (purchaseFilter === "HAS_RECEIPT" && (item.receipt_count ?? 0) === 0) return false;
-      if (purchaseFilter === "MISSING_RECEIPT" && (!item.purchase || (item.receipt_count ?? 0) > 0)) {
+      if (
+        purchaseFilter === "MISSING_RECEIPT" &&
+        (!item.purchase || (item.receipt_count ?? 0) > 0 || Boolean(item.purchase.no_receipt))
+      ) {
         return false;
       }
+      if (purchaseFilter === "NO_RECEIPT" && !item.purchase?.no_receipt) return false;
       if (
         purchaseFilter === "MISSING_DATE" &&
         (!item.purchase || Boolean((item.purchase.purchase_date ?? "").trim()))
@@ -460,6 +464,7 @@ export function CollectionPage({
                   | "MISSING"
                   | "HAS_RECEIPT"
                   | "MISSING_RECEIPT"
+                  | "NO_RECEIPT"
                   | "MISSING_DATE",
               )
             }
@@ -470,6 +475,7 @@ export function CollectionPage({
             <option value="MISSING">Missing Purchase Data</option>
             <option value="MISSING_RECEIPT">Missing Receipt</option>
             <option value="HAS_RECEIPT">Has Archived Receipt</option>
+            <option value="NO_RECEIPT">No Receipt (In-Person)</option>
             <option value="MISSING_DATE">Missing Purchase Date</option>
           </select>
           <select

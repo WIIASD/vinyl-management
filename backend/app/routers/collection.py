@@ -334,6 +334,7 @@ async def upsert_purchase(
         currency=payload.currency,
         original_amount=payload.original_amount,
         notes=payload.notes,
+        no_receipt=payload.no_receipt,
     )
     return PurchaseRecord(**saved)
 
