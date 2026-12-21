@@ -561,4 +561,134 @@ describe("MissingDatesTriage", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss match for Aria Tre" }));
     expect(await screen.findByText("Extracted Matches (2)")).toBeInTheDocument();
   });
+
+  it("supports All Missing Receipts backfill scope even when all records are already dated", async () => {
+    const datedOnlyReleases: ReleaseSummary[] = [RELEASES[0]];
+    const sentScopes: string[] = [];
+    let appliedPayload: unknown = null;
+
+    const queueWithBackfill = {
+      llm_configured: true,
+      llm_model: "google/gemini-2.5-flash-lite",
+      running: false,
+      counts: { queued: 0, scanning: 0, done: 1, error: 0, total: 1 },
+      coverage: { total_priced: 1, with_receipt: 0, missing_receipt: 1, missing_date: 0 },
+      items: [
+        {
+          id: 1,
+          filename: "amazon.pdf",
+          status: "done",
+          scope: "missing_receipts",
+          match_count: 1,
+          unmatched_count: 0,
+          total_tokens: 400,
+          cost_usd: 0.00005,
+          model: "google/gemini-2.5-flash-lite",
+          error_message: null,
+          created_at: "2026-12-21T00:00:00Z",
+          updated_at: "2026-12-21T00:00:01Z",
+        },
+      ],
+      matches: [
+        {
+          release_id: 101,
+          title: "Already Dated LP",
+          artists: ["Sample Artist"],
+          retailer: "Amazon",
+          purchase_date: "2026-01-09",
+          existing_purchase_date: "2026-01-10",
+          already_dated: true,
+          confidence: "high",
+          evidence: "Amazon receipt",
+        },
+      ],
+      unmatched: [],
+      usage: {
+        model: "google/gemini-2.5-flash-lite",
+        prompt_tokens: 350,
+        completion_tokens: 50,
+        total_tokens: 400,
+        cost_usd: 0.00005,
+      },
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            ...queueWithBackfill,
+            counts: { queued: 0, scanning: 0, done: 0, error: 0, total: 0 },
+            items: [],
+            matches: [],
+            usage: {
+              model: "google/gemini-2.5-flash-lite",
+              prompt_tokens: null,
+              completion_tokens: null,
+              total_tokens: null,
+              cost_usd: null,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/purchases/triage/queue" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body || "{}")) as { scope: string };
+        sentScopes.push(body.scope);
+        return new Response(JSON.stringify(queueWithBackfill), { status: 202 });
+      }
+      if (url === "/api/purchases/triage/queue/apply" && init?.method === "POST") {
+        appliedPayload = JSON.parse(String(init.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            ...queueWithBackfill,
+            coverage: { total_priced: 1, with_receipt: 1, missing_receipt: 0, missing_date: 0 },
+            matches: [],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <MissingDatesTriage
+        releases={datedOnlyReleases}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    // Scanner remains visible even though all records already have purchase dates
+    expect(await screen.findByText("All 1 purchases have a purchase date recorded.")).toBeInTheDocument();
+    expect(await screen.findByText("0/1 receipts")).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(
+      "Upload buying-history screenshots or PDFs",
+    ) as HTMLInputElement;
+    const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]);
+    await user.upload(fileInput, new File([pdfBytes], "amazon.pdf", { type: "application/pdf" }));
+
+    expect(sentScopes).toEqual(["missing_receipts"]);
+    expect(await screen.findByText("Receipt backfill")).toBeInTheDocument();
+    // Preserves existing date by default
+    expect(screen.getByLabelText("Scanned date for Already Dated LP")).toHaveValue("2026-01-10");
+    // Offers 1-click button to adopt receipt date when different
+    await user.click(screen.getByRole("button", { name: "Receipt date: 2026-01-09" }));
+    expect(screen.getByLabelText("Scanned date for Already Dated LP")).toHaveValue("2026-01-09");
+
+    await user.click(screen.getByRole("button", { name: "Apply Selected (1)" }));
+    await waitFor(() => {
+      expect(appliedPayload).toEqual({
+        items: [{ release_id: 101, purchase_date: "2026-01-09" }],
+      });
+    });
+
+    // Scope toggle sends missing_dates when switched
+    await user.click(screen.getByRole("button", { name: /Missing Dates Only/i }));
+    await user.upload(fileInput, new File([pdfBytes], "amazon2.pdf", { type: "application/pdf" }));
+    expect(sentScopes).toEqual(["missing_receipts", "missing_dates"]);
+  });
 });

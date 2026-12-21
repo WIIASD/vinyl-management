@@ -651,40 +651,86 @@ def _make_pdf_data_url() -> tuple[bytes, str]:
 def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> None:
     pdf_bytes, pdf_url = _make_pdf_data_url()
     png_url = _make_png_data_url()
-    captured: dict = {}
+    captured_calls: list[dict] = []
 
     def mixed_handler(request: httpx.Request) -> httpx.Response:
-        captured.update(json.loads(request.content.decode("utf-8")))
-        reply = {
-            "matches": [
-                {
-                    "release_id": 201,
-                    "purchase_date": "2026-06-05",
-                    "confidence": "high",
-                    "evidence": "Order #XY12345 total 399 CNY",
-                    "source_file_index": 2,
-                    "order_number": "XY12345",
-                    "retailer_detected": "Xianyu",
-                    "currency": "cny",
-                    "item_price": 350.0,
-                    "shipping_cost": 49.0,
-                    "tax_amount": 0.0,
-                    "order_total": 399.0,
-                }
-            ],
-            "unmatched": [],
-        }
+        body = json.loads(request.content.decode("utf-8"))
+        captured_calls.append(body)
+        user_parts = body["messages"][1]["content"]
+        has_pdf = any(p.get("type") == "file" for p in user_parts)
+        if has_pdf:
+            reply = {
+                "matches": [
+                    {
+                        "release_id": 201,
+                        "purchase_date": "2026-06-05",
+                        "confidence": "high",
+                        "evidence": "Order #XY12345 total 399 CNY",
+                        "source_file_index": 1,
+                        "order_number": "XY12345",
+                        "retailer_detected": "Xianyu",
+                        "currency": "cny",
+                        "item_price": 350.0,
+                        "shipping_cost": 49.0,
+                        "tax_amount": 0.0,
+                        "order_total": 399.0,
+                    },
+                    {
+                        "release_id": 202,
+                        "purchase_date": "2026-01-09",
+                        "confidence": "high",
+                        "evidence": "Already Dated LP receipt",
+                        "source_file_index": 1,
+                        "order_number": "AMZ-202",
+                        "retailer_detected": "Amazon",
+                        "currency": "USD",
+                        "item_price": 25.0,
+                        "shipping_cost": 0.0,
+                        "tax_amount": 5.0,
+                        "order_total": 30.0,
+                    },
+                ],
+                "unmatched": [
+                    {
+                        "label": "Ghost Echo",
+                        "purchase_date": None,
+                        "evidence": "echoed note",
+                        "source_file_index": 0,
+                    },
+                    {
+                        "label": "Fog Hill OST",
+                        "purchase_date": None,
+                        "evidence": "duplicate",
+                        "source_file_index": 1,
+                    },
+                    {
+                        "label": "Other Vinyl",
+                        "purchase_date": "2026-03-01",
+                        "evidence": "Order #O1",
+                        "source_file_index": 1,
+                    },
+                ],
+            }
+            usage = {
+                "prompt_tokens": 500,
+                "completion_tokens": 90,
+                "total_tokens": 590,
+                "cost": 0.00009,
+            }
+        else:
+            reply = {"matches": [], "unmatched": []}
+            usage = {
+                "prompt_tokens": 200,
+                "completion_tokens": 10,
+                "total_tokens": 210,
+                "cost": 0.00002,
+            }
         return httpx.Response(
             200,
             json={
                 "model": "google/gemini-2.5-flash-lite",
                 "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
-                "usage": {
-                    "prompt_tokens": 500,
-                    "completion_tokens": 90,
-                    "total_tokens": 590,
-                    "cost": 0.00009,
-                },
+                "usage": usage,
             },
         )
 
@@ -693,26 +739,43 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
         enq = client.post(
             "/api/purchases/triage/queue",
             json={
+                "scope": "missing_receipts",
                 "images": [
                     {"filename": "blank.png", "image_data_url": png_url},
                     {"filename": "receipt.pdf", "image_data_url": pdf_url},
-                ]
+                ],
             },
         )
         assert enq.status_code == 202
         state = _wait_for_queue_idle(client)
 
-        # Verify OpenRouter payload used native PDF plugin & file part
-        assert captured["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}]
-        user_parts = captured["messages"][1]["content"]
-        assert any(p.get("type") == "image_url" for p in user_parts)
-        assert any(
-            p.get("type") == "file" and p["file"]["filename"] == "receipt.pdf" for p in user_parts
+        assert len(captured_calls) == 2
+        pdf_call = next(c for c in captured_calls if c.get("plugins"))
+        png_call = next(c for c in captured_calls if not c.get("plugins"))
+        assert pdf_call["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}]
+        assert sum(1 for p in pdf_call["messages"][1]["content"] if p.get("type") == "file") == 1
+        assert (
+            sum(1 for p in pdf_call["messages"][1]["content"] if p.get("type") == "image_url") == 0
+        )
+        assert (
+            sum(1 for p in png_call["messages"][1]["content"] if p.get("type") == "image_url") == 1
         )
 
-        # Verify source_file_index=2 linked receipt.pdf & extracted order details
-        assert len(state["matches"]) == 1
-        m = state["matches"][0]
+        pdf_user_text = pdf_call["messages"][1]["content"][0]["text"]
+        assert "Already Dated LP" in pdf_user_text
+        assert '"existing_date": "2026-01-10"' in pdf_user_text
+
+        assert [u["label"] for u in state["unmatched"]] == ["Other Vinyl"]
+        assert state["coverage"] == {
+            "total_priced": 2,
+            "with_receipt": 0,
+            "missing_receipt": 2,
+            "missing_date": 1,
+        }
+
+        by_id = {m["release_id"]: m for m in state["matches"]}
+        assert set(by_id) == {201, 202}
+        m = by_id[201]
         assert m["receipt_filename"] == "receipt.pdf"
         assert m["order_number"] == "XY12345"
         assert m["currency"] == "CNY"
@@ -720,21 +783,36 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
         assert m["shipping_cost"] == 49.0
         assert m["tax_amount"] == 0.0
         assert m["order_total"] == 399.0
+        assert m["already_dated"] is False
         receipt_id = m["receipt_id"]
         assert receipt_id is not None
+
+        m2 = by_id[202]
+        assert m2["already_dated"] is True
+        assert m2["existing_purchase_date"] == "2026-01-10"
+        assert m2["purchase_date"] == "2026-01-09"
 
         receipts_dir = tmp_path / "pdfq" / "receipts"
         assert len(list(receipts_dir.iterdir())) == 2
 
-        # Apply via batch apply endpoint
         applied = client.post(
             "/api/purchases/triage/queue/apply",
-            json={"items": [{"release_id": 201, "purchase_date": "2026-06-04"}]},
+            json={
+                "items": [
+                    {"release_id": 201, "purchase_date": "2026-06-04"},
+                    {"release_id": 202, "purchase_date": "2026-01-10"},
+                ]
+            },
         )
         assert applied.status_code == 200
         assert applied.json()["matches"] == []
+        assert applied.json()["coverage"] == {
+            "total_priced": 2,
+            "with_receipt": 2,
+            "missing_receipt": 0,
+            "missing_date": 0,
+        }
 
-        # Collection detail includes archived receipt + order details
         detail = client.get("/api/collection/201").json()
         assert len(detail["receipts"]) == 1
         rr = detail["receipts"][0]
@@ -745,22 +823,23 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
         assert rr["order_total"] == 399.0
         assert rr["file_url"] == f"/api/receipts/{receipt_id}/file"
 
-        # Serve archived PDF inline with nosniff
         file_res = client.get(rr["file_url"])
         assert file_res.status_code == 200
         assert file_res.headers["content-type"] == "application/pdf"
         assert file_res.headers["x-content-type-options"] == "nosniff"
         assert file_res.content == pdf_bytes
 
-        # Clear prunes unlinked blank.png but preserves linked receipt.pdf
         assert client.delete("/api/purchases/triage/queue").status_code == 200
         remaining_files = [p.name for p in receipts_dir.iterdir()]
         assert len(remaining_files) == 1
         assert remaining_files[0].endswith(".pdf")
 
-        # Deleting the release receipt unlinks and deletes the now-orphaned PDF
+        # Unlink from 201: PDF stays because 202 still links it
         assert client.delete(f"/api/collection/201/receipts/{receipt_id}").status_code == 204
-        assert client.delete(f"/api/collection/201/receipts/{receipt_id}").status_code == 404
+        assert len(list(receipts_dir.iterdir())) == 1
+        # Unlink from 202: PDF is now orphaned and deleted
+        assert client.delete(f"/api/collection/202/receipts/{receipt_id}").status_code == 204
+        assert client.delete(f"/api/collection/202/receipts/{receipt_id}").status_code == 404
         assert list(receipts_dir.iterdir()) == []
         assert client.get("/api/collection/201").json()["receipts"] == []
 

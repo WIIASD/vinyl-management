@@ -129,7 +129,7 @@ async def enqueue_triage_queue(
     queue_service = request.app.state.triage_queue
     images = [(img.filename, img.image_data_url) for img in payload.images]
     try:
-        state = queue_service.enqueue(images)
+        state = queue_service.enqueue(images, scope=payload.scope)
     except LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (ValueError, CoverError) as exc:

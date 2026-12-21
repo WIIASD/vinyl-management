@@ -10,7 +10,7 @@ from typing import Any
 from app.db import VinylStore
 from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.purchase_triage import (
-    build_missing_date_candidates,
+    build_triage_candidates,
     decode_receipt_data_url_bytes,
     extract_purchase_dates_from_screenshots,
     normalize_iso_date,
@@ -111,7 +111,12 @@ class TriageQueueService:
         if self._worker_task is None or self._worker_task.done():
             self._worker_task = asyncio.create_task(self._run_worker())
 
-    def enqueue(self, files: list[tuple[str, str]]) -> dict[str, Any]:
+    def enqueue(
+        self,
+        files: list[tuple[str, str]],
+        *,
+        scope: str = "missing_receipts",
+    ) -> dict[str, Any]:
         if not self.llm_client.is_configured:
             raise LLMNotConfiguredError(
                 "LLM provider is not configured. "
@@ -149,6 +154,9 @@ class TriageQueueService:
                     "file_path": str(dest),
                     "receipt_id": int(receipt["id"]),
                     "content_type": content_type,
+                    "scope": scope
+                    if scope in ("missing_dates", "missing_receipts")
+                    else "missing_receipts",
                 }
             )
 
@@ -213,7 +221,8 @@ class TriageQueueService:
                 await asyncio.gather(*list(self._active_batch_tasks), return_exceptions=True)
 
     async def _process_batch(self, batch: list[dict[str, Any]]) -> None:
-        candidates = build_missing_date_candidates(self.store)
+        batch_scope = str(batch[0].get("scope") or "missing_dates")
+        candidates = build_triage_candidates(self.store, scope=batch_scope)
         loaded_items: list[tuple[dict[str, Any], str]] = []
 
         for item in batch:
@@ -376,6 +385,7 @@ class TriageQueueService:
                     "id": int(row["id"]),
                     "filename": str(row["filename"]),
                     "status": status,
+                    "scope": str(row.get("scope") or "missing_dates"),
                     "receipt_id": receipt_id,
                     "content_type": row.get("content_type"),
                     "receipt_url": (
@@ -406,6 +416,7 @@ class TriageQueueService:
             "llm_model": self.llm_client.default_model,
             "running": running,
             "counts": counts,
+            "coverage": self.store.get_receipt_coverage(),
             "items": items_out,
             "matches": matches,
             "unmatched": unmatched,
