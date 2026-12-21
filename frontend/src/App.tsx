@@ -16,6 +16,7 @@ import type {
   NavTab,
   PortfolioStats,
   PreorderRecord,
+  PurchasesSubTab,
   ReleaseSummary,
   SyncRunRecord,
   SyncStatus,
@@ -42,17 +43,48 @@ const DEFAULT_FX_RATES: Record<string, number> = {
   GBP: 1.27,
 };
 
-function parseHashTab(): NavTab {
-  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0].toLowerCase();
-  if (raw === "stats" || raw === "portfolio") return "stats";
-  if (raw === "purchases" || raw === "preorders" || raw === "inbox") return "purchases";
-  if (raw === "wantlist") return "wantlist";
-  if (raw === "settings") return "settings";
-  return "collection";
+function parseHashRoute(): { tab: NavTab; purchasesSubTab: PurchasesSubTab } {
+  const parts = window.location.hash
+    .replace(/^#\/?/, "")
+    .split("?")[0]
+    .toLowerCase()
+    .split("/");
+  const head = parts[0] || "";
+  const sub = parts[1] || "";
+
+  if (head === "stats" || head === "portfolio") {
+    return { tab: "stats", purchasesSubTab: "receipts" };
+  }
+  if (head === "wantlist") {
+    return { tab: "wantlist", purchasesSubTab: "receipts" };
+  }
+  if (head === "settings") {
+    return { tab: "settings", purchasesSubTab: "receipts" };
+  }
+  if (head === "preorders") {
+    return { tab: "purchases", purchasesSubTab: "orders" };
+  }
+  if (head === "inbox") {
+    return { tab: "purchases", purchasesSubTab: "triage" };
+  }
+  if (head === "purchases") {
+    if (sub === "orders" || sub === "preorders") {
+      return { tab: "purchases", purchasesSubTab: "orders" };
+    }
+    if (sub === "triage" || sub === "inbox" || sub === "dates") {
+      return { tab: "purchases", purchasesSubTab: "triage" };
+    }
+    return { tab: "purchases", purchasesSubTab: "receipts" };
+  }
+  return { tab: "collection", purchasesSubTab: "receipts" };
 }
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>(parseHashTab);
+  const initialRoute = parseHashRoute();
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
+    initialRoute.purchasesSubTab,
+  );
   const [items, setItems] = useState<ReleaseSummary[]>([]);
   const [facets, setFacets] = useState<CollectionFacets>(EMPTY_FACETS);
   const [stats, setStats] = useState<PortfolioStats | null>(null);
@@ -70,7 +102,6 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null);
-  const [focusTriageToken, setFocusTriageToken] = useState(0);
 
   const authRequired = Boolean(authStatus?.auth_enabled && !authStatus.authenticated);
 
@@ -107,23 +138,46 @@ export function App() {
   }, [checkAuth]);
 
   useEffect(() => {
-    const onHash = () => setActiveTab(parseHashTab());
+    const onHash = () => {
+      const next = parseHashRoute();
+      setActiveTab(next.tab);
+      if (next.tab === "purchases") {
+        setPurchasesSubTab(next.purchasesSubTab);
+      }
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const navigate = useCallback((tab: NavTab) => {
-    const path = tab === "collection" ? "#/" : `#/${tab}`;
+  const navigatePurchasesSubTab = useCallback((subTab: PurchasesSubTab) => {
+    const path = `#/purchases/${subTab}`;
     if (window.location.hash !== path) window.location.hash = path;
-    setActiveTab(tab);
+    setActiveTab("purchases");
+    setPurchasesSubTab(subTab);
   }, []);
 
+  const navigate = useCallback(
+    (tab: NavTab) => {
+      if (tab === "purchases") {
+        navigatePurchasesSubTab("receipts");
+        return;
+      }
+      const path = tab === "collection" ? "#/" : `#/${tab}`;
+      if (window.location.hash !== path) window.location.hash = path;
+      setActiveTab(tab);
+    },
+    [navigatePurchasesSubTab],
+  );
+
   const handleCloseDrawer = useCallback(() => setSelectedReleaseId(null), []);
-  const handleOpenInbox = useCallback(() => navigate("purchases"), [navigate]);
-  const handleOpenTriage = useCallback(() => {
-    navigate("purchases");
-    setFocusTriageToken((n) => n + 1);
-  }, [navigate]);
+  const handleOpenInbox = useCallback(
+    () => navigatePurchasesSubTab("triage"),
+    [navigatePurchasesSubTab],
+  );
+  const handleOpenTriage = useCallback(
+    () => navigatePurchasesSubTab("triage"),
+    [navigatePurchasesSubTab],
+  );
 
   const loadAll = useCallback(async () => {
     try {
@@ -301,7 +355,8 @@ export function App() {
           retailers={retailers}
           onRefresh={loadAll}
           onSelectRelease={setSelectedReleaseId}
-          focusTriageToken={focusTriageToken}
+          activeSubTab={purchasesSubTab}
+          onSelectSubTab={navigatePurchasesSubTab}
         />
       )}
 

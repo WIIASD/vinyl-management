@@ -953,3 +953,125 @@ def test_triage_queue_fallback_on_batch_error_and_security_matrix(tmp_path: Path
             == 403
         )
         assert ro_client.delete("/api/purchases/triage/queue").status_code == 403
+
+
+def test_list_triage_unmatched_suppresses_archived_receipts(tmp_path: Path) -> None:
+    with _build_client(tmp_path / "suppress", llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+        store.upsert_releases_bulk(
+            [
+                {
+                    "instance_id": 10,
+                    "release_id": 301,
+                    "folder_id": 1,
+                    "date_added": "2025-12-01T00:00:00Z",
+                    "rating": 0,
+                    "title": "NieR: Become As Gods",
+                    "artists": ["Keiichi Okabe"],
+                    "year": 2024,
+                    "genres": ["Stage & Screen"],
+                    "styles": ["Soundtrack"],
+                    "labels": [],
+                    "formats": [],
+                    "cover_image": None,
+                    "thumb": None,
+                    "master_id": None,
+                    "tracklist": [],
+                    "identifiers": [],
+                    "community": {},
+                    "videos": [],
+                    "notes": [],
+                    "media_condition": None,
+                    "sleeve_condition": None,
+                    "notes_text": None,
+                    "lowest_price": 40.0,
+                    "num_for_sale": 2,
+                    "price_updated_at": None,
+                    "details_fetched_at": None,
+                    "synced_at": None,
+                },
+                {
+                    "instance_id": 11,
+                    "release_id": 302,
+                    "folder_id": 1,
+                    "date_added": "2025-12-01T00:00:00Z",
+                    "rating": 0,
+                    "title": "Aria",
+                    "artists": ["Artist"],
+                    "year": 2024,
+                    "genres": [],
+                    "styles": [],
+                    "labels": [],
+                    "formats": [],
+                    "cover_image": None,
+                    "thumb": None,
+                    "master_id": None,
+                    "tracklist": [],
+                    "identifiers": [],
+                    "community": {},
+                    "videos": [],
+                    "notes": [],
+                    "media_condition": None,
+                    "sleeve_condition": None,
+                    "notes_text": None,
+                    "lowest_price": 40.0,
+                    "num_for_sale": 1,
+                    "price_updated_at": None,
+                    "details_fetched_at": None,
+                    "synced_at": None,
+                },
+            ]
+        )
+        receipt = store.get_or_create_purchase_receipt(
+            sha256="abc123",
+            filename="order.pdf",
+            content_type="application/pdf",
+            file_ext="pdf",
+            local_filename="abc123.pdf",
+            byte_size=1234,
+        )
+        store.upsert_release_receipt(301, int(receipt["id"]), purchase_date="2024-12-02")
+        store.upsert_release_receipt(302, int(receipt["id"]), purchase_date="2024-12-02")
+
+        store.upsert_triage_unmatched(
+            [
+                {
+                    "label": "nier - become as gods!",
+                    "purchase_date": "2024-12-02",
+                    "evidence": "exact normalized match",
+                },
+                {
+                    "label": "Square Enix - NieR: Become As Gods (Vinyl LP)",
+                    "purchase_date": "2024-12-02",
+                    "evidence": "wrapped title match",
+                },
+                {
+                    "label": "NieR: Glory To Mankind",
+                    "purchase_date": "2024-12-02",
+                    "evidence": "different release",
+                },
+                {
+                    "label": "Mariah Carey Holiday",
+                    "purchase_date": "2024-12-02",
+                    "evidence": "short title Aria must not substring match",
+                },
+                {
+                    "label": "Aria",
+                    "purchase_date": "2024-12-02",
+                    "evidence": "exact short title match",
+                },
+            ]
+        )
+
+        direct = store.list_triage_unmatched()
+        assert [item["label"] for item in direct] == [
+            "NieR: Glory To Mankind",
+            "Mariah Carey Holiday",
+        ]
+
+        res = client.get("/api/purchases/triage/queue")
+        assert res.status_code == 200
+        assert [item["label"] for item in res.json()["unmatched"]] == [
+            "NieR: Glory To Mankind",
+            "Mariah Carey Holiday",
+        ]
