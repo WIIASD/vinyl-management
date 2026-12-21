@@ -320,8 +320,9 @@ describe("MissingDatesTriage", () => {
     expect(await screen.findByText("google/gemini-2.5-flash-lite")).toBeInTheDocument();
 
     const fileInput = screen.getByLabelText(
-      "Upload buying-history screenshot",
+      "Upload buying-history screenshots",
     ) as HTMLInputElement;
+    expect(fileInput.multiple).toBe(true);
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const file = new File([pngBytes], "orders.png", { type: "image/png" });
     await user.upload(fileInput, file);
@@ -359,5 +360,153 @@ describe("MissingDatesTriage", () => {
     });
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Extracted Matches (1)")).toBeInTheDocument();
+  });
+
+  it("uploads multiple screenshots in one selection and merges matches and usage totals", async () => {
+    let scanCall = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/status") {
+        return new Response(
+          JSON.stringify({
+            llm_configured: true,
+            llm_model: "google/gemini-2.5-flash-lite",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/purchases/triage/screenshot" && init?.method === "POST") {
+        scanCall += 1;
+        if (scanCall === 1) {
+          return new Response(
+            JSON.stringify({
+              matches: [
+                {
+                  release_id: 201,
+                  title: "Fog Hill OST",
+                  artists: ["Sample Artist"],
+                  retailer: "Xianyu",
+                  purchase_date: "2026-06-01",
+                  confidence: "low",
+                  evidence: "Blurry date",
+                },
+                {
+                  release_id: 301,
+                  title: "Aria Due",
+                  artists: ["Sample Artist"],
+                  retailer: "PlayAsia",
+                  purchase_date: "2026-08-12",
+                  confidence: "high",
+                  evidence: "Order 2026-08-12",
+                },
+              ],
+              unmatched: [],
+              usage: {
+                model: "google/gemini-2.5-flash-lite",
+                prompt_tokens: 400,
+                completion_tokens: 60,
+                total_tokens: 460,
+                cost_usd: 0.000064,
+              },
+              candidates_considered: 3,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            matches: [
+              {
+                release_id: 201,
+                title: "Fog Hill OST",
+                artists: ["Sample Artist"],
+                retailer: "Xianyu",
+                purchase_date: "2026-06-05",
+                confidence: "high",
+                evidence: "Order placed 2026-06-05",
+              },
+              {
+                release_id: 302,
+                title: "Aria Tre",
+                artists: ["Sample Artist"],
+                retailer: "PlayAsia",
+                purchase_date: "2026-08-13",
+                confidence: "medium",
+                evidence: "Order 2026-08-13",
+              },
+            ],
+            unmatched: [],
+            usage: {
+              model: "google/gemini-2.5-flash-lite",
+              prompt_tokens: 420,
+              completion_tokens: 70,
+              total_tokens: 490,
+              cost_usd: 0.00007,
+            },
+            candidates_considered: 3,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <MissingDatesTriage
+        releases={RELEASES}
+        onRefresh={onRefresh}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("google/gemini-2.5-flash-lite")).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(
+      "Upload buying-history screenshots",
+    ) as HTMLInputElement;
+    expect(fileInput.multiple).toBe(true);
+
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const file1 = new File([pngBytes], "orders-1.png", { type: "image/png" });
+    const file2 = new File([pngBytes], "orders-2.png", { type: "image/png" });
+    await user.upload(fileInput, [file1, file2]);
+
+    expect(await screen.findByText("Extracted Matches (3)")).toBeInTheDocument();
+    expect(scanCall).toBe(2);
+    expect(screen.getByText("950 tok")).toBeInTheDocument();
+    expect(screen.getByText("$0.00013")).toBeInTheDocument();
+    expect(screen.getByLabelText("Scanned date for Fog Hill OST")).toHaveValue("2026-06-05");
+    expect(screen.getByRole("button", { name: "Apply Selected (3)" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Apply Selected (3)" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/201/purchase",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.stringContaining('"purchase_date":"2026-06-05"'),
+        }),
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/301/purchase",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.stringContaining('"purchase_date":"2026-08-12"'),
+        }),
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/302/purchase",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.stringContaining('"purchase_date":"2026-08-13"'),
+        }),
+      );
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 });
