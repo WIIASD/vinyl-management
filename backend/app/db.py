@@ -270,7 +270,51 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS triage_queue_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    file_path TEXT,
+    match_count INTEGER NOT NULL DEFAULT 0,
+    unmatched_count INTEGER NOT NULL DEFAULT 0,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    total_tokens INTEGER,
+    cost_usd REAL,
+    model TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_triage_queue_status_id
+    ON triage_queue_items(status, id);
+
+CREATE TABLE IF NOT EXISTS triage_matches (
+    release_id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    artists_json TEXT NOT NULL,
+    retailer TEXT NOT NULL,
+    purchase_date TEXT NOT NULL,
+    confidence TEXT NOT NULL DEFAULT 'medium',
+    evidence TEXT NOT NULL DEFAULT '',
+    source_item_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS triage_unmatched (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    purchase_date TEXT,
+    evidence TEXT NOT NULL DEFAULT '',
+    source_item_id INTEGER,
+    created_at TEXT NOT NULL
+);
 """
+
+_TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
 
 
 def utc_now_iso() -> str:
@@ -729,6 +773,8 @@ class VinylStore:
                     now,
                 ),
             )
+            if (purchase_date or "").strip():
+                conn.execute("DELETE FROM triage_matches WHERE release_id = ?", (release_id,))
             row = conn.execute(
                 "SELECT * FROM purchases WHERE release_id = ?", (release_id,)
             ).fetchone()
@@ -1648,3 +1694,305 @@ class VinylStore:
                 return None
             conn.execute("DELETE FROM cover_overrides WHERE release_id = ?", (release_id,))
         return dict(row)
+
+    # ── Screenshot Triage Queue ──────────────────────────────────────────────
+    def enqueue_triage_items(self, items: list[dict[str, str]]) -> list[dict[str, Any]]:
+        if not items:
+            return []
+        now = utc_now_iso()
+        inserted_ids: list[int] = []
+        with self.connect() as conn:
+            for item in items:
+                cur = conn.execute(
+                    """
+                    INSERT INTO triage_queue_items (
+                        filename, status, file_path, created_at, updated_at
+                    ) VALUES (?, 'queued', ?, ?, ?)
+                    """,
+                    (item["filename"], item["file_path"], now, now),
+                )
+                inserted_ids.append(int(cur.lastrowid))
+            placeholders = ",".join("?" for _ in inserted_ids)
+            rows = conn.execute(
+                f"SELECT * FROM triage_queue_items WHERE id IN ({placeholders}) ORDER BY id ASC",
+                inserted_ids,
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def claim_next_triage_batch(self, limit: int = 3) -> list[dict[str, Any]]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM triage_queue_items WHERE status = 'queued' ORDER BY id ASC LIMIT ?",
+                (max(1, limit),),
+            ).fetchall()
+            if not rows:
+                return []
+            ids = [int(r["id"]) for r in rows]
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(
+                f"""
+                UPDATE triage_queue_items
+                SET status = 'scanning', updated_at = ?
+                WHERE status = 'queued' AND id IN ({placeholders})
+                """,
+                [now, *ids],
+            )
+            claimed = conn.execute(
+                f"SELECT * FROM triage_queue_items WHERE id IN ({placeholders}) "
+                "AND status = 'scanning' ORDER BY id ASC",
+                ids,
+            ).fetchall()
+        return [dict(r) for r in claimed]
+
+    def complete_triage_item(
+        self,
+        item_id: int,
+        *,
+        match_count: int = 0,
+        unmatched_count: int = 0,
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+        total_tokens: int | None = None,
+        cost_usd: float | None = None,
+        model: str | None = None,
+    ) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE triage_queue_items
+                SET status = 'done',
+                    file_path = NULL,
+                    match_count = ?,
+                    unmatched_count = ?,
+                    prompt_tokens = ?,
+                    completion_tokens = ?,
+                    total_tokens = ?,
+                    cost_usd = ?,
+                    model = ?,
+                    error_message = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    match_count,
+                    unmatched_count,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    cost_usd,
+                    model,
+                    now,
+                    item_id,
+                ),
+            )
+
+    def fail_triage_item(self, item_id: int, error_message: str) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE triage_queue_items
+                SET status = 'error',
+                    file_path = NULL,
+                    error_message = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (error_message[:400], now, item_id),
+            )
+
+    def upsert_triage_matches(
+        self,
+        matches: list[dict[str, Any]],
+        *,
+        source_item_id: int | None = None,
+    ) -> None:
+        if not matches:
+            return
+        now = utc_now_iso()
+        with self.connect() as conn:
+            for match in matches:
+                rid = int(match["release_id"])
+                incoming_conf = str(match.get("confidence") or "medium").lower()
+                if incoming_conf not in _TRIAGE_CONFIDENCE_RANK:
+                    incoming_conf = "medium"
+                existing = conn.execute(
+                    "SELECT confidence FROM triage_matches WHERE release_id = ?", (rid,)
+                ).fetchone()
+                if existing:
+                    existing_rank = _TRIAGE_CONFIDENCE_RANK.get(
+                        str(existing["confidence"] or "medium").lower(), 2
+                    )
+                    if _TRIAGE_CONFIDENCE_RANK[incoming_conf] <= existing_rank:
+                        continue
+                conn.execute(
+                    """
+                    INSERT INTO triage_matches (
+                        release_id, title, artists_json, retailer, purchase_date,
+                        confidence, evidence, source_item_id, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(release_id) DO UPDATE SET
+                        title = excluded.title,
+                        artists_json = excluded.artists_json,
+                        retailer = excluded.retailer,
+                        purchase_date = excluded.purchase_date,
+                        confidence = excluded.confidence,
+                        evidence = excluded.evidence,
+                        source_item_id = excluded.source_item_id,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        rid,
+                        str(match.get("title") or ""),
+                        _dumps(match.get("artists") or []),
+                        str(match.get("retailer") or ""),
+                        str(match["purchase_date"]),
+                        incoming_conf,
+                        str(match.get("evidence") or "")[:240],
+                        source_item_id,
+                        now,
+                        now,
+                    ),
+                )
+
+    def upsert_triage_unmatched(
+        self,
+        unmatched: list[dict[str, Any]],
+        *,
+        source_item_id: int | None = None,
+        cap: int = 30,
+    ) -> None:
+        if not unmatched:
+            return
+        now = utc_now_iso()
+        with self.connect() as conn:
+            current_count = int(conn.execute("SELECT COUNT(*) FROM triage_unmatched").fetchone()[0])
+            if current_count >= cap:
+                return
+            for item in unmatched:
+                if current_count >= cap:
+                    break
+                label = str(item.get("label") or "").strip()[:160]
+                if not label:
+                    continue
+                purchase_date = item.get("purchase_date")
+                dedupe_key = f"{label.lower()}|{purchase_date or ''}"
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO triage_unmatched (
+                        dedupe_key, label, purchase_date, evidence, source_item_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        dedupe_key,
+                        label,
+                        purchase_date,
+                        str(item.get("evidence") or "")[:240],
+                        source_item_id,
+                        now,
+                    ),
+                )
+                if cur.rowcount > 0:
+                    current_count += 1
+
+    def list_triage_queue_items(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM triage_queue_items ORDER BY id ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def list_triage_matches(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT tm.*
+                FROM triage_matches tm
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM purchases p
+                    WHERE p.release_id = tm.release_id
+                      AND TRIM(COALESCE(p.purchase_date, '')) != ''
+                )
+                """
+            ).fetchall()
+        items = [
+            {
+                "release_id": int(r["release_id"]),
+                "title": r["title"],
+                "artists": _loads(r["artists_json"], []),
+                "retailer": r["retailer"],
+                "purchase_date": r["purchase_date"],
+                "confidence": r["confidence"],
+                "evidence": r["evidence"] or "",
+            }
+            for r in rows
+        ]
+        items.sort(
+            key=lambda m: (
+                -_TRIAGE_CONFIDENCE_RANK.get(str(m["confidence"]).lower(), 2),
+                str(m["title"]).lower(),
+            )
+        )
+        return items
+
+    def list_triage_unmatched(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT label, purchase_date, evidence FROM triage_unmatched ORDER BY id ASC"
+            ).fetchall()
+        return [
+            {
+                "label": r["label"],
+                "purchase_date": r["purchase_date"],
+                "evidence": r["evidence"] or "",
+            }
+            for r in rows
+        ]
+
+    def delete_triage_match(self, release_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM triage_matches WHERE release_id = ?", (release_id,))
+        return cur.rowcount > 0
+
+    def clear_triage_queue(self) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT file_path FROM triage_queue_items WHERE file_path IS NOT NULL"
+            ).fetchall()
+            paths = [str(r["file_path"]) for r in rows if r["file_path"]]
+            conn.execute("DELETE FROM triage_queue_items")
+            conn.execute("DELETE FROM triage_matches")
+            conn.execute("DELETE FROM triage_unmatched")
+        return paths
+
+    def recover_interrupted_triage_items(self) -> list[dict[str, Any]]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM triage_queue_items WHERE status = 'scanning' ORDER BY id ASC"
+            ).fetchall()
+            for row in rows:
+                item_id = int(row["id"])
+                raw_path = row["file_path"]
+                if raw_path and Path(str(raw_path)).is_file():
+                    conn.execute(
+                        "UPDATE triage_queue_items SET status = 'queued', updated_at = ? "
+                        "WHERE id = ?",
+                        (now, item_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE triage_queue_items
+                        SET status = 'error',
+                            file_path = NULL,
+                            error_message = 'Interrupted by server restart',
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (now, item_id),
+                    )
+            queued = conn.execute(
+                "SELECT * FROM triage_queue_items WHERE status = 'queued' ORDER BY id ASC"
+            ).fetchall()
+        return [dict(r) for r in queued]

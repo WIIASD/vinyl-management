@@ -26,6 +26,7 @@ from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
 from app.services.sync_service import SyncService
+from app.services.triage_queue import TriageQueueService
 from app.services.wantlist_monitor import WantlistMonitorService
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ def create_app(
     store: VinylStore | None = None,
     discogs_client: DiscogsClient | None = None,
     llm_client: LLMClient | None = None,
+    triage_queue: TriageQueueService | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     resolved_store = store or VinylStore(resolved_settings.db_path)
@@ -71,6 +73,11 @@ def create_app(
         default_model=resolved_settings.llm_model,
         timeout_seconds=resolved_settings.llm_timeout_seconds,
     )
+    resolved_triage_queue = triage_queue or TriageQueueService(
+        resolved_store,
+        resolved_llm,
+        queue_dir=resolved_settings.data_dir / "triage_queue",
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -85,9 +92,11 @@ def create_app(
             import_legacy_json_dir(resolved_store, resolved_settings.legacy_vinyl_dir)
         resolved_sync.start_scheduler()
         resolved_monitor.start()
+        resolved_triage_queue.start()
         try:
             yield
         finally:
+            await resolved_triage_queue.stop()
             await resolved_monitor.stop()
             await resolved_sync.stop_scheduler()
 
@@ -107,6 +116,7 @@ def create_app(
     app.state.wantlist_monitor = resolved_monitor
     app.state.cover_service = resolved_covers
     app.state.llm_client = resolved_llm
+    app.state.triage_queue = resolved_triage_queue
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 

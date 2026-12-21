@@ -16,6 +16,7 @@ import type {
   ScreenshotTriageResponse,
   SyncRunRecord,
   SyncStatus,
+  TriageQueueStateResponse,
   TriageStatusResponse,
   UnassignedRecord,
   WantlistAlertRecord,
@@ -160,6 +161,20 @@ export const api = {
     request<ScreenshotTriageResponse>("/api/purchases/triage/screenshot", {
       method: "POST",
       body: JSON.stringify({ image_data_url: imageDataUrl }),
+    }),
+  getTriageQueue: () => request<TriageQueueStateResponse>("/api/purchases/triage/queue"),
+  enqueueTriageScreenshots: (images: Array<{ filename: string; image_data_url: string }>) =>
+    request<TriageQueueStateResponse>("/api/purchases/triage/queue", {
+      method: "POST",
+      body: JSON.stringify({ images }),
+    }),
+  dismissTriageMatch: (releaseId: number) =>
+    request<void>(`/api/purchases/triage/queue/matches/${releaseId}`, {
+      method: "DELETE",
+    }),
+  clearTriageQueue: () =>
+    request<TriageQueueStateResponse>("/api/purchases/triage/queue", {
+      method: "DELETE",
     }),
 
   getPreorders: () => request<PreorderRecord[]>("/api/preorders"),

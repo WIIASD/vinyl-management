@@ -515,3 +515,38 @@ export interface ScreenshotTriageResponse {
   usage: ScreenshotTriageUsage;
   candidates_considered: number;
 }
+
+export type TriageQueueItemStatus = "queued" | "scanning" | "done" | "error";
+
+export interface TriageQueueItemRecord {
+  id: number;
+  filename: string;
+  status: TriageQueueItemStatus;
+  match_count: number;
+  unmatched_count: number;
+  total_tokens: number | null;
+  cost_usd: number | null;
+  model: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TriageQueueCounts {
+  queued: number;
+  scanning: number;
+  done: number;
+  error: number;
+  total: number;
+}
+
+export interface TriageQueueStateResponse {
+  llm_configured: boolean;
+  llm_model: string;
+  running: boolean;
+  counts: TriageQueueCounts;
+  items: TriageQueueItemRecord[];
+  matches: ScreenshotDateMatch[];
+  unmatched: ScreenshotUnmatchedOrder[];
+  usage: ScreenshotTriageUsage;
+}
