@@ -13,13 +13,32 @@ from app.models import (
     ReleaseReceiptRecord,
     ReleaseReceiptUpdateInput,
     ReleaseSummary,
+    SeriesTag,
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
 from app.services.purchase_triage import normalize_iso_date
-from app.services.valuation import compute_release_valuation, extract_format_tags
+from app.services.valuation import (
+    compute_release_valuation,
+    extract_clean_artists,
+    extract_format_tags,
+)
 
 router = APIRouter(prefix="/collection", tags=["collection"])
+
+
+def _series_tag_from_row(row: dict | None) -> SeriesTag | None:
+    if not row:
+        return None
+    raw_name = row.get("series_name")
+    if not raw_name or not str(raw_name).strip():
+        return None
+    return SeriesTag(
+        name=str(raw_name).strip(),
+        media_type=row.get("media_type") or "other",
+        source=row.get("source") or "manual",
+        confidence=row.get("confidence") or "high",
+    )
 
 
 def _build_release_summary(
@@ -29,6 +48,7 @@ def _build_release_summary(
     floor: float,
     cover_override: dict | None = None,
     receipt_count: int = 0,
+    series_row: dict | None = None,
 ) -> ReleaseSummary:
     purchase_price = (
         float(purchase["price_usd"]) if purchase and purchase.get("price_usd") is not None else None
@@ -76,6 +96,7 @@ def _build_release_summary(
         track_titles=track_titles,
         purchase=PurchaseRecord(**purchase) if purchase else None,
         receipt_count=receipt_count,
+        series=_series_tag_from_row(series_row),
         valuation=val.to_dict(),
     )
 
@@ -91,16 +112,20 @@ async def list_collection(request: Request) -> CollectionResponse:
     last_known = store.get_last_known_prices(floor=floor)
     cover_overrides = store.list_cover_overrides()
     receipt_counts = store.get_receipt_counts()
+    series_map = store.list_release_series()
 
     items: list[ReleaseSummary] = []
     genres: set[str] = set()
     styles: set[str] = set()
     formats: set[str] = set()
     retailers: set[str] = set()
+    artists_by_lower: dict[str, str] = {}
+    series_names: set[str] = set()
 
     for rel in releases:
         rid = int(rel["release_id"])
         purchase = purchases.get(rid)
+        series_row = series_map.get(rid)
         items.append(
             _build_release_summary(
                 rel,
@@ -109,11 +134,18 @@ async def list_collection(request: Request) -> CollectionResponse:
                 floor,
                 cover_override=cover_overrides.get(rid),
                 receipt_count=receipt_counts.get(rid, 0),
+                series_row=series_row,
             )
         )
         genres.update(rel.get("genres") or [])
         styles.update(rel.get("styles") or [])
         formats.update(extract_format_tags(rel.get("formats") or []))
+        for artist in extract_clean_artists(rel.get("artists") or []):
+            artists_by_lower.setdefault(artist.casefold(), artist)
+        if series_row and series_row.get("series_name"):
+            s_name = str(series_row["series_name"]).strip()
+            if s_name:
+                series_names.add(s_name)
         if purchase and purchase.get("retailer"):
             retailers.add(str(purchase["retailer"]))
 
@@ -122,6 +154,8 @@ async def list_collection(request: Request) -> CollectionResponse:
         styles=sorted(styles),
         retailers=sorted(retailers),
         formats=sorted(formats),
+        artists=sorted(artists_by_lower.values(), key=str.casefold),
+        series=sorted(series_names, key=str.casefold),
         folders=store.list_folders(),
         fields=store.list_fields(),
     )
@@ -175,6 +209,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         floor,
         cover_override=cover_override,
         receipt_count=len(receipts),
+        series_row=store.get_release_series(release_id),
     )
     history = [
         {

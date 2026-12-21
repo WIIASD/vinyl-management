@@ -7,9 +7,14 @@ import { CoverArt } from "./CoverArt";
 interface ReleaseCardProps {
   item: ReleaseSummary;
   onSelect: (releaseId: number) => void;
+  hideSeriesBadge?: boolean;
 }
 
-export const ReleaseCard = memo(function ReleaseCard({ item, onSelect }: ReleaseCardProps) {
+export const ReleaseCard = memo(function ReleaseCard({
+  item,
+  onSelect,
+  hideSeriesBadge = false,
+}: ReleaseCardProps) {
   const gain = item.valuation.gain_usd;
   const gainPct = item.valuation.gain_pct;
   const hasGain = gain !== null && gainPct !== null;
@@ -49,6 +54,11 @@ export const ReleaseCard = memo(function ReleaseCard({ item, onSelect }: Release
         <p className="line-clamp-1 text-xs text-slate-400">
           {item.artists.join(", ") || "Unknown Artist"}
         </p>
+        {item.series && !hideSeriesBadge && (
+          <span className="mt-0.5 inline-flex max-w-full self-start truncate rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/20">
+            {item.series.name}
+          </span>
+        )}
 
         <div className="mt-auto flex items-end justify-between gap-2 pt-2">
           <div>

@@ -140,3 +140,25 @@ export function valueSourceLabel(source: string): string {
       return "Unlisted";
   }
 }
+
+const DISCOGS_ARTIST_NUM_RE = /\s*\(\d+\)\s*$/;
+
+export function cleanArtistName(name: string): string {
+  return String(name || "")
+    .replace(DISCOGS_ARTIST_NUM_RE, "")
+    .trim();
+}
+
+export function extractCleanArtists(artists: string[] | null | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of artists || []) {
+    const cleaned = cleanArtistName(raw);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}

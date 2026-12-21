@@ -2,18 +2,28 @@ import {
   AlertCircle,
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
+  ChevronDown,
+  ChevronRight,
   Grid3x3,
   ImagePlus,
+  Layers,
   List,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { ReleaseTable } from "../components/ReleaseTable";
-import { extractFormatTags, formatPct, formatUsd } from "../lib/format";
-import type { CollectionFacets, PortfolioStats, ReleaseSummary } from "../types";
+import { mediaTypeLabel, SeriesManagerModal } from "../components/SeriesManagerModal";
+import { extractCleanArtists, extractFormatTags, formatPct, formatUsd } from "../lib/format";
+import type {
+  CollectionFacets,
+  PortfolioStats,
+  ReleaseSummary,
+  SeriesMediaType,
+} from "../types";
 
 interface CollectionPageProps {
   items: ReleaseSummary[];
@@ -21,6 +31,7 @@ interface CollectionPageProps {
   stats: PortfolioStats | null;
   inboxCount: number;
   loading: boolean;
+  externalFilter?: { kind: "series" | "artist"; value: string; seq: number } | null;
   onSelectRelease: (releaseId: number) => void;
   onOpenInbox: () => void;
   onRefresh?: () => void;
@@ -37,12 +48,35 @@ type SortKey =
   | "gain_pct"
   | "rating";
 
+type GroupMode = "none" | "series" | "artist";
+
+interface GroupedSection {
+  key: string;
+  title: string;
+  mediaType?: SeriesMediaType;
+  items: ReleaseSummary[];
+  totalValue: number;
+  totalPaid: number;
+  pricedCount: number;
+}
+
+const VARIOUS_ARTIST_NAMES = new Set(["various", "various artists"]);
+const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }> = [
+  { value: "ALL", label: "All Types" },
+  { value: "anime", label: "Anime" },
+  { value: "game", label: "Game" },
+  { value: "movie", label: "Movie" },
+  { value: "tv", label: "TV" },
+  { value: "other", label: "Other" },
+];
+
 export function CollectionPage({
   items,
   facets,
   stats,
   inboxCount,
   loading,
+  externalFilter = null,
   onSelectRelease,
   onOpenInbox,
   onRefresh,
@@ -52,6 +86,12 @@ export function CollectionPage({
   const [genreFilter, setGenreFilter] = useState("ALL");
   const [retailerFilter, setRetailerFilter] = useState("ALL");
   const [formatFilter, setFormatFilter] = useState("ALL");
+  const [seriesFilter, setSeriesFilter] = useState("ALL");
+  const [artistFilter, setArtistFilter] = useState("ALL");
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
+  const [groupBy, setGroupBy] = useState<GroupMode>("none");
+  const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
+  const [showOtherBucket, setShowOtherBucket] = useState(false);
   const [purchaseFilter, setPurchaseFilter] = useState<
     "ALL" | "PRICED" | "MISSING" | "HAS_RECEIPT" | "MISSING_RECEIPT" | "NO_RECEIPT" | "MISSING_DATE"
   >("ALL");
@@ -60,12 +100,58 @@ export function CollectionPage({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
+  const [seriesModalOpen, setSeriesModalOpen] = useState(false);
+  const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const flaggedCoversCount = useMemo(
     () => items.filter((item) => item.cover_audit?.status === "flagged").length,
     [items],
   );
+
+  const seriesCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      if (item.series?.name) {
+        map.set(item.series.name, (map.get(item.series.name) ?? 0) + 1);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [items]);
+
+  const taggedCount = useMemo(
+    () => items.filter((item) => Boolean(item.series?.name)).length,
+    [items],
+  );
+
+  const artistCounts = useMemo(() => {
+    const map = new Map<string, { display: string; count: number }>();
+    for (const item of items) {
+      for (const artist of extractCleanArtists(item.artists)) {
+        const key = artist.toLowerCase();
+        const existing = map.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          map.set(key, { display: artist, count: 1 });
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.display.localeCompare(b.display));
+  }, [items]);
+
+  useEffect(() => {
+    if (!externalFilter) return;
+    if (externalFilter.kind === "series") {
+      setSeriesFilter(externalFilter.value);
+      setArtistFilter("ALL");
+    } else {
+      setArtistFilter(externalFilter.value);
+      setSeriesFilter("ALL");
+    }
+    setMediaTypeFilter("ALL");
+    setGroupBy("none");
+  }, [externalFilter?.seq]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -106,6 +192,29 @@ export function CollectionPage({
       if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
         return false;
       }
+      if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
+      if (
+        seriesFilter !== "ALL" &&
+        seriesFilter !== "__UNTAGGED__" &&
+        item.series?.name !== seriesFilter
+      ) {
+        return false;
+      }
+      if (
+        artistFilter !== "ALL" &&
+        !extractCleanArtists(item.artists).some(
+          (a) => a.toLowerCase() === artistFilter.toLowerCase(),
+        )
+      ) {
+        return false;
+      }
+      if (
+        groupBy === "series" &&
+        mediaTypeFilter !== "ALL" &&
+        item.series?.media_type !== mediaTypeFilter
+      ) {
+        return false;
+      }
       if (purchaseFilter === "PRICED" && !item.purchase) return false;
       if (purchaseFilter === "MISSING" && item.purchase) return false;
       if (purchaseFilter === "HAS_RECEIPT" && (item.receipt_count ?? 0) === 0) return false;
@@ -128,6 +237,9 @@ export function CollectionPage({
         const hay = [
           item.title,
           ...item.artists,
+          ...extractCleanArtists(item.artists),
+          item.series?.name || "",
+          item.series?.media_type || "",
           ...item.labels.map((l) => `${l.name} ${l.catno || ""}`),
           ...item.styles,
           ...item.genres,
@@ -175,11 +287,131 @@ export function CollectionPage({
     genreFilter,
     retailerFilter,
     formatFilter,
+    seriesFilter,
+    artistFilter,
+    mediaTypeFilter,
+    groupBy,
     purchaseFilter,
     minRating,
     sortBy,
     sortDir,
   ]);
+
+  const groupedSections = useMemo(() => {
+    if (groupBy === "none") {
+      return {
+        visibleGroups: [] as GroupedSection[],
+        hiddenSingletons: 0,
+        otherItems: [] as ReleaseSummary[],
+        otherLabel: "",
+        hasMultiGroup: false,
+      };
+    }
+
+    const bucketMap = new Map<string, GroupedSection>();
+    const otherItems: ReleaseSummary[] = [];
+
+    const addToBucket = (
+      key: string,
+      title: string,
+      item: ReleaseSummary,
+      mediaType?: SeriesMediaType,
+    ) => {
+      let bucket = bucketMap.get(key);
+      if (!bucket) {
+        bucket = {
+          key,
+          title,
+          mediaType,
+          items: [],
+          totalValue: 0,
+          totalPaid: 0,
+          pricedCount: 0,
+        };
+        bucketMap.set(key, bucket);
+      }
+      bucket.items.push(item);
+      bucket.totalValue += item.valuation.fallback_value;
+      if (item.purchase) {
+        bucket.totalPaid += item.purchase.price_usd;
+        bucket.pricedCount += 1;
+      }
+    };
+
+    if (groupBy === "series") {
+      for (const item of filtered) {
+        if (item.series?.name) {
+          addToBucket(item.series.name, item.series.name, item, item.series.media_type);
+        } else {
+          otherItems.push(item);
+        }
+      }
+    } else {
+      for (const item of filtered) {
+        const cleanArtists = extractCleanArtists(item.artists);
+        const nonVarious = cleanArtists.filter(
+          (a) => !VARIOUS_ARTIST_NAMES.has(a.toLowerCase()),
+        );
+        if (nonVarious.length === 0) {
+          otherItems.push(item);
+        } else {
+          for (const artist of nonVarious) {
+            addToBucket(artist.toLowerCase(), artist, item);
+          }
+        }
+      }
+    }
+
+    const allGroups = Array.from(bucketMap.values()).sort(
+      (a, b) =>
+        b.items.length - a.items.length ||
+        b.totalValue - a.totalValue ||
+        a.title.localeCompare(b.title),
+    );
+    const hasMultiGroup = allGroups.some((g) => g.items.length >= 2);
+    const hasFocusFilter =
+      query.trim() !== "" || seriesFilter !== "ALL" || artistFilter !== "ALL";
+    const applyMultiFilter = onlyMultiGroups && !hasFocusFilter && hasMultiGroup;
+    const visibleGroups = applyMultiFilter
+      ? allGroups.filter((g) => g.items.length >= 2)
+      : allGroups;
+    const hiddenSingletons = applyMultiFilter ? allGroups.length - visibleGroups.length : 0;
+
+    return {
+      visibleGroups,
+      hiddenSingletons,
+      otherItems,
+      otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Various Artists",
+      hasMultiGroup,
+    };
+  }, [filtered, groupBy, onlyMultiGroups, query, seriesFilter, artistFilter]);
+
+  const totalSingletonGroups = useMemo(() => {
+    if (groupBy === "none") return 0;
+    const counts = new Map<string, number>();
+    if (groupBy === "series") {
+      for (const item of filtered) {
+        if (item.series?.name) {
+          counts.set(item.series.name, (counts.get(item.series.name) ?? 0) + 1);
+        }
+      }
+    } else {
+      for (const item of filtered) {
+        const nonVarious = extractCleanArtists(item.artists).filter(
+          (a) => !VARIOUS_ARTIST_NAMES.has(a.toLowerCase()),
+        );
+        for (const artist of nonVarious) {
+          const key = artist.toLowerCase();
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+    let singletons = 0;
+    for (const c of counts.values()) {
+      if (c === 1) singletons += 1;
+    }
+    return singletons;
+  }, [filtered, groupBy]);
 
   const hasActiveFilters =
     query.trim() !== "" ||
@@ -187,6 +419,9 @@ export function CollectionPage({
     genreFilter !== "ALL" ||
     retailerFilter !== "ALL" ||
     formatFilter !== "ALL" ||
+    seriesFilter !== "ALL" ||
+    artistFilter !== "ALL" ||
+    mediaTypeFilter !== "ALL" ||
     purchaseFilter !== "ALL" ||
     minRating > 0;
 
@@ -196,6 +431,9 @@ export function CollectionPage({
     setGenreFilter("ALL");
     setRetailerFilter("ALL");
     setFormatFilter("ALL");
+    setSeriesFilter("ALL");
+    setArtistFilter("ALL");
+    setMediaTypeFilter("ALL");
     setPurchaseFilter("ALL");
     setMinRating(0);
   };
@@ -369,6 +607,26 @@ export function CollectionPage({
             </div>
             <button
               type="button"
+              onClick={() => {
+                setSeriesModalFocus(null);
+                setSeriesModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs font-medium text-slate-200 hover:border-sky-500/40 hover:text-sky-300"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Franchises</span>
+              {taggedCount > 0 ? (
+                <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-sky-300 tabular-nums">
+                  {taggedCount}
+                </span>
+              ) : (
+                <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950">
+                  AI
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setCoverAuditOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
             >
@@ -383,37 +641,144 @@ export function CollectionPage({
           </div>
         </div>
 
-        {/* Style pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setStyleFilter("ALL")}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-              styleFilter === "ALL"
-                ? "bg-amber-500 text-slate-950"
-                : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
-            }`}
-          >
-            All Styles
-          </button>
-          {topStyles.map((style) => (
+        {/* Group By + contextual pills */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl border border-[#2a3347] bg-[#0f131b] p-0.5">
+            {(
+              [
+                { value: "none", label: "All" },
+                { value: "series", label: "By Franchise" },
+                { value: "artist", label: "By Artist" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setGroupBy(opt.value);
+                  setShowOtherBucket(false);
+                }}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                  groupBy === opt.value
+                    ? "bg-amber-500 text-slate-950"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {groupBy === "none" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setStyleFilter("ALL")}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  styleFilter === "ALL"
+                    ? "bg-amber-500 text-slate-950"
+                    : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                }`}
+              >
+                All Styles
+              </button>
+              {topStyles.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    styleFilter === style
+                      ? "bg-amber-500 text-slate-950"
+                      : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                  }`}
+                >
+                  {style}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {groupBy === "series" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {MEDIA_TYPE_PILLS.map((pill) => (
+                <button
+                  key={pill.value}
+                  type="button"
+                  onClick={() => setMediaTypeFilter(pill.value)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    mediaTypeFilter === pill.value
+                      ? "bg-sky-500 text-slate-950"
+                      : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-sky-500/40"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+              {groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyMultiGroups((cur) => !cur)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    onlyMultiGroups
+                      ? "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                      : "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30"
+                  }`}
+                >
+                  {onlyMultiGroups
+                    ? `Include 1-Record (${totalSingletonGroups})`
+                    : "2+ Records Only"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {groupBy === "artist" && groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
             <button
-              key={style}
               type="button"
-              onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
+              onClick={() => setOnlyMultiGroups((cur) => !cur)}
               className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                styleFilter === style
-                  ? "bg-amber-500 text-slate-950"
-                  : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                onlyMultiGroups
+                  ? "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                  : "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30"
               }`}
             >
-              {style}
+              {onlyMultiGroups
+                ? `Include 1-Record (${totalSingletonGroups})`
+                : "2+ Records Only"}
             </button>
-          ))}
+          )}
         </div>
 
         {/* Secondary dropdown filters */}
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <select
+            aria-label="Filter by franchise"
+            value={seriesFilter}
+            onChange={(e) => setSeriesFilter(e.target.value)}
+            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
+          >
+            <option value="ALL">All Franchises</option>
+            <option value="__UNTAGGED__">Standalone / Untagged</option>
+            {seriesCounts.map(([name, count]) => (
+              <option key={name} value={name}>
+                {name} ({count})
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by artist"
+            value={artistFilter}
+            onChange={(e) => setArtistFilter(e.target.value)}
+            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
+          >
+            <option value="ALL">All Artists</option>
+            {artistCounts.map((entry) => (
+              <option key={entry.display} value={entry.display}>
+                {entry.display} ({entry.count})
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Filter by genre"
             value={genreFilter}
@@ -523,6 +888,168 @@ export function CollectionPage({
             </button>
           )}
         </div>
+      ) : groupBy === "series" && taggedCount === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#2a3347] bg-[#131720]/70 py-16 text-center">
+          <Sparkles className="mx-auto h-7 w-7 text-amber-400" />
+          <p className="mt-3 text-sm font-medium text-slate-200">No franchises tagged yet</p>
+          <p className="mt-1 text-xs text-slate-400">
+            Let AI group your soundtracks, theme singles, and series albums together, or tag them
+            manually.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setSeriesModalFocus(null);
+              setSeriesModalOpen(true);
+            }}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Auto-Tag Franchises with AI
+          </button>
+        </div>
+      ) : groupBy !== "none" ? (
+        <div className="space-y-5">
+          {groupedSections.visibleGroups.map((group) => {
+            const gain = group.totalValue - group.totalPaid;
+            return (
+              <section
+                key={group.key}
+                className="space-y-3 rounded-2xl border border-[#222938] bg-[#131720]/70 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-white">{group.title}</h3>
+                    {group.mediaType && (
+                      <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/20">
+                        {mediaTypeLabel(group.mediaType)}
+                      </span>
+                    )}
+                    <span className="rounded bg-[#1c2333] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                      {group.items.length} record{group.items.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="font-mono text-[11px] font-medium text-slate-200 tabular-nums">
+                      {formatUsd(group.totalValue)}
+                    </span>
+                    {group.pricedCount > 0 && (
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        Paid {formatUsd(group.totalPaid)}{" "}
+                        <span className={gain >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                          ({formatUsd(gain, true)})
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (groupBy === "series") {
+                          setSeriesFilter(group.title);
+                          setArtistFilter("ALL");
+                        } else {
+                          setArtistFilter(group.title);
+                          setSeriesFilter("ALL");
+                        }
+                        setGroupBy("none");
+                      }}
+                      className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1 text-[11px] text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+                    >
+                      Filter
+                    </button>
+                    {groupBy === "series" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSeriesModalFocus(group.title);
+                          setSeriesModalOpen(true);
+                        }}
+                        className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1 text-[11px] text-slate-300 hover:border-sky-500/40 hover:text-sky-300"
+                      >
+                        Rename
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {viewMode === "grid" ? (
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {group.items.map((item) => (
+                      <ReleaseCard
+                        key={`${group.key}-${item.instance_id}`}
+                        item={item}
+                        onSelect={onSelectRelease}
+                        hideSeriesBadge={groupBy === "series"}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <ReleaseTable items={group.items} onSelect={onSelectRelease} />
+                )}
+              </section>
+            );
+          })}
+
+          {groupedSections.hiddenSingletons > 0 && (
+            <div className="text-center text-xs text-slate-400">
+              <span>
+                {groupedSections.hiddenSingletons} single-record{" "}
+                {groupBy === "series" ? "franchise" : "artist"}
+                {groupedSections.hiddenSingletons === 1 ? "" : "s"} hidden.{" "}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOnlyMultiGroups(false)}
+                className="font-medium text-amber-400 hover:text-amber-300"
+              >
+                Show all
+              </button>
+            </div>
+          )}
+
+          {groupedSections.otherItems.length > 0 && (
+            <section className="rounded-2xl border border-[#222938] bg-[#131720]/50">
+              <button
+                type="button"
+                onClick={() => setShowOtherBucket((cur) => !cur)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-slate-300 hover:text-white"
+              >
+                <span className="flex items-center gap-2">
+                  {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
+                    <ChevronDown className="h-4 w-4 text-slate-500" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-slate-500" />
+                  )}
+                  <span>
+                    {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                  </span>
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  {showOtherBucket || groupedSections.visibleGroups.length === 0
+                    ? "Hide"
+                    : "Expand"}
+                </span>
+              </button>
+              {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
+                <div className="border-t border-[#222938] p-4">
+                  {viewMode === "grid" ? (
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                      {groupedSections.otherItems.map((item) => (
+                        <ReleaseCard
+                          key={`other-${item.instance_id}`}
+                          item={item}
+                          onSelect={onSelectRelease}
+                          hideSeriesBadge={groupBy === "series"}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <ReleaseTable items={groupedSections.otherItems} onSelect={onSelectRelease} />
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       ) : viewMode === "grid" ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {filtered.map((item) => (
@@ -538,6 +1065,21 @@ export function CollectionPage({
         items={items}
         onRefresh={() => onRefresh?.()}
         onClose={() => setCoverAuditOpen(false)}
+      />
+      <SeriesManagerModal
+        open={seriesModalOpen}
+        items={items}
+        initialRenameSeries={seriesModalFocus}
+        onRefresh={() => onRefresh?.()}
+        onFilterSeries={(name) => {
+          setSeriesFilter(name);
+          setArtistFilter("ALL");
+          setGroupBy("none");
+        }}
+        onClose={() => {
+          setSeriesModalOpen(false);
+          setSeriesModalFocus(null);
+        }}
       />
     </div>
   );

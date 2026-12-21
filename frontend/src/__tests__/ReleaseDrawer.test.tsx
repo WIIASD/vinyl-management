@@ -124,6 +124,90 @@ describe("ReleaseDrawer", () => {
     expect(onChanged).toHaveBeenCalledTimes(2);
   });
 
+  it("displays, edits, and filters by franchise and artist", async () => {
+    const detailWithSeries: ReleaseDetail = {
+      ...DETAIL,
+      artists: ["Choro Club", "Lisa (68)"],
+      series: { name: "Aria", media_type: "anime", source: "ai", confidence: "high" },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init || !init.method || init.method === "GET")) {
+        return new Response(JSON.stringify(detailWithSeries), { status: 200 });
+      }
+      if (url === "/api/series/releases/500" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            series: body.series_name
+              ? {
+                  name: body.series_name,
+                  media_type: body.media_type,
+                  source: "manual",
+                  confidence: "high",
+                }
+              : null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChanged = vi.fn();
+    const onClose = vi.fn();
+    const onFilterSeries = vi.fn();
+    const onFilterArtist = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDrawer
+        releaseId={500}
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        seriesOptions={["Aria", "Demon Slayer"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onClose={onClose}
+        onChanged={onChanged}
+        onFilterSeries={onFilterSeries}
+        onFilterArtist={onFilterArtist}
+      />,
+    );
+
+    expect(await screen.findByText("Franchise: Aria")).toBeInTheDocument();
+
+    // Edit franchise inline
+    await user.click(screen.getByLabelText("Edit franchise"));
+    const input = screen.getByLabelText("Franchise name");
+    await user.clear(input);
+    await user.type(input, "Aria The Animation");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/series/releases/500",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ series_name: "Aria The Animation", media_type: "anime" }),
+        }),
+      );
+    });
+    expect(await screen.findByText("Franchise: Aria The Animation")).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    // Click franchise chip filters collection
+    await user.click(screen.getByRole("button", { name: /Franchise: Aria The Animation/i }));
+    expect(onFilterSeries).toHaveBeenCalledWith("Aria The Animation");
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Click cleaned artist button filters collection
+    await user.click(screen.getByRole("button", { name: "Lisa" }));
+    expect(onFilterArtist).toHaveBeenCalledWith("Lisa");
+  });
+
   it("locks body scroll while open without backdrop blur overlays", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

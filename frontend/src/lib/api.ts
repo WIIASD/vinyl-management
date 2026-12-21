@@ -16,7 +16,12 @@ import type {
   ReceiptDetailsUpdateInput,
   ReleaseDetail,
   ReleaseReceiptRecord,
+  ReleaseSeriesResponse,
   ScreenshotTriageResponse,
+  SeriesAutoTagResponse,
+  SeriesMediaType,
+  SeriesRenameResponse,
+  SeriesStatusResponse,
   SyncRunRecord,
   SyncStatus,
   TriageQueueStateResponse,
@@ -347,6 +352,30 @@ export const api = {
   updateSettings: (payload: Partial<AppSettings>) =>
     request<AppSettings>("/api/settings", {
       method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  getSeriesStatus: () => request<SeriesStatusResponse>("/api/series/status"),
+  autoTagSeries: (mode: "untagged" | "retag_ai" = "untagged") =>
+    request<SeriesAutoTagResponse>("/api/series/auto-tag", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    }),
+  setReleaseSeries: (
+    releaseId: number,
+    payload: { series_name: string | null; media_type?: SeriesMediaType },
+  ) =>
+    request<ReleaseSeriesResponse>(`/api/series/releases/${releaseId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  renameSeries: (payload: {
+    old_name: string;
+    new_name: string;
+    media_type?: SeriesMediaType | null;
+  }) =>
+    request<SeriesRenameResponse>("/api/series/rename", {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
 };

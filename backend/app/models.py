@@ -161,6 +161,7 @@ class ReleaseSummary(BaseModel):
     track_titles: list[str] = Field(default_factory=list)
     purchase: PurchaseRecord | None = None
     receipt_count: int = 0
+    series: SeriesTag | None = None
     valuation: ReleaseValuationModel
 
 
@@ -201,6 +202,8 @@ class CollectionFacets(BaseModel):
     styles: list[str]
     retailers: list[str]
     formats: list[str]
+    artists: list[str] = Field(default_factory=list)
+    series: list[str] = Field(default_factory=list)
     folders: list[FolderInfo]
     fields: list[FieldInfo]
 
@@ -755,3 +758,76 @@ class TriageQueueStateResponse(BaseModel):
     matches: list[ScreenshotDateMatch] = Field(default_factory=list)
     unmatched: list[ScreenshotUnmatchedOrder] = Field(default_factory=list)
     usage: ScreenshotTriageUsage
+
+
+SeriesMediaType = Literal["anime", "game", "movie", "tv", "other"]
+SeriesSource = Literal["ai", "manual"]
+
+
+class SeriesTag(BaseModel):
+    name: str
+    media_type: SeriesMediaType = "other"
+    source: SeriesSource = "manual"
+    confidence: TriageConfidence = "high"
+
+
+class SeriesGroupSummary(BaseModel):
+    name: str
+    media_type: SeriesMediaType = "other"
+    count: int
+    manual_count: int = 0
+
+
+class SeriesStatusResponse(BaseModel):
+    llm_configured: bool
+    llm_model: str
+    total_releases: int
+    tagged_count: int
+    standalone_count: int
+    untagged_count: int
+    manual_count: int
+    series: list[SeriesGroupSummary] = Field(default_factory=list)
+
+
+class SeriesAutoTagInput(BaseModel):
+    mode: Literal["untagged", "retag_ai"] = "untagged"
+
+
+class SeriesAssignmentItem(BaseModel):
+    release_id: int
+    title: str
+    series_name: str | None = None
+    media_type: SeriesMediaType = "other"
+    confidence: TriageConfidence = "medium"
+
+
+class SeriesAutoTagResponse(BaseModel):
+    processed: int
+    tagged: int
+    standalone: int
+    skipped_manual: int
+    series_count: int
+    usage: ScreenshotTriageUsage
+    assignments: list[SeriesAssignmentItem] = Field(default_factory=list)
+
+
+class ReleaseSeriesInput(BaseModel):
+    series_name: str | None = Field(default=None, max_length=120)
+    media_type: SeriesMediaType = "other"
+
+
+class ReleaseSeriesResponse(BaseModel):
+    release_id: int
+    series: SeriesTag | None = None
+
+
+class SeriesRenameInput(BaseModel):
+    old_name: str = Field(min_length=1, max_length=120)
+    new_name: str = Field(default="", max_length=120)
+    media_type: SeriesMediaType | None = None
+
+
+class SeriesRenameResponse(BaseModel):
+    old_name: str
+    new_name: str | None = None
+    updated: int

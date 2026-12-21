@@ -13,14 +13,22 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { extractFormatTags, formatDateShort, formatPct, formatUsd, valueSourceLabel } from "../lib/format";
+import {
+  extractCleanArtists,
+  extractFormatTags,
+  formatDateShort,
+  formatPct,
+  formatUsd,
+  valueSourceLabel,
+} from "../lib/format";
 import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavior";
-import type { FieldInfo, FolderInfo, ReleaseDetail } from "../types";
+import type { FieldInfo, FolderInfo, ReleaseDetail, SeriesMediaType } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
 import { CoverPickerModal } from "./CoverPickerModal";
 import { DrawerPriceChart } from "./DrawerPriceChart";
 import { FxShippingCalc } from "./FxShippingCalc";
+import { mediaTypeLabel } from "./SeriesManagerModal";
 
 const formatMonthDay = (value: string) => String(value).slice(5);
 
@@ -35,10 +43,13 @@ interface ReleaseDrawerProps {
   folders: FolderInfo[];
   fields: FieldInfo[];
   retailers: string[];
+  seriesOptions?: string[];
   fxRates: Record<string, number>;
   discogsConfigured: boolean;
   onClose: () => void;
   onChanged: () => void;
+  onFilterSeries?: (seriesName: string) => void;
+  onFilterArtist?: (artistName: string) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -59,10 +70,13 @@ export function ReleaseDrawer({
   folders,
   fields,
   retailers,
+  seriesOptions = [],
   fxRates,
   discogsConfigured,
   onClose,
   onChanged,
+  onFilterSeries,
+  onFilterArtist,
 }: ReleaseDrawerProps) {
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -103,6 +117,12 @@ export function ReleaseDrawer({
   const [rcOrderNumber, setRcOrderNumber] = useState("");
   const [rcRetailer, setRcRetailer] = useState("");
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+
+  // Franchise / series inline editor
+  const [editingSeries, setEditingSeries] = useState(false);
+  const [seriesDraftName, setSeriesDraftName] = useState("");
+  const [seriesDraftMedia, setSeriesDraftMedia] = useState<SeriesMediaType>("other");
+  const [savingSeries, setSavingSeries] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(releaseId !== null);
@@ -153,6 +173,9 @@ export function ReleaseDrawer({
         setMediaCond(data.media_condition ?? "");
         setSleeveCond(data.sleeve_condition ?? "");
         setNotesText(data.notes_text ?? "");
+        setEditingSeries(false);
+        setSeriesDraftName(data.series?.name ?? "");
+        setSeriesDraftMedia(data.series?.media_type ?? "other");
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load release");
@@ -257,6 +280,28 @@ export function ReleaseDrawer({
     }
   };
 
+  const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
+    if (!detail) return;
+    setSavingSeries(true);
+    setError(null);
+    try {
+      const res = await api.setReleaseSeries(detail.release_id, {
+        series_name: seriesName,
+        media_type: mediaType,
+      });
+      setDetail((cur) => (cur ? { ...cur, series: res.series } : cur));
+      setEditingSeries(false);
+      setSeriesDraftName(res.series?.name ?? "");
+      setSeriesDraftMedia(res.series?.media_type ?? "other");
+      onChanged();
+      showToast(res.series ? "Franchise saved" : "Franchise cleared");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save franchise");
+    } finally {
+      setSavingSeries(false);
+    }
+  };
+
   const handleDeleteRelease = async () => {
     if (!detail) return;
     setDeleting(true);
@@ -353,9 +398,153 @@ export function ReleaseDrawer({
                 </div>
                 <div className="min-w-0 flex-1 space-y-2">
                   <h2 className="text-xl font-bold leading-tight text-white">{detail.title}</h2>
-                  <p className="text-sm font-medium text-amber-300">
-                    {detail.artists.join(", ") || "Unknown Artist"}
+                  <p className="flex flex-wrap items-center gap-x-1 text-sm font-medium text-amber-300">
+                    {(() => {
+                      const cleanArtists = extractCleanArtists(detail.artists);
+                      if (cleanArtists.length === 0) return "Unknown Artist";
+                      return cleanArtists.map((artist, idx) => {
+                        const isVarious =
+                          artist.toLowerCase() === "various" ||
+                          artist.toLowerCase() === "various artists";
+                        return (
+                          <span key={artist} className="inline-flex items-center">
+                            {idx > 0 && <span className="mr-1 text-amber-300/60">,</span>}
+                            {onFilterArtist && !isVarious ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onFilterArtist(artist);
+                                  onClose();
+                                }}
+                                className="hover:text-amber-200 hover:underline"
+                              >
+                                {artist}
+                              </button>
+                            ) : (
+                              <span>{artist}</span>
+                            )}
+                          </span>
+                        );
+                      });
+                    })()}
                   </p>
+                  {/* Franchise / Series chip & inline editor */}
+                  <div className="pt-0.5">
+                    {editingSeries ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleSaveSeries(seriesDraftName.trim() || null, seriesDraftMedia);
+                        }}
+                        className="flex flex-wrap items-center gap-1.5"
+                      >
+                        <datalist id="drawer-series-options">
+                          {seriesOptions.map((name) => (
+                            <option key={name} value={name} />
+                          ))}
+                        </datalist>
+                        <input
+                          type="text"
+                          list="drawer-series-options"
+                          value={seriesDraftName}
+                          onChange={(e) => setSeriesDraftName(e.target.value)}
+                          placeholder="e.g. Demon Slayer, NieR, Mobile Suit Gundam"
+                          aria-label="Franchise name"
+                          className="w-48 rounded-md border border-[#2a3347] bg-[#0f131b] px-2 py-1 text-[11px] text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                        />
+                        <select
+                          aria-label="Franchise media type"
+                          value={seriesDraftMedia}
+                          onChange={(e) => setSeriesDraftMedia(e.target.value as SeriesMediaType)}
+                          className="rounded-md border border-[#2a3347] bg-[#0f131b] px-2 py-1 text-[11px] text-slate-200 focus:border-sky-500 focus:outline-none"
+                        >
+                          <option value="anime">Anime</option>
+                          <option value="game">Game</option>
+                          <option value="movie">Movie</option>
+                          <option value="tv">TV</option>
+                          <option value="other">Other</option>
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={savingSeries}
+                          className="rounded-md bg-amber-500 px-2 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                        >
+                          Save
+                        </button>
+                        {detail.series && (
+                          <button
+                            type="button"
+                            disabled={savingSeries}
+                            onClick={() => handleSaveSeries(null, "other")}
+                            className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingSeries}
+                          onClick={() => {
+                            setEditingSeries(false);
+                            setSeriesDraftName(detail.series?.name ?? "");
+                            setSeriesDraftMedia(detail.series?.media_type ?? "other");
+                          }}
+                          className="rounded-md border border-[#2a3347] px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : detail.series ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {onFilterSeries ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onFilterSeries(detail.series!.name);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-medium text-sky-300 hover:bg-sky-500/20"
+                          >
+                            <span>Franchise: {detail.series.name}</span>
+                            <span className="text-[10px] text-sky-400/80">
+                              {mediaTypeLabel(detail.series.media_type)}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-medium text-sky-300">
+                            <span>Franchise: {detail.series.name}</span>
+                            <span className="text-[10px] text-sky-400/80">
+                              {mediaTypeLabel(detail.series.media_type)}
+                            </span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label="Edit franchise"
+                          onClick={() => {
+                            setSeriesDraftName(detail.series?.name ?? "");
+                            setSeriesDraftMedia(detail.series?.media_type ?? "other");
+                            setEditingSeries(true);
+                          }}
+                          className="rounded p-1 text-slate-500 hover:bg-[#1c2333] hover:text-sky-300"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSeriesDraftName("");
+                          setSeriesDraftMedia("other");
+                          setEditingSeries(true);
+                        }}
+                        className="rounded-md border border-dashed border-[#2a3347] px-2 py-0.5 text-[11px] text-slate-400 hover:border-sky-500/40 hover:text-sky-300"
+                      >
+                        + Add Franchise
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
                     {detail.year && (
                       <span className="rounded-md bg-[#1c2333] px-2 py-0.5 font-mono text-slate-300">
