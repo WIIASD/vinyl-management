@@ -613,8 +613,10 @@ describe("PurchasesPage", () => {
 
     expect(sentScopes).toEqual(["missing_receipts"]);
     expect(await screen.findByText("Receipt backfill")).toBeInTheDocument();
+    expect(screen.getByLabelText("Scanned date for Already Dated LP")).toHaveValue("2026-01-09");
+    await user.click(screen.getByRole("button", { name: "Keep existing: 2026-01-10" }));
     expect(screen.getByLabelText("Scanned date for Already Dated LP")).toHaveValue("2026-01-10");
-    await user.click(screen.getByRole("button", { name: "Receipt date: 2026-01-09" }));
+    await user.click(screen.getByRole("button", { name: "Use receipt: 2026-01-09" }));
     expect(screen.getByLabelText("Scanned date for Already Dated LP")).toHaveValue("2026-01-09");
 
     await user.click(screen.getByRole("button", { name: "Apply Selected (1)" }));

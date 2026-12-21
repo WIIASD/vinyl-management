@@ -256,10 +256,7 @@ export function ReceiptScannerPanel({
       nextConf.set(match.release_id, match.confidence);
       const oldConf = prevConf.get(match.release_id);
       if (!oldConf || CONFIDENCE_RANK[match.confidence] > CONFIDENCE_RANK[oldConf]) {
-        nextDatesPatch[match.release_id] =
-          match.already_dated && match.existing_purchase_date
-            ? match.existing_purchase_date
-            : match.purchase_date;
+        nextDatesPatch[match.release_id] = match.purchase_date;
         nextSelectedPatch[match.release_id] =
           match.confidence === "high" || match.confidence === "medium";
       }
@@ -656,11 +653,7 @@ export function ReceiptScannerPanel({
   };
 
   const handleApplySingleMatch = async (match: ScreenshotDateMatch) => {
-    const defaultDate =
-      match.already_dated && match.existing_purchase_date
-        ? match.existing_purchase_date
-        : match.purchase_date;
-    const dateValue = (matchDates[match.release_id] ?? defaultDate).trim();
+    const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
     if (!pricedById.has(match.release_id) || !dateValue) return;
     setSavingKey(`scan-${match.release_id}`);
     setScanError(null);
@@ -736,11 +729,7 @@ export function ReceiptScannerPanel({
   const selectedMatchList = useMemo(() => {
     return scanMatches.filter((m) => {
       if (!selectedMatches[m.release_id]) return false;
-      const defaultDate =
-        m.already_dated && m.existing_purchase_date
-          ? m.existing_purchase_date
-          : m.purchase_date;
-      const dateValue = (matchDates[m.release_id] ?? defaultDate).trim();
+      const dateValue = (matchDates[m.release_id] ?? m.purchase_date).trim();
       return Boolean(dateValue && pricedById.has(m.release_id));
     });
   }, [scanMatches, selectedMatches, matchDates, pricedById]);
@@ -750,16 +739,10 @@ export function ReceiptScannerPanel({
     setSavingKey("scan-batch");
     setScanError(null);
     try {
-      const payload = selectedMatchList.map((match) => {
-        const defaultDate =
-          match.already_dated && match.existing_purchase_date
-            ? match.existing_purchase_date
-            : match.purchase_date;
-        return {
-          release_id: match.release_id,
-          purchase_date: (matchDates[match.release_id] ?? defaultDate).trim(),
-        };
-      });
+      const payload = selectedMatchList.map((match) => ({
+        release_id: match.release_id,
+        purchase_date: (matchDates[match.release_id] ?? match.purchase_date).trim(),
+      }));
       const next = await api.applyTriageMatches(payload);
       if (isValidQueueResponse(next)) {
         onQueueStateChange(next);
@@ -1192,18 +1175,36 @@ export function ReceiptScannerPanel({
                             {match.already_dated &&
                               match.existing_purchase_date &&
                               match.purchase_date !== match.existing_purchase_date && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setMatchDates((prev) => ({
-                                      ...prev,
-                                      [match.release_id]: match.purchase_date,
-                                    }))
-                                  }
-                                  className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300 hover:bg-amber-500/20"
-                                >
-                                  Receipt date: {match.purchase_date}
-                                </button>
+                                <>
+                                  {dateVal !== match.existing_purchase_date && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMatchDates((prev) => ({
+                                          ...prev,
+                                          [match.release_id]: match.existing_purchase_date!,
+                                        }))
+                                      }
+                                      className="rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 font-mono text-[10px] text-slate-300 hover:bg-slate-500/20"
+                                    >
+                                      Keep existing: {match.existing_purchase_date}
+                                    </button>
+                                  )}
+                                  {dateVal !== match.purchase_date && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMatchDates((prev) => ({
+                                          ...prev,
+                                          [match.release_id]: match.purchase_date,
+                                        }))
+                                      }
+                                      className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300 hover:bg-amber-500/20"
+                                    >
+                                      Use receipt: {match.purchase_date}
+                                    </button>
+                                  )}
+                                </>
                               )}
                           </div>
                           <div className="text-[11px] text-slate-400">
