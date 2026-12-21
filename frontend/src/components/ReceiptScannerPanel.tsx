@@ -302,7 +302,9 @@ export function ReceiptScannerPanel({
     if (scanScope === "missing_dates") {
       return pricedReleases.filter((r) => !(r.purchase?.purchase_date ?? "").trim());
     }
-    return pricedReleases.filter((r) => (r.receipt_count ?? 0) === 0);
+    return pricedReleases.filter(
+      (r) => (r.receipt_count ?? 0) === 0 && !Boolean(r.purchase?.no_receipt),
+    );
   }, [pricedReleases, scanScope]);
 
   const scopeRetailers = useMemo(() => {
@@ -361,10 +363,40 @@ export function ReceiptScannerPanel({
   const llmConfigured = Boolean(queueState?.llm_configured);
   const llmModel = typeof queueState?.llm_model === "string" ? queueState.llm_model : "";
   const coverage = queueState?.coverage;
+  const noReceiptCount =
+    coverage?.no_receipt ??
+    pricedReleases.filter((r) => (r.receipt_count ?? 0) === 0 && Boolean(r.purchase?.no_receipt))
+      .length;
+  const onlineTarget = Math.max(0, (coverage?.total_priced ?? totalPriced) - noReceiptCount);
+  const coveredCount = (coverage?.with_receipt ?? 0) + noReceiptCount;
   const coveragePct =
     coverage && coverage.total_priced > 0
-      ? Math.round((coverage.with_receipt / coverage.total_priced) * 100)
+      ? Math.round((coveredCount / coverage.total_priced) * 100)
       : 0;
+
+  const handleMarkNoReceipt = async (item: ReleaseSummary) => {
+    const p = item.purchase;
+    if (!p) return;
+    setSavingKey(`noreceipt-${item.release_id}`);
+    setScanError(null);
+    try {
+      await api.upsertPurchase(item.release_id, {
+        price_usd: p.price_usd,
+        retailer: p.retailer,
+        purchase_date: p.purchase_date,
+        currency: p.currency,
+        original_amount: p.original_amount,
+        notes: p.notes,
+        no_receipt: true,
+      });
+      onRefreshCollection();
+      await onRefreshQueue();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to mark record as no receipt");
+    } finally {
+      setSavingKey(null);
+    }
+  };
 
   const handleScanFiles = useCallback(
     async (fileList: File[]) => {
@@ -777,9 +809,16 @@ export function ReceiptScannerPanel({
               </span>
             )}
             {coverage && (
-              <span className="rounded-full bg-[#1a2030] px-2.5 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
-                {coverage.with_receipt}/{coverage.total_priced} receipts
-              </span>
+              <>
+                <span className="rounded-full bg-[#1a2030] px-2.5 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
+                  {coverage.with_receipt}/{onlineTarget} receipts
+                </span>
+                {noReceiptCount > 0 && (
+                  <span className="rounded-full border border-[#2a3347] bg-[#0f131b] px-2.5 py-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+                    {noReceiptCount} no receipt
+                  </span>
+                )}
+              </>
             )}
           </div>
 
@@ -1540,7 +1579,9 @@ export function ReceiptScannerPanel({
                 <p className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 py-4 text-center text-xs text-emerald-400">
                   {scanScope === "missing_dates"
                     ? `All ${totalPriced} priced records have purchase dates.`
-                    : `All ${totalPriced} priced records have archived receipts.`}
+                    : noReceiptCount > 0
+                      ? `All ${onlineTarget} online purchases have archived receipts (${noReceiptCount} marked no receipt).`
+                      : `All ${totalPriced} priced records have archived receipts.`}
                 </p>
               ) : (
                 <>
@@ -1614,6 +1655,19 @@ export function ReceiptScannerPanel({
                                 <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
                                   No date
                                 </span>
+                              )}
+                              {scanScope === "missing_receipts" && (
+                                <button
+                                  type="button"
+                                  aria-label={`Mark ${item.title} as no receipt`}
+                                  disabled={savingKey !== null}
+                                  onClick={() => void handleMarkNoReceipt(item)}
+                                  className="rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+                                >
+                                  {savingKey === `noreceipt-${item.release_id}`
+                                    ? "Saving..."
+                                    : "No receipt"}
+                                </button>
                               )}
                             </div>
                           </div>

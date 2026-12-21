@@ -177,7 +177,7 @@ def build_triage_candidates(
             continue
         existing_date = (purchase.get("purchase_date") or "").strip() or None
         if scope == "missing_receipts":
-            if rid in linked_ids:
+            if rid in linked_ids or purchase.get("no_receipt"):
                 continue
         else:
             if existing_date:

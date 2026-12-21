@@ -261,7 +261,9 @@ export function PurchasesPage({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400 font-mono tabular-nums">
           {coverage && coverage.total_priced > 0 && (
             <span>
-              Receipts {coverage.with_receipt}/{coverage.total_priced}
+              Receipts {coverage.with_receipt}/
+              {Math.max(0, coverage.total_priced - (coverage.no_receipt ?? 0))}
+              {(coverage.no_receipt ?? 0) > 0 ? ` (${coverage.no_receipt} no receipt)` : ""}
             </span>
           )}
           {totalPriced > 0 && (

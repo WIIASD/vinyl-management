@@ -98,11 +98,15 @@ describe("ReleaseDrawer", () => {
     expect(await screen.findByText("Aria OST")).toBeInTheDocument();
     expect(screen.getByText("Undine")).toBeInTheDocument();
 
+    await user.click(screen.getByLabelText(/In-person \/ no receipt expected/i));
     await user.click(screen.getByRole("button", { name: /Save Purchase/i }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/collection/500/purchase",
-        expect.objectContaining({ method: "PUT" }),
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.stringContaining('"no_receipt":true'),
+        }),
       );
     });
 
