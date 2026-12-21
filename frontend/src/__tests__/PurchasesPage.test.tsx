@@ -930,6 +930,17 @@ describe("PurchasesPage", () => {
       });
     });
     expect(await screen.findByText("2 records linked")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open receipt bundle.jpg" })).toHaveAttribute(
+      "href",
+      "/api/receipts/10/file",
+    );
+    expect(
+      screen.getByRole("button", { name: "Add another record to bundle bundle.jpg" }),
+    ).toBeInTheDocument();
+
+    // Jump from yellow bundle box pill to matching row below and highlight it
+    await user.click(screen.getByRole("button", { name: "Jump to Aria Due" }));
+    expect(document.getElementById("triage-match-301")?.className).toContain("ring-amber-400/40");
 
     // 2. Click 1-click Split equally on the shared bundle bar
     await user.click(screen.getByRole("button", { name: "Split bundle equally for bundle.jpg" }));
@@ -974,5 +985,56 @@ describe("PurchasesPage", () => {
     });
     expect(await screen.findAllByText("Order #BUNDLE-FIXED")).toHaveLength(2);
     expect(screen.getByText("Item 450.00 CNY")).toBeInTheDocument();
+  });
+
+  it("browses Missing Receipts and Missing Dates scope lists and filters by retailer", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify(emptyQueueResponse()), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onSelectRelease = vi.fn();
+    const releasesWithCounts: ReleaseSummary[] = [
+      { ...RELEASES[0], receipt_count: 1 }, // dated + has receipt
+      { ...RELEASES[1], receipt_count: 0 }, // missing date + missing receipt (Xianyu)
+      { ...RELEASES[2], receipt_count: 0 }, // missing date + missing receipt (PlayAsia)
+      { ...RELEASES[3], receipt_count: 0 }, // missing date + missing receipt (PlayAsia)
+    ];
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={releasesWithCounts}
+        retailers={["Amazon", "Xianyu", "PlayAsia"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={onSelectRelease}
+      />,
+    );
+
+    expect(await screen.findByText("Missing Receipts Scope (3)")).toBeInTheDocument();
+    // Collapsed initially
+    expect(screen.queryByPlaceholderText(/Filter missing records/i)).not.toBeInTheDocument();
+
+    // Expand via retailer pill
+    await user.click(screen.getByRole("button", { name: "Xianyu (1)" }));
+    expect(screen.getByPlaceholderText(/Filter missing records/i)).toBeInTheDocument();
+    expect(screen.getByText("Fog Hill OST")).toBeInTheDocument();
+    expect(screen.queryByText("Aria Due")).not.toBeInTheDocument();
+    expect(screen.queryByText("Already Dated LP")).not.toBeInTheDocument();
+
+    // Clicking title opens drawer via onSelectRelease
+    await user.click(screen.getByRole("button", { name: "Fog Hill OST" }));
+    expect(onSelectRelease).toHaveBeenCalledWith(201);
+
+    // Switch scope toggle to Missing Dates Only -> title updates to Missing Dates Scope
+    await user.click(screen.getByRole("button", { name: /Missing Dates Only/i }));
+    expect(screen.getByText("Missing Dates Scope (3)")).toBeInTheDocument();
+
+    // Collapse list cleanly
+    await user.click(screen.getByRole("button", { name: "Toggle missing scope list" }));
+    expect(screen.queryByPlaceholderText(/Filter missing records/i)).not.toBeInTheDocument();
   });
 });

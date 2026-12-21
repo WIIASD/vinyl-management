@@ -1,8 +1,22 @@
-import { Check, Divide, FileText, Loader2, Pencil, Plus, Sparkles, Upload, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Divide,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Sparkles,
+  Upload,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { api } from "../lib/api";
-import { formatUsd } from "../lib/format";
+import { formatDateShort, formatUsd } from "../lib/format";
 import type {
   ReleaseSummary,
   ScreenshotDateMatch,
@@ -10,6 +24,7 @@ import type {
   TriageQueueStateResponse,
   TriageScope,
 } from "../types";
+import { CoverArt } from "./CoverArt";
 import { ReleasePickerModal } from "./ReleasePickerModal";
 
 interface ReceiptScannerPanelProps {
@@ -18,6 +33,7 @@ interface ReceiptScannerPanelProps {
   onQueueStateChange: (next: TriageQueueStateResponse) => void;
   onRefreshQueue: () => Promise<void>;
   onRefreshCollection: () => void;
+  onSelectRelease?: (releaseId: number) => void;
 }
 
 interface LinkTarget {
@@ -33,6 +49,9 @@ interface LinkTarget {
 interface BundleGroup {
   receiptId: number;
   label: string;
+  receiptUrl: string | null;
+  purchaseDate: string | null;
+  retailerDetected: string | null;
   orderNumber: string | null;
   currency: string | null;
   orderTotal: number | null;
@@ -179,9 +198,11 @@ export function ReceiptScannerPanel({
   onQueueStateChange,
   onRefreshQueue,
   onRefreshCollection,
+  onSelectRelease,
 }: ReceiptScannerPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevConfidenceRef = useRef<Map<number, TriageConfidence>>(new Map());
+  const highlightTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   const [scanScope, setScanScope] = useState<TriageScope>("missing_receipts");
@@ -205,10 +226,21 @@ export function ReceiptScannerPanel({
   // Manual bundle / missed-match linking modal
   const [linkTarget, setLinkTarget] = useState<LinkTarget | null>(null);
 
+  // Highlight state for jumping from yellow bundle box to a match row
+  const [highlightedMatchId, setHighlightedMatchId] = useState<number | null>(null);
+
+  // Collapsible missing receipts / missing dates scope browser
+  const [scopeExpanded, setScopeExpanded] = useState(false);
+  const [scopeQuery, setScopeQuery] = useState("");
+  const [scopeRetailer, setScopeRetailer] = useState("ALL");
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
     };
   }, []);
 
@@ -268,6 +300,66 @@ export function ReceiptScannerPanel({
     () => pricedReleases.filter((r) => !(r.purchase?.purchase_date ?? "").trim()).length,
     [pricedReleases],
   );
+
+  const scopeItems = useMemo(() => {
+    if (scanScope === "missing_dates") {
+      return pricedReleases.filter((r) => !(r.purchase?.purchase_date ?? "").trim());
+    }
+    return pricedReleases.filter((r) => (r.receipt_count ?? 0) === 0);
+  }, [pricedReleases, scanScope]);
+
+  const scopeRetailers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of scopeItems) {
+      const ret = item.purchase?.retailer || "Unknown";
+      counts.set(ret, (counts.get(ret) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    );
+  }, [scopeItems]);
+
+  useEffect(() => {
+    if (scopeRetailer !== "ALL" && !scopeRetailers.some(([ret]) => ret === scopeRetailer)) {
+      setScopeRetailer("ALL");
+    }
+  }, [scopeRetailer, scopeRetailers]);
+
+  const filteredScopeItems = useMemo(() => {
+    const q = scopeQuery.trim().toLowerCase();
+    return scopeItems
+      .filter((item) => {
+        const ret = item.purchase?.retailer || "Unknown";
+        if (scopeRetailer !== "ALL" && ret !== scopeRetailer) return false;
+        if (!q) return true;
+        const hay = [
+          item.title,
+          ...item.artists,
+          ret,
+          item.purchase?.notes ?? "",
+          item.notes_text ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      })
+      .sort((a, b) => (b.date_added ?? "").localeCompare(a.date_added ?? ""));
+  }, [scopeItems, scopeQuery, scopeRetailer]);
+
+  const handleJumpToMatch = (releaseId: number) => {
+    setHighlightedMatchId(releaseId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) {
+        setHighlightedMatchId((cur) => (cur === releaseId ? null : cur));
+      }
+    }, 2500);
+    document
+      .getElementById(`triage-match-${releaseId}`)
+      ?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  };
 
   const llmConfigured = Boolean(queueState?.llm_configured);
   const llmModel = typeof queueState?.llm_model === "string" ? queueState.llm_model : "";
@@ -616,6 +708,9 @@ export function ReceiptScannerPanel({
       result.push({
         receiptId,
         label: first.receipt_filename || `Receipt #${receiptId}`,
+        receiptUrl: matches.find((m) => m.receipt_url)?.receipt_url ?? null,
+        purchaseDate: first.purchase_date ?? null,
+        retailerDetected: matches.find((m) => m.retailer_detected)?.retailer_detected ?? null,
         orderNumber: matches.find((m) => m.order_number)?.order_number ?? null,
         currency: matches.find((m) => m.currency)?.currency ?? null,
         orderTotal: matches.find((m) => m.order_total != null)?.order_total ?? null,
@@ -624,6 +719,11 @@ export function ReceiptScannerPanel({
     }
     return result;
   }, [scanMatches]);
+
+  const sharedBundleReceiptIds = useMemo(
+    () => new Set(sharedBundles.map((b) => b.receiptId)),
+    [sharedBundles],
+  );
 
   const linkableReleases = useMemo(() => {
     if (!linkTarget) return [];
@@ -932,38 +1032,95 @@ export function ReceiptScannerPanel({
                 return (
                   <div
                     key={bundle.receiptId}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs"
+                    className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs"
                   >
-                    <div className="flex flex-wrap items-center gap-2 text-amber-200">
-                      <span className="font-semibold">{bundle.label}</span>
-                      <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-amber-300">
-                        {bundle.matches.length} records linked
-                      </span>
-                      {bundle.orderNumber && (
-                        <span className="font-mono text-[10px] text-slate-300">
-                          Order #{bundle.orderNumber}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-amber-200">
+                        {bundle.receiptUrl ? (
+                          <a
+                            href={bundle.receiptUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open receipt ${bundle.label}`}
+                            className="inline-flex items-center gap-1 font-semibold text-amber-100 underline decoration-amber-400/50 underline-offset-2 hover:text-white"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                            <span>{bundle.label}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
+                          </a>
+                        ) : (
+                          <span className="font-semibold">{bundle.label}</span>
+                        )}
+                        <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                          {bundle.matches.length} records linked
                         </span>
-                      )}
-                      {bundle.orderTotal != null && (
-                        <span className="font-mono text-[10px] text-emerald-300">
-                          Total {formatOrderAmount(bundle.orderTotal, bundle.currency)}
-                        </span>
-                      )}
+                        {bundle.orderNumber && (
+                          <span className="font-mono text-[10px] text-slate-300">
+                            Order #{bundle.orderNumber}
+                          </span>
+                        )}
+                        {bundle.orderTotal != null && (
+                          <span className="font-mono text-[10px] text-emerald-300">
+                            Total {formatOrderAmount(bundle.orderTotal, bundle.currency)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Add another record to bundle ${bundle.label}`}
+                          disabled={savingKey !== null}
+                          onClick={() =>
+                            setLinkTarget({
+                              receiptId: bundle.receiptId,
+                              filename: bundle.label,
+                              purchaseDate: bundle.purchaseDate,
+                              orderNumber: bundle.orderNumber,
+                              retailerDetected: bundle.retailerDetected,
+                              currency: bundle.currency,
+                              orderTotal: bundle.orderTotal,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-[#0f131b] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Add Record
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Split bundle equally for ${bundle.label}`}
+                          disabled={savingKey !== null}
+                          onClick={() => void handleSplitBundle(bundle)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-[#0f131b] px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
+                        >
+                          {isSplitting ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Divide className="h-3 w-3" />
+                          )}
+                          Split equally
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={`Split bundle equally for ${bundle.label}`}
-                      disabled={savingKey !== null}
-                      onClick={() => void handleSplitBundle(bundle)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-[#0f131b] px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
-                    >
-                      {isSplitting ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Divide className="h-3 w-3" />
-                      )}
-                      Split equally
-                    </button>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {bundle.matches.map((m) => (
+                        <button
+                          key={m.release_id}
+                          type="button"
+                          aria-label={`Jump to ${m.title}`}
+                          onClick={() => handleJumpToMatch(m.release_id)}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-amber-500/30 bg-[#0f131b]/90 px-2.5 py-0.5 text-[11px] text-slate-200 transition hover:border-amber-300 hover:text-white"
+                        >
+                          <span className="truncate">{m.title}</span>
+                          <span className="shrink-0 font-mono text-[10px] text-amber-300 tabular-nums">
+                            {m.item_price != null
+                              ? formatOrderAmount(m.item_price, m.currency)
+                              : "no price"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 );
               })}
@@ -985,10 +1142,18 @@ export function ReceiptScannerPanel({
                 const isDismissing = savingKey === `dismiss-${match.release_id}`;
                 const isEditing = editingMatchId === match.release_id;
                 const isSavingEdit = savingKey === `edit-${match.release_id}`;
+                const isHighlighted = highlightedMatchId === match.release_id;
+                const isInSharedBundle =
+                  match.receipt_id != null && sharedBundleReceiptIds.has(match.receipt_id);
                 return (
                   <div
+                    id={`triage-match-${match.release_id}`}
                     key={match.release_id}
-                    className="space-y-2.5 rounded-xl border border-[#263044] bg-[#0f131b] p-3"
+                    className={`space-y-2.5 rounded-xl border bg-[#0f131b] p-3 transition ${
+                      isHighlighted
+                        ? "border-amber-400/80 ring-2 ring-amber-400/40"
+                        : "border-[#263044]"
+                    }`}
                   >
                     <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -1014,6 +1179,11 @@ export function ReceiptScannerPanel({
                             >
                               {match.confidence}
                             </span>
+                            {isInSharedBundle && (
+                              <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                                {match.receipt_filename || `Receipt #${match.receipt_id}`}
+                              </span>
+                            )}
                             {match.already_dated && (
                               <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
                                 Receipt backfill
@@ -1291,6 +1461,167 @@ export function ReceiptScannerPanel({
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {totalPriced > 0 && (
+        <section className="space-y-3 rounded-2xl border border-[#222938] bg-[#131720] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-white">
+                {scanScope === "missing_dates"
+                  ? `Missing Dates Scope (${scopeItems.length})`
+                  : `Missing Receipts Scope (${scopeItems.length})`}
+              </h3>
+              <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                of {totalPriced} priced
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Toggle missing scope list"
+              onClick={() => setScopeExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+            >
+              {scopeExpanded ? (
+                <>
+                  Hide List <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Show List <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          </div>
+
+          {scopeRetailers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setScopeRetailer("ALL");
+                  setScopeExpanded(true);
+                }}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  scopeRetailer === "ALL" && scopeExpanded
+                    ? "bg-amber-500 text-slate-950"
+                    : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                }`}
+              >
+                All ({scopeItems.length})
+              </button>
+              {scopeRetailers.slice(0, 8).map(([ret, count]) => (
+                <button
+                  key={ret}
+                  type="button"
+                  onClick={() => {
+                    setScopeRetailer(ret);
+                    setScopeExpanded(true);
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    scopeRetailer === ret
+                      ? "bg-amber-500 text-slate-950"
+                      : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                  }`}
+                >
+                  {ret} ({count})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {scopeExpanded && (
+            <div className="space-y-3 pt-1">
+              {scopeItems.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 py-4 text-center text-xs text-emerald-400">
+                  {scanScope === "missing_dates"
+                    ? `All ${totalPriced} priced records have purchase dates.`
+                    : `All ${totalPriced} priced records have archived receipts.`}
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                      <input
+                        type="text"
+                        value={scopeQuery}
+                        onChange={(e) => setScopeQuery(e.target.value)}
+                        placeholder="Filter missing records by title, artist, retailer, or notes..."
+                        className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter scope by retailer"
+                      value={scopeRetailer}
+                      onChange={(e) => setScopeRetailer(e.target.value)}
+                      className="rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-slate-300 focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="ALL">All Retailers ({scopeItems.length})</option>
+                      {scopeRetailers.map(([ret, count]) => (
+                        <option key={ret} value={ret}>
+                          {ret} ({count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {filteredScopeItems.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[#2a3347] py-4 text-center text-xs text-slate-400">
+                      No missing records match your filter.
+                    </p>
+                  ) : (
+                    <div className="max-h-[420px] space-y-1.5 overflow-y-auto overscroll-contain pr-1">
+                      {filteredScopeItems.map((item) => {
+                        const purchase = item.purchase;
+                        if (!purchase) return null;
+                        const hasDate = Boolean((purchase.purchase_date ?? "").trim());
+                        return (
+                          <div
+                            key={item.release_id}
+                            className="flex items-center gap-3 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-2"
+                          >
+                            <CoverArt
+                              src={item.thumb || item.cover_image}
+                              title={item.title}
+                              className="h-9 w-9 shrink-0 rounded-md ring-1 ring-white/10"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => onSelectRelease?.(item.release_id)}
+                                className="block max-w-full truncate text-left text-xs font-semibold text-white hover:text-amber-300"
+                              >
+                                {item.title}
+                              </button>
+                              <div className="truncate text-[11px] text-slate-400">
+                                {item.artists.join(", ") || "Unknown Artist"} · {purchase.retailer}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2 text-[11px]">
+                              <span className="font-mono text-slate-200 tabular-nums">
+                                {formatUsd(purchase.price_usd)}
+                              </span>
+                              {hasDate ? (
+                                <span className="font-mono text-slate-400 tabular-nums">
+                                  {formatDateShort(purchase.purchase_date)}
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                  No date
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
         </section>

@@ -1219,6 +1219,12 @@ def test_manual_triage_match_edit_bundle_link_and_receipt_patch(tmp_path: Path) 
         assert applied.status_code == 200
         assert applied.json()["matches"] == []
 
+        col_items = {
+            item["release_id"]: item for item in client.get("/api/collection").json()["items"]
+        }
+        assert col_items[201]["receipt_count"] == 1
+        assert col_items[202]["receipt_count"] == 1
+
         detail_201 = client.get("/api/collection/201").json()
         assert len(detail_201["receipts"]) == 1
         rc = detail_201["receipts"][0]

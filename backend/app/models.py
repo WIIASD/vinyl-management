@@ -158,6 +158,7 @@ class ReleaseSummary(BaseModel):
     price_updated_at: str | None = None
     track_titles: list[str] = Field(default_factory=list)
     purchase: PurchaseRecord | None = None
+    receipt_count: int = 0
     valuation: ReleaseValuationModel
 
 
