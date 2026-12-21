@@ -1075,3 +1075,206 @@ def test_list_triage_unmatched_suppresses_archived_receipts(tmp_path: Path) -> N
             "NieR: Glory To Mankind",
             "Mariah Carey Holiday",
         ]
+
+
+def test_manual_triage_match_edit_bundle_link_and_receipt_patch(tmp_path: Path) -> None:
+    llm = LLMClient(None)
+    with _build_client(tmp_path / "manual", llm_client=llm) as client:
+        store: VinylStore = client.app.state.store
+        receipt = store.get_or_create_purchase_receipt(
+            sha256="bundle123",
+            filename="bundle.jpg",
+            content_type="image/jpeg",
+            file_ext="jpg",
+            local_filename="bundle123.jpg",
+            byte_size=2048,
+        )
+        rid = int(receipt["id"])
+
+        # Link first record (201) manually to receipt
+        created_1 = client.post(
+            "/api/purchases/triage/queue/matches",
+            json={
+                "release_id": 201,
+                "receipt_id": rid,
+                "purchase_date": "2026-01-14",
+                "order_number": "ORD-850",
+                "retailer_detected": "Xianyu",
+                "currency": "CNY",
+                "item_price": 850.0,
+                "shipping_cost": 10.0,
+                "order_total": 860.0,
+            },
+        )
+        assert created_1.status_code == 201
+        matches_1 = created_1.json()["matches"]
+        assert len(matches_1) == 1
+        assert matches_1[0]["release_id"] == 201
+        assert matches_1[0]["item_price"] == 850.0
+        assert matches_1[0]["confidence"] == "high"
+
+        # Link sibling record (202) to same receipt without purchase_date -> copies sibling date
+        created_2 = client.post(
+            "/api/purchases/triage/queue/matches",
+            json={
+                "release_id": 202,
+                "receipt_id": rid,
+                "order_number": "ORD-850",
+                "currency": "CNY",
+                "order_total": 860.0,
+            },
+        )
+        assert created_2.status_code == 201
+        by_id = {m["release_id"]: m for m in created_2.json()["matches"]}
+        assert set(by_id) == {201, 202}
+        assert by_id[202]["purchase_date"] == "2026-01-14"
+        assert by_id[202]["item_price"] is None
+
+        # Unknown release / receipt -> 404
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/matches",
+                json={"release_id": 999999, "receipt_id": rid},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/matches",
+                json={"release_id": 201, "receipt_id": 999999},
+            ).status_code
+            == 404
+        )
+
+        # Cross-origin blocked -> 403
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/matches",
+                json={"release_id": 201, "receipt_id": rid},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+
+        # Edit 201: split prices + edit order number + clear tax_amount to null
+        patched_201 = client.patch(
+            "/api/purchases/triage/queue/matches/201",
+            json={
+                "item_price": 425.0,
+                "shipping_cost": 5.0,
+                "order_number": "ORD-850-FIXED",
+                "currency": "cny",
+                "tax_amount": None,
+            },
+        )
+        assert patched_201.status_code == 200
+        m201 = next(m for m in patched_201.json()["matches"] if m["release_id"] == 201)
+        assert m201["item_price"] == 425.0
+        assert m201["shipping_cost"] == 5.0
+        assert m201["order_number"] == "ORD-850-FIXED"
+        assert m201["currency"] == "CNY"
+        assert m201["order_total"] == 860.0  # untouched omitted field preserved
+
+        # Edit 202
+        patched_202 = client.patch(
+            "/api/purchases/triage/queue/matches/202",
+            json={"item_price": 425.0, "shipping_cost": 5.0},
+        )
+        assert patched_202.status_code == 200
+
+        # Invalid date / missing match / CSRF
+        assert (
+            client.patch(
+                "/api/purchases/triage/queue/matches/201",
+                json={"purchase_date": "not-a-date"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.patch(
+                "/api/purchases/triage/queue/matches/999999",
+                json={"item_price": 10.0},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.patch(
+                "/api/purchases/triage/queue/matches/201",
+                json={"item_price": 10.0},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+
+        # Apply both matches and confirm corrected values persist into release_receipts
+        applied = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={
+                "items": [
+                    {"release_id": 201, "purchase_date": "2026-01-14"},
+                    {"release_id": 202, "purchase_date": "2026-01-14"},
+                ]
+            },
+        )
+        assert applied.status_code == 200
+        assert applied.json()["matches"] == []
+
+        detail_201 = client.get("/api/collection/201").json()
+        assert len(detail_201["receipts"]) == 1
+        rc = detail_201["receipts"][0]
+        assert rc["item_price"] == 425.0
+        assert rc["shipping_cost"] == 5.0
+        assert rc["order_number"] == "ORD-850-FIXED"
+
+        # Post-apply PATCH on archived receipt
+        rc_patch = client.patch(
+            f"/api/collection/201/receipts/{rid}",
+            json={"item_price": 430.0, "order_number": "ORD-850-POST", "tax_amount": 0.0},
+        )
+        assert rc_patch.status_code == 200
+        rc_body = rc_patch.json()
+        assert rc_body["item_price"] == 430.0
+        assert rc_body["order_number"] == "ORD-850-POST"
+        assert rc_body["tax_amount"] == 0.0
+        assert rc_body["file_url"] == f"/api/receipts/{rid}/file"
+
+        # Post-apply 404 & CSRF
+        assert (
+            client.patch(
+                "/api/collection/201/receipts/999999",
+                json={"item_price": 10.0},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.patch(
+                f"/api/collection/201/receipts/{rid}",
+                json={"item_price": 10.0},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+
+    # read_only=True -> 403 across all new mutation routes
+    with _build_client(tmp_path / "manual_ro", llm_client=llm, read_only=True) as ro:
+        assert (
+            ro.post(
+                "/api/purchases/triage/queue/matches",
+                json={"release_id": 201, "receipt_id": 1},
+            ).status_code
+            == 403
+        )
+        assert (
+            ro.patch(
+                "/api/purchases/triage/queue/matches/201",
+                json={"item_price": 10.0},
+            ).status_code
+            == 403
+        )
+        assert (
+            ro.patch(
+                "/api/collection/201/receipts/1",
+                json={"item_price": 10.0},
+            ).status_code
+            == 403
+        )

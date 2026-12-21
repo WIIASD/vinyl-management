@@ -599,3 +599,20 @@ export interface TriageQueueStateResponse {
   unmatched: ScreenshotUnmatchedOrder[];
   usage: ScreenshotTriageUsage;
 }
+
+export interface ReceiptDetailsUpdateInput {
+  purchase_date?: string | null;
+  order_number?: string | null;
+  retailer_detected?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  evidence?: string | null;
+}
+
+export interface ManualTriageMatchInput extends ReceiptDetailsUpdateInput {
+  release_id: number;
+  receipt_id: number;
+}

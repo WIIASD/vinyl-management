@@ -10,10 +10,13 @@ from app.models import (
     PurchaseInput,
     PurchaseRecord,
     ReleaseDetail,
+    ReleaseReceiptRecord,
+    ReleaseReceiptUpdateInput,
     ReleaseSummary,
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
+from app.services.purchase_triage import normalize_iso_date
 from app.services.valuation import compute_release_valuation, extract_format_tags
 
 router = APIRouter(prefix="/collection", tags=["collection"])
@@ -336,6 +339,55 @@ async def delete_purchase(release_id: int, request: Request) -> Response:
             status_code=404, detail=f"No purchase entry found for release {release_id}"
         )
     return Response(status_code=204)
+
+
+@router.patch("/{release_id}/receipts/{receipt_id}", response_model=ReleaseReceiptRecord)
+async def update_release_receipt(
+    release_id: int,
+    receipt_id: int,
+    payload: ReleaseReceiptUpdateInput,
+    request: Request,
+) -> ReleaseReceiptRecord:
+    updates = {key: getattr(payload, key) for key in payload.model_fields_set}
+    if "purchase_date" in updates:
+        raw_date = str(updates["purchase_date"] or "").strip()
+        if not raw_date:
+            updates["purchase_date"] = None
+        else:
+            norm = normalize_iso_date(raw_date)
+            if not norm:
+                raise HTTPException(status_code=400, detail=f"Invalid purchase date: {raw_date!r}")
+            updates["purchase_date"] = norm
+    try:
+        row = request.app.state.store.update_release_receipt(release_id, receipt_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not row:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Receipt {receipt_id} is not linked to release {release_id}",
+        )
+    return ReleaseReceiptRecord(
+        id=int(row["id"]),
+        release_id=int(row["release_id"]),
+        receipt_id=int(row["receipt_id"]),
+        filename=row["filename"],
+        content_type=row["content_type"],
+        byte_size=int(row["byte_size"]),
+        file_url=f"/api/receipts/{int(row['receipt_id'])}/file",
+        purchase_date=row.get("purchase_date"),
+        order_number=row.get("order_number"),
+        retailer_detected=row.get("retailer_detected"),
+        currency=row.get("currency"),
+        item_price=row.get("item_price"),
+        shipping_cost=row.get("shipping_cost"),
+        tax_amount=row.get("tax_amount"),
+        order_total=row.get("order_total"),
+        confidence=row.get("confidence") or "medium",
+        evidence=row.get("evidence") or "",
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
 
 
 @router.delete("/{release_id}/receipts/{receipt_id}", status_code=204)

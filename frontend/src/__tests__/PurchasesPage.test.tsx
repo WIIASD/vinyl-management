@@ -802,4 +802,177 @@ describe("PurchasesPage", () => {
     });
     expect(onRefresh).toHaveBeenCalledTimes(2);
   });
+
+  it("edits match details inline, links a sibling bundle record, and splits shared bundle amounts equally", async () => {
+    let matches: Array<Record<string, unknown>> = [
+      {
+        release_id: 201,
+        title: "Fog Hill OST",
+        artists: ["Sample Artist"],
+        retailer: "Xianyu",
+        purchase_date: "2026-01-14",
+        confidence: "high",
+        evidence: "Bundle order",
+        receipt_id: 10,
+        receipt_filename: "bundle.jpg",
+        receipt_url: "/api/receipts/10/file",
+        order_number: "BUNDLE-1",
+        retailer_detected: "Xianyu",
+        currency: "CNY",
+        item_price: 850,
+        shipping_cost: 10,
+        tax_amount: null,
+        order_total: 860,
+      },
+    ];
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let postBody: Record<string, unknown> | null = null;
+
+    const buildState = () => ({
+      ...emptyQueueResponse(),
+      items: [
+        {
+          id: 1,
+          filename: "bundle.jpg",
+          status: "done",
+          scope: "missing_receipts",
+          receipt_id: 10,
+          content_type: "image/jpeg",
+          receipt_url: "/api/receipts/10/file",
+          match_count: matches.length,
+          unmatched_count: 0,
+          total_tokens: 300,
+          cost_usd: 0.00004,
+          model: "google/gemini-2.5-flash-lite",
+          error_message: null,
+          created_at: "2026-12-21T00:00:00Z",
+          updated_at: "2026-12-21T00:00:01Z",
+        },
+      ],
+      counts: { queued: 0, scanning: 0, done: 1, error: 0, total: 1 },
+      matches,
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      if (url === "/api/purchases/triage/queue/matches" && init?.method === "POST") {
+        postBody = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        matches = [
+          ...matches,
+          {
+            release_id: 301,
+            title: "Aria Due",
+            artists: ["Sample Artist"],
+            retailer: "PlayAsia",
+            purchase_date: postBody.purchase_date ?? "2026-01-14",
+            confidence: "high",
+            evidence: "Manually linked to receipt",
+            receipt_id: 10,
+            receipt_filename: "bundle.jpg",
+            receipt_url: "/api/receipts/10/file",
+            order_number: postBody.order_number ?? null,
+            retailer_detected: postBody.retailer_detected ?? null,
+            currency: postBody.currency ?? null,
+            item_price: null,
+            shipping_cost: null,
+            tax_amount: null,
+            order_total: postBody.order_total ?? null,
+          },
+        ];
+        return new Response(JSON.stringify(buildState()), { status: 201 });
+      }
+      if (url.startsWith("/api/purchases/triage/queue/matches/") && init?.method === "PATCH") {
+        const rid = Number(url.split("/").pop());
+        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        patchCalls.push({ url, body });
+        matches = matches.map((m) => (m.release_id === rid ? { ...m, ...body } : m));
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={RELEASES}
+        retailers={["Xianyu"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Extracted Matches (1)")).toBeInTheDocument();
+
+    // 1. Add sibling record via ReleasePickerModal
+    await user.click(
+      screen.getByRole("button", { name: "Add another record to receipt for Fog Hill OST" }),
+    );
+    expect(screen.getByText("Link Record to Receipt")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Aria Due/i }));
+
+    await waitFor(() => {
+      expect(postBody).toEqual({
+        release_id: 301,
+        receipt_id: 10,
+        purchase_date: "2026-01-14",
+        order_number: "BUNDLE-1",
+        retailer_detected: "Xianyu",
+        currency: "CNY",
+        order_total: 860,
+        evidence: "Manually linked to receipt",
+      });
+    });
+    expect(await screen.findByText("2 records linked")).toBeInTheDocument();
+
+    // 2. Click 1-click Split equally on the shared bundle bar
+    await user.click(screen.getByRole("button", { name: "Split bundle equally for bundle.jpg" }));
+    await waitFor(() => {
+      expect(patchCalls).toEqual([
+        {
+          url: "/api/purchases/triage/queue/matches/201",
+          body: { item_price: 425, shipping_cost: 5 },
+        },
+        {
+          url: "/api/purchases/triage/queue/matches/301",
+          body: { item_price: 425, shipping_cost: 5 },
+        },
+      ]);
+    });
+    expect(await screen.findAllByText("Item 425.00 CNY")).toHaveLength(2);
+    expect(screen.getAllByText("Ship 5.00 CNY")).toHaveLength(2);
+
+    // 3. Inline edit on Fog Hill OST
+    await user.click(screen.getByRole("button", { name: "Edit details for Fog Hill OST" }));
+    const itemInput = screen.getByLabelText("Item Price");
+    await user.clear(itemInput);
+    await user.type(itemInput, "450");
+    const orderInput = screen.getByLabelText("Order #");
+    await user.clear(orderInput);
+    await user.type(orderInput, "BUNDLE-FIXED");
+    await user.click(screen.getByRole("button", { name: "Save Details" }));
+
+    await waitFor(() => {
+      expect(patchCalls[2]).toEqual({
+        url: "/api/purchases/triage/queue/matches/201",
+        body: {
+          currency: "CNY",
+          item_price: 450,
+          shipping_cost: 5,
+          tax_amount: null,
+          order_total: 860,
+          order_number: "BUNDLE-FIXED",
+          retailer_detected: "Xianyu",
+        },
+      });
+    });
+    expect(await screen.findAllByText("Order #BUNDLE-FIXED")).toHaveLength(2);
+    expect(screen.getByText("Item 450.00 CNY")).toBeInTheDocument();
+  });
 });

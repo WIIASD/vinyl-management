@@ -227,4 +227,80 @@ describe("ReleaseDrawer", () => {
       expect(screen.queryByText("Archived Receipts & Order Details (1)")).not.toBeInTheDocument();
     });
   });
+
+  it("edits archived receipt details inline and updates chips", async () => {
+    const receipt = {
+      id: 1,
+      release_id: 500,
+      receipt_id: 7,
+      filename: "hmv-receipt.pdf",
+      content_type: "application/pdf",
+      byte_size: 2048,
+      file_url: "/api/receipts/7/file",
+      purchase_date: "2026-09-20",
+      order_number: "HMV-1234",
+      retailer_detected: "HMV Japan",
+      currency: "USD",
+      item_price: 38,
+      shipping_cost: 7,
+      tax_amount: 0,
+      order_total: 45,
+      confidence: "high" as const,
+      evidence: "Order #HMV-1234",
+      created_at: "2026-12-21T00:00:00Z",
+      updated_at: "2026-12-21T00:00:00Z",
+    };
+    let patchBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify({ ...DETAIL, receipts: [receipt] }), { status: 200 });
+      }
+      if (url === "/api/collection/500/receipts/7" && init?.method === "PATCH") {
+        patchBody = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        return new Response(JSON.stringify({ ...receipt, ...patchBody }), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <ReleaseDrawer
+        releaseId={500}
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Order #HMV-1234")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit receipt hmv-receipt.pdf" }));
+    const itemPrice = screen.getByLabelText("Item Price");
+    await user.clear(itemPrice);
+    await user.type(itemPrice, "32.5");
+    const orderNum = screen.getByLabelText("Order #");
+    await user.clear(orderNum);
+    await user.type(orderNum, "HMV-9999");
+    await user.click(screen.getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() => {
+      expect(patchBody).toEqual({
+        purchase_date: "2026-09-20",
+        currency: "USD",
+        item_price: 32.5,
+        shipping_cost: 7,
+        tax_amount: 0,
+        order_total: 45,
+        order_number: "HMV-9999",
+        retailer_detected: "HMV Japan",
+      });
+    });
+    expect(await screen.findByText("Order #HMV-9999")).toBeInTheDocument();
+    expect(screen.getByText("Item $32.50")).toBeInTheDocument();
+  });
 });

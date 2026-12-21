@@ -4,6 +4,7 @@ import {
   FileText,
   ImagePlus,
   Music2,
+  Pencil,
   Save,
   Star,
   Trash2,
@@ -90,6 +91,16 @@ export function ReleaseDrawer({
   const [deleteAlsoPurchase, setDeleteAlsoPurchase] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [removingReceiptId, setRemovingReceiptId] = useState<number | null>(null);
+  const [editingReceiptId, setEditingReceiptId] = useState<number | null>(null);
+  const [savingReceiptId, setSavingReceiptId] = useState<number | null>(null);
+  const [rcDate, setRcDate] = useState("");
+  const [rcCurrency, setRcCurrency] = useState("");
+  const [rcItemPrice, setRcItemPrice] = useState("");
+  const [rcShipping, setRcShipping] = useState("");
+  const [rcTax, setRcTax] = useState("");
+  const [rcOrderTotal, setRcOrderTotal] = useState("");
+  const [rcOrderNumber, setRcOrderNumber] = useState("");
+  const [rcRetailer, setRcRetailer] = useState("");
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -547,120 +558,336 @@ export function ReleaseDrawer({
                   <div className="space-y-2.5">
                     {(detail.receipts ?? []).map((receipt) => {
                       const isPdf = receipt.content_type === "application/pdf";
+                      const isEditingRc = editingReceiptId === receipt.receipt_id;
+                      const isSavingRc = savingReceiptId === receipt.receipt_id;
+                      const parseOptNum = (raw: string): number | null => {
+                        const t = raw.trim();
+                        if (!t) return null;
+                        const n = Number(t);
+                        if (!Number.isFinite(n) || n < 0) {
+                          throw new Error("Receipt amounts must be non-negative numbers.");
+                        }
+                        return Math.round(n * 100) / 100;
+                      };
                       return (
                         <div
                           key={receipt.id}
-                          className="flex items-start gap-3 rounded-xl border border-[#263044] bg-[#0f131b] p-3"
+                          className="space-y-2.5 rounded-xl border border-[#263044] bg-[#0f131b] p-3"
                         >
-                          <a
-                            href={receipt.file_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#2a3347] bg-[#131720] text-amber-300 hover:border-amber-400"
-                          >
-                            {isPdf ? (
-                              <FileText className="h-5 w-5" />
-                            ) : (
-                              <img
-                                src={receipt.file_url}
-                                alt={receipt.filename}
-                                className="h-full w-full object-cover"
-                              />
-                            )}
-                          </a>
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <a
-                                href={receipt.file_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex min-w-0 items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200"
-                              >
-                                <span className="truncate">{receipt.filename}</span>
-                                <ExternalLink className="h-3 w-3 shrink-0" />
-                              </a>
-                              <button
-                                type="button"
-                                aria-label={`Remove receipt ${receipt.filename}`}
-                                disabled={removingReceiptId !== null}
-                                onClick={async () => {
-                                  setRemovingReceiptId(receipt.receipt_id);
-                                  setError(null);
-                                  try {
-                                    await api.deleteReleaseReceipt(
-                                      detail.release_id,
-                                      receipt.receipt_id,
-                                    );
-                                    setDetail((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            receipts: (prev.receipts ?? []).filter(
-                                              (r) => r.receipt_id !== receipt.receipt_id,
-                                            ),
-                                          }
-                                        : prev,
-                                    );
-                                    showToast("Receipt unlinked");
-                                  } catch (err) {
-                                    setError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Failed to unlink receipt",
-                                    );
-                                  } finally {
-                                    setRemovingReceiptId(null);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] px-2 py-0.5 text-[10px] text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                Remove
-                              </button>
+                          <div className="flex items-start gap-3">
+                            <a
+                              href={receipt.file_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#2a3347] bg-[#131720] text-amber-300 hover:border-amber-400"
+                            >
+                              {isPdf ? (
+                                <FileText className="h-5 w-5" />
+                              ) : (
+                                <img
+                                  src={receipt.file_url}
+                                  alt={receipt.filename}
+                                  className="h-full w-full object-cover"
+                                />
+                              )}
+                            </a>
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <a
+                                  href={receipt.file_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex min-w-0 items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200"
+                                >
+                                  <span className="truncate">{receipt.filename}</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    aria-label={`Edit receipt ${receipt.filename}`}
+                                    disabled={removingReceiptId !== null || savingReceiptId !== null}
+                                    onClick={() => {
+                                      setError(null);
+                                      if (isEditingRc) {
+                                        setEditingReceiptId(null);
+                                        return;
+                                      }
+                                      setEditingReceiptId(receipt.receipt_id);
+                                      setRcDate(receipt.purchase_date ?? "");
+                                      setRcCurrency(receipt.currency ?? "");
+                                      setRcItemPrice(
+                                        receipt.item_price != null ? String(receipt.item_price) : "",
+                                      );
+                                      setRcShipping(
+                                        receipt.shipping_cost != null
+                                          ? String(receipt.shipping_cost)
+                                          : "",
+                                      );
+                                      setRcTax(
+                                        receipt.tax_amount != null ? String(receipt.tax_amount) : "",
+                                      );
+                                      setRcOrderTotal(
+                                        receipt.order_total != null
+                                          ? String(receipt.order_total)
+                                          : "",
+                                      );
+                                      setRcOrderNumber(receipt.order_number ?? "");
+                                      setRcRetailer(receipt.retailer_detected ?? "");
+                                    }}
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] disabled:opacity-40 ${
+                                      isEditingRc
+                                        ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                                        : "border-[#2a3347] text-slate-300 hover:border-amber-500/40 hover:text-white"
+                                    }`}
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove receipt ${receipt.filename}`}
+                                    disabled={removingReceiptId !== null || savingReceiptId !== null}
+                                    onClick={async () => {
+                                      setRemovingReceiptId(receipt.receipt_id);
+                                      setError(null);
+                                      try {
+                                        await api.deleteReleaseReceipt(
+                                          detail.release_id,
+                                          receipt.receipt_id,
+                                        );
+                                        setDetail((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                receipts: (prev.receipts ?? []).filter(
+                                                  (r) => r.receipt_id !== receipt.receipt_id,
+                                                ),
+                                              }
+                                            : prev,
+                                        );
+                                        if (editingReceiptId === receipt.receipt_id) {
+                                          setEditingReceiptId(null);
+                                        }
+                                        showToast("Receipt unlinked");
+                                      } catch (err) {
+                                        setError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Failed to unlink receipt",
+                                        );
+                                      } finally {
+                                        setRemovingReceiptId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] px-2 py-0.5 text-[10px] text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    Remove
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                {receipt.order_number && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-200">
+                                    Order #{receipt.order_number}
+                                  </span>
+                                )}
+                                {receipt.purchase_date && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                    Date {receipt.purchase_date}
+                                  </span>
+                                )}
+                                {receipt.retailer_detected && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 text-slate-300">
+                                    {receipt.retailer_detected}
+                                  </span>
+                                )}
+                                {receipt.item_price != null && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                    Item {formatReceiptAmount(receipt.item_price, receipt.currency)}
+                                  </span>
+                                )}
+                                {receipt.shipping_cost != null && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                    Ship {formatReceiptAmount(receipt.shipping_cost, receipt.currency)}
+                                  </span>
+                                )}
+                                {receipt.tax_amount != null && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                    Tax {formatReceiptAmount(receipt.tax_amount, receipt.currency)}
+                                  </span>
+                                )}
+                                {receipt.order_total != null && (
+                                  <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
+                                    Total {formatReceiptAmount(receipt.order_total, receipt.currency)}
+                                  </span>
+                                )}
+                              </div>
+                              {receipt.evidence && (
+                                <p className="text-[11px] italic text-slate-500">
+                                  “{receipt.evidence}”
+                                </p>
+                              )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                              {receipt.order_number && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-200">
-                                  Order #{receipt.order_number}
-                                </span>
-                              )}
-                              {receipt.purchase_date && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                  Date {receipt.purchase_date}
-                                </span>
-                              )}
-                              {receipt.retailer_detected && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 text-slate-300">
-                                  {receipt.retailer_detected}
-                                </span>
-                              )}
-                              {receipt.item_price != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                  Item {formatReceiptAmount(receipt.item_price, receipt.currency)}
-                                </span>
-                              )}
-                              {receipt.shipping_cost != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                  Ship {formatReceiptAmount(receipt.shipping_cost, receipt.currency)}
-                                </span>
-                              )}
-                              {receipt.tax_amount != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                  Tax {formatReceiptAmount(receipt.tax_amount, receipt.currency)}
-                                </span>
-                              )}
-                              {receipt.order_total != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
-                                  Total {formatReceiptAmount(receipt.order_total, receipt.currency)}
-                                </span>
-                              )}
-                            </div>
-                            {receipt.evidence && (
-                              <p className="text-[11px] italic text-slate-500">
-                                “{receipt.evidence}”
-                              </p>
-                            )}
                           </div>
+
+                          {isEditingRc && (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                setError(null);
+                                let payload;
+                                try {
+                                  payload = {
+                                    purchase_date: rcDate.trim() || null,
+                                    currency: rcCurrency.trim() || null,
+                                    item_price: parseOptNum(rcItemPrice),
+                                    shipping_cost: parseOptNum(rcShipping),
+                                    tax_amount: parseOptNum(rcTax),
+                                    order_total: parseOptNum(rcOrderTotal),
+                                    order_number: rcOrderNumber.trim() || null,
+                                    retailer_detected: rcRetailer.trim() || null,
+                                  };
+                                } catch (err) {
+                                  setError(
+                                    err instanceof Error ? err.message : "Invalid receipt values",
+                                  );
+                                  return;
+                                }
+                                setSavingReceiptId(receipt.receipt_id);
+                                try {
+                                  const updated = await api.updateReleaseReceipt(
+                                    detail.release_id,
+                                    receipt.receipt_id,
+                                    payload,
+                                  );
+                                  setDetail((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          receipts: (prev.receipts ?? []).map((r) =>
+                                            r.receipt_id === receipt.receipt_id ? updated : r,
+                                          ),
+                                        }
+                                      : prev,
+                                  );
+                                  setEditingReceiptId(null);
+                                  showToast("Receipt details updated");
+                                } catch (err) {
+                                  setError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Failed to update receipt details",
+                                  );
+                                } finally {
+                                  setSavingReceiptId(null);
+                                }
+                              }}
+                              className="space-y-2 border-t border-[#222938] pt-2.5"
+                            >
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Date</span>
+                                  <input
+                                    type="date"
+                                    value={rcDate}
+                                    onChange={(e) => setRcDate(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Currency</span>
+                                  <input
+                                    type="text"
+                                    placeholder="USD"
+                                    value={rcCurrency}
+                                    onChange={(e) => setRcCurrency(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Item Price</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={rcItemPrice}
+                                    onChange={(e) => setRcItemPrice(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Shipping</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={rcShipping}
+                                    onChange={(e) => setRcShipping(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Tax</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={rcTax}
+                                    onChange={(e) => setRcTax(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Order Total</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={rcOrderTotal}
+                                    onChange={(e) => setRcOrderTotal(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Order #</span>
+                                  <input
+                                    type="text"
+                                    value={rcOrderNumber}
+                                    onChange={(e) => setRcOrderNumber(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="text-[10px] text-slate-400">Retailer</span>
+                                  <input
+                                    type="text"
+                                    value={rcRetailer}
+                                    onChange={(e) => setRcRetailer(e.target.value)}
+                                    className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                                  />
+                                </label>
+                              </div>
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingReceiptId(null)}
+                                  className="rounded-lg border border-[#2a3347] px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={isSavingRc}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  {isSavingRc ? "Saving..." : "Save"}
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </div>
                       );
                     })}

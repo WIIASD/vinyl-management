@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -14,6 +15,8 @@ from app.models import (
     PurchaseRecord,
     ScreenshotTriageInput,
     ScreenshotTriageResponse,
+    TriageMatchCreateInput,
+    TriageMatchUpdateInput,
     TriageQueueApplyInput,
     TriageQueueEnqueueInput,
     TriageQueueStateResponse,
@@ -29,6 +32,7 @@ from app.services.note_parser import parse_purchase_note
 from app.services.purchase_triage import (
     build_missing_date_candidates,
     extract_purchase_dates_from_screenshot,
+    normalize_iso_date,
 )
 
 router = APIRouter(tags=["purchases"])
@@ -151,6 +155,88 @@ async def apply_triage_matches(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return TriageQueueStateResponse(**state)
+
+
+@router.post(
+    "/purchases/triage/queue/matches",
+    response_model=TriageQueueStateResponse,
+    status_code=201,
+)
+async def create_manual_triage_match(
+    payload: TriageMatchCreateInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    store = request.app.state.store
+    purchase_date: str | None = None
+    if payload.purchase_date is not None and payload.purchase_date.strip():
+        purchase_date = normalize_iso_date(payload.purchase_date)
+        if not purchase_date:
+            raise HTTPException(
+                status_code=400, detail=f"Invalid purchase date: {payload.purchase_date!r}"
+            )
+    if not purchase_date:
+        sibling = next(
+            (m for m in store.list_triage_matches() if m.get("receipt_id") == payload.receipt_id),
+            None,
+        )
+        if sibling and sibling.get("purchase_date"):
+            purchase_date = str(sibling["purchase_date"])
+    if not purchase_date:
+        purchase = store.get_purchase(payload.release_id)
+        if purchase and (purchase.get("purchase_date") or "").strip():
+            purchase_date = normalize_iso_date(str(purchase["purchase_date"]))
+    if not purchase_date:
+        purchase_date = datetime.now(timezone.utc).date().isoformat()
+
+    try:
+        store.create_manual_triage_match(
+            payload.release_id,
+            payload.receipt_id,
+            purchase_date=purchase_date,
+            order_number=payload.order_number,
+            retailer_detected=payload.retailer_detected,
+            currency=payload.currency,
+            item_price=payload.item_price,
+            shipping_cost=payload.shipping_cost,
+            tax_amount=payload.tax_amount,
+            order_total=payload.order_total,
+            evidence=(
+                payload.evidence if payload.evidence is not None else "Manually linked to receipt"
+            ),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return TriageQueueStateResponse(**request.app.state.triage_queue.get_state())
+
+
+@router.patch(
+    "/purchases/triage/queue/matches/{release_id}",
+    response_model=TriageQueueStateResponse,
+)
+async def update_triage_match(
+    release_id: int,
+    payload: TriageMatchUpdateInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    updates = {key: getattr(payload, key) for key in payload.model_fields_set}
+    if "purchase_date" in updates:
+        raw_date = str(updates["purchase_date"] or "").strip()
+        norm = normalize_iso_date(raw_date)
+        if not norm:
+            raise HTTPException(status_code=400, detail=f"Invalid purchase date: {raw_date!r}")
+        updates["purchase_date"] = norm
+    try:
+        updated = request.app.state.store.update_triage_match(release_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No pending triage match for release {release_id}",
+        )
+    return TriageQueueStateResponse(**request.app.state.triage_queue.get_state())
 
 
 @router.delete("/purchases/triage/queue/matches/{release_id}", status_code=204)
