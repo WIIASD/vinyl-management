@@ -12,6 +12,7 @@ export type WantlistPriority = "high" | "normal" | "paused";
 export type WantlistAlertType = "target_hit" | "back_in_stock" | "price_drop" | "new_low";
 export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
+export type PurchasesSubTab = "receipts" | "orders" | "triage";
 
 export interface LabelInfo {
   name: string;

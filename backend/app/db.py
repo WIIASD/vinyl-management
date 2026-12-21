@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -361,6 +362,19 @@ CREATE TABLE IF NOT EXISTS triage_unmatched (
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+
+def _normalize_match_title(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _label_matches_known_title(norm_label: str, known_titles: set[str]) -> bool:
+    if not norm_label:
+        return False
+    if norm_label in known_titles:
+        return True
+    padded_label = f" {norm_label} "
+    return any(len(kt) >= 6 and f" {kt} " in padded_label for kt in known_titles)
 
 
 def utc_now_iso() -> str:
@@ -2324,24 +2338,40 @@ class VinylStore:
 
     def list_triage_unmatched(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute(
+            unmatched_rows = conn.execute(
                 """
-                SELECT u.label, u.purchase_date, u.evidence
-                FROM triage_unmatched u
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM triage_matches tm
-                    WHERE LOWER(TRIM(tm.title)) = LOWER(TRIM(u.label))
-                )
-                ORDER BY u.id ASC
+                SELECT label, purchase_date, evidence
+                FROM triage_unmatched
+                ORDER BY id ASC
                 """
             ).fetchall()
+            matched_rows = conn.execute(
+                """
+                SELECT DISTINCT title FROM triage_matches
+                WHERE TRIM(COALESCE(title, '')) != ''
+                """
+            ).fetchall()
+            archived_rows = conn.execute(
+                """
+                SELECT DISTINCT r.title
+                FROM release_receipts rr
+                JOIN releases r ON r.release_id = rr.release_id
+                WHERE TRIM(COALESCE(r.title, '')) != ''
+                """
+            ).fetchall()
+        known_titles = {
+            norm
+            for row in (*matched_rows, *archived_rows)
+            if (norm := _normalize_match_title(str(row["title"])))
+        }
         return [
             {
                 "label": r["label"],
                 "purchase_date": r["purchase_date"],
                 "evidence": r["evidence"] or "",
             }
-            for r in rows
+            for r in unmatched_rows
+            if not _label_matches_known_title(_normalize_match_title(str(r["label"])), known_titles)
         ]
 
     def delete_triage_match(self, release_id: int) -> bool:
