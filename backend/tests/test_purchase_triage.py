@@ -192,6 +192,26 @@ def test_extract_json_object_and_normalize_date() -> None:
     assert extract_json_object('Sure! Result:\n{"matches": []}\nHope that helps.') == {
         "matches": []
     }
+    # Trailing comma
+    assert extract_json_object('{"matches": [{"release_id": 1,}], "unmatched": [],}') == {
+        "matches": [{"release_id": 1}],
+        "unmatched": [],
+    }
+    # Raw newline inside string (strict=False)
+    assert extract_json_object('{"matches": [], "note": "line1\nline2"}') == {
+        "matches": [],
+        "note": "line1\nline2",
+    }
+    # Trailing commentary containing braces (raw_decode)
+    assert extract_json_object('{"matches": [], "unmatched": []} (note: {extra})') == {
+        "matches": [],
+        "unmatched": [],
+    }
+    # Top-level array of match objects
+    assert extract_json_object('[{"release_id": 201, "purchase_date": "2026-06-05"}]') == {
+        "matches": [{"release_id": 201, "purchase_date": "2026-06-05"}],
+        "unmatched": [],
+    }
     with pytest.raises(LLMError):
         extract_json_object("no json here")
 
@@ -249,6 +269,89 @@ async def test_llm_client_chat_json_strips_fences_and_parses_usage() -> None:
     unconfigured = LLMClient(None)
     with pytest.raises(LLMNotConfiguredError):
         await unconfigured.chat_json([{"role": "user", "content": "ping"}])
+
+
+@pytest.mark.asyncio
+async def test_llm_client_json_schema_fallback_and_truncation() -> None:
+    schema = {
+        "name": "test_schema",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"],
+            "additionalProperties": False,
+        },
+    }
+
+    # 1. Sends json_schema when provided
+    sent_formats: list[dict] = []
+
+    def schema_ok_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_formats.append(body["response_format"])
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}],
+                "usage": {"total_tokens": 10},
+            },
+        )
+
+    client_ok = LLMClient("sk-test", transport=httpx.MockTransport(schema_ok_handler))
+    parsed, _usage = await client_ok.chat_json(
+        [{"role": "user", "content": "ping"}], json_schema=schema
+    )
+    assert parsed == {"ok": True}
+    assert sent_formats == [{"type": "json_schema", "json_schema": schema}]
+
+    # 2. Falls back once to json_object on HTTP 400
+    fallback_formats: list[dict] = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fallback_formats.append(body["response_format"])
+        if len(fallback_formats) == 1:
+            return httpx.Response(400, json={"error": {"message": "schema unsupported"}})
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}],
+                "usage": {"total_tokens": 12},
+            },
+        )
+
+    client_fb = LLMClient("sk-test", transport=httpx.MockTransport(fallback_handler))
+    parsed_fb, _usage_fb = await client_fb.chat_json(
+        [{"role": "user", "content": "ping"}], json_schema=schema
+    )
+    assert parsed_fb == {"ok": True}
+    assert fallback_formats == [
+        {"type": "json_schema", "json_schema": schema},
+        {"type": "json_object"},
+    ]
+
+    # 3. Reports truncation clearly when finish_reason == "length"
+    def truncated_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [
+                    {
+                        "message": {"content": '{"matches": [{"release_id": 201'},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {"completion_tokens": 4096},
+            },
+        )
+
+    client_trunc = LLMClient("sk-test", transport=httpx.MockTransport(truncated_handler))
+    with pytest.raises(LLMError, match="truncated"):
+        await client_trunc.chat_json([{"role": "user", "content": "ping"}], json_schema=schema)
 
 
 def test_triage_endpoints_full_matrix(tmp_path: Path) -> None:
@@ -365,10 +468,13 @@ def test_triage_endpoints_full_matrix(tmp_path: Path) -> None:
     assert body["unmatched"][1]["label"] == "Other Vinyl"
     assert body["unmatched"][1]["purchase_date"] == "2026-05-01"
     assert body["usage"]["cost_usd"] == 0.000086
-    # Verify already-dated release 202 was not sent to LLM
+    assert captured_payload["response_format"]["type"] == "json_schema"
+    assert captured_payload["max_tokens"] == 4096
+    # Verify already-dated release 202 was not sent to LLM and duplicate notes were deduped
     user_text = captured_payload["messages"][1]["content"][0]["text"]
     assert "Fog Hill OST" in user_text
     assert "Already Dated LP" not in user_text
+    assert "Order #XY12345 | Order #XY12345" not in user_text
 
     # 3. read_only=True -> 403
     ro_client = _build_client(tmp_path / "ro", llm_client=llm_ok, read_only=True)

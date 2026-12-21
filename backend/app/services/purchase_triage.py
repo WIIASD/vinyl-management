@@ -31,14 +31,54 @@ _SYSTEM_PROMPT = (
     "or release date.\n"
     "- Only emit a match if it corresponds to a release_id in the provided candidates list.\n"
     "- Use title, artist, retailer, total price, and order numbers/notes to match accurately.\n"
-    "- Never invent a release_id. If a visible dated order does not match any candidate, "
-    "place it in `unmatched`.\n"
+    "- Never invent a release_id. Put unmatched visible music/vinyl orders in `unmatched`, "
+    "capped at 10 items (skip unrelated non-music orders when many appear).\n"
+    "- Keep each `evidence` string short (<= 80 characters).\n"
     "- Output strictly a JSON object matching:\n"
     '{"matches": [{"release_id": 123, "purchase_date": "YYYY-MM-DD", '
     '"confidence": "high|medium|low", "evidence": "short quote from screenshot"}], '
     '"unmatched": [{"label": "item or order summary", "purchase_date": "YYYY-MM-DD or null", '
     '"evidence": "short quote"}]}\n'
 )
+
+_TRIAGE_JSON_SCHEMA: dict[str, Any] = {
+    "name": "purchase_date_triage",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "matches": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "release_id": {"type": "integer"},
+                        "purchase_date": {"type": "string"},
+                        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                        "evidence": {"type": "string"},
+                    },
+                    "required": ["release_id", "purchase_date", "confidence", "evidence"],
+                    "additionalProperties": False,
+                },
+            },
+            "unmatched": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "purchase_date": {"type": ["string", "null"]},
+                        "evidence": {"type": "string"},
+                    },
+                    "required": ["label", "purchase_date", "evidence"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["matches", "unmatched"],
+        "additionalProperties": False,
+    },
+}
 
 
 def decode_and_validate_image_data_url(image_data_url: str) -> str:
@@ -175,8 +215,9 @@ async def extract_purchase_dates_from_screenshot(
 
     parsed, usage = await llm_client.chat_json(
         messages,
-        max_tokens=1200,
+        max_tokens=4096,
         temperature=0.0,
+        json_schema=_TRIAGE_JSON_SCHEMA,
     )
 
     matches_by_id: dict[int, dict[str, Any]] = {}
