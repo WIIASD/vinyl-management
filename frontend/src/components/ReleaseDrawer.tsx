@@ -1,6 +1,7 @@
 import {
   Check,
   ExternalLink,
+  FileText,
   ImagePlus,
   Music2,
   Save,
@@ -21,6 +22,12 @@ import { DrawerPriceChart } from "./DrawerPriceChart";
 import { FxShippingCalc } from "./FxShippingCalc";
 
 const formatMonthDay = (value: string) => String(value).slice(5);
+
+function formatReceiptAmount(amount: number, currency: string | null | undefined): string {
+  const code = (currency || "USD").toUpperCase();
+  if (code === "USD") return formatUsd(amount);
+  return `${amount.toFixed(2)} ${code}`;
+}
 
 interface ReleaseDrawerProps {
   releaseId: number | null;
@@ -82,6 +89,7 @@ export function ReleaseDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteAlsoPurchase, setDeleteAlsoPurchase] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [removingReceiptId, setRemovingReceiptId] = useState<number | null>(null);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -527,6 +535,138 @@ export function ReleaseDrawer({
                   </div>
                 </form>
               </section>
+
+              {/* Archived Receipts & Order Details */}
+              {(detail.receipts ?? []).length > 0 && (
+                <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white">
+                      Archived Receipts & Order Details ({(detail.receipts ?? []).length})
+                    </h3>
+                  </div>
+                  <div className="space-y-2.5">
+                    {(detail.receipts ?? []).map((receipt) => {
+                      const isPdf = receipt.content_type === "application/pdf";
+                      return (
+                        <div
+                          key={receipt.id}
+                          className="flex items-start gap-3 rounded-xl border border-[#263044] bg-[#0f131b] p-3"
+                        >
+                          <a
+                            href={receipt.file_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#2a3347] bg-[#131720] text-amber-300 hover:border-amber-400"
+                          >
+                            {isPdf ? (
+                              <FileText className="h-5 w-5" />
+                            ) : (
+                              <img
+                                src={receipt.file_url}
+                                alt={receipt.filename}
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </a>
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <a
+                                href={receipt.file_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex min-w-0 items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200"
+                              >
+                                <span className="truncate">{receipt.filename}</span>
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </a>
+                              <button
+                                type="button"
+                                aria-label={`Remove receipt ${receipt.filename}`}
+                                disabled={removingReceiptId !== null}
+                                onClick={async () => {
+                                  setRemovingReceiptId(receipt.receipt_id);
+                                  setError(null);
+                                  try {
+                                    await api.deleteReleaseReceipt(
+                                      detail.release_id,
+                                      receipt.receipt_id,
+                                    );
+                                    setDetail((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            receipts: (prev.receipts ?? []).filter(
+                                              (r) => r.receipt_id !== receipt.receipt_id,
+                                            ),
+                                          }
+                                        : prev,
+                                    );
+                                    showToast("Receipt unlinked");
+                                  } catch (err) {
+                                    setError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Failed to unlink receipt",
+                                    );
+                                  } finally {
+                                    setRemovingReceiptId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] px-2 py-0.5 text-[10px] text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Remove
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              {receipt.order_number && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-200">
+                                  Order #{receipt.order_number}
+                                </span>
+                              )}
+                              {receipt.purchase_date && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Date {receipt.purchase_date}
+                                </span>
+                              )}
+                              {receipt.retailer_detected && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 text-slate-300">
+                                  {receipt.retailer_detected}
+                                </span>
+                              )}
+                              {receipt.item_price != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Item {formatReceiptAmount(receipt.item_price, receipt.currency)}
+                                </span>
+                              )}
+                              {receipt.shipping_cost != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Ship {formatReceiptAmount(receipt.shipping_cost, receipt.currency)}
+                                </span>
+                              )}
+                              {receipt.tax_amount != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                  Tax {formatReceiptAmount(receipt.tax_amount, receipt.currency)}
+                                </span>
+                              )}
+                              {receipt.order_total != null && (
+                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
+                                  Total {formatReceiptAmount(receipt.order_total, receipt.currency)}
+                                </span>
+                              )}
+                            </div>
+                            {receipt.evidence && (
+                              <p className="text-[11px] italic text-slate-500">
+                                “{receipt.evidence}”
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
               {/* Discogs Live Editor */}
               <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">

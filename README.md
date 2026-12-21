@@ -20,7 +20,7 @@ Five focused views synced with the URL hash:
   - Clickable Top Winners & Losers, plus breakdowns by Style, Retailer, Release Year, Format/Edition, Genre, and Monthly Acquisitions.
 - **Purchases (`#/purchases`) — Inbox, Preorders & Unassigned**
   - **Purchase Inbox** surfaces newly synced Discogs releases missing a purchase entry, with deterministic regex suggestions parsed from Discogs notes (USD, CNY, JPY, EUR, GBP + retailer matching).
-  - **Missing Purchase Dates Triage** groups priced records lacking a `purchase_date` by retailer, with optional AI screenshot scanning (via OpenRouter / OpenAI-compatible vision model) to extract order dates for review before applying.
+  - **Missing Purchase Dates Triage** groups priced records lacking a `purchase_date` by retailer, with a persistent background AI queue supporting screenshots and PDF receipts (3-file micro-batches via OpenRouter native PDF/vision support), structured order-detail extraction, and permanent local receipt archiving linked in the release drawer.
   - Full CRUD for **Preorders** (with *Arrived → Link Release*) and **Unassigned Purchases** (with *Match to Release*).
 - **Wantlist (`#/wantlist`)**
   - Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync only) via Discogs marketplace stats.

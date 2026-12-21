@@ -176,6 +176,7 @@ class ReleaseDetail(ReleaseSummary):
     details_fetched_at: str | None = None
     synced_at: str | None = None
     price_history: list[PriceSnapshotPoint] = Field(default_factory=list)
+    receipts: list[ReleaseReceiptRecord] = Field(default_factory=list)
 
 
 class FolderInfo(BaseModel):
@@ -595,7 +596,29 @@ class TriageStatusResponse(BaseModel):
 
 
 class ScreenshotTriageInput(BaseModel):
-    image_data_url: str = Field(min_length=20, max_length=16_000_000)
+    image_data_url: str = Field(min_length=20, max_length=22_000_000)
+
+
+class ReleaseReceiptRecord(BaseModel):
+    id: int
+    release_id: int
+    receipt_id: int
+    filename: str
+    content_type: str
+    byte_size: int
+    file_url: str
+    purchase_date: str | None = None
+    order_number: str | None = None
+    retailer_detected: str | None = None
+    currency: str | None = None
+    item_price: float | None = None
+    shipping_cost: float | None = None
+    tax_amount: float | None = None
+    order_total: float | None = None
+    confidence: TriageConfidence = "medium"
+    evidence: str = ""
+    created_at: str
+    updated_at: str
 
 
 class ScreenshotDateMatch(BaseModel):
@@ -606,6 +629,16 @@ class ScreenshotDateMatch(BaseModel):
     purchase_date: str
     confidence: TriageConfidence = "medium"
     evidence: str = ""
+    receipt_id: int | None = None
+    receipt_filename: str | None = None
+    receipt_url: str | None = None
+    order_number: str | None = None
+    retailer_detected: str | None = None
+    currency: str | None = None
+    item_price: float | None = None
+    shipping_cost: float | None = None
+    tax_amount: float | None = None
+    order_total: float | None = None
 
 
 class ScreenshotUnmatchedOrder(BaseModel):
@@ -633,18 +666,30 @@ TriageQueueItemStatus = Literal["queued", "scanning", "done", "error"]
 
 
 class TriageQueueImageInput(BaseModel):
-    filename: str = Field(default="screenshot", max_length=200)
-    image_data_url: str = Field(min_length=20, max_length=16_000_000)
+    filename: str = Field(default="receipt", max_length=200)
+    image_data_url: str = Field(min_length=20, max_length=22_000_000)
 
 
 class TriageQueueEnqueueInput(BaseModel):
     images: list[TriageQueueImageInput] = Field(min_length=1, max_length=20)
 
 
+class TriageQueueApplyItem(BaseModel):
+    release_id: int
+    purchase_date: str = Field(min_length=8, max_length=32)
+
+
+class TriageQueueApplyInput(BaseModel):
+    items: list[TriageQueueApplyItem] = Field(min_length=1, max_length=100)
+
+
 class TriageQueueItemRecord(BaseModel):
     id: int
     filename: str
     status: TriageQueueItemStatus
+    receipt_id: int | None = None
+    content_type: str | None = None
+    receipt_url: str | None = None
     match_count: int = 0
     unmatched_count: int = 0
     total_tokens: int | None = None

@@ -177,6 +177,7 @@ class LLMClient:
         temperature: float = 0.0,
         model: str | None = None,
         json_schema: dict[str, Any] | None = None,
+        plugins: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         if not self.api_key:
             raise LLMNotConfiguredError(
@@ -189,13 +190,15 @@ class LLMClient:
             if json_schema is not None
             else {"type": "json_object"}
         )
-        payload = {
+        payload: dict[str, Any] = {
             "model": target_model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
             "response_format": response_format,
         }
+        if plugins:
+            payload["plugins"] = plugins
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 
 from app.models import (
     InboxItem,
@@ -11,6 +14,7 @@ from app.models import (
     PurchaseRecord,
     ScreenshotTriageInput,
     ScreenshotTriageResponse,
+    TriageQueueApplyInput,
     TriageQueueEnqueueInput,
     TriageQueueStateResponse,
     TriageStatusResponse,
@@ -133,6 +137,22 @@ async def enqueue_triage_queue(
     return TriageQueueStateResponse(**state)
 
 
+@router.post("/purchases/triage/queue/apply", response_model=TriageQueueStateResponse)
+async def apply_triage_matches(
+    payload: TriageQueueApplyInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    try:
+        state = request.app.state.triage_queue.apply_matches(
+            [item.model_dump() for item in payload.items]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return TriageQueueStateResponse(**state)
+
+
 @router.delete("/purchases/triage/queue/matches/{release_id}", status_code=204)
 async def dismiss_triage_match(release_id: int, request: Request) -> Response:
     if not request.app.state.store.delete_triage_match(release_id):
@@ -147,6 +167,33 @@ async def dismiss_triage_match(release_id: int, request: Request) -> Response:
 async def clear_triage_queue(request: Request) -> TriageQueueStateResponse:
     state = await request.app.state.triage_queue.clear()
     return TriageQueueStateResponse(**state)
+
+
+@router.get("/receipts/{receipt_id}/file")
+async def get_archived_receipt_file(receipt_id: int, request: Request) -> FileResponse:
+    receipt = request.app.state.store.get_purchase_receipt(receipt_id)
+    if not receipt:
+        raise HTTPException(status_code=404, detail=f"Receipt {receipt_id} not found")
+    receipts_dir: Path = request.app.state.triage_queue.receipts_dir.resolve()
+    local_filename = str(receipt.get("local_filename") or "")
+    target = (receipts_dir / Path(local_filename).name).resolve()
+    try:
+        target.relative_to(receipts_dir)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Receipt file not found") from exc
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Receipt file not found on disk")
+    raw_name = str(receipt.get("filename") or local_filename)
+    safe_name = raw_name.replace("\r", "").replace("\n", "").replace('"', "'")[:180]
+    content_type = str(receipt.get("content_type") or "application/octet-stream")
+    return FileResponse(
+        path=str(target),
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # ── Preorders ────────────────────────────────────────────────────────────────

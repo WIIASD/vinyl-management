@@ -150,6 +150,31 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         for s in store.list_price_snapshots(release_id=release_id)
     ]
 
+    receipts = [
+        {
+            "id": int(r["id"]),
+            "release_id": int(r["release_id"]),
+            "receipt_id": int(r["receipt_id"]),
+            "filename": r["filename"],
+            "content_type": r["content_type"],
+            "byte_size": int(r["byte_size"]),
+            "file_url": f"/api/receipts/{int(r['receipt_id'])}/file",
+            "purchase_date": r.get("purchase_date"),
+            "order_number": r.get("order_number"),
+            "retailer_detected": r.get("retailer_detected"),
+            "currency": r.get("currency"),
+            "item_price": r.get("item_price"),
+            "shipping_cost": r.get("shipping_cost"),
+            "tax_amount": r.get("tax_amount"),
+            "order_total": r.get("order_total"),
+            "confidence": r.get("confidence") or "medium",
+            "evidence": r.get("evidence") or "",
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        }
+        for r in store.list_release_receipts(release_id)
+    ]
+
     return ReleaseDetail(
         **summary.model_dump(),
         tracklist=rel.get("tracklist") or [],
@@ -159,6 +184,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         details_fetched_at=rel.get("details_fetched_at"),
         synced_at=rel.get("synced_at"),
         price_history=history,
+        receipts=receipts,
     )
 
 
@@ -309,4 +335,25 @@ async def delete_purchase(release_id: int, request: Request) -> Response:
         raise HTTPException(
             status_code=404, detail=f"No purchase entry found for release {release_id}"
         )
+    return Response(status_code=204)
+
+
+@router.delete("/{release_id}/receipts/{receipt_id}", status_code=204)
+async def delete_release_receipt(
+    release_id: int,
+    receipt_id: int,
+    request: Request,
+) -> Response:
+    from app.services.triage_queue import safe_unlink_in_dir
+
+    removed, orphan_filename = request.app.state.store.delete_release_receipt(
+        release_id, receipt_id
+    )
+    if not removed:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Receipt {receipt_id} is not linked to release {release_id}",
+        )
+    if orphan_filename:
+        safe_unlink_in_dir(request.app.state.triage_queue.receipts_dir, orphan_filename)
     return Response(status_code=204)

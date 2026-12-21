@@ -156,4 +156,75 @@ describe("ReleaseDrawer", () => {
 
     expect(document.body.style.overflow).toBe("");
   });
+
+  it("renders archived receipts with order details and unlinks them", async () => {
+    const withReceipt: ReleaseDetail = {
+      ...DETAIL,
+      receipts: [
+        {
+          id: 1,
+          release_id: 500,
+          receipt_id: 7,
+          filename: "hmv-receipt.pdf",
+          content_type: "application/pdf",
+          byte_size: 2048,
+          file_url: "/api/receipts/7/file",
+          purchase_date: "2026-09-20",
+          order_number: "HMV-1234",
+          retailer_detected: "HMV Japan",
+          currency: "USD",
+          item_price: 38,
+          shipping_cost: 7,
+          tax_amount: 0,
+          order_total: 45,
+          confidence: "high",
+          evidence: "Order #HMV-1234",
+          created_at: "2026-12-21T00:00:00Z",
+          updated_at: "2026-12-21T00:00:00Z",
+        },
+      ],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(withReceipt), { status: 200 });
+      }
+      if (url === "/api/collection/500/receipts/7" && init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <ReleaseDrawer
+        releaseId={500}
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Archived Receipts & Order Details (1)")).toBeInTheDocument();
+    expect(screen.getByText("Order #HMV-1234")).toBeInTheDocument();
+    expect(screen.getByText("Total $45.00")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "hmv-receipt.pdf" })).toHaveAttribute(
+      "href",
+      "/api/receipts/7/file",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Remove receipt hmv-receipt.pdf" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/500/receipts/7",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(screen.queryByText("Archived Receipts & Order Details (1)")).not.toBeInTheDocument();
+    });
+  });
 });

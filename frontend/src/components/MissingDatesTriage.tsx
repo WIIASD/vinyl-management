@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  FileText,
   Loader2,
   Search,
   Sparkles,
@@ -31,11 +32,26 @@ interface MissingDatesTriageProps {
 
 const GENERIC_RETAILER_RE = /\b(offline|second\s*hand|discount|retail|pax)\b/i;
 const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 15 * 1024 * 1024;
 const MAX_BATCH_FILES = 20;
 const MAX_REQUEST_IMAGES = 3;
-const MAX_REQUEST_B64_CHARS = 6_000_000;
+const MAX_REQUEST_B64_CHARS = 8_000_000;
 const POLL_INTERVAL_MS = 1500;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function isPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || (file.name || "").toLowerCase().endsWith(".pdf");
+}
+
+function isAllowedReceiptFile(file: File): boolean {
+  return ALLOWED_IMAGE_TYPES.has(file.type) || isPdfFile(file);
+}
+
+function formatOrderAmount(amount: number, currency: string | null | undefined): string {
+  const code = (currency || "USD").toUpperCase();
+  if (code === "USD") return formatUsd(amount);
+  return `${amount.toFixed(2)} ${code}`;
+}
 
 const CONFIDENCE_RANK: Record<TriageConfidence, number> = {
   low: 1,
@@ -421,13 +437,15 @@ export function MissingDatesTriage({
 
       const validFiles: File[] = [];
       for (const file of queue) {
-        const label = file.name || "screenshot";
-        if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-          errors.push(`${label}: unsupported format (use PNG, JPEG, or WebP).`);
+        const label = file.name || "receipt";
+        if (!isAllowedReceiptFile(file)) {
+          errors.push(`${label}: unsupported format (use PNG, JPEG, WebP, or PDF).`);
           continue;
         }
-        if (file.size > MAX_SCREENSHOT_BYTES) {
-          errors.push(`${label}: exceeds the 10 MB limit.`);
+        const pdf = isPdfFile(file);
+        const maxBytes = pdf ? MAX_PDF_BYTES : MAX_SCREENSHOT_BYTES;
+        if (file.size > maxBytes) {
+          errors.push(`${label}: exceeds the ${pdf ? "15" : "10"} MB limit.`);
           continue;
         }
         validFiles.push(file);
@@ -447,9 +465,15 @@ export function MissingDatesTriage({
         const encoded: Array<{ filename: string; image_data_url: string }> = [];
         for (let i = 0; i < validFiles.length; i += 1) {
           const file = validFiles[i];
-          const label = file.name || `screenshot-${i + 1}`;
+          const label = file.name || `receipt-${i + 1}`;
           try {
-            const url = await readFileAsDataUrl(file);
+            let url = await readFileAsDataUrl(file);
+            if (isPdfFile(file) && !url.toLowerCase().startsWith("data:application/pdf;")) {
+              const commaIdx = url.indexOf(",");
+              if (commaIdx !== -1) {
+                url = `data:application/pdf;base64,${url.slice(commaIdx + 1)}`;
+              }
+            }
             encoded.push({ filename: label, image_data_url: url });
           } catch (err) {
             errors.push(`${label}: ${err instanceof Error ? err.message : "Could not read file"}`);
@@ -599,15 +623,20 @@ export function MissingDatesTriage({
   };
 
   const handleApplySingleMatch = async (match: ScreenshotDateMatch) => {
-    const release = missingById.get(match.release_id);
     const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
-    if (!release || !dateValue) return;
+    if (!missingById.has(match.release_id) || !dateValue) return;
     setSavingKey(`scan-${match.release_id}`);
     setScanError(null);
     try {
-      await saveDateForItem(release, dateValue);
+      const next = await api.applyTriageMatches([
+        { release_id: match.release_id, purchase_date: dateValue },
+      ]);
+      if (isValidQueueResponse(next)) {
+        applyQueueState(next);
+      } else {
+        await refreshQueue();
+      }
       onRefresh();
-      await refreshQueue();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to apply scanned purchase date");
     } finally {
@@ -637,16 +666,17 @@ export function MissingDatesTriage({
     setSavingKey("scan-batch");
     setScanError(null);
     try {
-      await Promise.all(
-        selectedMatchList.map(async (match) => {
-          const release = missingById.get(match.release_id);
-          const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
-          if (!release || !dateValue) return;
-          await saveDateForItem(release, dateValue);
-        }),
-      );
+      const payload = selectedMatchList.map((match) => ({
+        release_id: match.release_id,
+        purchase_date: (matchDates[match.release_id] ?? match.purchase_date).trim(),
+      }));
+      const next = await api.applyTriageMatches(payload);
+      if (isValidQueueResponse(next)) {
+        applyQueueState(next);
+      } else {
+        await refreshQueue();
+      }
       onRefresh();
-      await refreshQueue();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to apply selected dates");
     } finally {
@@ -839,7 +869,7 @@ export function MissingDatesTriage({
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4 text-amber-400" />
                     <h3 className="text-xs font-semibold text-white">
-                      Scan Buying-History Screenshot (AI)
+                      Scan Buying-History Screenshots / PDFs (AI)
                     </h3>
                     {llmConfigured ? (
                       <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
@@ -853,8 +883,8 @@ export function MissingDatesTriage({
                   </div>
                   {llmConfigured && (
                     <span className="text-[11px] text-slate-500">
-                      Paste with Ctrl+V / ⌘V, drag & drop, or choose one or more PNG/JPEG/WebP files
-                      (max 10 MB each)
+                      Paste images (Ctrl+V / ⌘V), drag & drop, or choose PNG/JPEG/WebP (10 MB) or
+                      PDF (15 MB)
                     </span>
                   )}
                 </div>
@@ -891,16 +921,16 @@ export function MissingDatesTriage({
                         <div className="min-w-0">
                           <div className="truncate text-xs font-medium text-slate-200">
                             {uploading
-                              ? "Uploading screenshots..."
+                              ? "Uploading receipts..."
                               : isQueueRunning && queueCounts
                                 ? `Processing queue: ${queueCounts.done}/${queueCounts.total} done (${queueCounts.scanning} scanning, ${queueCounts.queued} queued)...`
                                 : queueItems.length > 0 && queueCounts
                                   ? `${queueCounts.done} scanned${queueCounts.error > 0 ? ` · ${queueCounts.error} failed` : ""}`
-                                  : "Drop one or more order-history screenshots here"}
+                                  : "Drop order-history screenshots or PDF receipts here"}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            Scans run in the background (3 screenshots/batch) and stay saved if you
-                            switch tabs.
+                            Runs in the background (3 files/batch). Matched receipts and order
+                            details are archived with the record.
                           </div>
                         </div>
                       </div>
@@ -910,8 +940,8 @@ export function MissingDatesTriage({
                           ref={fileInputRef}
                           type="file"
                           multiple
-                          accept="image/png,image/jpeg,image/webp"
-                          aria-label="Upload buying-history screenshots"
+                          accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
+                          aria-label="Upload buying-history screenshots or PDFs"
                           className="hidden"
                           onChange={(e) => {
                             const files = Array.from(e.target.files ?? []);
@@ -932,7 +962,7 @@ export function MissingDatesTriage({
                           ) : (
                             <>
                               <Upload className="h-3.5 w-3.5" />
-                              Upload Screenshots
+                              Upload Screenshots / PDFs
                             </>
                           )}
                         </button>
@@ -1059,6 +1089,51 @@ export function MissingDatesTriage({
                                         {match.artists.join(", ") || "Unknown Artist"} ·{" "}
                                         {match.retailer}
                                       </div>
+                                      {(match.order_number ||
+                                        match.item_price != null ||
+                                        match.shipping_cost != null ||
+                                        match.tax_amount != null ||
+                                        match.order_total != null ||
+                                        match.receipt_url) && (
+                                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                                          {match.order_number && (
+                                            <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                              Order #{match.order_number}
+                                            </span>
+                                          )}
+                                          {match.item_price != null && (
+                                            <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                              Item {formatOrderAmount(match.item_price, match.currency)}
+                                            </span>
+                                          )}
+                                          {match.shipping_cost != null && (
+                                            <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                              Ship {formatOrderAmount(match.shipping_cost, match.currency)}
+                                            </span>
+                                          )}
+                                          {match.tax_amount != null && (
+                                            <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                              Tax {formatOrderAmount(match.tax_amount, match.currency)}
+                                            </span>
+                                          )}
+                                          {match.order_total != null && (
+                                            <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
+                                              Total {formatOrderAmount(match.order_total, match.currency)}
+                                            </span>
+                                          )}
+                                          {match.receipt_url && (
+                                            <a
+                                              href={match.receipt_url}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="inline-flex items-center gap-1 rounded border border-[#2a3347] bg-[#131720] px-1.5 py-0.5 text-sky-300 hover:border-sky-500/40"
+                                            >
+                                              <FileText className="h-2.5 w-2.5" />
+                                              View Receipt
+                                            </a>
+                                          )}
+                                        </div>
+                                      )}
                                       {match.evidence && (
                                         <div className="text-[11px] italic text-slate-500">
                                           “{match.evidence}”
