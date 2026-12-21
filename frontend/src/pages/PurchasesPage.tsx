@@ -284,6 +284,7 @@ export function PurchasesPage({
             onQueueStateChange={setQueueState}
             onRefreshQueue={refreshQueue}
             onRefreshCollection={onRefresh}
+            onSelectRelease={onSelectRelease}
           />
         </div>
       )}

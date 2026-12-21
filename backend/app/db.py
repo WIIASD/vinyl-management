@@ -1984,6 +1984,13 @@ class VinylStore:
             ).fetchone()
         return dict(row)
 
+    def get_receipt_counts(self) -> dict[int, int]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT release_id, COUNT(*) AS cnt FROM release_receipts GROUP BY release_id"
+            ).fetchall()
+        return {int(r["release_id"]): int(r["cnt"]) for r in rows}
+
     def list_release_receipts(self, release_id: int) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(

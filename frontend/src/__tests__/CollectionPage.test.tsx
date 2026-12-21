@@ -122,4 +122,47 @@ describe("CollectionPage", () => {
     await user.click(screen.getByText("The Odyssey OST"));
     expect(onSelect).toHaveBeenCalledWith(101);
   });
+
+  it("filters by archived receipt and missing receipt status", async () => {
+    const user = userEvent.setup();
+    const withReceipts: ReleaseSummary[] = [
+      { ...SAMPLE_ITEMS[0], receipt_count: 1 },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 303,
+        title: "Missing Receipt LP",
+        purchase: {
+          ...SAMPLE_ITEMS[0].purchase!,
+          release_id: 303,
+          purchase_date: "2026-08-01",
+        },
+        receipt_count: 0,
+      },
+      { ...SAMPLE_ITEMS[1], receipt_count: 0 },
+    ];
+
+    render(
+      <CollectionPage
+        items={withReceipts}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    const statusSelect = screen.getByLabelText("Filter by purchase status");
+    await user.selectOptions(statusSelect, "MISSING_RECEIPT");
+    expect(screen.getByText("Missing Receipt LP")).toBeInTheDocument();
+    expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nier Automata Vinyl")).not.toBeInTheDocument();
+
+    await user.selectOptions(statusSelect, "HAS_RECEIPT");
+    expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
+    expect(screen.queryByText("Missing Receipt LP")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nier Automata Vinyl")).not.toBeInTheDocument();
+  });
 });

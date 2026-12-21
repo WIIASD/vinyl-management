@@ -52,7 +52,9 @@ export function CollectionPage({
   const [genreFilter, setGenreFilter] = useState("ALL");
   const [retailerFilter, setRetailerFilter] = useState("ALL");
   const [formatFilter, setFormatFilter] = useState("ALL");
-  const [purchaseFilter, setPurchaseFilter] = useState<"ALL" | "PRICED" | "MISSING">("ALL");
+  const [purchaseFilter, setPurchaseFilter] = useState<
+    "ALL" | "PRICED" | "MISSING" | "HAS_RECEIPT" | "MISSING_RECEIPT" | "MISSING_DATE"
+  >("ALL");
   const [minRating, setMinRating] = useState(0);
   const [sortBy, setSortBy] = useState<SortKey>("date_added");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -106,6 +108,16 @@ export function CollectionPage({
       }
       if (purchaseFilter === "PRICED" && !item.purchase) return false;
       if (purchaseFilter === "MISSING" && item.purchase) return false;
+      if (purchaseFilter === "HAS_RECEIPT" && (item.receipt_count ?? 0) === 0) return false;
+      if (purchaseFilter === "MISSING_RECEIPT" && (!item.purchase || (item.receipt_count ?? 0) > 0)) {
+        return false;
+      }
+      if (
+        purchaseFilter === "MISSING_DATE" &&
+        (!item.purchase || Boolean((item.purchase.purchase_date ?? "").trim()))
+      ) {
+        return false;
+      }
       if (minRating > 0 && item.rating < minRating) return false;
 
       if (q) {
@@ -440,12 +452,25 @@ export function CollectionPage({
           <select
             aria-label="Filter by purchase status"
             value={purchaseFilter}
-            onChange={(e) => setPurchaseFilter(e.target.value as "ALL" | "PRICED" | "MISSING")}
+            onChange={(e) =>
+              setPurchaseFilter(
+                e.target.value as
+                  | "ALL"
+                  | "PRICED"
+                  | "MISSING"
+                  | "HAS_RECEIPT"
+                  | "MISSING_RECEIPT"
+                  | "MISSING_DATE",
+              )
+            }
             className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
           >
             <option value="ALL">All Purchase Status</option>
             <option value="PRICED">Has Purchase Data</option>
             <option value="MISSING">Missing Purchase Data</option>
+            <option value="MISSING_RECEIPT">Missing Receipt</option>
+            <option value="HAS_RECEIPT">Has Archived Receipt</option>
+            <option value="MISSING_DATE">Missing Purchase Date</option>
           </select>
           <select
             aria-label="Filter by rating"

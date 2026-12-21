@@ -28,6 +28,7 @@ def _build_release_summary(
     last_known_price: float | None,
     floor: float,
     cover_override: dict | None = None,
+    receipt_count: int = 0,
 ) -> ReleaseSummary:
     purchase_price = (
         float(purchase["price_usd"]) if purchase and purchase.get("price_usd") is not None else None
@@ -74,6 +75,7 @@ def _build_release_summary(
         price_updated_at=rel.get("price_updated_at"),
         track_titles=track_titles,
         purchase=PurchaseRecord(**purchase) if purchase else None,
+        receipt_count=receipt_count,
         valuation=val.to_dict(),
     )
 
@@ -88,6 +90,7 @@ async def list_collection(request: Request) -> CollectionResponse:
     purchases = store.list_purchases()
     last_known = store.get_last_known_prices(floor=floor)
     cover_overrides = store.list_cover_overrides()
+    receipt_counts = store.get_receipt_counts()
 
     items: list[ReleaseSummary] = []
     genres: set[str] = set()
@@ -105,6 +108,7 @@ async def list_collection(request: Request) -> CollectionResponse:
                 last_known.get(rid),
                 floor,
                 cover_override=cover_overrides.get(rid),
+                receipt_count=receipt_counts.get(rid, 0),
             )
         )
         genres.update(rel.get("genres") or [])
@@ -140,19 +144,6 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     purchase = store.get_purchase(release_id)
     last_known = store.get_last_known_prices(floor=floor).get(release_id)
     cover_override = store.get_cover_override(release_id)
-    summary = _build_release_summary(
-        rel, purchase, last_known, floor, cover_override=cover_override
-    )
-    history = [
-        {
-            "snapshot_date": s["snapshot_date"],
-            "lowest_price": s["lowest_price"],
-            "num_for_sale": s["num_for_sale"],
-            "source": s.get("source") or "discogs",
-        }
-        for s in store.list_price_snapshots(release_id=release_id)
-    ]
-
     receipts = [
         {
             "id": int(r["id"]),
@@ -176,6 +167,23 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
             "updated_at": str(r["updated_at"]),
         }
         for r in store.list_release_receipts(release_id)
+    ]
+    summary = _build_release_summary(
+        rel,
+        purchase,
+        last_known,
+        floor,
+        cover_override=cover_override,
+        receipt_count=len(receipts),
+    )
+    history = [
+        {
+            "snapshot_date": s["snapshot_date"],
+            "lowest_price": s["lowest_price"],
+            "num_for_sale": s["num_for_sale"],
+            "source": s.get("source") or "discogs",
+        }
+        for s in store.list_price_snapshots(release_id=release_id)
     ]
 
     return ReleaseDetail(

@@ -156,6 +156,7 @@ export interface ReleaseSummary {
   price_updated_at: string | null;
   track_titles: string[];
   purchase: PurchaseRecord | null;
+  receipt_count?: number;
   valuation: ReleaseValuation;
 }
 
