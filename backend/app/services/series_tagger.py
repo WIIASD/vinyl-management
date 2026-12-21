@@ -7,7 +7,7 @@ from app.db import VinylStore
 from app.services.llm_client import LLMClient
 from app.services.valuation import extract_clean_artists
 
-BATCH_SIZE = 50
+BATCH_SIZE = 20
 _VALID_MEDIA_TYPES = frozenset({"anime", "game", "movie", "tv", "other"})
 _VALID_CONFIDENCES = frozenset({"high", "medium", "low"})
 _NULL_SENTINELS = frozenset({"", "null", "none", "n/a", "na", "standalone"})
@@ -21,17 +21,23 @@ _SYSTEM_PROMPT = (
     '"Mobile Suit Gundam", "Demon Slayer", "NieR", "The Legend of Zelda", '
     '"Attack on Titan", "Hollow Knight", "Monster Hunter", "Celeste", '
     '"Death Stranding", "Evangelion", "Ori", "Minecraft", "Cowboy Bebop", "Aria").\n'
+    "- Include movie/film soundtracks and original scores under their film/franchise name "
+    "(for example, a song album and an original score for the same movie share the same "
+    "franchise name).\n"
     "- Include anime/game opening & ending theme singles, character-band albums, "
     "and tribute/piano/orchestral arrangement albums under their parent anime or game "
     "franchise even when the franchise name does not appear in the album title. "
     "Use artist, track titles, year, and styles to recognize them.\n"
+    "- For OP/ED theme singles (styles containing \"Anison\" or \"Theme\"), NEVER use "
+    "the song/single's own title (or its romanization) as `series_name` — name the parent "
+    "anime or game franchise, or return null if unsure.\n"
     "- Return series_name: null for regular studio pop/rock/folk albums, artist "
     "greatest-hits compilations spanning unrelated works, and multi-movie composer "
     "anthologies. Never use a recording artist's or film director's name as a franchise name.\n"
     "- Always reuse the EXACT spelling from `existing_series` when a release belongs "
     "to one of those franchises.\n"
-    "- Emit one entry for every `release_id` provided in `releases`, copying the exact integer "
-    "`release_id`. Set `media_type` to one of anime, game, movie, tv, or other "
+    "- Emit one entry for every 1-based `idx` (1..N) provided in `releases`, copying the "
+    "exact integer `idx`. Set `media_type` to one of anime, game, movie, tv, or other "
     '(use "other" when series_name is null). Set `confidence` to high, medium, or low.\n'
     "- Output strictly a JSON object matching the schema."
 )
@@ -47,7 +53,7 @@ _SERIES_JSON_SCHEMA: dict[str, Any] = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "release_id": {"type": "integer"},
+                        "idx": {"type": "integer"},
                         "series_name": {"type": ["string", "null"]},
                         "media_type": {
                             "type": "string",
@@ -58,7 +64,7 @@ _SERIES_JSON_SCHEMA: dict[str, Any] = {
                             "enum": ["high", "medium", "low"],
                         },
                     },
-                    "required": ["release_id", "series_name", "media_type", "confidence"],
+                    "required": ["idx", "series_name", "media_type", "confidence"],
                     "additionalProperties": False,
                 },
             }
@@ -86,14 +92,14 @@ def _normalize_series_name(
     return text
 
 
-def _build_release_payload(rel: dict[str, Any]) -> dict[str, Any]:
+def _build_release_payload(rel: dict[str, Any], idx: int) -> dict[str, Any]:
     track_titles = [
         str(t.get("title", "")).strip()
         for t in (rel.get("tracklist") or [])
         if isinstance(t, dict) and str(t.get("title", "")).strip()
     ][:6]
     return {
-        "release_id": int(rel["release_id"]),
+        "idx": idx,
         "title": str(rel.get("title") or "").strip(),
         "artists": extract_clean_artists(rel.get("artists") or []),
         "year": rel.get("year"),
@@ -187,10 +193,11 @@ async def auto_tag_collection_series(
 
     for start in range(0, len(targets), effective_batch_size):
         chunk = targets[start : start + effective_batch_size]
-        chunk_by_id = {int(r["release_id"]): r for r in chunk}
         user_payload = {
             "existing_series": sorted(canonical_names.values(), key=str.casefold),
-            "releases": [_build_release_payload(rel) for rel in chunk],
+            "releases": [
+                _build_release_payload(rel, idx) for idx, rel in enumerate(chunk, start=1)
+            ],
         }
         messages = [
             {"role": "system", "content": _SYSTEM_PROMPT},
@@ -217,12 +224,14 @@ async def auto_tag_collection_series(
             if not isinstance(item, dict):
                 continue
             try:
-                rid = int(item.get("release_id"))  # type: ignore[arg-type]
+                idx = int(item.get("idx"))  # type: ignore[arg-type]
             except (TypeError, ValueError):
                 continue
-            if rid not in chunk_by_id or rid in seen_in_chunk:
+            if idx < 1 or idx > len(chunk) or idx in seen_in_chunk:
                 continue
-            seen_in_chunk.add(rid)
+            seen_in_chunk.add(idx)
+            rel = chunk[idx - 1]
+            rid = int(rel["release_id"])
 
             series_name = _normalize_series_name(item.get("series_name"), canonical_names)
             raw_media = str(item.get("media_type") or "other").strip().lower()
@@ -242,7 +251,7 @@ async def auto_tag_collection_series(
             assignments_out.append(
                 {
                     **entry,
-                    "title": str(chunk_by_id[rid].get("title") or ""),
+                    "title": str(rel.get("title") or ""),
                 }
             )
 

@@ -247,18 +247,19 @@ def test_auto_tag_errors_when_unconfigured_or_llm_fails(tmp_path: Path):
 
 
 def test_auto_tag_preserves_manual_and_skips_checked_standalone(tmp_path: Path):
+    # Titles sorted alphabetically: "Cantopop Solo" (idx=1, rid=3), "Celeste B-Sides" (idx=2, rid=2)
     llm = FakeLLMClient(
         responses=[
             {
                 "assignments": [
                     {
-                        "release_id": 2,
+                        "idx": 2,
                         "series_name": "celeste",
                         "media_type": "game",
                         "confidence": "high",
                     },
                     {
-                        "release_id": 3,
+                        "idx": 1,
                         "series_name": None,
                         "media_type": "other",
                         "confidence": "high",
@@ -268,13 +269,13 @@ def test_auto_tag_preserves_manual_and_skips_checked_standalone(tmp_path: Path):
             {
                 "assignments": [
                     {
-                        "release_id": 2,
+                        "idx": 2,
                         "series_name": "Celeste Updated",
                         "media_type": "game",
                         "confidence": "high",
                     },
                     {
-                        "release_id": 3,
+                        "idx": 1,
                         "series_name": None,
                         "media_type": "other",
                         "confidence": "high",
@@ -302,6 +303,11 @@ def test_auto_tag_preserves_manual_and_skips_checked_standalone(tmp_path: Path):
     assert body1["skipped_manual"] == 2
     assert body1["usage"]["total_tokens"] == 300
     assert body1["usage"]["cost_usd"] == 0.001
+
+    # Verify prompt uses 1-based idx and does not expose Discogs release_id
+    first_prompt = json.loads(llm.calls[0]["messages"][1]["content"])
+    assert [item["idx"] for item in first_prompt["releases"]] == [1, 2]
+    assert all("release_id" not in item for item in first_prompt["releases"])
 
     # Verify case-insensitive canonical snap to "Celeste"
     assert store.get_release_series(2)["series_name"] == "Celeste"  # type: ignore[index]
@@ -338,13 +344,13 @@ async def test_auto_tag_batching_propagates_canonical_names(tmp_path: Path):
             {
                 "assignments": [
                     {
-                        "release_id": 10,
+                        "idx": 1,
                         "series_name": "Mobile Suit Gundam",
                         "media_type": "anime",
                         "confidence": "high",
                     },
                     {
-                        "release_id": 20,
+                        "idx": 2,
                         "series_name": "mobile suit gundam",
                         "media_type": "anime",
                         "confidence": "high",
@@ -354,7 +360,7 @@ async def test_auto_tag_batching_propagates_canonical_names(tmp_path: Path):
             {
                 "assignments": [
                     {
-                        "release_id": 30,
+                        "idx": 1,
                         "series_name": "NieR",
                         "media_type": "game",
                         "confidence": "high",
@@ -366,8 +372,13 @@ async def test_auto_tag_batching_propagates_canonical_names(tmp_path: Path):
 
     result = await auto_tag_collection_series(store, llm, mode="untagged", batch_size=2)  # type: ignore[arg-type]
     assert len(llm.calls) == 2
+    first_prompt = json.loads(llm.calls[0]["messages"][1]["content"])
+    assert [item["idx"] for item in first_prompt["releases"]] == [1, 2]
+    assert all("release_id" not in item for item in first_prompt["releases"])
     second_prompt = json.loads(llm.calls[1]["messages"][1]["content"])
     assert second_prompt["existing_series"] == ["Mobile Suit Gundam"]
+    assert [item["idx"] for item in second_prompt["releases"]] == [1]
+    assert all("release_id" not in item for item in second_prompt["releases"])
     assert result["tagged"] == 3
     assert result["usage"]["total_tokens"] == 600
     assert result["usage"]["cost_usd"] == 0.002
