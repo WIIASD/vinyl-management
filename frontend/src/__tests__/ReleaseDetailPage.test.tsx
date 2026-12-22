@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
-import type { ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
+import type { ReleaseCloseSnapshot, ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 
 const DETAIL: ReleaseDetail = {
   instance_id: 10,
@@ -660,6 +660,131 @@ describe("ReleaseDetailPage", () => {
     } finally {
       rectSpy.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("captures close transition snapshot on Back and Escape while keeping 0-arg onBack and always-out vinyl disc", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.tagName === "H1") {
+          return {
+            top: 140,
+            left: 360,
+            width: 380,
+            height: 44,
+            right: 740,
+            bottom: 184,
+            x: 360,
+            y: 140,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        if (this.classList.contains("rounded-2xl") && this.classList.contains("overflow-hidden")) {
+          return {
+            top: 90,
+            left: 40,
+            width: 256,
+            height: 256,
+            right: 296,
+            bottom: 346,
+            x: 40,
+            y: 90,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 0,
+          left: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    const palette = {
+      primary: "#1e4b6b",
+      secondary: "#192842",
+      accent: "#60b8e6",
+      is_monochrome: false,
+    };
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ...DETAIL,
+            cover_palette: palette,
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onBack = vi.fn();
+    const onPrepareCloseTransition = vi.fn();
+    const user = userEvent.setup();
+
+    try {
+      render(
+        <ReleaseDetailPage
+          releaseId={500}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={onBack}
+          onPrepareCloseTransition={onPrepareCloseTransition}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+      const vinylDisc = screen.getByTestId("release-hero-vinyl-peek");
+      expect(vinylDisc.className).toContain("vinyl-peek-hero");
+      expect(vinylDisc.parentElement?.className).not.toContain("group");
+
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(onBack.mock.calls[0]).toHaveLength(0);
+      expect(onPrepareCloseTransition).toHaveBeenCalledTimes(1);
+      const snap = onPrepareCloseTransition.mock.calls[0][0] as ReleaseCloseSnapshot;
+      expect(snap).toMatchObject({
+        releaseId: 500,
+        title: "Aria OST",
+        coverSrc: "https://example.com/aria.jpg",
+        palette,
+        fromCoverRect: { top: 90, left: 40, width: 256, height: 256 },
+        fromTitleRect: { top: 140, left: 360, width: 380, height: 44 },
+        fromTitleFontSize: 30,
+        coverVisible: true,
+      });
+      expect(snap.fromViewportRect.width).toBeGreaterThan(0);
+      expect(snap.fromViewportRect.height).toBeGreaterThan(0);
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onBack).toHaveBeenCalledTimes(2);
+      expect(onBack.mock.calls[1]).toHaveLength(0);
+      expect(onPrepareCloseTransition).toHaveBeenCalledTimes(2);
+    } finally {
+      rectSpy.mockRestore();
     }
   });
 });

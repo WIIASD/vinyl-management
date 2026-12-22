@@ -35,9 +35,31 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
 }
 
-.group:hover .vinyl-peek {
-  transform: translateX(18%);
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .vinyl-peek {
+    transform: translateX(18%);
+    opacity: 1;
+  }
+}
+
+@keyframes vinylSlideOut {
+  from {
+    transform: translate3d(0%, 0, 0) rotate(-24deg);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(22%, 0, 0) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.vinyl-peek-hero {
+  transform: translate3d(22%, 0, 0);
   opacity: 1;
+}
+
+.vinyl-peek-hero-enter {
+  animation: vinylSlideOut 460ms cubic-bezier(0.22, 1, 0.36, 1) var(--vinyl-delay, 320ms) both;
 }
 
 .drawer-panel {
@@ -79,6 +101,105 @@
   }
 }
 
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes releaseZoomIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes releaseSlideX {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--release-slide-x, 18px), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes modalOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+}
+
+@keyframes drawerIn {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes drawerOut {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.page-enter {
+  animation: pageEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.subtab-enter {
+  animation: pageEnter 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .release-enter-meta {
   --release-rise: 10px;
   animation: releaseFadeUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
@@ -90,14 +211,62 @@
 }
 
 .release-enter-soft {
-  --release-rise: 8px;
-  animation: releaseFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: releaseZoomIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.release-enter-next {
+  --release-slide-x: 18px;
+  animation: releaseSlideX 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.release-enter-prev {
+  --release-slide-x: -18px;
+  animation: releaseSlideX 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-backdrop-enter {
+  animation: backdropIn 160ms ease-out both;
+}
+
+.modal-backdrop-exit {
+  animation: backdropOut 150ms ease-out forwards;
+}
+
+.modal-panel-enter {
+  animation: modalIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-panel-exit {
+  animation: modalOut 150ms ease-out forwards;
+}
+
+.drawer-panel-enter {
+  animation: drawerIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.drawer-panel-exit {
+  animation: drawerOut 210ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .page-enter,
+  .subtab-enter,
   .release-enter-meta,
   .release-enter-body,
-  .release-enter-soft {
+  .release-enter-soft,
+  .release-enter-next,
+  .release-enter-prev,
+  .vinyl-peek-hero-enter,
+  .modal-backdrop-enter,
+  .modal-backdrop-exit,
+  .modal-panel-enter,
+  .modal-panel-exit,
+  .drawer-panel-enter,
+  .drawer-panel-exit {
     animation: none !important;
+  }
+
+  .nav-pill-indicator {
+    transition: none !important;
   }
 }

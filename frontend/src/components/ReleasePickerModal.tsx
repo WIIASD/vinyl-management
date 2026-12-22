@@ -1,5 +1,6 @@
 import { Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import type { ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
 
@@ -21,6 +22,7 @@ export function ReleasePickerModal({
   onClose,
 }: ReleasePickerModalProps) {
   const [query, setQuery] = useState("");
+  const { mounted, exiting } = useAnimatedMount(open, 150);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -35,11 +37,20 @@ export function ReleasePickerModal({
     return list.slice(0, 30);
   }, [query, releases]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl">
+    <div
+      aria-hidden={exiting || undefined}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 ${
+        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
+      }`}
+    >
+      <div
+        className={`flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl ${
+          exiting ? "modal-panel-exit" : "modal-panel-enter"
+        }`}
+      >
         <div className="flex items-start justify-between border-b border-[#222938] p-4">
           <div>
             <h3 className="text-base font-semibold text-white">{title}</h3>

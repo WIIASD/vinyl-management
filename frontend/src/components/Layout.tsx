@@ -8,7 +8,14 @@ import {
   Settings,
   ShoppingBag,
 } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { formatRelativeTime } from "../lib/format";
 import type { NavTab, SyncStatus } from "../types";
 
@@ -57,6 +64,40 @@ export function Layout({
       ? Math.round((syncStatus.progress.current / syncStatus.progress.total) * 100)
       : 0;
   const lastFinished = syncStatus?.last_run?.finished_at;
+  const navRef = useRef<HTMLElement>(null);
+  const tabRefs = useRef<Partial<Record<NavTab, HTMLButtonElement | null>>>({});
+  const [pill, setPill] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
+
+  const measurePill = useCallback(() => {
+    const activeBtn = tabRefs.current[activeTab];
+    if (!activeBtn) return;
+    const width = activeBtn.offsetWidth;
+    const left = activeBtn.offsetLeft;
+    if (width <= 0) return;
+    setPill((cur) => {
+      if (cur.left === left && cur.width === width && cur.ready) return cur;
+      return { left, width, ready: cur.width > 0 };
+    });
+  }, [activeTab]);
+
+  useLayoutEffect(() => {
+    measurePill();
+    const navEl = navRef.current;
+    let observer: ResizeObserver | null = null;
+    if (navEl && typeof ResizeObserver === "function") {
+      observer = new ResizeObserver(() => measurePill());
+      observer.observe(navEl);
+    }
+    window.addEventListener("resize", measurePill);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measurePill);
+    };
+  }, [measurePill, inboxCount, wantlistAlertCount]);
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0b0d12] text-slate-100">
@@ -80,18 +121,40 @@ export function Layout({
             </button>
           </div>
 
-          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1">
+          <nav
+            ref={navRef}
+            className="relative flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1"
+          >
+            {pill.width > 0 && (
+              <span
+                aria-hidden="true"
+                data-testid="nav-active-pill"
+                className="nav-pill-indicator pointer-events-none absolute inset-y-1 left-0 rounded-lg bg-amber-500 shadow-sm"
+                style={{
+                  width: `${pill.width}px`,
+                  transform: `translate3d(${pill.left}px, 0, 0)`,
+                  transition: pill.ready
+                    ? "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1)"
+                    : "none",
+                }}
+              />
+            )}
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    tabRefs.current[item.id] = el;
+                  }}
                   type="button"
                   onClick={() => onNavigate(item.id)}
-                  className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] ${
                     active
-                      ? "bg-amber-500 text-slate-950 shadow-sm"
+                      ? pill.width > 0
+                        ? "text-slate-950"
+                        : "bg-amber-500 text-slate-950 shadow-sm"
                       : "text-slate-300 hover:bg-[#1c2231] hover:text-white"
                   }`}
                 >
@@ -151,7 +214,7 @@ export function Layout({
               onClick={onQuickSync}
               disabled={running || readOnly || !syncStatus?.discogs_configured}
               title="Run quick collection sync"
-              className="flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#131720] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#131720] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               <span className="hidden sm:inline">{running ? "Syncing" : "Sync"}</span>

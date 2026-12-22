@@ -158,6 +158,19 @@ export interface ReleaseTransitionOrigin {
   titleFontSize: number;
 }
 
+export interface ReleaseCloseSnapshot {
+  releaseId: number;
+  title: string;
+  coverSrc: string | null;
+  palette: CoverPaletteInfo | null;
+  fromViewportRect: RectSnapshot;
+  fromCoverRect: RectSnapshot;
+  fromTitleRect: RectSnapshot | null;
+  fromTitleFontSize: number;
+  coverVisible: boolean;
+  restoreScrollY?: number | null;
+}
+
 export interface ReleaseSummary {
   instance_id: number;
   release_id: number;

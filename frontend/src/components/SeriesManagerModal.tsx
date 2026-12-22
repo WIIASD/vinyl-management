@@ -2,6 +2,7 @@ import { Check, Layers, Pencil, RefreshCw, Search, Sparkles, Trash2, X } from "l
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { extractCleanArtists, formatUsd } from "../lib/format";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type {
   ReleaseSummary,
@@ -71,6 +72,7 @@ export function SeriesManagerModal({
   const [savingReleaseId, setSavingReleaseId] = useState<number | null>(null);
 
   useBodyScrollLock(open);
+  const { mounted, exiting } = useAnimatedMount(open, 150);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -139,7 +141,7 @@ export function SeriesManagerModal({
     return unique.sort((a, b) => a.title.localeCompare(b.title));
   }, [items, releaseQuery]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const handleAutoTag = async (mode: "untagged" | "retag_ai") => {
     setAutoTagging(true);
@@ -211,13 +213,25 @@ export function SeriesManagerModal({
     status && status.tagged_count === 0 ? "Auto-Tag Collection (AI)" : "Auto-Tag Untagged (AI)";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/75" onClick={onClose} />
+    <div
+      aria-hidden={exiting || undefined}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+        exiting ? "pointer-events-none" : ""
+      }`}
+    >
+      <div
+        className={`fixed inset-0 bg-black/75 ${
+          exiting ? "modal-backdrop-exit" : "modal-backdrop-enter"
+        }`}
+        onClick={onClose}
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Manage Franchises"
-        className="relative z-10 flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#222938] bg-[#0e121a] shadow-2xl"
+        className={`relative z-10 flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#222938] bg-[#0e121a] shadow-2xl ${
+          exiting ? "modal-panel-exit" : "modal-panel-enter"
+        }`}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#222938] bg-[#131720] px-5 py-3.5">

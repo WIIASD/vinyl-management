@@ -1,5 +1,6 @@
 import { AlertTriangle, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -24,11 +25,21 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  if (!open) return null;
+  const { mounted, exiting } = useAnimatedMount(open, 150);
+  if (!mounted) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-[#2a3347] bg-[#131720] p-6 shadow-2xl">
+    <div
+      aria-hidden={exiting || undefined}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 ${
+        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
+      }`}
+    >
+      <div
+        className={`w-full max-w-md rounded-2xl border border-[#2a3347] bg-[#131720] p-6 shadow-2xl ${
+          exiting ? "modal-panel-exit" : "modal-panel-enter"
+        }`}
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             {danger && (

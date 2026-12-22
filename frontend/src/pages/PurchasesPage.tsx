@@ -278,6 +278,7 @@ export function PurchasesPage({
       </div>
 
       {/* Tab panels */}
+      <div key={currentSubTab} className="subtab-enter">
       {currentSubTab === "receipts" && (
         <div role="tabpanel" aria-label="Receipt Intake">
           <ReceiptScannerPanel
@@ -395,6 +396,7 @@ export function PurchasesPage({
           />
         </div>
       )}
+      </div>
     </div>
   );
 }

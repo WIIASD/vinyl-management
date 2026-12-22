@@ -1,6 +1,7 @@
 import { Check, ExternalLink, Link2, RotateCcw, Search, Sparkles, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, CoverCandidatesResponse, ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -42,6 +43,11 @@ export function CoverPickerModal({
   const [error, setError] = useState<string | null>(null);
 
   useBodyScrollLock(open);
+  const activeOpen = open && Boolean(release);
+  const { mounted, exiting } = useAnimatedMount(activeOpen, 150);
+  const lastReleaseRef = useRef<ReleaseSummary | null>(release);
+  if (release) lastReleaseRef.current = release;
+  const displayRelease = release ?? lastReleaseRef.current;
 
   const loadCandidates = useCallback(async (releaseId: number, q?: string) => {
     setLoading(true);
@@ -58,17 +64,21 @@ export function CoverPickerModal({
   }, []);
 
   useEffect(() => {
-    if (!open || !release) {
-      setData(null);
-      setQuery("");
-      setCustomUrl("");
-      setError(null);
-      return;
-    }
+    if (!open || !release) return;
     setQuery("");
     setCustomUrl("");
     void loadCandidates(release.release_id);
   }, [open, release, loadCandidates]);
+
+  useEffect(() => {
+    if (!mounted) {
+      setData(null);
+      setQuery("");
+      setCustomUrl("");
+      setError(null);
+      lastReleaseRef.current = null;
+    }
+  }, [mounted]);
 
   useEffect(() => {
     if (!open) return;
@@ -79,18 +89,18 @@ export function CoverPickerModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open || !release) return null;
+  if (!mounted || !displayRelease) return null;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    void loadCandidates(release.release_id, query.trim());
+    void loadCandidates(displayRelease.release_id, query.trim());
   };
 
   const handleApplyCandidate = async (cand: CoverCandidate) => {
     setApplying(cand.source_url);
     setError(null);
     try {
-      await api.applyCover(release.release_id, {
+      await api.applyCover(displayRelease.release_id, {
         source: cand.source,
         source_url: cand.source_url,
       });
@@ -110,7 +120,7 @@ export function CoverPickerModal({
     setApplying("custom_url");
     setError(null);
     try {
-      await api.applyCover(release.release_id, {
+      await api.applyCover(displayRelease.release_id, {
         source: "custom_url",
         source_url: cleaned,
       });
@@ -127,7 +137,7 @@ export function CoverPickerModal({
     setApplying("reset");
     setError(null);
     try {
-      await api.resetCover(release.release_id);
+      await api.resetCover(displayRelease.release_id);
       onUpdated();
       onClose();
     } catch (err) {
@@ -137,14 +147,23 @@ export function CoverPickerModal({
     }
   };
 
-  const audit = data?.audit ?? release.cover_audit ?? null;
-  const currentSource = data?.current_source ?? release.cover_source ?? "discogs";
-  const currentCoverUrl = data?.current_cover_url ?? release.cover_image;
+  const audit = data?.audit ?? displayRelease.cover_audit ?? null;
+  const currentSource = data?.current_source ?? displayRelease.cover_source ?? "discogs";
+  const currentCoverUrl = data?.current_cover_url ?? displayRelease.cover_image;
   const isOverridden = currentSource !== "discogs";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="drawer-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl">
+    <div
+      aria-hidden={exiting || undefined}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 ${
+        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
+      }`}
+    >
+      <div
+        className={`drawer-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl ${
+          exiting ? "modal-panel-exit" : "modal-panel-enter"
+        }`}
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#222938] px-5 py-4">
           <div className="min-w-0">
@@ -153,7 +172,7 @@ export function CoverPickerModal({
               Upgrade Cover Art
             </h3>
             <p className="mt-0.5 truncate text-xs text-slate-400">
-              {release.title} — {release.artists.join(", ") || "Unknown Artist"}
+              {displayRelease.title} — {displayRelease.artists.join(", ") || "Unknown Artist"}
             </p>
           </div>
           <button
@@ -177,7 +196,7 @@ export function CoverPickerModal({
           <div className="flex flex-col gap-4 rounded-xl border border-[#222938] bg-[#0f131b] p-3.5 sm:flex-row sm:items-center">
             <CoverArt
               src={currentCoverUrl}
-              title={release.title}
+              title={displayRelease.title}
               className="h-24 w-24 shrink-0 rounded-lg ring-1 ring-white/10"
             />
             <div className="min-w-0 flex-1 space-y-2">
@@ -322,7 +341,7 @@ export function CoverPickerModal({
               </label>
               <a
                 href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
-                  `${query.trim() || `${release.title} ${release.artists[0] ?? ""}`.trim()} vinyl`,
+                  `${query.trim() || `${displayRelease.title} ${displayRelease.artists[0] ?? ""}`.trim()} vinyl`,
                 )}`}
                 target="_blank"
                 rel="noreferrer"
