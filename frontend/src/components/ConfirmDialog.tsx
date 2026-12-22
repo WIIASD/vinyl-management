@@ -31,41 +31,41 @@ export function ConfirmDialog({
   return (
     <div
       aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`w-full max-w-md rounded-2xl border border-[#2a3347] bg-[#131720] p-6 shadow-2xl ${
+        className={`w-full max-w-md rounded-[3px] border border-ink/[0.15] bg-surface p-6 shadow-[0_24px_60px_rgba(0,0,0,0.7)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             {danger && (
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
-                <AlertTriangle className="h-5 w-5" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-loss/35 bg-loss/10 text-loss">
+                <AlertTriangle className="h-4 w-4" />
               </div>
             )}
-            <h3 className="text-lg font-semibold text-white">{title}</h3>
+            <h3 className="font-serif text-lg font-medium text-ink">{title}</h3>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
             aria-label="Close"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
-        <p className="mt-3 text-sm leading-relaxed text-slate-300">{description}</p>
+        <p className="mt-3 text-sm leading-relaxed text-muted">{description}</p>
         {extra && <div className="mt-4">{extra}</div>}
-        <div className="mt-6 flex justify-end gap-2.5">
+        <div className="mt-6 flex justify-end gap-2.5 border-t border-ink/[0.08] pt-4">
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="rounded-lg border border-[#2b354b] px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800/80 disabled:opacity-50"
+            className="rounded-[2px] border border-ink/[0.16] px-4 py-1.5 font-mono text-[11px] uppercase tracking-[0.06em] text-muted transition hover:border-ink/30 hover:text-ink disabled:opacity-50"
           >
             Cancel
           </button>
@@ -73,10 +73,10 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className={`rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
+            className={`rounded-[2px] px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] transition disabled:opacity-50 ${
               danger
-                ? "bg-rose-600 hover:bg-rose-500"
-                : "bg-amber-500 text-slate-950 hover:bg-amber-400"
+                ? "bg-[#b04a3f] text-ink hover:bg-[#c2564a]"
+                : "bg-accent text-canvas hover:bg-[#e0ae66]"
             }`}
           >
             {busy ? "Working..." : confirmLabel}

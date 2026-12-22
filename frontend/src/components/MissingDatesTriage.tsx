@@ -272,26 +272,26 @@ export function MissingDatesTriage({
     return (
       <div
         key={item.release_id}
-        className="flex flex-col gap-3 rounded-xl border border-[#263044] bg-[#0f131b] p-3 lg:flex-row lg:items-center"
+        className="flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center"
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <CoverArt
             src={item.thumb || item.cover_image}
             title={item.title}
-            className="h-12 w-12 shrink-0 rounded-lg ring-1 ring-white/10"
+            className="h-12 w-12 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
           />
           <div className="min-w-0 flex-1 space-y-1">
             <button
               type="button"
               onClick={() => onSelectRelease(item.release_id)}
-              className="block max-w-full truncate text-left text-sm font-semibold text-white hover:text-amber-300"
+              className="block max-w-full truncate text-left font-serif text-[15px] text-ink transition hover:text-accent"
             >
               {item.title}
             </button>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
               <span className="truncate">{item.artists.join(", ") || "Unknown Artist"}</span>
               <span>·</span>
-              <span className="font-mono text-slate-200 tabular-nums">
+              <span className="font-mono text-ink tabular-nums">
                 {formatUsd(purchase.price_usd)}
               </span>
               <span>·</span>
@@ -300,7 +300,7 @@ export function MissingDatesTriage({
               <span>Added {formatDateShort(item.date_added)}</span>
             </div>
             {notesPreview && (
-              <div className="line-clamp-1 text-[11px] text-slate-500" title={notesPreview}>
+              <div className="line-clamp-1 text-[11px] text-dim" title={notesPreview}>
                 {notesPreview}
               </div>
             )}
@@ -310,7 +310,7 @@ export function MissingDatesTriage({
                   type="button"
                   disabled={savingKey !== null}
                   onClick={() => handleSaveOne(item, noteHint)}
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-accent/40 bg-accent/10 px-2 py-0.5 font-mono text-[10px] font-medium text-accent transition hover:bg-accent/20 disabled:opacity-50"
                 >
                   <Check className="h-3 w-3" />
                   Note date: {noteHint}
@@ -320,7 +320,7 @@ export function MissingDatesTriage({
                 href={gmailUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[11px] text-slate-300 hover:border-sky-500/40 hover:text-sky-300"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-[#89b4c4]/50 hover:text-[#89b4c4]"
               >
                 Gmail <ExternalLink className="h-2.5 w-2.5" />
               </a>
@@ -329,7 +329,7 @@ export function MissingDatesTriage({
                   href={retailerOrders.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[11px] text-slate-300 hover:border-sky-500/40 hover:text-sky-300"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-[#89b4c4]/50 hover:text-[#89b4c4]"
                 >
                   {retailerOrders.label} <ExternalLink className="h-2.5 w-2.5" />
                 </a>
@@ -352,12 +352,12 @@ export function MissingDatesTriage({
             onChange={(e) =>
               setDraftDates((prev) => ({ ...prev, [item.release_id]: e.target.value }))
             }
-            className="rounded-lg border border-[#2a3347] bg-[#131720] px-2.5 py-1.5 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+            className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
           />
           <button
             type="submit"
             disabled={!inputVal || savingKey !== null}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
           >
             <Check className="h-3.5 w-3.5" />
             {isSaving ? "Saving..." : "Save"}
@@ -367,7 +367,7 @@ export function MissingDatesTriage({
               type="button"
               disabled={savingKey !== null}
               onClick={() => handleSaveOne(item, discogsDate)}
-              className="rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+              className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10px] text-muted transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
             >
               Use Discogs Date
             </button>
@@ -378,22 +378,22 @@ export function MissingDatesTriage({
   };
 
   return (
-    <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <CalendarClock className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-white">
+    <section className="border-t border-ink/[0.12] pt-6">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <CalendarClock className="h-4 w-4 shrink-0 self-center text-accent" />
+        <h2 className="font-serif text-xl font-medium text-ink">
           Missing Purchase Dates ({missingItems.length})
         </h2>
-        <span className="rounded-full bg-[#1a2030] px-2.5 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
+        <span className="font-mono text-[11px] text-muted tabular-nums">
           {datedCount} / {totalPriced} dated ({datedPct}%)
         </span>
       </div>
 
       {totalPriced > 0 && (
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#0f131b]">
+        <div className="mt-3 h-[2px] w-full overflow-hidden bg-ink/[0.12]">
           <div
             className={`h-full transition-all duration-300 ${
-              missingItems.length === 0 ? "bg-emerald-500" : "bg-amber-500"
+              missingItems.length === 0 ? "bg-gain" : "bg-accent"
             }`}
             style={{ width: `${datedPct}%` }}
           />
@@ -401,34 +401,34 @@ export function MissingDatesTriage({
       )}
 
       {error && (
-        <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+        <div className="mt-3 rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3 py-2 text-xs text-[#f0b4ab]">
           {error}
         </div>
       )}
 
       <div className="mt-4 space-y-4">
         {missingItems.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 py-5 text-center text-xs text-emerald-400">
+          <p className="rounded-[2px] border border-dashed border-gain/35 bg-gain/5 py-5 text-center text-xs text-gain">
             All {totalPriced} purchases have a purchase date recorded.
           </p>
         ) : (
           <>
-            <div className="flex flex-col gap-2 md:flex-row md:items-center">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <Search className="pointer-events-none absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Filter missing dates by title, artist, retailer, or notes..."
-                  className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                  className="w-full border-b border-ink/[0.18] bg-transparent py-1.5 pl-6 pr-2 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                 />
               </div>
               <select
                 aria-label="Filter missing dates by retailer"
                 value={retailerFilter}
                 onChange={(e) => setRetailerFilter(e.target.value)}
-                className="rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-slate-300 focus:border-amber-500 focus:outline-none"
+                className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-3 py-1.5 text-xs text-ink/90 focus:border-accent focus:outline-none"
               >
                 <option value="ALL">All Retailers ({missingItems.length})</option>
                 {missingRetailers.map(([ret, count]) => (
@@ -437,14 +437,14 @@ export function MissingDatesTriage({
                   </option>
                 ))}
               </select>
-              <div className="flex rounded-xl border border-[#2a3347] bg-[#0f131b] p-0.5 text-xs">
+              <div className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]">
                 <button
                   type="button"
                   onClick={() => setGroupByRetailer(true)}
-                  className={`rounded-lg px-2.5 py-1.5 font-medium ${
+                  className={`rounded-[2px] px-2.5 py-1 transition ${
                     groupByRetailer
-                      ? "bg-amber-500 text-slate-950"
-                      : "text-slate-400 hover:text-white"
+                      ? "bg-accent font-semibold text-canvas"
+                      : "text-muted hover:text-ink"
                   }`}
                 >
                   Group by Retailer
@@ -452,10 +452,10 @@ export function MissingDatesTriage({
                 <button
                   type="button"
                   onClick={() => setGroupByRetailer(false)}
-                  className={`rounded-lg px-2.5 py-1.5 font-medium ${
+                  className={`rounded-[2px] px-2.5 py-1 transition ${
                     !groupByRetailer
-                      ? "bg-amber-500 text-slate-950"
-                      : "text-slate-400 hover:text-white"
+                      ? "bg-accent font-semibold text-canvas"
+                      : "text-muted hover:text-ink"
                   }`}
                 >
                   Flat List
@@ -464,20 +464,22 @@ export function MissingDatesTriage({
             </div>
 
             {filtered.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-[#2a3347] py-6 text-center text-xs text-slate-400">
+              <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-6 text-center text-xs text-dim">
                 No missing-date purchases match your filter.
               </p>
             ) : groupByRetailer ? (
-              <div className="space-y-4">
+              <div className="space-y-6">
                 {grouped.map((group) => {
                   const batchVal = groupDates[group.retailer] ?? "";
                   const isBatchSaving = savingKey === `group-${group.retailer}`;
                   return (
-                    <div key={group.retailer} className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#222938] bg-[#171c28] px-3 py-2">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                          <span>{group.retailer}</span>
-                          <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-amber-300 tabular-nums">
+                    <div key={group.retailer}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/[0.14] pb-2">
+                        <div className="flex items-baseline gap-2.5">
+                          <span className="font-serif text-base font-medium text-ink">
+                            {group.retailer}
+                          </span>
+                          <span className="font-mono text-[10px] text-accent tabular-nums">
                             {group.items.length}
                           </span>
                         </div>
@@ -493,13 +495,13 @@ export function MissingDatesTriage({
                                   [group.retailer]: e.target.value,
                                 }))
                               }
-                              className="rounded-md border border-[#2a3347] bg-[#0f131b] px-2 py-1 font-mono text-[11px] text-white focus:border-amber-500 focus:outline-none"
+                              className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-[11px] text-ink focus:border-accent focus:outline-none"
                             />
                             <button
                               type="button"
                               disabled={!batchVal || savingKey !== null}
                               onClick={() => handleApplyGroup(group.retailer, group.items)}
-                              className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+                              className="rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20 disabled:opacity-40"
                             >
                               {isBatchSaving
                                 ? "Applying..."
@@ -508,13 +510,13 @@ export function MissingDatesTriage({
                           </div>
                         )}
                       </div>
-                      <div className="space-y-2">{group.items.map(renderRow)}</div>
+                      <div className="divide-y divide-ink/[0.08]">{group.items.map(renderRow)}</div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="space-y-2">{flatSorted.map(renderRow)}</div>
+              <div className="divide-y divide-ink/[0.08]">{flatSorted.map(renderRow)}</div>
             )}
           </>
         )}

@@ -28,6 +28,14 @@ interface StatsPageProps {
 
 type RangeKey = "30D" | "90D" | "6M" | "ALL";
 
+const TOOLTIP_STYLE = {
+  backgroundColor: "#1d1915",
+  borderColor: "rgba(242,236,225,0.16)",
+  borderRadius: 3,
+  fontSize: 12,
+  color: "#f2ece1",
+};
+
 export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: StatsPageProps) {
   const [range, setRange] = useState<RangeKey>("ALL");
   const {
@@ -73,59 +81,65 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
   }, [stats, visibleSeries]);
 
   if (loading || !stats) {
-    return <div className="py-20 text-center text-sm text-slate-400">Loading portfolio metrics...</div>;
+    return (
+      <div className="py-20 text-center font-serif text-sm italic text-muted">
+        Loading portfolio metrics...
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-6">
-      {/* KPI cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Total Cost</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-white tabular-nums">
+    <div className="space-y-8 pb-8">
+      {/* Flat hairline KPI strip */}
+      <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-b border-ink/[0.12] pb-6 lg:grid-cols-4">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+            Total Cost
+          </div>
+          <div className="mt-1.5 font-serif text-3xl font-medium text-ink tabular-nums">
             {formatUsd(stats.total_cost_usd)}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500">
+          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
             Avg {formatUsd(stats.avg_cost_usd)} · {stats.records_with_purchase}/{stats.total_records} priced
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
             Portfolio Value (Fallback)
           </div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-amber-400 tabular-nums">
+          <div className="mt-1.5 font-serif text-3xl font-medium text-accent tabular-nums">
             {formatUsd(stats.fallback_value_usd)}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500">
+          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
             Real-time listings: {formatUsd(stats.realtime_listings_usd)}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
             Net Gain (Traded)
           </div>
           <div
-            className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
-              stats.traded_gain_usd >= 0 ? "text-emerald-400" : "text-rose-400"
+            className={`mt-1.5 font-serif text-3xl font-medium tabular-nums ${
+              stats.traded_gain_usd >= 0 ? "text-gain" : "text-loss"
             }`}
           >
             {formatUsd(stats.traded_gain_usd, true)}
           </div>
-          <div className="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">
+          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
             {formatPct(stats.traded_gain_pct)} on {formatUsd(stats.traded_cost_usd)} basis
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
             Discogs Official Value
           </div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-sky-400 tabular-nums">
+          <div className="mt-1.5 font-serif text-3xl font-medium text-ink tabular-nums">
             {stats.discogs_median_usd ? formatUsd(stats.discogs_median_usd) : "Run Sync"}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500">
+          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
             {stats.discogs_min_usd !== null && stats.discogs_max_usd !== null
               ? `Min ${formatUsd(stats.discogs_min_usd)} · Max ${formatUsd(stats.discogs_max_usd)}`
               : "Median from /collection/value"}
@@ -134,63 +148,61 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
       </div>
 
       {/* Portfolio value over time */}
-      <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <section className="border-b border-ink/[0.12] pb-7">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">Portfolio Value Over Time</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="font-serif text-xl font-medium text-ink">Portfolio Value Over Time</h2>
+            <p className="mt-0.5 font-mono text-[11px] text-muted">
               {stats.series.length} daily snapshots (ignores junk listings ≤ $
               {stats.price_floor_usd.toFixed(2)})
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              ref={rangePillRef}
-              className="relative flex rounded-lg border border-[#2a3347] bg-[#0f131b] p-0.5 text-[11px]"
-            >
-              {rangePill.width > 0 && (
-                <span
-                  aria-hidden="true"
-                  data-testid="stats-range-pill"
-                  className="nav-pill-indicator pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-amber-500"
-                  style={{
-                    width: `${rangePill.width}px`,
-                    transform: `translate3d(${rangePill.left}px, 0, 0)`,
-                    transition: rangePill.ready
-                      ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
-                      : "none",
-                  }}
-                />
-              )}
-              {(["30D", "90D", "6M", "ALL"] as RangeKey[]).map((k) => (
-                <button
-                  key={k}
-                  ref={setRangeItemRef(k)}
-                  type="button"
-                  onClick={() => setRange(k)}
-                  className={`relative z-10 rounded-md px-2.5 py-1 font-medium transition active:scale-[0.96] ${
-                    range === k
-                      ? rangePill.width > 0
-                        ? "text-slate-950"
-                        : "bg-amber-500 text-slate-950"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {k}
-                </button>
-              ))}
-            </div>
+          <div
+            ref={rangePillRef}
+            className="relative flex items-center gap-4 border-b border-ink/[0.12] font-mono text-[11px]"
+          >
+            {rangePill.width > 0 && (
+              <span
+                aria-hidden="true"
+                data-testid="stats-range-pill"
+                className="nav-pill-indicator pointer-events-none absolute bottom-0 left-0 h-[2px] bg-accent"
+                style={{
+                  width: `${rangePill.width}px`,
+                  transform: `translate3d(${rangePill.left}px, 0, 0)`,
+                  transition: rangePill.ready
+                    ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                    : "none",
+                }}
+              />
+            )}
+            {(["30D", "90D", "6M", "ALL"] as RangeKey[]).map((k) => (
+              <button
+                key={k}
+                ref={setRangeItemRef(k)}
+                type="button"
+                onClick={() => setRange(k)}
+                className={`relative z-10 pb-1.5 uppercase tracking-[0.06em] transition active:scale-[0.96] ${
+                  range === k
+                    ? rangePill.width > 0
+                      ? "text-ink"
+                      : "border-b-2 border-accent text-ink"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {k}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px]">
+        <div className="mb-4 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.05em]">
           <button
             type="button"
             onClick={() => setShowFallback((v) => !v)}
-            className={`rounded-full border px-2.5 py-1 ${
+            className={`rounded-[2px] border px-2.5 py-1 transition ${
               showFallback
-                ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                : "border-[#2a3347] text-slate-500"
+                ? "border-accent/55 bg-accent/10 text-accent"
+                : "border-ink/[0.14] text-dim hover:text-muted"
             }`}
           >
             Fallback Value
@@ -198,10 +210,10 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
           <button
             type="button"
             onClick={() => setShowRealtime((v) => !v)}
-            className={`rounded-full border px-2.5 py-1 ${
+            className={`rounded-[2px] border px-2.5 py-1 transition ${
               showRealtime
-                ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
-                : "border-[#2a3347] text-slate-500"
+                ? "border-[#89b4c4]/55 bg-[#89b4c4]/10 text-[#89b4c4]"
+                : "border-ink/[0.14] text-dim hover:text-muted"
             }`}
           >
             Real-Time Listings
@@ -209,10 +221,10 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
           <button
             type="button"
             onClick={() => setShowCost((v) => !v)}
-            className={`rounded-full border px-2.5 py-1 ${
+            className={`rounded-[2px] border px-2.5 py-1 transition ${
               showCost
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                : "border-[#2a3347] text-slate-500"
+                ? "border-gain/55 bg-gain/10 text-gain"
+                : "border-ink/[0.14] text-dim hover:text-muted"
             }`}
           >
             Cost Basis
@@ -221,10 +233,10 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
             <button
               type="button"
               onClick={() => setShowDiscogsMedian((v) => !v)}
-              className={`rounded-full border px-2.5 py-1 ${
+              className={`rounded-[2px] border px-2.5 py-1 transition ${
                 showDiscogsMedian
-                  ? "border-purple-500/50 bg-purple-500/15 text-purple-300"
-                  : "border-[#2a3347] text-slate-500"
+                  ? "border-[#c49cd8]/55 bg-[#c49cd8]/10 text-[#c49cd8]"
+                  : "border-ink/[0.14] text-dim hover:text-muted"
               }`}
             >
               Discogs Median
@@ -233,25 +245,25 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
         </div>
 
         {stats.flatline_start && stats.flatline_end && flatlineMeta.inView && (
-          <div className="mb-3 flex items-center gap-2 rounded-xl border border-slate-700/70 bg-[#0f131b] px-3 py-2 text-[11px] text-slate-400">
+          <div className="mb-4 flex items-center gap-2.5 border-l-2 border-accent bg-surface/60 px-3.5 py-2.5 text-[11px] text-muted">
             <Info
               className={`h-3.5 w-3.5 shrink-0 ${
-                flatlineMeta.isCurrentStall ? "text-amber-400" : "text-slate-500"
+                flatlineMeta.isCurrentStall ? "text-accent" : "text-dim"
               }`}
             />
             {flatlineMeta.isCurrentStall ? (
               <span>
                 Market prices have remained unchanged from{" "}
-                <span className="font-mono text-slate-200">{stats.flatline_start}</span> to{" "}
-                <span className="font-mono text-slate-200">{stats.flatline_end}</span>. Run{" "}
-                <strong className="text-amber-300">Refresh All Prices</strong> in Settings to record
+                <span className="font-mono text-ink">{stats.flatline_start}</span> to{" "}
+                <span className="font-mono text-ink">{stats.flatline_end}</span>. Run{" "}
+                <strong className="text-accent">Refresh All Prices</strong> in Settings to record
                 live snapshots.
               </span>
             ) : (
               <span>
                 Historical note: recorded market snapshots were unchanged from{" "}
-                <span className="font-mono text-slate-300">{stats.flatline_start}</span> to{" "}
-                <span className="font-mono text-slate-300">{stats.flatline_end}</span> (shaded).
+                <span className="font-mono text-ink/90">{stats.flatline_start}</span> to{" "}
+                <span className="font-mono text-ink/90">{stats.flatline_end}</span> (shaded).
               </span>
             )}
           </div>
@@ -260,34 +272,33 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
         <div className="h-80 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={visibleSeries} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" />
+              <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" />
               <XAxis
                 dataKey="date"
-                tick={{ fill: "#64748b", fontSize: 11 }}
+                tick={{ fill: "#8e8273", fontSize: 11 }}
                 tickFormatter={(v) => String(v).slice(5)}
                 minTickGap={30}
+                stroke="#3a3229"
               />
               <YAxis
-                tick={{ fill: "#64748b", fontSize: 11 }}
+                tick={{ fill: "#8e8273", fontSize: 11 }}
                 tickFormatter={(v) => `$${(v / 1000).toFixed(1)}k`}
                 width={52}
                 domain={["auto", "auto"]}
+                stroke="#3a3229"
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "#0f131b",
-                  borderColor: "#2a3347",
-                  borderRadius: 12,
-                  fontSize: 12,
-                }}
+                contentStyle={TOOLTIP_STYLE}
+                itemStyle={{ color: "#f2ece1" }}
+                labelStyle={{ color: "#a39686", fontFamily: "JetBrains Mono, monospace", fontSize: 11 }}
                 formatter={(val: number, name: string) => [formatUsd(val), name]}
               />
               {flatlineMeta.inView && flatlineMeta.x1 && flatlineMeta.x2 && (
                 <ReferenceArea
                   x1={flatlineMeta.x1}
                   x2={flatlineMeta.x2}
-                  fill="#64748b"
-                  fillOpacity={0.08}
+                  fill="#a39686"
+                  fillOpacity={0.07}
                 />
               )}
               {showFallback && (
@@ -295,8 +306,8 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                   type="monotone"
                   dataKey="fallback_value"
                   name="Fallback Value"
-                  stroke="#f59e0b"
-                  strokeWidth={2.5}
+                  stroke="#d6a054"
+                  strokeWidth={2.25}
                   dot={false}
                 />
               )}
@@ -305,7 +316,7 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                   type="monotone"
                   dataKey="realtime_value"
                   name="Real-Time Listings"
-                  stroke="#38bdf8"
+                  stroke="#89b4c4"
                   strokeWidth={2}
                   dot={false}
                 />
@@ -315,8 +326,8 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                   type="monotone"
                   dataKey="cost_basis"
                   name="Cost Basis"
-                  stroke="#10b981"
-                  strokeWidth={1.8}
+                  stroke="#85c299"
+                  strokeWidth={1.75}
                   strokeDasharray="5 5"
                   dot={false}
                 />
@@ -326,7 +337,7 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                   type="monotone"
                   dataKey="discogs_median"
                   name="Discogs Median"
-                  stroke="#c084fc"
+                  stroke="#c49cd8"
                   strokeWidth={2}
                   dot={{ r: 3 }}
                   connectNulls
@@ -338,77 +349,77 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
       </section>
 
       {/* Winners & Losers */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-            <TrendingUp className="h-4 w-4 text-emerald-400" />
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <section>
+          <h3 className="mb-3 flex items-center gap-2 border-b border-ink/[0.12] pb-2 font-serif text-base font-medium text-ink">
+            <TrendingUp className="h-4 w-4 text-gain" />
             Top Winners
           </h3>
-          <div className="space-y-1.5">
+          <div className="divide-y divide-ink/[0.08]">
             {stats.winners.map((w) => (
               <button
                 key={w.release_id}
                 type="button"
                 onClick={() => onSelectRelease(w.release_id)}
-                className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-[#1a2030]"
+                className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
               >
                 <CoverArt
                   src={w.cover_image}
                   title={w.title}
-                  className="h-10 w-10 shrink-0 rounded-md ring-1 ring-white/10"
+                  className="h-10 w-10 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-slate-100">{w.title}</div>
-                  <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                  <div className="truncate font-serif text-[14px] text-ink">{w.title}</div>
+                  <div className="font-mono text-[10px] text-muted tabular-nums">
                     Paid {formatUsd(w.paid)} → {formatUsd(w.current)}
                   </div>
                 </div>
                 <div className="text-right font-mono tabular-nums">
-                  <div className="text-xs font-semibold text-emerald-400">
+                  <div className="text-xs font-semibold text-gain">
                     {formatUsd(w.gain_usd, true)}
                   </div>
-                  <div className="text-[10px] text-emerald-400/80">{formatPct(w.gain_pct)}</div>
+                  <div className="text-[10px] text-gain/80">{formatPct(w.gain_pct)}</div>
                 </div>
               </button>
             ))}
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-            <TrendingDown className="h-4 w-4 text-rose-400" />
+        <section>
+          <h3 className="mb-3 flex items-center gap-2 border-b border-ink/[0.12] pb-2 font-serif text-base font-medium text-ink">
+            <TrendingDown className="h-4 w-4 text-loss" />
             Top Losers
           </h3>
-          <div className="space-y-1.5">
+          <div className="divide-y divide-ink/[0.08]">
             {stats.losers.map((l) => (
               <button
                 key={l.release_id}
                 type="button"
                 onClick={() => onSelectRelease(l.release_id)}
-                className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-[#1a2030]"
+                className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
               >
                 <CoverArt
                   src={l.cover_image}
                   title={l.title}
-                  className="h-10 w-10 shrink-0 rounded-md ring-1 ring-white/10"
+                  className="h-10 w-10 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-slate-100">{l.title}</div>
-                  <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                  <div className="truncate font-serif text-[14px] text-ink">{l.title}</div>
+                  <div className="font-mono text-[10px] text-muted tabular-nums">
                     Paid {formatUsd(l.paid)} → {formatUsd(l.current)}
                   </div>
                 </div>
                 <div className="text-right font-mono tabular-nums">
                   <div
                     className={`text-xs font-semibold ${
-                      l.gain_usd >= 0 ? "text-emerald-400" : "text-rose-400"
+                      l.gain_usd >= 0 ? "text-gain" : "text-loss"
                     }`}
                   >
                     {formatUsd(l.gain_usd, true)}
                   </div>
                   <div
                     className={`text-[10px] ${
-                      l.gain_usd >= 0 ? "text-emerald-400/80" : "text-rose-400/80"
+                      l.gain_usd >= 0 ? "text-gain/80" : "text-loss/80"
                     }`}
                   >
                     {formatPct(l.gain_pct)}
@@ -421,99 +432,102 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
       </div>
 
       {/* Breakdown Charts */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 text-sm font-semibold text-white">Top Styles</h3>
+      <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
+        <section>
+          <h3 className="mb-3 font-serif text-base font-medium text-ink">Top Styles</h3>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={stats.by_style} layout="vertical" margin={{ left: 16, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" horizontal={false} />
-                <XAxis type="number" tick={{ fill: "#64748b", fontSize: 10 }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" horizontal={false} />
+                <XAxis type="number" tick={{ fill: "#8e8273", fontSize: 10 }} stroke="#3a3229" />
                 <YAxis
                   type="category"
                   dataKey="label"
                   width={118}
-                  tick={{ fill: "#cbd5e1", fontSize: 11 }}
+                  tick={{ fill: "#a39686", fontSize: 11 }}
+                  stroke="#3a3229"
                 />
                 <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0f131b",
-                    borderColor: "#2a3347",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={TOOLTIP_STYLE}
+                  itemStyle={{ color: "#f2ece1" }}
+                  labelStyle={{ color: "#a39686" }}
                 />
-                <Bar dataKey="count" name="Records" fill="#f59e0b" radius={[0, 6, 6, 0]} />
+                <Bar dataKey="count" name="Records" fill="#d6a054" radius={[0, 2, 2, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 text-sm font-semibold text-white">Spend by Retailer (USD)</h3>
+        <section>
+          <h3 className="mb-3 font-serif text-base font-medium text-ink">Spend by Retailer (USD)</h3>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={stats.by_retailer} layout="vertical" margin={{ left: 16, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" horizontal={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" horizontal={false} />
                 <XAxis
                   type="number"
-                  tick={{ fill: "#64748b", fontSize: 10 }}
+                  tick={{ fill: "#8e8273", fontSize: 10 }}
                   tickFormatter={(v) => `$${v}`}
+                  stroke="#3a3229"
                 />
                 <YAxis
                   type="category"
                   dataKey="label"
                   width={126}
-                  tick={{ fill: "#cbd5e1", fontSize: 11 }}
+                  tick={{ fill: "#a39686", fontSize: 11 }}
+                  stroke="#3a3229"
                 />
                 <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0f131b",
-                    borderColor: "#2a3347",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={TOOLTIP_STYLE}
+                  itemStyle={{ color: "#f2ece1" }}
+                  labelStyle={{ color: "#a39686" }}
                   formatter={(v: number) => [formatUsd(v), "Spend"]}
                 />
-                <Bar dataKey="spend_usd" name="Spend" fill="#38bdf8" radius={[0, 6, 6, 0]} />
+                <Bar dataKey="spend_usd" name="Spend" fill="#89b4c4" radius={[0, 2, 2, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 text-sm font-semibold text-white">Release Year Distribution</h3>
+        <section>
+          <h3 className="mb-3 font-serif text-base font-medium text-ink">
+            Release Year Distribution
+          </h3>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={stats.by_year} margin={{ left: 0, right: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={16} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 10 }} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0f131b",
-                    borderColor: "#2a3347",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#8e8273", fontSize: 10 }}
+                  minTickGap={16}
+                  stroke="#3a3229"
                 />
-                <Bar dataKey="count" name="Records" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <YAxis tick={{ fill: "#8e8273", fontSize: 10 }} allowDecimals={false} stroke="#3a3229" />
+                <Tooltip
+                  contentStyle={TOOLTIP_STYLE}
+                  itemStyle={{ color: "#f2ece1" }}
+                  labelStyle={{ color: "#a39686" }}
+                />
+                <Bar dataKey="count" name="Records" fill="#85c299" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
+        <section>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-white">Acquisitions &amp; Spend by Month</h3>
-            <div className="flex rounded-lg border border-[#2a3347] bg-[#0f131b] p-0.5 text-[11px]">
+            <h3 className="font-serif text-base font-medium text-ink">
+              Acquisitions &amp; Spend by Month
+            </h3>
+            <div className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]">
               <button
                 type="button"
                 onClick={() => setConfirmedDatesOnly(false)}
-                className={`rounded-md px-2 py-1 font-medium ${
+                className={`rounded-[2px] px-2 py-1 transition ${
                   !confirmedDatesOnly
-                    ? "bg-amber-500 text-slate-950"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-accent font-semibold text-canvas"
+                    : "text-muted hover:text-ink"
                 }`}
               >
                 All (w/ fallback)
@@ -521,10 +535,10 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
               <button
                 type="button"
                 onClick={() => setConfirmedDatesOnly(true)}
-                className={`rounded-md px-2 py-1 font-medium ${
+                className={`rounded-[2px] px-2 py-1 transition ${
                   confirmedDatesOnly
-                    ? "bg-amber-500 text-slate-950"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-accent font-semibold text-canvas"
+                    : "text-muted hover:text-ink"
                 }`}
               >
                 Confirmed dates
@@ -532,9 +546,9 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
             </div>
           </div>
           {stats.records_missing_purchase_date > 0 && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-l-2 border-accent bg-surface/60 px-3 py-2 text-[11px] text-muted">
               <span className="flex items-center gap-1.5">
-                <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <Info className="h-3.5 w-3.5 shrink-0 text-accent" />
                 {stats.records_missing_purchase_date} purchase
                 {stats.records_missing_purchase_date === 1 ? " is" : "s are"} missing a purchase
                 date (using Discogs added date).
@@ -543,7 +557,7 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                 <button
                   type="button"
                   onClick={onOpenTriage}
-                  className="shrink-0 font-semibold text-amber-300 underline-offset-2 hover:underline"
+                  className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent underline-offset-2 hover:underline"
                 >
                   Triage dates →
                 </button>
@@ -560,41 +574,45 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
                 }
                 margin={{ left: 0, right: 8 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" vertical={false} />
-                <XAxis dataKey="month" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={20} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" vertical={false} />
+                <XAxis
+                  dataKey="month"
+                  tick={{ fill: "#8e8273", fontSize: 10 }}
+                  minTickGap={20}
+                  stroke="#3a3229"
+                />
                 <YAxis
                   yAxisId="left"
-                  tick={{ fill: "#64748b", fontSize: 10 }}
+                  tick={{ fill: "#8e8273", fontSize: 10 }}
                   tickFormatter={(v) => `$${v}`}
+                  stroke="#3a3229"
                 />
                 <YAxis
                   yAxisId="right"
                   orientation="right"
-                  tick={{ fill: "#64748b", fontSize: 10 }}
+                  tick={{ fill: "#8e8273", fontSize: 10 }}
                   allowDecimals={false}
+                  stroke="#3a3229"
                 />
                 <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0f131b",
-                    borderColor: "#2a3347",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={TOOLTIP_STYLE}
+                  itemStyle={{ color: "#f2ece1" }}
+                  labelStyle={{ color: "#a39686" }}
                 />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Legend wrapperStyle={{ fontSize: 11, color: "#a39686" }} />
                 <Bar
                   yAxisId="left"
                   dataKey="spend_usd"
                   name="Spend (USD)"
-                  fill="#f59e0b"
-                  radius={[4, 4, 0, 0]}
+                  fill="#d6a054"
+                  radius={[2, 2, 0, 0]}
                 />
                 <Line
                   yAxisId="right"
                   type="monotone"
                   dataKey="count"
                   name="Records Added"
-                  stroke="#a78bfa"
+                  stroke="#c49cd8"
                   strokeWidth={2}
                 />
               </ComposedChart>
@@ -604,17 +622,19 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
       </div>
 
       {/* Format & Genre tags */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 text-sm font-semibold text-white">Formats &amp; Editions</h3>
+      <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
+        <section>
+          <h3 className="mb-3 font-serif text-base font-medium text-ink">
+            Formats &amp; Editions
+          </h3>
           <div className="flex flex-wrap gap-2">
             {stats.by_format.map((f) => (
               <div
                 key={f.label}
-                className="flex items-center gap-2 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-1.5 text-xs"
+                className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
               >
-                <span className="text-slate-200">{f.label}</span>
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 tabular-nums">
+                <span className="text-ink/90">{f.label}</span>
+                <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
                   {f.count}
                 </span>
               </div>
@@ -622,16 +642,16 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <h3 className="mb-3 text-sm font-semibold text-white">Genres</h3>
+        <section>
+          <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
           <div className="flex flex-wrap gap-2">
             {stats.by_genre.map((g) => (
               <div
                 key={g.label}
-                className="flex items-center gap-2 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-1.5 text-xs"
+                className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
               >
-                <span className="text-slate-200">{g.label}</span>
-                <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 tabular-nums">
+                <span className="text-ink/90">{g.label}</span>
+                <span className="font-mono text-[10px] font-semibold text-[#89b4c4] tabular-nums">
                   {g.count}
                 </span>
               </div>

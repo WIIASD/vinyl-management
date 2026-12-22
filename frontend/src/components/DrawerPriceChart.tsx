@@ -44,31 +44,36 @@ export const DrawerPriceChart = memo(function DrawerPriceChart({
         <AreaChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor={strokeColor} stopOpacity={0.35} />
+              <stop offset="5%" stopColor={strokeColor} stopOpacity={0.32} />
               <stop offset="95%" stopColor={strokeColor} stopOpacity={0} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke="#1e2536" />
+          <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" />
           <XAxis
             dataKey={xDataKey}
-            tick={{ fill: "#64748b", fontSize: 10 }}
+            tick={{ fill: "#8e8273", fontSize: 10 }}
             tickFormatter={formatXAxis}
             minTickGap={xDataKey === "label" ? 20 : 24}
+            stroke="#3a3229"
           />
           <YAxis
-            tick={{ fill: "#64748b", fontSize: 10 }}
+            tick={{ fill: "#8e8273", fontSize: 10 }}
             tickFormatter={(v) => `$${v}`}
             width={48}
             domain={["auto", "auto"]}
+            stroke="#3a3229"
           />
           <Tooltip
             isAnimationActive={false}
             contentStyle={{
-              backgroundColor: "#0f131b",
-              borderColor: "#2a3347",
-              borderRadius: 10,
+              backgroundColor: "#1d1915",
+              borderColor: "rgba(242,236,225,0.16)",
+              borderRadius: 3,
               fontSize: 12,
+              color: "#f2ece1",
             }}
+            itemStyle={{ color: "#f2ece1" }}
+            labelStyle={{ color: "#a39686", fontFamily: "JetBrains Mono, monospace", fontSize: 11 }}
             formatter={(val: number) => [formatUsd(val), "Lowest Price"]}
             labelFormatter={
               tooltipLabelFromDate
@@ -79,13 +84,13 @@ export const DrawerPriceChart = memo(function DrawerPriceChart({
           {referenceValue !== undefined && referenceValue !== null && (
             <ReferenceLine
               y={referenceValue}
-              stroke="#10b981"
+              stroke="#85c299"
               strokeDasharray="4 4"
               label={
                 referenceLabel
                   ? {
                       value: referenceLabel,
-                      fill: "#10b981",
+                      fill: "#85c299",
                       fontSize: 10,
                       position: "insideTopRight",
                     }
@@ -100,7 +105,7 @@ export const DrawerPriceChart = memo(function DrawerPriceChart({
             strokeWidth={2}
             fill={`url(#${gradientId})`}
             dot={false}
-            activeDot={{ r: 3 }}
+            activeDot={{ r: 3, fill: strokeColor, stroke: "#171411" }}
             isAnimationActive={false}
           />
         </AreaChart>

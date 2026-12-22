@@ -172,23 +172,23 @@ export function CoverAuditModal({
   return (
     <div
       aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`drawer-panel flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl ${
+        className={`drawer-panel flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#222938] px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/[0.12] px-5 py-4">
           <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold text-white">
-              <ImagePlus className="h-4 w-4 text-amber-400" />
+            <h3 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
+              <ImagePlus className="h-4 w-4 text-accent" />
               Cover Art Studio
             </h3>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-muted">
               Audit Discogs covers, scan iTunes/Deezer/Master, and upgrade side-by-side.
             </p>
           </div>
@@ -196,24 +196,24 @@ export function CoverAuditModal({
             type="button"
             onClick={onClose}
             aria-label="Close Cover Art Studio"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Summary & Controls */}
-        <div className="space-y-3 border-b border-[#222938] bg-[#0f131b] px-5 py-3.5">
+        <div className="space-y-3 border-b border-ink/[0.12] bg-canvas-deep/65 px-5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-2 text-[11px]">
-              <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-amber-300">
-                Flagged: <strong className="font-mono">{summary.flagged}</strong>
+            <div className="flex flex-wrap gap-3 font-mono text-[10px] uppercase tracking-[0.06em]">
+              <span className="text-accent">
+                Flagged: <strong className="tabular-nums">{summary.flagged}</strong>
               </span>
-              <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-emerald-300">
-                Upgraded: <strong className="font-mono">{summary.upgraded}</strong>
+              <span className="text-gain">
+                Upgraded: <strong className="tabular-nums">{summary.upgraded}</strong>
               </span>
-              <span className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-sky-300">
-                Vinyl-Exclusive Clues: <strong className="font-mono">{summary.exclusive}</strong>
+              <span className="text-[#89b4c4]">
+                Vinyl-Exclusive Clues: <strong className="tabular-nums">{summary.exclusive}</strong>
               </span>
             </div>
 
@@ -222,9 +222,9 @@ export function CoverAuditModal({
                 <button
                   type="button"
                   onClick={handleStopScan}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-loss/45 bg-loss/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-loss"
                 >
-                  <Square className="h-3 w-3 fill-rose-300" />
+                  <Square className="h-3 w-3 fill-loss" />
                   Stop ({scanProgress.current}/{scanProgress.total})
                 </button>
               ) : (
@@ -232,7 +232,7 @@ export function CoverAuditModal({
                   type="button"
                   disabled={visibleItems.length === 0 || tab === "upgraded"}
                   onClick={handleScanVisible}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
                 >
                   <Search className="h-3.5 w-3.5" />
                   Scan Visible
@@ -243,7 +243,7 @@ export function CoverAuditModal({
                   type="button"
                   disabled={batchBusy || scanning}
                   onClick={handleAcceptAllSafe}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-gain/45 bg-gain/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-gain transition hover:bg-gain/20 disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
                   {batchBusy
@@ -254,7 +254,7 @@ export function CoverAuditModal({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-4 border-t border-ink/[0.08] pt-2.5">
             {(
               [
                 ["flagged", `Needs Attention (${summary.flagged})`],
@@ -266,10 +266,10 @@ export function CoverAuditModal({
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`border-b-2 pb-1 font-mono text-[11px] uppercase tracking-[0.05em] transition ${
                   tab === key
-                    ? "bg-amber-500 text-slate-950"
-                    : "border border-[#263044] bg-[#131720] text-slate-300 hover:border-amber-500/40"
+                    ? "border-accent text-ink"
+                    : "border-transparent text-muted hover:text-ink"
                 }`}
               >
                 {label}
@@ -279,15 +279,15 @@ export function CoverAuditModal({
         </div>
 
         {error && (
-          <div className="mx-5 mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">
+          <div className="mx-5 mt-3 rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2 text-xs text-[#f0b4ab]">
             {error}
           </div>
         )}
 
         {/* List */}
-        <div className="flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-5">
+        <div className="flex-1 divide-y divide-ink/[0.08] overflow-y-auto overscroll-contain px-5 py-2">
           {visibleItems.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-[#2a3347] py-12 text-center text-xs text-slate-400">
+            <p className="my-4 rounded-[2px] border border-dashed border-ink/[0.16] py-12 text-center text-xs text-dim">
               No releases in this tab.
             </p>
           ) : (
@@ -301,7 +301,7 @@ export function CoverAuditModal({
               return (
                 <div
                   key={item.release_id}
-                  className="flex flex-col gap-3 rounded-xl border border-[#222938] bg-[#0f131b] p-3 lg:flex-row lg:items-center"
+                  className="flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center"
                 >
                   {/* Side-by-side thumbs */}
                   <div className="flex shrink-0 items-center gap-2.5">
@@ -309,18 +309,18 @@ export function CoverAuditModal({
                       <CoverArt
                         src={isUpgraded ? item.discogs_cover_image : item.cover_image}
                         title={item.title}
-                        className="h-16 w-16 rounded-lg ring-1 ring-white/10"
+                        className="h-16 w-16 rounded-[1.5px] ring-1 ring-ink/10"
                       />
-                      <span className="mt-0.5 block text-[9px] text-slate-500">Discogs</span>
+                      <span className="mt-1 block font-mono text-[9px] uppercase text-dim">Discogs</span>
                     </div>
                     {isUpgraded ? (
                       <div className="text-center">
                         <CoverArt
                           src={item.cover_image}
                           title={`${item.title} upgraded`}
-                          className="h-16 w-16 rounded-lg ring-1 ring-emerald-500/50"
+                          className="h-16 w-16 rounded-[1.5px] ring-1 ring-gain/60"
                         />
-                        <span className="mt-0.5 block text-[9px] text-emerald-400">
+                        <span className="mt-1 block font-mono text-[9px] uppercase text-gain">
                           {item.cover_source}
                         </span>
                       </div>
@@ -329,30 +329,30 @@ export function CoverAuditModal({
                         <CoverArt
                           src={match.preview_url}
                           title={match.title}
-                          className="h-16 w-16 rounded-lg ring-1 ring-amber-500/50"
+                          className="h-16 w-16 rounded-[1.5px] ring-1 ring-accent/60"
                         />
-                        <span className="mt-0.5 block font-mono text-[9px] text-amber-300">
+                        <span className="mt-1 block font-mono text-[9px] text-accent">
                           {Math.round(match.score * 100)}% {match.storefront || match.source}
                         </span>
                       </div>
                     ) : (
-                      <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-[#2a3347] text-center text-[9px] text-slate-500">
-                        {scanned ? "No match" : "Not scanned"}
+                      <div className="flex h-16 w-16 items-center justify-center rounded-[1.5px] border border-dashed border-ink/[0.16] text-center font-mono text-[9px] text-dim">
+                        {scanned ? "No match" : "Pending"}
                       </div>
                     )}
                   </div>
 
                   {/* Metadata */}
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="truncate text-sm font-semibold text-white">{item.title}</div>
-                    <div className="truncate text-xs text-slate-400">
+                    <div className="truncate font-serif text-[15px] text-ink">{item.title}</div>
+                    <div className="truncate font-mono text-[10px] text-muted">
                       {item.artists.join(", ") || "Unknown Artist"} · #{item.release_id}
                     </div>
-                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
                       {audit?.issues.map((issue) => (
                         <span
                           key={issue}
-                          className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300"
+                          className="rounded-[2px] border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-accent"
                         >
                           {issueText(issue, audit.discogs_width, audit.discogs_height)}
                         </span>
@@ -360,13 +360,13 @@ export function CoverAuditModal({
                       {audit?.likely_vinyl_exclusive && (
                         <span
                           title={audit.vinyl_exclusive_reasons.join(" · ")}
-                          className="rounded bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-300"
+                          className="rounded-[2px] border border-[#89b4c4]/30 bg-[#89b4c4]/10 px-1.5 py-0.5 text-[#89b4c4]"
                         >
                           Vinyl-exclusive clue
                         </span>
                       )}
                       {match && !isUpgraded && (
-                        <span className="truncate text-slate-500">
+                        <span className="truncate font-sans text-dim">
                           Match: {match.title}
                         </span>
                       )}
@@ -380,7 +380,7 @@ export function CoverAuditModal({
                         type="button"
                         disabled={isBusy || batchBusy}
                         onClick={() => handleAccept(item, match)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                        className="inline-flex items-center gap-1 rounded-[2px] bg-gain px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#97cfa8] disabled:opacity-40"
                       >
                         <Check className="h-3.5 w-3.5" />
                         {isBusy ? "Saving..." : "Accept"}
@@ -389,7 +389,7 @@ export function CoverAuditModal({
                     <button
                       type="button"
                       onClick={() => setPickerItem(item)}
-                      className="rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
+                      className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent"
                     >
                       Pick / Custom
                     </button>
@@ -398,7 +398,7 @@ export function CoverAuditModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleReset(item)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[11px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
                       >
                         <RotateCcw className="h-3 w-3" />
                         Reset

@@ -42,71 +42,72 @@ export function ReleasePickerModal({
   return (
     <div
       aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl ${
+        className={`flex max-h-[80vh] w-full max-w-lg flex-col rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.7)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
-        <div className="flex items-start justify-between border-b border-[#222938] p-4">
+        <div className="flex items-start justify-between border-b border-ink/[0.12] px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-white">{title}</h3>
-            {subtitle && <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>}
+            <h3 className="font-serif text-lg font-medium text-ink">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Close"
+            className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="border-b border-[#222938] p-3">
+        <div className="border-b border-ink/[0.1] px-4 py-3">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
             <input
               type="text"
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search collection by title, artist, or release ID..."
-              className="w-full rounded-lg border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-[2px] border border-ink/[0.15] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="flex-1 divide-y divide-[#1d2433] overflow-y-auto overscroll-contain p-2">
+        <div className="flex-1 divide-y divide-ink/[0.08] overflow-y-auto overscroll-contain p-2">
           {filtered.map((rel) => (
             <button
               key={rel.release_id}
               type="button"
               onClick={() => onPick(rel)}
-              className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-[#1c2333]"
+              className="flex w-full items-center gap-3 rounded-[2px] px-2.5 py-2 text-left transition hover:bg-surface-elevated"
             >
               <CoverArt
                 src={rel.thumb || rel.cover_image}
                 title={rel.title}
-                className="h-10 w-10 shrink-0 rounded-md"
+                className="h-10 w-10 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
               />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-white">{rel.title}</div>
-                <div className="truncate text-[11px] text-slate-400">
+                <div className="truncate font-serif text-[13px] text-ink">{rel.title}</div>
+                <div className="truncate font-mono text-[10px] text-muted">
                   {rel.artists.join(", ")} · {rel.year ?? "?"} · #{rel.release_id}
                 </div>
               </div>
               {rel.purchase && (
-                <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                <span className="shrink-0 rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[10px] text-dim">
                   Has cost
                 </span>
               )}
             </button>
           ))}
           {filtered.length === 0 && (
-            <p className="py-8 text-center text-xs text-slate-500">No matching releases.</p>
+            <p className="py-8 text-center text-xs text-dim">No matching releases.</p>
           )}
         </div>
       </div>
