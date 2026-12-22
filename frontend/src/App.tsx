@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
-import { ReleaseCloseOverlay } from "./components/ReleaseCloseOverlay";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
@@ -19,7 +18,6 @@ import type {
   PortfolioStats,
   PreorderRecord,
   PurchasesSubTab,
-  ReleaseCloseSnapshot,
   ReleaseSummary,
   ReleaseTransitionOrigin,
   SyncRunRecord,
@@ -127,18 +125,19 @@ export function App() {
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
   const pendingOriginRef = useRef<ReleaseTransitionOrigin | null>(null);
-  const [closingTransition, setClosingTransition] = useState<ReleaseCloseSnapshot | null>(null);
-  const pendingCloseRef = useRef<ReleaseCloseSnapshot | null>(null);
+  const [overlayState, setOverlayState] = useState<"closed" | "opening" | "open" | "closing">(
+    initialRoute.releaseId !== null ? "open" : "closed",
+  );
+  const overlayStateRef = useRef(overlayState);
+  overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
-  const captureCloseSnapshotRef = useRef<(() => ReleaseCloseSnapshot | null) | null>(null);
   const selectedReleaseIdRef = useRef<number | null>(selectedReleaseId);
   selectedReleaseIdRef.current = selectedReleaseId;
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
-  const [pageDirection, setPageDirection] = useState<"left" | "right" | "none">("none");
+  const [pageDirection, setPageDirection] = useState<"left" | "right" | "fade" | "none">("none");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const savedScrollYRef = useRef<number>(0);
-  const pendingScrollRestoreRef = useRef<number | null>(null);
+  const overlayScrollRef = useRef<HTMLDivElement>(null);
 
   const authRequired = Boolean(authStatus?.auth_enabled && !authStatus.authenticated);
 
@@ -185,10 +184,36 @@ export function App() {
       const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
       const nextIdx = TAB_ORDER.indexOf(nextTab);
       setPageDirection(nextIdx > prevIdx ? "right" : "left");
-      pendingScrollRestoreRef.current = 0;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
       return;
     }
     setPageDirection("none");
+  }, []);
+
+  const requestCloseRelease = useCallback(() => {
+    if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
+    setPageDirection("none");
+    setOverlayState("closing");
+    const targetPath =
+      returnTab === "stats"
+        ? "#/stats"
+        : returnTab === "purchases"
+          ? `#/purchases/${purchasesSubTab}`
+          : "#/";
+    setHashSilently(targetPath);
+  }, [returnTab, purchasesSubTab, setHashSilently]);
+
+  const finishCloseRelease = useCallback(() => {
+    setSelectedReleaseId(null);
+    setOverlayState("closed");
+    setTransitionOrigin(null);
+    setPageDirection("none");
+  }, []);
+
+  const handleOpenAnimationEnd = useCallback(() => {
+    setOverlayState((cur) => (cur === "opening" ? "open" : cur));
   }, []);
 
   useEffect(() => {
@@ -203,40 +228,38 @@ export function App() {
       lastWrittenHashRef.current = null;
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
-      pendingCloseRef.current = null;
 
       const next = parseHashRoute();
       if (next.releaseId !== null) {
-        setClosingTransition(null);
+        setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
         setSelectedReleaseId(next.releaseId);
         return;
       }
       if (
         selectedReleaseIdRef.current === null &&
-        next.tab === "collection" &&
-        activeTabRef.current === "collection"
+        next.tab === activeTabRef.current &&
+        (next.tab !== "purchases" || next.purchasesSubTab === purchasesSubTab)
       ) {
         return;
       }
-      if (selectedReleaseIdRef.current !== null && next.tab === "collection") {
-        const snap = captureCloseSnapshotRef.current?.() ?? null;
-        if (snap) {
+      if (selectedReleaseIdRef.current !== null && next.tab === activeTabRef.current) {
+        if (overlayStateRef.current !== "closing") {
           setPageDirection("none");
-          setClosingTransition({ ...snap, restoreScrollY: savedScrollYRef.current });
-          setSelectedReleaseId(null);
-          setActiveTab("collection");
-          return;
+          setOverlayState("closing");
         }
-        pendingScrollRestoreRef.current = savedScrollYRef.current;
-      } else if (selectedReleaseIdRef.current === null && next.tab !== activeTabRef.current) {
+        return;
+      }
+      if (selectedReleaseIdRef.current === null && next.tab !== activeTabRef.current) {
         const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
         const nextIdx = TAB_ORDER.indexOf(next.tab);
         setPageDirection(nextIdx > prevIdx ? "right" : "left");
-        pendingScrollRestoreRef.current = 0;
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
       } else {
         setPageDirection("none");
       }
-      setClosingTransition(null);
+      setOverlayState("closed");
       setSelectedReleaseId(null);
       setActiveTab(next.tab);
       if (next.tab === "purchases") {
@@ -245,31 +268,15 @@ export function App() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (selectedReleaseId !== null) {
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
-      }
-      return;
-    }
-    if (pendingScrollRestoreRef.current === null) return;
-    const y = pendingScrollRestoreRef.current;
-    pendingScrollRestoreRef.current = null;
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = y;
-    }
-  }, [selectedReleaseId, activeTab]);
+  }, [purchasesSubTab]);
 
   const navigatePurchasesSubTab = useCallback(
     (subTab: PurchasesSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
-      pendingCloseRef.current = null;
-      setClosingTransition(null);
       updatePeerTabDirection("purchases");
       setHashSilently(`#/purchases/${subTab}`);
+      setOverlayState("closed");
       setSelectedReleaseId(null);
       setActiveTab("purchases");
       setPurchasesSubTab(subTab);
@@ -285,62 +292,40 @@ export function App() {
       }
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
-      pendingCloseRef.current = null;
-      if (tab === "collection" && selectedReleaseIdRef.current !== null) {
-        const snap = captureCloseSnapshotRef.current?.() ?? null;
-        if (snap) {
-          setPageDirection("none");
-          setClosingTransition({ ...snap, restoreScrollY: savedScrollYRef.current });
-          setHashSilently("#/");
-          setSelectedReleaseId(null);
-          setActiveTab("collection");
-          return;
-        }
-        pendingScrollRestoreRef.current = savedScrollYRef.current;
-      } else {
-        updatePeerTabDirection(tab);
+      if (selectedReleaseIdRef.current !== null && tab === activeTabRef.current) {
+        requestCloseRelease();
+        return;
       }
-      setClosingTransition(null);
-      const path = tab === "collection" ? "#/" : `#/${tab}`;
-      setHashSilently(path);
+      updatePeerTabDirection(tab);
+      setOverlayState("closed");
+      setHashSilently(tab === "collection" ? "#/" : `#/${tab}`);
       setSelectedReleaseId(null);
       setActiveTab(tab);
     },
-    [navigatePurchasesSubTab, updatePeerTabDirection, setHashSilently],
+    [navigatePurchasesSubTab, requestCloseRelease, updatePeerTabDirection, setHashSilently],
   );
 
   const handlePrepareTransition = useCallback((origin: ReleaseTransitionOrigin) => {
     pendingOriginRef.current = origin;
   }, []);
 
-  const handlePrepareCloseTransition = useCallback((snapshot: ReleaseCloseSnapshot) => {
-    pendingCloseRef.current = snapshot;
-  }, []);
-
-  const handleRegisterCloseSnapshot = useCallback(
-    (fn: (() => ReleaseCloseSnapshot | null) | null) => {
-      captureCloseSnapshotRef.current = fn;
-    },
-    [],
-  );
-
   const openRelease = useCallback(
     (releaseId: number, fromTab?: "collection" | "stats" | "purchases") => {
       const pending = pendingOriginRef.current;
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
-      pendingCloseRef.current = null;
-      setClosingTransition(null);
-      if (selectedReleaseId === null) {
-        savedScrollYRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+      if (selectedReleaseIdRef.current === null) {
         const resolvedReturn =
-          fromTab ?? (activeTab === "stats" || activeTab === "purchases" ? activeTab : "collection");
+          fromTab ?? (activeTabRef.current === "stats" || activeTabRef.current === "purchases" ? activeTabRef.current : "collection");
         setReturnTab(resolvedReturn);
+        setOverlayState("opening");
+      } else {
+        setOverlayState("open");
       }
       setHashSilently(`#/release/${releaseId}`);
       setSelectedReleaseId(releaseId);
     },
-    [selectedReleaseId, activeTab, setHashSilently],
+    [setHashSilently],
   );
 
   const selectedSummary = useMemo(
@@ -350,31 +335,6 @@ export function App() {
         : null,
     [items, selectedReleaseId],
   );
-
-  const handleBackFromRelease = useCallback(() => {
-    const pendingSnap = pendingCloseRef.current;
-    pendingCloseRef.current = null;
-    const closeSnap =
-      returnTab === "collection"
-        ? (pendingSnap ?? captureCloseSnapshotRef.current?.() ?? null)
-        : null;
-    if (returnTab === "collection" && closeSnap) {
-      pendingOriginRef.current = null;
-      setTransitionOrigin(null);
-      setPageDirection("none");
-      setClosingTransition({ ...closeSnap, restoreScrollY: savedScrollYRef.current });
-      setHashSilently("#/");
-      setSelectedReleaseId(null);
-      setActiveTab("collection");
-      return;
-    }
-    pendingScrollRestoreRef.current = savedScrollYRef.current;
-    if (returnTab === "purchases") {
-      navigatePurchasesSubTab(purchasesSubTab);
-      return;
-    }
-    navigate(returnTab);
-  }, [returnTab, purchasesSubTab, navigatePurchasesSubTab, navigate, setHashSilently]);
 
   const handleOpenInbox = useCallback(
     () => navigatePurchasesSubTab("triage"),
@@ -393,10 +353,17 @@ export function App() {
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
-      pendingScrollRestoreRef.current = 0;
-      navigate("collection");
+      setSelectedReleaseId(null);
+      setOverlayState("closed");
+      setTransitionOrigin(null);
+      setPageDirection("none");
+      setActiveTab("collection");
+      setHashSilently("#/");
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
     },
-    [navigate],
+    [setHashSilently],
   );
   const handleFilterArtist = useCallback(
     (artistName: string) => {
@@ -407,10 +374,17 @@ export function App() {
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
-      pendingScrollRestoreRef.current = 0;
-      navigate("collection");
+      setSelectedReleaseId(null);
+      setOverlayState("closed");
+      setTransitionOrigin(null);
+      setPageDirection("none");
+      setActiveTab("collection");
+      setHashSilently("#/");
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
     },
-    [navigate],
+    [setHashSilently],
   );
 
   const loadAll = useCallback(async () => {
@@ -539,8 +513,48 @@ export function App() {
     );
   }
 
+  const pageAnimClass =
+    pageDirection === "right"
+      ? "page-enter-right"
+      : pageDirection === "left"
+        ? "page-enter-left"
+        : pageDirection === "fade"
+          ? "page-enter"
+          : "";
+
+  const releaseOverlay =
+    selectedReleaseId !== null ? (
+      <ReleaseDetailPage
+        releaseId={selectedReleaseId}
+        initialSummary={selectedSummary}
+        transitionOrigin={transitionOrigin}
+        isClosing={overlayState === "closing"}
+        baseScrollRef={scrollContainerRef}
+        onOpenAnimationEnd={handleOpenAnimationEnd}
+        onCloseAnimationEnd={finishCloseRelease}
+        backLabel={
+          returnTab === "stats"
+            ? "Portfolio"
+            : returnTab === "purchases"
+              ? "Purchases"
+              : "Collection"
+        }
+        navReleaseIds={returnTab === "collection" ? collectionNavIds : []}
+        folders={facets.folders}
+        fields={facets.fields}
+        retailers={retailers}
+        seriesOptions={facets.series ?? []}
+        fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
+        discogsConfigured={syncStatus?.discogs_configured ?? false}
+        onBack={requestCloseRelease}
+        onSelectRelease={(id) => openRelease(id, returnTab)}
+        onChanged={loadAll}
+        onFilterSeries={handleFilterSeries}
+        onFilterArtist={handleFilterArtist}
+      />
+    ) : null;
+
   return (
-    <>
     <Layout
       activeTab={activeTab}
       onNavigate={navigate}
@@ -549,7 +563,9 @@ export function App() {
       syncStatus={syncStatus}
       onQuickSync={() => handleTriggerSync("light")}
       scrollContainerRef={scrollContainerRef}
-      fullBleed={selectedReleaseId !== null}
+      overlay={releaseOverlay}
+      overlayScrollRef={overlayScrollRef}
+      overlayState={overlayState}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}
@@ -561,123 +577,73 @@ export function App() {
         </div>
       )}
 
-      {selectedReleaseId !== null ? (
-        <ReleaseDetailPage
-          releaseId={selectedReleaseId}
-          initialSummary={selectedSummary}
-          transitionOrigin={transitionOrigin}
-          backLabel={
-            returnTab === "stats"
-              ? "Portfolio"
-              : returnTab === "purchases"
-                ? "Purchases"
-                : "Collection"
-          }
-          navReleaseIds={returnTab === "collection" ? collectionNavIds : []}
-          folders={facets.folders}
-          fields={facets.fields}
-          retailers={retailers}
-          seriesOptions={facets.series ?? []}
-          fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
-          discogsConfigured={syncStatus?.discogs_configured ?? false}
-          onBack={handleBackFromRelease}
-          onPrepareCloseTransition={
-            returnTab === "collection" ? handlePrepareCloseTransition : undefined
-          }
-          registerCloseSnapshot={handleRegisterCloseSnapshot}
-          onSelectRelease={(id) => openRelease(id, returnTab)}
-          onChanged={loadAll}
-          onFilterSeries={handleFilterSeries}
-          onFilterArtist={handleFilterArtist}
-        />
-      ) : (
-        <div
-          key={activeTab}
-          className={
-            closingTransition
-              ? ""
-              : pageDirection === "right"
-                ? "page-enter-right"
-                : pageDirection === "left"
-                  ? "page-enter-left"
-                  : "page-enter"
-          }
-        >
-          {activeTab === "collection" && (
-            <CollectionPage
-              items={items}
-              facets={facets}
-              stats={stats}
-              inboxCount={inbox.length}
-              loading={loading}
-              viewState={collectionViewState}
-              onViewStateChange={setCollectionViewState}
-              onVisibleOrderChange={setCollectionNavIds}
-              onSelectRelease={(id) => openRelease(id, "collection")}
-              onPrepareTransition={handlePrepareTransition}
-              onOpenInbox={handleOpenInbox}
-              onRefresh={loadAll}
-            />
-          )}
+      <div key={activeTab} className={pageAnimClass}>
+        {activeTab === "collection" && (
+          <CollectionPage
+            items={items}
+            facets={facets}
+            stats={stats}
+            inboxCount={inbox.length}
+            loading={loading}
+            viewState={collectionViewState}
+            onViewStateChange={setCollectionViewState}
+            onVisibleOrderChange={setCollectionNavIds}
+            onSelectRelease={(id) => openRelease(id, "collection")}
+            onPrepareTransition={handlePrepareTransition}
+            onOpenInbox={handleOpenInbox}
+            onRefresh={loadAll}
+          />
+        )}
 
-          {activeTab === "stats" && (
-            <StatsPage
-              stats={stats}
-              loading={loading}
-              onSelectRelease={(id) => openRelease(id, "stats")}
-              onOpenTriage={handleOpenTriage}
-            />
-          )}
+        {activeTab === "stats" && (
+          <StatsPage
+            stats={stats}
+            loading={loading}
+            onSelectRelease={(id) => openRelease(id, "stats")}
+            onOpenTriage={handleOpenTriage}
+          />
+        )}
 
-          {activeTab === "purchases" && (
-            <PurchasesPage
-              inbox={inbox}
-              preorders={preorders}
-              unassigned={unassigned}
-              releases={items}
-              retailers={retailers}
-              onRefresh={loadAll}
-              onSelectRelease={(id) => openRelease(id, "purchases")}
-              activeSubTab={purchasesSubTab}
-              onSelectSubTab={navigatePurchasesSubTab}
-            />
-          )}
+        {activeTab === "purchases" && (
+          <PurchasesPage
+            inbox={inbox}
+            preorders={preorders}
+            unassigned={unassigned}
+            releases={items}
+            retailers={retailers}
+            onRefresh={loadAll}
+            onSelectRelease={(id) => openRelease(id, "purchases")}
+            activeSubTab={purchasesSubTab}
+            onSelectSubTab={navigatePurchasesSubTab}
+          />
+        )}
 
-          {activeTab === "wantlist" && (
-            <WantlistPage
-              items={wantlist}
-              alerts={wantlistAlerts}
-              monitorStatus={wantlistStatus}
-              discogsConfigured={syncStatus?.discogs_configured ?? false}
-              onRefresh={loadAll}
-              onRefreshAllPrices={handleRefreshWantlistAll}
-            />
-          )}
+        {activeTab === "wantlist" && (
+          <WantlistPage
+            items={wantlist}
+            alerts={wantlistAlerts}
+            monitorStatus={wantlistStatus}
+            discogsConfigured={syncStatus?.discogs_configured ?? false}
+            onRefresh={loadAll}
+            onRefreshAllPrices={handleRefreshWantlistAll}
+          />
+        )}
 
-          {activeTab === "settings" && (
-            <SettingsPage
-              syncStatus={syncStatus}
-              runs={syncRuns}
-              onTriggerSync={handleTriggerSync}
-              onRefreshWantlistBaseline={() =>
-                handleRefreshWantlistAll({ silent: true, only_unpriced: true })
-              }
-              onSettingsSaved={(next) =>
-                setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur))
-              }
-            />
-          )}
-        </div>
-      )}
+        {activeTab === "settings" && (
+          <SettingsPage
+            syncStatus={syncStatus}
+            runs={syncRuns}
+            onTriggerSync={handleTriggerSync}
+            onRefreshWantlistBaseline={() =>
+              handleRefreshWantlistAll({ silent: true, only_unpriced: true })
+            }
+            onSettingsSaved={(next) =>
+              setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur))
+            }
+          />
+        )}
+      </div>
     </Layout>
-    {closingTransition && (
-      <ReleaseCloseOverlay
-        snapshot={closingTransition}
-        scrollContainerRef={scrollContainerRef}
-        onDone={() => setClosingTransition(null)}
-      />
-    )}
-    </>
   );
 }
 export default App;

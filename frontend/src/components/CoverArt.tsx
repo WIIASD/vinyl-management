@@ -4,9 +4,10 @@ interface CoverArtProps {
   src: string | null | undefined;
   title: string;
   className?: string;
+  eager?: boolean;
 }
 
-export function CoverArt({ src, title, className = "" }: CoverArtProps) {
+export function CoverArt({ src, title, className = "", eager = false }: CoverArtProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -35,8 +36,8 @@ export function CoverArt({ src, title, className = "" }: CoverArtProps) {
     <img
       src={src}
       alt={title}
-      loading="lazy"
-      decoding="async"
+      loading={eager ? "eager" : "lazy"}
+      decoding={eager ? "sync" : "async"}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={`object-cover ${className}`}

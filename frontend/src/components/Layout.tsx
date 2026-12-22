@@ -27,7 +27,9 @@ interface LayoutProps {
   syncStatus: SyncStatus | null;
   onQuickSync: () => void;
   scrollContainerRef?: RefObject<HTMLDivElement>;
-  fullBleed?: boolean;
+  overlay?: ReactNode;
+  overlayScrollRef?: RefObject<HTMLDivElement>;
+  overlayState?: "closed" | "opening" | "open" | "closing";
   authUsername?: string | null;
   showLogout?: boolean;
   onLogout?: () => void;
@@ -51,7 +53,9 @@ export function Layout({
   syncStatus,
   onQuickSync,
   scrollContainerRef,
-  fullBleed = false,
+  overlay = null,
+  overlayScrollRef,
+  overlayState = "closed",
   authUsername,
   showLogout = false,
   onLogout,
@@ -242,14 +246,32 @@ export function Layout({
         ) : null}
       </header>
 
-      <div
-        ref={scrollContainerRef}
-        className="app-scroll flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain"
-      >
-        {fullBleed ? (
-          <main className="min-h-full">{children}</main>
-        ) : (
+      <div className="relative flex-1 overflow-hidden">
+        <div
+          ref={scrollContainerRef}
+          aria-hidden={overlayState !== "closed" || undefined}
+          className={`app-scroll h-full overflow-y-auto overflow-x-hidden overscroll-y-contain ${
+            overlayState === "opening"
+              ? "pointer-events-none base-stage-exit"
+              : overlayState === "open"
+                ? "invisible pointer-events-none opacity-0"
+                : overlayState === "closing"
+                  ? "pointer-events-none base-stage-enter"
+                  : "opacity-100"
+          }`}
+        >
           <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+        </div>
+        {overlay && (
+          <div
+            ref={overlayScrollRef}
+            data-testid="layout-overlay-scroll"
+            className={`app-scroll absolute inset-0 z-20 overflow-y-auto overflow-x-hidden overscroll-y-contain ${
+              overlayState === "closing" ? "pointer-events-none" : ""
+            }`}
+          >
+            <main className="min-h-full">{overlay}</main>
+          </div>
         )}
       </div>
     </div>

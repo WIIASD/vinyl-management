@@ -30,7 +30,6 @@ export const ReleaseCard = memo(function ReleaseCard({
     if (onPrepareTransition) {
       const cardEl = e.currentTarget;
       const coverEl = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
-      const titleEl = cardEl.querySelector<HTMLElement>("[data-transition-title]");
       const cardRect = snapshotRect(cardEl.getBoundingClientRect());
       const coverRect = coverEl ? snapshotRect(coverEl.getBoundingClientRect()) : null;
       if (
@@ -40,19 +39,10 @@ export const ReleaseCard = memo(function ReleaseCard({
         coverRect.width > 0 &&
         coverRect.height > 0
       ) {
-        const rawTitleRect = titleEl ? snapshotRect(titleEl.getBoundingClientRect()) : null;
-        const titleRect =
-          rawTitleRect && rawTitleRect.width > 0 && rawTitleRect.height > 0 ? rawTitleRect : null;
-        const rawFontSize = titleEl ? window.getComputedStyle(titleEl).fontSize : "";
-        const titleFontSize = rawFontSize.endsWith("px")
-          ? Number.parseFloat(rawFontSize) || 13
-          : 13;
         onPrepareTransition({
           releaseId: item.release_id,
           cardRect,
           coverRect,
-          titleRect,
-          titleFontSize,
         });
       }
     }

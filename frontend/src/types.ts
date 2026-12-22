@@ -154,21 +154,6 @@ export interface ReleaseTransitionOrigin {
   releaseId: number;
   cardRect: RectSnapshot;
   coverRect: RectSnapshot;
-  titleRect: RectSnapshot | null;
-  titleFontSize: number;
-}
-
-export interface ReleaseCloseSnapshot {
-  releaseId: number;
-  title: string;
-  coverSrc: string | null;
-  palette: CoverPaletteInfo | null;
-  fromViewportRect: RectSnapshot;
-  fromCoverRect: RectSnapshot;
-  fromTitleRect: RectSnapshot | null;
-  fromTitleFontSize: number;
-  coverVisible: boolean;
-  restoreScrollY?: number | null;
 }
 
 export interface ReleaseSummary {
