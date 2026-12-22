@@ -13,12 +13,28 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { mediaTypeLabel, SeriesManagerModal } from "../components/SeriesManagerModal";
 import { extractCleanArtists, extractFormatTags, formatPct, formatUsd } from "../lib/format";
+import {
+  captureShelfSnapshot,
+  getGroupDirection,
+  runShelfTransition,
+  type ShelfTransitionHandle,
+  type ShelfTransitionSnapshot,
+} from "../lib/shelfTransition";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import type {
@@ -103,11 +119,15 @@ function WalnutShelfGrid({
   cols,
   onSelect,
   onPrepareTransition,
+  interactionLocked = false,
+  eagerRows = 2,
 }: {
   items: ReleaseSummary[];
   cols: number;
   onSelect: (releaseId: number) => void;
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
+  interactionLocked?: boolean;
+  eagerRows?: number;
 }) {
   const chunks: ReleaseSummary[][] = [];
   for (let i = 0; i < items.length; i += cols) {
@@ -131,6 +151,8 @@ function WalnutShelfGrid({
                 item={item}
                 onSelect={onSelect}
                 onPrepareTransition={onPrepareTransition}
+                disabled={interactionLocked}
+                eager={rowIdx < eagerRows}
               />
             ))}
           </div>
@@ -147,7 +169,10 @@ function WalnutShelfGrid({
                 <button
                   key={`cap-${item.instance_id}`}
                   type="button"
+                  aria-disabled={interactionLocked || undefined}
+                  tabIndex={interactionLocked ? -1 : undefined}
                   onClick={(e) => {
+                    if (interactionLocked) return;
                     if (onPrepareTransition) {
                       const shelfBlock = e.currentTarget.closest(".walnut-shelf-block");
                       const cardEl = shelfBlock?.querySelector<HTMLElement>(
@@ -168,7 +193,7 @@ function WalnutShelfGrid({
                     }
                     onSelect(item.release_id);
                   }}
-                  className="w-full max-w-[198px] min-w-0 text-left transition hover:opacity-90"
+                  className="shelf-caption-btn w-full max-w-[198px] min-w-0 text-left transition hover:opacity-90"
                 >
                   <div className="truncate font-serif text-[14.5px] font-medium leading-snug text-[#f2ece1] sm:text-[15.5px]">
                     {item.title}
@@ -279,9 +304,71 @@ export function CollectionPage({
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
-  const [hasSwitchedGroup, setHasSwitchedGroup] = useState(false);
+  const [tableSwitchDir, setTableSwitchDir] = useState<"left" | "right" | "none">("none");
+  const [isShelfTransitioning, setIsShelfTransitioning] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
+  const shelfStageRef = useRef<HTMLDivElement>(null);
+  const pendingShelfTransitionRef = useRef<ShelfTransitionSnapshot | null>(null);
+  const activeShelfTransitionRef = useRef<ShelfTransitionHandle | null>(null);
+  const transitionSeqRef = useRef(0);
+  const isShelfTransitioningRef = useRef(false);
+
+  const cancelActiveShelfTransition = useCallback((unlock = true) => {
+    transitionSeqRef.current += 1;
+    pendingShelfTransitionRef.current = null;
+    if (activeShelfTransitionRef.current) {
+      const handle = activeShelfTransitionRef.current;
+      activeShelfTransitionRef.current = null;
+      handle.cancel();
+    }
+    if (unlock) {
+      isShelfTransitioningRef.current = false;
+      setIsShelfTransitioning(false);
+    }
+  }, []);
+
+  const guardedSelectRelease = useCallback(
+    (releaseId: number) => {
+      if (isShelfTransitioningRef.current) return;
+      onSelectRelease(releaseId);
+    },
+    [onSelectRelease],
+  );
+
+  const guardedPrepareTransition = useCallback(
+    (origin: ReleaseTransitionOrigin) => {
+      if (isShelfTransitioningRef.current) return;
+      onPrepareTransition?.(origin);
+    },
+    [onPrepareTransition],
+  );
+
+  const handleGroupSwitch = (nextGroup: GroupMode) => {
+    if (nextGroup === groupBy) return;
+    const dir = getGroupDirection(groupBy, nextGroup);
+    if (viewMode === "grid" && !loading && !prefersReducedMotion() && shelfStageRef.current) {
+      const snap = captureShelfSnapshot(shelfStageRef.current, dir);
+      cancelActiveShelfTransition(false);
+      if (snap) {
+        pendingShelfTransitionRef.current = snap;
+        isShelfTransitioningRef.current = true;
+        setIsShelfTransitioning(true);
+      } else {
+        isShelfTransitioningRef.current = false;
+        setIsShelfTransitioning(false);
+      }
+    } else {
+      cancelActiveShelfTransition(true);
+      if (viewMode === "table") {
+        setTableSwitchDir(dir === 1 ? "right" : "left");
+      }
+    }
+    setGroupBy(nextGroup);
+    setShowOtherBucket(false);
+  };
+
+  useEffect(() => () => cancelActiveShelfTransition(false), [cancelActiveShelfTransition]);
 
   const {
     containerRef: groupPillRef,
@@ -658,6 +745,38 @@ export function CollectionPage({
     onVisibleOrderChange(ids);
   }, [filtered, onVisibleOrderChange]);
 
+  useLayoutEffect(() => {
+    if (pendingShelfTransitionRef.current && shelfStageRef.current) {
+      const snap = pendingShelfTransitionRef.current;
+      pendingShelfTransitionRef.current = null;
+      const seq = ++transitionSeqRef.current;
+      activeShelfTransitionRef.current = runShelfTransition(
+        shelfStageRef.current,
+        snap,
+        () => {
+          if (transitionSeqRef.current === seq) {
+            activeShelfTransitionRef.current = null;
+            isShelfTransitioningRef.current = false;
+            setIsShelfTransitioning(false);
+          }
+        },
+      );
+      return;
+    }
+    if (activeShelfTransitionRef.current) {
+      cancelActiveShelfTransition(true);
+    }
+  }, [
+    groupBy,
+    viewMode,
+    filtered,
+    groupedSections,
+    shelfCols,
+    mediaTypeFilter,
+    onlyMultiGroups,
+    cancelActiveShelfTransition,
+  ]);
+
   const selectCls =
     "w-full rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
 
@@ -715,11 +834,7 @@ export function CollectionPage({
                 key={opt.value}
                 ref={setGroupItemRef(opt.value)}
                 type="button"
-                onClick={() => {
-                  if (opt.value !== groupBy) setHasSwitchedGroup(true);
-                  setGroupBy(opt.value);
-                  setShowOtherBucket(false);
-                }}
+                onClick={() => handleGroupSwitch(opt.value)}
                 className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] transition active:scale-[0.97] ${
                   groupBy === opt.value
                     ? "text-[#f2ece1]"
@@ -1046,45 +1161,6 @@ export function CollectionPage({
         </div>
       </div>
 
-      {/* Contextual Franchise / Artist sub-filter strip */}
-      {(groupBy === "series" || groupBy === "artist") && (
-        <div
-          key={`pills-${groupBy}`}
-          className={`flex flex-wrap items-center gap-1.5 ${hasSwitchedGroup ? "subtab-enter" : ""}`}
-        >
-          {groupBy === "series" &&
-            MEDIA_TYPE_PILLS.map((pill) => (
-              <button
-                key={pill.value}
-                type="button"
-                onClick={() => setMediaTypeFilter(pill.value)}
-                className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
-                  mediaTypeFilter === pill.value
-                    ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
-                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                }`}
-              >
-                {pill.label}
-              </button>
-            ))}
-          {groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
-            <button
-              type="button"
-              onClick={() => setOnlyMultiGroups((cur) => !cur)}
-              className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
-                onlyMultiGroups
-                  ? "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
-                  : "border-[#d6a054]/45 bg-[#d6a054]/12 text-[#d6a054]"
-              }`}
-            >
-              {onlyMultiGroups
-                ? `Include 1-Record (${totalSingletonGroups})`
-                : "2+ Records Only"}
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Quiet Purchase Inbox Banner */}
       {inboxCount > 0 && (
         <button
@@ -1104,200 +1180,262 @@ export function CollectionPage({
         </button>
       )}
 
-      {/* Results */}
-      {loading ? (
-        <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
-          Loading shelves…
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
-          <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
-          <p className="mt-1 text-xs text-[#a39686]">
-            Try clearing your search or active filter selection.
-          </p>
-          {hasActiveFilters && (
+      <div
+        ref={shelfStageRef}
+        data-testid="collection-shelf-stage"
+        data-shelf-transitioning={isShelfTransitioning ? "true" : "false"}
+        className={`relative space-y-6 ${isShelfTransitioning ? "shelf-stage-transitioning" : ""}`}
+      >
+        {/* Contextual Franchise / Artist sub-filter strip */}
+        {(groupBy === "series" || groupBy === "artist") && (
+          <div key={`pills-${groupBy}`} className="shelf-subfilter-bar flex flex-wrap items-center gap-1.5">
+            {groupBy === "series" &&
+              MEDIA_TYPE_PILLS.map((pill) => (
+                <button
+                  key={pill.value}
+                  type="button"
+                  onClick={() => setMediaTypeFilter(pill.value)}
+                  className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
+                    mediaTypeFilter === pill.value
+                      ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
+                      : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            {groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyMultiGroups((cur) => !cur)}
+                className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
+                  onlyMultiGroups
+                    ? "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                    : "border-[#d6a054]/45 bg-[#d6a054]/12 text-[#d6a054]"
+                }`}
+              >
+                {onlyMultiGroups
+                  ? `Include 1-Record (${totalSingletonGroups})`
+                  : "2+ Records Only"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Results */}
+        {loading ? (
+          <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
+            Loading shelves…
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
+            <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
+            <p className="mt-1 text-xs text-[#a39686]">
+              Try clearing your search or active filter selection.
+            </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="mt-4 rounded-[2px] bg-[#d6a054] px-4 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
+        ) : groupBy === "series" && taggedCount === 0 ? (
+          <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
+            <Sparkles className="mx-auto h-6 w-6 text-[#d6a054]" />
+            <p className="mt-3 font-serif text-xl text-[#f2ece1]">No franchises tagged yet</p>
+            <p className="mt-1 text-xs text-[#a39686]">
+              Let AI group your soundtracks, theme singles, and series albums together, or tag them
+              manually.
+            </p>
             <button
               type="button"
-              onClick={clearFilters}
-              className="mt-4 rounded-[2px] bg-[#d6a054] px-4 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
+              onClick={() => {
+                setSeriesModalFocus(null);
+                setSeriesModalOpen(true);
+              }}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
             >
-              Reset filters
+              <Sparkles className="h-3.5 w-3.5" />
+              Auto-Tag Franchises with AI
             </button>
-          )}
-        </div>
-      ) : groupBy === "series" && taggedCount === 0 ? (
-        <div className="border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
-          <Sparkles className="mx-auto h-6 w-6 text-[#d6a054]" />
-          <p className="mt-3 font-serif text-xl text-[#f2ece1]">No franchises tagged yet</p>
-          <p className="mt-1 text-xs text-[#a39686]">
-            Let AI group your soundtracks, theme singles, and series albums together, or tag them
-            manually.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setSeriesModalFocus(null);
-              setSeriesModalOpen(true);
-            }}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
+          </div>
+        ) : groupBy !== "none" ? (
+          <div
+            key={`results-${groupBy}`}
+            className={`space-y-9 ${
+              viewMode === "table"
+                ? tableSwitchDir === "right"
+                  ? "subtab-enter-right"
+                  : tableSwitchDir === "left"
+                    ? "subtab-enter-left"
+                    : ""
+                : ""
+            }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            Auto-Tag Franchises with AI
-          </button>
-        </div>
-      ) : groupBy !== "none" ? (
-        <div
-          key={`results-${groupBy}`}
-          className={`space-y-9 ${hasSwitchedGroup ? "subtab-enter" : ""}`}
-        >
-          {groupedSections.visibleGroups.map((group) => {
-            const gain = group.totalValue - group.totalPaid;
-            return (
-              <section key={group.key} className="space-y-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[rgba(242,236,225,0.13)] pb-2">
-                  <div className="flex flex-wrap items-baseline gap-3">
-                    <h3 className="font-serif text-[20px] font-medium text-[#f2ece1]">
-                      {group.title}
-                    </h3>
-                    {group.mediaType && (
-                      <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#d6a054]">
-                        {mediaTypeLabel(group.mediaType)}
+            {groupedSections.visibleGroups.map((group) => {
+              const gain = group.totalValue - group.totalPaid;
+              return (
+                <section key={group.key} className="space-y-4">
+                  <div className="shelf-section-header flex flex-wrap items-baseline justify-between gap-2 border-b border-[rgba(242,236,225,0.13)] pb-2">
+                    <div className="flex flex-wrap items-baseline gap-3">
+                      <h3 className="font-serif text-[20px] font-medium text-[#f2ece1]">
+                        {group.title}
+                      </h3>
+                      {group.mediaType && (
+                        <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#d6a054]">
+                          {mediaTypeLabel(group.mediaType)}
+                        </span>
+                      )}
+                      <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#796d5e] tabular-nums">
+                        {group.items.length} record{group.items.length === 1 ? "" : "s"} ·{" "}
+                        {formatUsd(group.totalValue)}
                       </span>
-                    )}
-                    <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#796d5e] tabular-nums">
-                      {group.items.length} record{group.items.length === 1 ? "" : "s"} ·{" "}
-                      {formatUsd(group.totalValue)}
-                    </span>
-                    {group.pricedCount > 0 && (
-                      <span
-                        className={`font-mono text-[10px] tabular-nums ${
-                          gain >= 0 ? "text-[#85c299]" : "text-[#d98276]"
-                        }`}
-                      >
-                        {formatUsd(gain, true)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.07em]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (groupBy === "series") {
-                          setSeriesFilter(group.title);
-                          setArtistFilter("ALL");
-                        } else {
-                          setArtistFilter(group.title);
-                          setSeriesFilter("ALL");
-                        }
-                        setGroupBy("none");
-                      }}
-                      className="text-[#a39686] hover:text-[#d6a054]"
-                    >
-                      Filter
-                    </button>
-                    {groupBy === "series" && (
+                      {group.pricedCount > 0 && (
+                        <span
+                          className={`font-mono text-[10px] tabular-nums ${
+                            gain >= 0 ? "text-[#85c299]" : "text-[#d98276]"
+                          }`}
+                        >
+                          {formatUsd(gain, true)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.07em]">
                       <button
                         type="button"
                         onClick={() => {
-                          setSeriesModalFocus(group.title);
-                          setSeriesModalOpen(true);
+                          if (groupBy === "series") {
+                            setSeriesFilter(group.title);
+                            setArtistFilter("ALL");
+                          } else {
+                            setArtistFilter(group.title);
+                            setSeriesFilter("ALL");
+                          }
+                          setGroupBy("none");
                         }}
                         className="text-[#a39686] hover:text-[#d6a054]"
                       >
-                        Rename
+                        Filter
                       </button>
-                    )}
+                      {groupBy === "series" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSeriesModalFocus(group.title);
+                            setSeriesModalOpen(true);
+                          }}
+                          className="text-[#a39686] hover:text-[#d6a054]"
+                        >
+                          Rename
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-                {viewMode === "grid" ? (
-                  <WalnutShelfGrid
-                    items={group.items}
-                    cols={shelfCols}
-                    onSelect={onSelectRelease}
-                    onPrepareTransition={onPrepareTransition}
-                  />
-                ) : (
-                  <ReleaseTable items={group.items} onSelect={onSelectRelease} />
-                )}
-              </section>
-            );
-          })}
-
-          {groupedSections.hiddenSingletons > 0 && (
-            <div className="text-center font-mono text-[10.5px] text-[#a39686]">
-              <span>
-                {groupedSections.hiddenSingletons} single-record{" "}
-                {groupBy === "series" ? "franchise" : "artist"}
-                {groupedSections.hiddenSingletons === 1 ? "" : "s"} hidden.{" "}
-              </span>
-              <button
-                type="button"
-                onClick={() => setOnlyMultiGroups(false)}
-                className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
-              >
-                Show all
-              </button>
-            </div>
-          )}
-
-          {groupedSections.otherItems.length > 0 && (
-            <section className="border-t border-[rgba(242,236,225,0.08)] pt-4">
-              <button
-                type="button"
-                onClick={() => setShowOtherBucket((cur) => !cur)}
-                className="flex w-full items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
-              >
-                <span className="flex items-center gap-2 font-serif text-[17px]">
-                  {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
-                    <ChevronDown className="h-4 w-4 text-[#796d5e]" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-[#796d5e]" />
-                  )}
-                  <span>
-                    {groupedSections.otherLabel} ({groupedSections.otherItems.length})
-                  </span>
-                </span>
-                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
-                  {showOtherBucket || groupedSections.visibleGroups.length === 0
-                    ? "Hide"
-                    : "Expand"}
-                </span>
-              </button>
-              {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
-                <div className="pt-4">
                   {viewMode === "grid" ? (
                     <WalnutShelfGrid
-                      items={groupedSections.otherItems}
+                      items={group.items}
                       cols={shelfCols}
-                      onSelect={onSelectRelease}
-                      onPrepareTransition={onPrepareTransition}
+                      onSelect={guardedSelectRelease}
+                      onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
+                      interactionLocked={isShelfTransitioning}
                     />
                   ) : (
-                    <ReleaseTable
-                      items={groupedSections.otherItems}
-                      onSelect={onSelectRelease}
-                    />
+                    <ReleaseTable items={group.items} onSelect={guardedSelectRelease} />
                   )}
-                </div>
-              )}
-            </section>
-          )}
-        </div>
-      ) : viewMode === "grid" ? (
-        <div
-          key={`grid-${groupBy}`}
-          className={hasSwitchedGroup ? "subtab-enter" : ""}
-        >
-          <WalnutShelfGrid
-            items={filtered}
-            cols={shelfCols}
-            onSelect={onSelectRelease}
-            onPrepareTransition={onPrepareTransition}
-          />
-        </div>
-      ) : (
-        <ReleaseTable items={filtered} onSelect={onSelectRelease} />
-      )}
+                </section>
+              );
+            })}
+
+            {groupedSections.hiddenSingletons > 0 && (
+              <div className="shelf-footer-block text-center font-mono text-[10.5px] text-[#a39686]">
+                <span>
+                  {groupedSections.hiddenSingletons} single-record{" "}
+                  {groupBy === "series" ? "franchise" : "artist"}
+                  {groupedSections.hiddenSingletons === 1 ? "" : "s"} hidden.{" "}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOnlyMultiGroups(false)}
+                  className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
+                >
+                  Show all
+                </button>
+              </div>
+            )}
+
+            {groupedSections.otherItems.length > 0 && (
+              <section className="shelf-footer-block border-t border-[rgba(242,236,225,0.08)] pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowOtherBucket((cur) => !cur)}
+                  className="flex w-full items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
+                >
+                  <span className="flex items-center gap-2 font-serif text-[17px]">
+                    {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
+                      <ChevronDown className="h-4 w-4 text-[#796d5e]" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-[#796d5e]" />
+                    )}
+                    <span>
+                      {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                    </span>
+                  </span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
+                    {showOtherBucket || groupedSections.visibleGroups.length === 0
+                      ? "Hide"
+                      : "Expand"}
+                  </span>
+                </button>
+                {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
+                  <div className="pt-4">
+                    {viewMode === "grid" ? (
+                      <WalnutShelfGrid
+                        items={groupedSections.otherItems}
+                        cols={shelfCols}
+                        onSelect={guardedSelectRelease}
+                        onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
+                        interactionLocked={isShelfTransitioning}
+                      />
+                    ) : (
+                      <ReleaseTable
+                        items={groupedSections.otherItems}
+                        onSelect={guardedSelectRelease}
+                      />
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        ) : viewMode === "grid" ? (
+          <div key={`grid-${groupBy}`}>
+            <WalnutShelfGrid
+              items={filtered}
+              cols={shelfCols}
+              onSelect={guardedSelectRelease}
+              onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
+              interactionLocked={isShelfTransitioning}
+            />
+          </div>
+        ) : (
+          <div
+            key={`table-${groupBy}`}
+            className={
+              tableSwitchDir === "right"
+                ? "subtab-enter-right"
+                : tableSwitchDir === "left"
+                  ? "subtab-enter-left"
+                  : ""
+            }
+          >
+            <ReleaseTable items={filtered} onSelect={guardedSelectRelease} />
+          </div>
+        )}
+      </div>
 
       <CoverAuditModal
         open={coverAuditOpen}
