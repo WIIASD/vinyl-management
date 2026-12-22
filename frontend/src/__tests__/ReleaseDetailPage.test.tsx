@@ -674,9 +674,14 @@ describe("ReleaseDetailPage", () => {
 
       const cover = screen.getByTestId("release-hero-cover");
       const title = screen.getByRole("heading", { name: "Aria OST" });
+      const disc = screen.getByTestId("release-hero-vinyl-peek");
+      const divider = screen.getByTestId("gatefold-divider");
       expect(cover.style.transform).toContain("translate3d(30px, 120px, 0)");
       expect(title.style.transform).toBe("");
       expect(sourceMedia.style.visibility).toBe("hidden");
+      expect(disc.style.visibility).toBe("hidden");
+      expect(disc.style.opacity).toBe("0");
+      expect(divider.className).toContain("gatefold-divider-enter-morph");
 
       // First rAF schedules second rAF so Frame 0 stays painted
       act(() => {
@@ -693,11 +698,20 @@ describe("ReleaseDetailPage", () => {
       expect(cover.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
       expect(cover.style.transition).toContain("350ms cubic-bezier(0.24, 0.86, 0.24, 1)");
 
+      // Disc must stay hidden while cover is mid-flight (t = 150ms < 350ms)
       act(() => {
-        vi.advanceTimersByTime(470);
+        vi.advanceTimersByTime(150);
+      });
+      expect(disc.style.visibility).toBe("hidden");
+      expect(disc.style.opacity).toBe("0");
+
+      // After landing (350ms+): cover clears and disc reveals
+      act(() => {
+        vi.advanceTimersByTime(320);
       });
       expect(cover.style.transform).toBe("");
       expect(sourceMedia.style.visibility).toBe("");
+      expect(disc.style.visibility).toBe("");
       expect(onOpenAnimationEnd).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-100");
     } finally {
@@ -857,6 +871,7 @@ describe("ReleaseDetailPage", () => {
       expect(vinylDisc.style.transform).toBe("translateX(0) rotate(-26deg)");
       expect(vinylDisc.style.opacity).toBe("0");
       expect(screen.getByTestId("release-hero-meta").className).toContain("release-exit-content");
+      expect(screen.getByTestId("gatefold-divider").className).toContain("gatefold-divider-exit");
       expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-0");
 
       act(() => {

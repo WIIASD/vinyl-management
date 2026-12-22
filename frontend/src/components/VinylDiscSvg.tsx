@@ -40,7 +40,10 @@ export function VinylDiscSvg({
   const R = 129;
   const discOpacity = disc.finish === "translucent" ? 0.74 : 1;
   const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
+  const sloshDelay = `${(-discIdx * 2.7).toFixed(1)}s`;
   const labelR = mini ? 46 : 44;
+  const isLiquid = disc.finish === "liquid";
+  const isClearShell = isLiquid && disc.base.toLowerCase() === "#c4c9cf";
 
   const procedural = useMemo(() => {
     const rng = makeRng(uid);
@@ -56,7 +59,7 @@ export function VinylDiscSvg({
           op: 0.56 + rng() * 0.28,
         };
       });
-      return { ribbons, splats: [], clouds: [], specks: [] };
+      return { ribbons, splats: [], clouds: [], specks: [], droplets: [], bubbles: [] };
     }
     if (disc.finish === "splatter") {
       const cols = [disc.secondary, disc.tertiary || disc.secondary];
@@ -85,7 +88,7 @@ export function VinylDiscSvg({
           dot,
         };
       });
-      return { ribbons: [], splats, clouds: [], specks: [] };
+      return { ribbons: [], splats, clouds: [], specks: [], droplets: [], bubbles: [] };
     }
     if (disc.finish === "galaxy") {
       const clouds = Array.from({ length: 6 }, (_, i) => {
@@ -114,15 +117,77 @@ export function VinylDiscSvg({
             };
           })
         : [];
-      return { ribbons: [], splats: [], clouds, specks };
+      return { ribbons: [], splats: [], clouds, specks, droplets: [], bubbles: [] };
     }
-    return { ribbons: [], splats: [], clouds: [], specks: [] };
+    if (disc.finish === "liquid") {
+      const dropletCount = mini ? 0 : 7;
+      const droplets = Array.from({ length: dropletCount }, (_, i) => {
+        // Small oil/liquid residue beads clinging near the outer wall or just above the meniscus
+        if (i < 4) {
+          const rimAng = i % 2 === 0 ? Math.PI * (0.94 + rng() * 0.24) : Math.PI * (-0.18 + rng() * 0.24);
+          const rad = 104 + rng() * 14;
+          const r = 1.8 + rng() * 2.5;
+          return {
+            cx: c + Math.cos(rimAng) * rad,
+            cy: c + Math.sin(rimAng) * rad,
+            rx: r * (1.0 + rng() * 0.4),
+            ry: r * (0.68 + rng() * 0.28),
+            rot: Math.round(((rimAng * 180) / Math.PI) + 90),
+            op: 0.58 + rng() * 0.24,
+          };
+        }
+        const r = 1.6 + rng() * 2.2;
+        return {
+          cx: 56 + rng() * 152,
+          cy: 112 + rng() * 16,
+          rx: r * (1.1 + rng() * 0.4),
+          ry: r * (0.72 + rng() * 0.26),
+          rot: Math.round((rng() - 0.5) * 35),
+          op: 0.55 + rng() * 0.24,
+        };
+      });
+      const bubbleCount = mini ? 0 : 9;
+      const bubbles = Array.from({ length: bubbleCount }, (_, i) => {
+        const ang = i < 6 ? 0.25 + rng() * (Math.PI - 0.5) : Math.PI * (1.08 + rng() * 0.84);
+        const rad = i < 6 ? 60 + rng() * 50 : 78 + rng() * 38;
+        return {
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
+          r: i < 6 ? 1.4 + rng() * 2.6 : 1.1 + rng() * 1.6,
+          inPool: i < 6,
+        };
+      });
+      return { ribbons: [], splats: [], clouds: [], specks: [], droplets, bubbles };
+    }
+    return { ribbons: [], splats: [], clouds: [], specks: [], droplets: [], bubbles: [] };
   }, [disc.finish, disc.secondary, disc.tertiary, mini, uid]);
 
   const grooveRadii = [122, 116, 110, 104, 98, 92, 86, 80, 74, 68, 62];
   const showCatchArcs =
     !mini &&
     (disc.finish === "black" || disc.finish === "solid" || disc.finish === "translucent");
+
+  const grooveLines =
+    !mini &&
+    grooveRadii.map((r, i) => (
+      <circle
+        key={r}
+        cx={c}
+        cy={c}
+        r={r}
+        fill="none"
+        stroke={
+          isLiquid
+            ? i % 2 === 0
+              ? "rgba(255,255,255,0.10)"
+              : "rgba(0,0,0,0.14)"
+            : i % 2 === 0
+              ? "rgba(255,255,255,0.085)"
+              : "rgba(0,0,0,0.20)"
+        }
+        strokeWidth={0.85}
+      />
+    ));
 
   const body = (
     <>
@@ -213,18 +278,7 @@ export function VinylDiscSvg({
           ))}
         </>
       )}
-      {!mini &&
-        grooveRadii.map((r, i) => (
-          <circle
-            key={r}
-            cx={c}
-            cy={c}
-            r={r}
-            fill="none"
-            stroke={i % 2 === 0 ? "rgba(255,255,255,0.085)" : "rgba(0,0,0,0.20)"}
-            strokeWidth={0.85}
-          />
-        ))}
+      {!isLiquid && grooveLines}
       {showCatchArcs && (
         <>
           <circle
@@ -251,12 +305,32 @@ export function VinylDiscSvg({
     </>
   );
 
+  // Organic lower crescent meniscus filling ~46% of the double-walled chamber
+  const liquidPoolPath =
+    "M -12 132 C 26 116, 62 146, 102 130 C 138 115, 168 148, 212 128 C 242 114, 260 124, 276 128 L 276 280 L -12 280 Z";
+  const liquidDepthPath =
+    "M -12 152 C 34 138, 74 166, 120 150 C 160 136, 198 164, 276 144 L 276 280 L -12 280 Z";
+  const meniscusWavePath =
+    "M -12 132 C 26 116, 62 146, 102 130 C 138 115, 168 148, 212 128 C 242 114, 260 124, 276 128";
+  const miniPoolPath =
+    "M -10 136 C 48 114, 128 156, 206 122 C 238 110, 258 118, 276 122 L 276 280 L -10 280 Z";
+  const miniWavePath =
+    "M -10 136 C 48 114, 128 156, 206 122 C 238 110, 258 118, 276 122";
+
   return (
     <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <clipPath id={`${safeId}-clip`}>
           <circle cx={c} cy={c} r={R} />
         </clipPath>
+        {isLiquid && (
+          <clipPath id={`${safeId}-chamber`}>
+            <path
+              fillRule="evenodd"
+              d={`M ${c} ${c - 123} A 123 123 0 1 0 ${c} ${c + 123} A 123 123 0 1 0 ${c} ${c - 123} Z M ${c} ${c - 51} A 51 51 0 1 1 ${c} ${c + 51} A 51 51 0 1 1 ${c} ${c - 51} Z`}
+            />
+          </clipPath>
+        )}
         <linearGradient id={`${safeId}-sheen`} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="rgba(255,255,255,0)" />
           <stop offset="30%" stopColor="rgba(255,255,255,0.20)" />
@@ -287,6 +361,38 @@ export function VinylDiscSvg({
             <stop offset="100%" stopColor={disc.secondary || disc.base} stopOpacity={0.96} />
           </radialGradient>
         )}
+        {isLiquid && (
+          <>
+            <radialGradient id={`${safeId}-shell`} cx="46%" cy="40%" r="56%">
+              <stop
+                offset="0%"
+                stopColor={isClearShell ? "#dfe5ec" : disc.base}
+                stopOpacity={isClearShell ? 0.56 : 0.72}
+              />
+              <stop
+                offset="64%"
+                stopColor={isClearShell ? "#c4c9cf" : disc.base}
+                stopOpacity={isClearShell ? 0.42 : 0.54}
+              />
+              <stop
+                offset="100%"
+                stopColor={isClearShell ? "#eef2f6" : disc.base}
+                stopOpacity={isClearShell ? 0.68 : 0.82}
+              />
+            </radialGradient>
+            <linearGradient id={`${safeId}-liq`} x1="0" y1="0.46" x2="0" y2="1">
+              <stop offset="0%" stopColor={disc.tertiary || disc.secondary} stopOpacity={0.82} />
+              <stop offset="12%" stopColor={disc.secondary} stopOpacity={0.86} />
+              <stop offset="60%" stopColor={disc.secondary} stopOpacity={0.94} />
+              <stop offset="100%" stopColor={disc.secondary} stopOpacity={0.99} />
+            </linearGradient>
+            <linearGradient id={`${safeId}-liq-depth`} x1="0.1" y1="0.45" x2="0.9" y2="1">
+              <stop offset="0%" stopColor="rgba(0,0,0,0.08)" />
+              <stop offset="55%" stopColor="rgba(0,0,0,0.34)" />
+              <stop offset="100%" stopColor="rgba(0,0,0,0.56)" />
+            </linearGradient>
+          </>
+        )}
         {disc.finish === "metallic" && (
           <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor={disc.base} />
@@ -306,7 +412,140 @@ export function VinylDiscSvg({
           ))}
       </defs>
       <g clipPath={`url(#${safeId}-clip)`} opacity={discOpacity}>
-        {mini ? (
+        {isLiquid ? (
+          <>
+            {/* Double-walled translucent acrylic outer shell */}
+            <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-shell)`} />
+
+            {/* Gravity-pooled liquid chamber (sloshes independently of disc spin) */}
+            <g clipPath={`url(#${safeId}-chamber)`}>
+              <g
+                className={mini ? undefined : "liquid-slosh"}
+                style={mini ? undefined : { animationDelay: sloshDelay }}
+              >
+                <path
+                  d={mini ? miniPoolPath : liquidPoolPath}
+                  fill={`url(#${safeId}-liq)`}
+                  transform={mini ? "rotate(-12 132 132)" : undefined}
+                />
+                {!mini && (
+                  <>
+                    <path d={liquidDepthPath} fill={`url(#${safeId}-liq-depth)`} />
+                    {/* Glossy viscous ribbon along the wave crest */}
+                    <path
+                      d={meniscusWavePath}
+                      fill="none"
+                      stroke={disc.tertiary || "rgba(255,255,255,0.45)"}
+                      strokeWidth={2.2}
+                      strokeOpacity={0.42}
+                    />
+                    <path
+                      d={meniscusWavePath}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.38)"
+                      strokeWidth={1.0}
+                    />
+                    {/* Suspended droplets & trapped air bubbles */}
+                    {procedural.droplets.map((dr, idx) => (
+                      <g
+                        key={`dr-${idx}`}
+                        transform={`rotate(${dr.rot} ${dr.cx.toFixed(1)} ${dr.cy.toFixed(1)})`}
+                      >
+                        <ellipse
+                          cx={dr.cx}
+                          cy={dr.cy}
+                          rx={dr.rx}
+                          ry={dr.ry}
+                          fill={disc.secondary}
+                          opacity={dr.op}
+                        />
+                        <circle
+                          cx={dr.cx - dr.rx * 0.28}
+                          cy={dr.cy - dr.ry * 0.28}
+                          r={Math.max(0.8, dr.ry * 0.26)}
+                          fill="rgba(255,255,255,0.52)"
+                        />
+                      </g>
+                    ))}
+                    {procedural.bubbles.map((bb, idx) => (
+                      <g key={`bb-${idx}`}>
+                        <circle
+                          cx={bb.cx}
+                          cy={bb.cy}
+                          r={bb.r}
+                          fill={bb.inPool ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.22)"}
+                          stroke="rgba(255,255,255,0.48)"
+                          strokeWidth={0.75}
+                        />
+                        <circle
+                          cx={bb.cx - bb.r * 0.3}
+                          cy={bb.cy - bb.r * 0.3}
+                          r={Math.max(0.5, bb.r * 0.28)}
+                          fill="rgba(255,255,255,0.85)"
+                        />
+                      </g>
+                    ))}
+                  </>
+                )}
+                {mini && (
+                  <path
+                    d={miniWavePath}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.6)"
+                    strokeWidth={3.2}
+                    transform="rotate(-12 132 132)"
+                  />
+                )}
+              </g>
+            </g>
+
+            {/* Spinning acrylic grooves over the liquid chamber */}
+            {!mini && (
+              <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+                {grooveLines}
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={104}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.14)"
+                  strokeWidth={1.2}
+                  strokeDasharray="36 170"
+                />
+              </g>
+            )}
+
+            {/* Sealed double-wall acrylic outer & inner chamber seams */}
+            <circle
+              cx={c}
+              cy={c}
+              r={mini ? 120 : 124}
+              fill="none"
+              stroke="rgba(255,255,255,0.34)"
+              strokeWidth={mini ? 3 : 2.1}
+            />
+            {!mini && (
+              <>
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={126.5}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.16)"
+                  strokeWidth={0.9}
+                />
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={50}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.32)"
+                  strokeWidth={1.8}
+                />
+              </>
+            )}
+          </>
+        ) : mini ? (
           body
         ) : (
           <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
@@ -320,7 +559,7 @@ export function VinylDiscSvg({
         cy={c}
         r={R}
         fill="none"
-        stroke="rgba(255,255,255,0.18)"
+        stroke={isLiquid ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.18)"}
         strokeWidth={mini ? 2 : 0.9}
       />
       <circle cx={c} cy={c} r={labelR} fill={disc.labelColor} />

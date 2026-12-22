@@ -67,8 +67,11 @@ Three Google Fonts loaded in `index.html`:
 - **Desktop `47% / 53%` editorial Gatefold:** Center hairline divider on large screens; stacks cleanly to single column on tablet/mobile. Mobile scales the entire vinyl stage proportionally via CSS `--s` inside `.sleeve-stage-sizer` so disc/sleeve coordinates remain sub-pixel identical across breakpoints.
 - **Discogs-derived packaging & spinning vinyl discs (`vinylPressing.ts`):**
   - Parses real Discogs `FormatInfo[]` into `1lp`, `2lp`, `3lp`, or `boxset` (`4–8LP` rigid 3D slipcase with `clip-path` bevel corners) and expands multi-entry per-disc colors into up to 8 discs.
-  - Supports 8 procedural SVG finishes: `black`, `solid`, `translucent`, `splatter`, `swirl`, `split`, `metallic`, `galaxy`.
-  - Discs spin slowly (`26s linear infinite` on `.disc-rotor`, staggered out of phase by `-discIdx * 4.3s`). Room-light sheen and `<circle class="disc-hit">` remain stationary. Disabled under `prefers-reduced-motion`.
+  - Supports 9 procedural SVG finishes: `black`, `solid`, `translucent`, `splatter`, `swirl`, `split`, `metallic`, `galaxy`, and `liquid` (double-walled acrylic chamber with gravity-pooled sloshing meniscus wave, glossy depth gradient, seeded air bubbles/droplets, and sealed inner/outer chamber rims).
+  - Discs spin slowly (`26s linear infinite` on `.disc-rotor`, staggered out of phase by `-discIdx * 4.3s`). On `liquid` pressings, the liquid pool sways independently (`liquidSlosh` `8.5s ease-in-out infinite`) beneath the rotating grooves so the shell turns around gravity-pooled fluid. Room-light sheen and `<circle class="disc-hit">` remain stationary. Disabled under `prefers-reduced-motion`.
+- **Cover-matched packaging thickness:**
+  - Multi-LP jacket edges (`.pkg-edge-right`) and box set spines/top lids (`.pkg-spine`, `.pkg-top-lid`) derive tonal CSS variables (`--pkg-dark`, `--pkg-mid`, `--pkg-lit`, `--pkg-rim`) from the cover's extracted palette rather than fixed brown wood/cardboard.
+  - Deep recessed shadow creases (`--pkg-dark`) separate the box from the album-world backdrop, while lightness-clamped `--pkg-lit` top lids and `--pkg-rim` bevel highlights keep the physical thickness distinctly legible on both dark and monochrome covers.
 - **Zero-overlap covered-disc pull-out choreography:**
   - Clicking either a disc's exposed crescent or its swatch chip pulls that LP to the front and filters the right-hand tracklist to that disc's sides (with a `Show All` toggle when useful).
   - Blocking discs remain `100%` opaque and tuck gently behind the jacket while the jacket recoils `-22px`. The selected disc travels strictly behind them (`z-index: 14 - i`) until clearing both the sleeve and every blocking disc at its apex. Only at `0px` overlap does it promote to `z-index: 30`, swing forward over the sleeve, and gently dim the remaining discs (`opacity: 0.56`).
@@ -82,15 +85,18 @@ Motion reflects physical record mass:
 
 | Packaging | Open FLIP | Open Curve | Close FLIP | Close Curve | Weighted `sagY` | Ambient Bloom | Disc Delay / Dur / Stagger |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `1lp` | `350ms` | `cubic-bezier(0.24, 0.86, 0.24, 1)` | `270ms` | `cubic-bezier(0.28, 0.82, 0.24, 1)` | `0px` | `620ms` | `190ms` / `420ms` / `0ms` |
-| `2lp` | `420ms` | `cubic-bezier(0.30, 0.74, 0.12, 1)` | `330ms` | `cubic-bezier(0.32, 0.72, 0, 1)` | `2px` | `700ms` | `250ms` / `470ms` / `48ms` |
-| `3lp` | `500ms` | `cubic-bezier(0.36, 0.64, 0.10, 1)` | `395ms` | `cubic-bezier(0.34, 0.66, 0.08, 1)` | `4px` | `780ms` | `320ms` / `510ms` / `54ms` |
-| `boxset` | `610ms` | `cubic-bezier(0.42, 0.56, 0.12, 1)` | `475ms` | `cubic-bezier(0.38, 0.60, 0.08, 1)` | `7px` | `880ms` | `410ms` / `550ms` / `56ms` |
+| `1lp` | `350ms` | `cubic-bezier(0.24, 0.86, 0.24, 1)` | `270ms` | `cubic-bezier(0.28, 0.82, 0.24, 1)` | `0px` | `620ms` | `350ms` / `420ms` / `0ms` |
+| `2lp` | `420ms` | `cubic-bezier(0.30, 0.74, 0.12, 1)` | `330ms` | `cubic-bezier(0.32, 0.72, 0, 1)` | `2px` | `700ms` | `420ms` / `470ms` / `48ms` |
+| `3lp` | `500ms` | `cubic-bezier(0.36, 0.64, 0.10, 1)` | `395ms` | `cubic-bezier(0.34, 0.66, 0.08, 1)` | `4px` | `780ms` | `500ms` / `510ms` / `54ms` |
+| `boxset` | `610ms` | `cubic-bezier(0.42, 0.56, 0.12, 1)` | `475ms` | `cubic-bezier(0.38, 0.60, 0.08, 1)` | `7px` | `880ms` | `610ms` / `550ms` / `56ms` |
 
+- **Sleeve-first disc reveal:** During a cover-migration open FLIP, discs remain tucked and hidden (`visibility: hidden`, `opacity: 0`) behind the moving jacket until `openMs` settles. Only once the sleeve lands do discs reveal and glide out to their resting fan positions.
 - **Animatable thickness:** Physical edges (`.pkg-edge-right`, `.pkg-spine`, `.pkg-top-lid`) are real child DOM elements shared by `#heroCover` and flying `.flip-clone` nodes (with `--edge-s` keeping mobile scaling exact). Thickness extrudes over `22% → 94%` of open FLIP and flattens over `0% → 72%` of close FLIP.
+- **Gatefold spine divider choreography:** The desktop vertical hairline separating the vinyl stage from the editorial column (`[data-testid="gatefold-divider"]`) uses `transform-origin: center center` to expand smoothly (`scaleY(0) → scaleY(1)`, `opacity: 0 → 1`, `380ms` after `140ms` delay on morph open; `320ms` on soft/sibling switch) and immediately contracts (`scaleY(1) → scaleY(0)`, `220ms`) when closing begins rather than stalling at partial opacity.
+- **Cross-page cover migration:** Release entries across Collection shelf cards, Portfolio Top Winners & Losers, and Purchases inbox/triage/scope rows share the same FLIP cover origin helper (`transitionOrigin.ts`). Wantlist intentionally remains excluded because it opens the slide-over Watch Drawer instead of the Gatefold detail page.
 - **Weighted takeoff & touchdown:** Multi-LP records use 3-keyframe FLIP (`offset: 0.14` downward `sagY` dip on open, `offset: 0.86` weighted settle on close).
 - **Symmetric background transition:** Open blooms `detail-ambient` (`delay: 60ms`, `opacity: 0 → 1`, `scale(0.84) → 1`, `cubic-bezier(0.37, 0, 0.2, 1)`). Close dissolves symmetrically (`opacity: 1 → 0`, `scale(1) → 0.84`, `cubic-bezier(0.45, 0, 0.55, 1)`) spanning retract + close FLIP + `closeBgTail`, while topbar and center divider fade cleanly.
-- **Reduced motion:** `@media (prefers-reduced-motion: reduce)` and `prefersReducedMotion()` bypass all non-essential transforms, animations, and disc spin.
+- **Reduced motion:** `@media (prefers-reduced-motion: reduce)` and `prefersReducedMotion()` bypass all non-essential transforms, animations, divider scaling, liquid slosh, and disc spin.
 
 ---
 
