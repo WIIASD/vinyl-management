@@ -7,6 +7,8 @@ interface ReleaseCardProps {
   onSelect: (releaseId: number) => void;
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   hideSeriesBadge?: boolean;
+  disabled?: boolean;
+  eager?: boolean;
 }
 
 function snapshotRect(rect: DOMRect): RectSnapshot {
@@ -17,8 +19,11 @@ export const ReleaseCard = memo(function ReleaseCard({
   item,
   onSelect,
   onPrepareTransition,
+  disabled = false,
+  eager = false,
 }: ReleaseCardProps) {
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
+    if (disabled) return;
     if (onPrepareTransition) {
       const cardEl = e.currentTarget;
       const coverEl = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
@@ -46,6 +51,8 @@ export const ReleaseCard = memo(function ReleaseCard({
       type="button"
       data-release-card={item.release_id}
       aria-label={item.title}
+      aria-disabled={disabled || undefined}
+      tabIndex={disabled ? -1 : undefined}
       onClick={handleClick}
       className="release-card sleeve-card group"
     >
@@ -55,6 +62,7 @@ export const ReleaseCard = memo(function ReleaseCard({
             <CoverArt
               src={item.cover_image || item.thumb}
               title={item.title}
+              eager={eager}
               className="h-full w-full"
             />
           </div>
