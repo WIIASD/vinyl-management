@@ -220,7 +220,7 @@ export function SeriesManagerModal({
       }`}
     >
       <div
-        className={`fixed inset-0 bg-black/75 ${
+        className={`fixed inset-0 bg-[#0c0a08]/80 ${
           exiting ? "modal-backdrop-exit" : "modal-backdrop-enter"
         }`}
         onClick={onClose}
@@ -229,47 +229,47 @@ export function SeriesManagerModal({
         role="dialog"
         aria-modal="true"
         aria-label="Manage Franchises"
-        className={`relative z-10 flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#222938] bg-[#0e121a] shadow-2xl ${
+        className={`relative z-10 flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#222938] bg-[#131720] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-ink/[0.12] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <Layers className="h-4 w-4 text-sky-400" />
-            <h2 className="text-sm font-semibold text-white">Franchise / Series Manager</h2>
+            <Layers className="h-4 w-4 text-accent" />
+            <h2 className="font-serif text-lg font-medium text-ink">Franchise / Series Manager</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close franchise manager"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* AI Auto-Tag Bar */}
-        <div className="space-y-2.5 border-b border-[#222938] bg-[#131720]/70 px-5 py-3.5">
+        <div className="space-y-2.5 border-b border-ink/[0.12] bg-canvas-deep/65 px-5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] uppercase tracking-[0.06em]">
               {status ? (
                 <>
-                  <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 font-mono text-sky-300 tabular-nums">
+                  <span className="text-[#89b4c4] tabular-nums">
                     {status.tagged_count} tagged
                   </span>
-                  <span className="rounded-full bg-[#1c2333] px-2.5 py-0.5 font-mono text-slate-300 tabular-nums">
+                  <span className="text-muted tabular-nums">
                     {status.standalone_count} standalone
                   </span>
-                  <span className="rounded-full bg-[#1c2333] px-2.5 py-0.5 font-mono text-amber-300 tabular-nums">
+                  <span className="text-accent tabular-nums">
                     {status.untagged_count} untagged
                   </span>
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-emerald-300 tabular-nums">
+                  <span className="text-gain tabular-nums">
                     {status.manual_count} manual
                   </span>
                 </>
               ) : (
-                <span className="text-slate-400">
+                <span className="text-muted">
                   {loading ? "Loading franchise stats..." : "—"}
                 </span>
               )}
@@ -281,7 +281,7 @@ export function SeriesManagerModal({
                   type="button"
                   disabled={autoTagging || (status.untagged_count === 0 && status.tagged_count > 0)}
                   onClick={() => handleAutoTag("untagged")}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   {autoTagging ? "Tagging..." : primaryLabel}
@@ -291,23 +291,23 @@ export function SeriesManagerModal({
                   disabled={autoTagging || status.total_releases === 0}
                   onClick={() => handleAutoTag("retag_ai")}
                   title="Re-classify AI-tagged and untagged records while preserving manual edits"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${autoTagging ? "animate-spin" : ""}`} />
                   Re-tag AI Entries
                 </button>
               </div>
             ) : status ? (
-              <span className="text-[11px] text-slate-400">
-                Manual tagging works anytime. Set <code className="text-slate-300">LLM_ENV_FILE</code>{" "}
-                or <code className="text-slate-300">LLM_API_KEY</code> to unlock AI auto-tagging.
+              <span className="text-[11px] text-muted">
+                Manual tagging works anytime. Set <code className="text-ink">LLM_ENV_FILE</code>{" "}
+                or <code className="text-ink">LLM_API_KEY</code> to unlock AI auto-tagging.
               </span>
             ) : null}
           </div>
 
           {lastResult && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
-              <Check className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex flex-wrap items-center gap-2 rounded-[2px] border border-gain/30 border-l-2 border-l-gain bg-gain/10 px-3 py-2 text-[11px] text-[#c5e5cf]">
+              <Check className="h-3.5 w-3.5 shrink-0 text-gain" />
               <span>
                 Processed <strong>{lastResult.processed}</strong> releases: {lastResult.tagged}{" "}
                 tagged into {lastResult.series_count} franchises, {lastResult.standalone} standalone
@@ -317,12 +317,12 @@ export function SeriesManagerModal({
                 .
               </span>
               {lastResult.usage.total_tokens !== null && (
-                <span className="font-mono text-emerald-300/90 tabular-nums">
+                <span className="font-mono text-gain tabular-nums">
                   {lastResult.usage.total_tokens.toLocaleString()} tokens
                 </span>
               )}
               {lastResult.usage.cost_usd !== null && (
-                <span className="font-mono text-emerald-300/90 tabular-nums">
+                <span className="font-mono text-gain tabular-nums">
                   ({formatUsd(lastResult.usage.cost_usd)})
                 </span>
               )}
@@ -330,21 +330,21 @@ export function SeriesManagerModal({
           )}
 
           {error && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3 py-2 text-xs text-[#f0b4ab]">
               {error}
             </div>
           )}
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-2 border-b border-[#222938] bg-[#0f131b] px-5 py-2">
+        <div className="flex items-center gap-5 border-b border-ink/[0.12] px-5 pt-2.5">
           <button
             type="button"
             onClick={() => setTab("franchises")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            className={`border-b-2 pb-2 font-mono text-[11px] uppercase tracking-[0.06em] transition ${
               tab === "franchises"
-                ? "bg-amber-500 text-slate-950"
-                : "text-slate-400 hover:bg-[#1c2333] hover:text-white"
+                ? "border-accent text-ink"
+                : "border-transparent text-muted hover:text-ink"
             }`}
           >
             Franchises ({status?.series.length ?? 0})
@@ -352,10 +352,10 @@ export function SeriesManagerModal({
           <button
             type="button"
             onClick={() => setTab("releases")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            className={`border-b-2 pb-2 font-mono text-[11px] uppercase tracking-[0.06em] transition ${
               tab === "releases"
-                ? "bg-amber-500 text-slate-950"
-                : "text-slate-400 hover:bg-[#1c2333] hover:text-white"
+                ? "border-accent text-ink"
+                : "border-transparent text-muted hover:text-ink"
             }`}
           >
             All Releases ({items.length})
@@ -363,21 +363,21 @@ export function SeriesManagerModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto px-5 py-3">
           {tab === "franchises" ? (
             loading && !status ? (
-              <div className="py-12 text-center text-xs text-slate-400">Loading franchises...</div>
+              <div className="py-12 text-center text-xs text-muted">Loading franchises...</div>
             ) : !status || status.series.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#2a3347] bg-[#131720]/60 py-14 text-center">
-                <p className="text-sm text-slate-300">No franchises tagged yet.</p>
-                <p className="mt-1 text-xs text-slate-500">
+              <div className="my-2 rounded-[2px] border border-dashed border-ink/[0.18] py-14 text-center">
+                <p className="font-serif text-base text-ink">No franchises tagged yet.</p>
+                <p className="mt-1 text-xs text-dim">
                   {status?.llm_configured
                     ? "Use Auto-Tag Collection (AI) above or tag records manually in the All Releases tab."
                     : "Switch to the All Releases tab to assign franchise tags manually."}
                 </p>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-ink/[0.08]">
                 <datalist id="franchise-merge-options">
                   {franchiseOptions.map((name) => (
                     <option key={name} value={name} />
@@ -386,10 +386,7 @@ export function SeriesManagerModal({
                 {status.series.map((group) => {
                   const isEditing = editingOldName === group.name;
                   return (
-                    <div
-                      key={group.name}
-                      className="rounded-xl border border-[#222938] bg-[#131720] px-4 py-3"
-                    >
+                    <div key={group.name} className="py-3">
                       {isEditing ? (
                         <form
                           onSubmit={(e) => {
@@ -404,13 +401,13 @@ export function SeriesManagerModal({
                             value={renameValue}
                             onChange={(e) => setRenameValue(e.target.value)}
                             placeholder="New or existing franchise name to merge..."
-                            className="min-w-[200px] flex-1 rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
+                            className="min-w-[200px] flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                           />
                           <select
                             aria-label={`Media type for ${group.name}`}
                             value={renameMediaType}
                             onChange={(e) => setRenameMediaType(e.target.value as SeriesMediaType)}
-                            className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+                            className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
                           >
                             {MEDIA_TYPES.map((mt) => (
                               <option key={mt.value} value={mt.value}>
@@ -421,7 +418,7 @@ export function SeriesManagerModal({
                           <button
                             type="submit"
                             disabled={renaming || !renameValue.trim()}
-                            className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                            className="rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
                           >
                             Save
                           </button>
@@ -429,7 +426,7 @@ export function SeriesManagerModal({
                             type="button"
                             disabled={renaming}
                             onClick={() => handleSaveRename(group.name, "", group.media_type)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-loss/40 bg-loss/10 px-2.5 py-1.5 font-mono text-[11px] text-loss transition hover:bg-loss/20 disabled:opacity-50"
                           >
                             <Trash2 className="h-3 w-3" />
                             Clear Tag
@@ -438,23 +435,23 @@ export function SeriesManagerModal({
                             type="button"
                             disabled={renaming}
                             onClick={() => setEditingOldName(null)}
-                            className="rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                            className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[11px] text-muted transition hover:text-ink"
                           >
                             Cancel
                           </button>
                         </form>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-semibold text-white">{group.name}</span>
-                            <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/20">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="font-serif text-[15px] text-ink">{group.name}</span>
+                            <span className="rounded-[2px] border border-[#89b4c4]/30 bg-[#89b4c4]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#89b4c4]">
                               {mediaTypeLabel(group.media_type)}
                             </span>
-                            <span className="rounded bg-[#1c2333] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                            <span className="font-mono text-[10px] text-muted tabular-nums">
                               {group.count} record{group.count === 1 ? "" : "s"}
                             </span>
                             {group.manual_count > 0 && (
-                              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                              <span className="font-mono text-[10px] text-gain">
                                 {group.manual_count} manual
                               </span>
                             )}
@@ -467,7 +464,7 @@ export function SeriesManagerModal({
                                   onFilterSeries(group.name);
                                   onClose();
                                 }}
-                                className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1 text-[11px] text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
+                                className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
                               >
                                 Filter
                               </button>
@@ -479,7 +476,7 @@ export function SeriesManagerModal({
                                 setRenameValue(group.name);
                                 setRenameMediaType(group.media_type);
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1 text-[11px] text-slate-300 hover:border-sky-500/40 hover:text-sky-300"
+                              className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-accent"
                             >
                               <Pencil className="h-3 w-3" />
                               Rename / Merge
@@ -495,13 +492,13 @@ export function SeriesManagerModal({
           ) : (
             <div className="space-y-3">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
                 <input
                   type="text"
                   value={releaseQuery}
                   onChange={(e) => setReleaseQuery(e.target.value)}
                   placeholder="Filter releases by title, artist, or franchise..."
-                  className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                 />
               </div>
               <datalist id="franchise-release-options">
@@ -509,7 +506,7 @@ export function SeriesManagerModal({
                   <option key={name} value={name} />
                 ))}
               </datalist>
-              <div className="space-y-2">
+              <div className="divide-y divide-ink/[0.08]">
                 {filteredReleases.map((item) => {
                   const rid = item.release_id;
                   const draftName =
@@ -524,18 +521,18 @@ export function SeriesManagerModal({
                   return (
                     <div
                       key={rid}
-                      className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[#222938] bg-[#131720] px-3 py-2.5"
+                      className="flex flex-wrap items-center gap-2.5 py-2.5"
                     >
                       <CoverArt
                         src={item.thumb || item.cover_image}
                         title={item.title}
-                        className="h-9 w-9 shrink-0 rounded-md ring-1 ring-white/10"
+                        className="h-9 w-9 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
                       />
                       <div className="min-w-[180px] flex-1">
-                        <div className="truncate text-xs font-medium text-slate-100">
+                        <div className="truncate font-serif text-[13px] text-ink">
                           {item.title}
                         </div>
-                        <div className="truncate text-[11px] text-slate-400">
+                        <div className="truncate text-[11px] text-muted">
                           {extractCleanArtists(item.artists).join(", ") || "Unknown Artist"}
                         </div>
                       </div>
@@ -548,7 +545,7 @@ export function SeriesManagerModal({
                         }
                         placeholder="Standalone / franchise..."
                         aria-label={`Franchise for ${item.title}`}
-                        className="w-44 rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                        className="w-44 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                       />
                       <select
                         aria-label={`Media type for ${item.title}`}
@@ -559,7 +556,7 @@ export function SeriesManagerModal({
                             [rid]: e.target.value as SeriesMediaType,
                           }))
                         }
-                        className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+                        className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
                       >
                         {MEDIA_TYPES.map((mt) => (
                           <option key={mt.value} value={mt.value}>
@@ -573,7 +570,7 @@ export function SeriesManagerModal({
                         onClick={() =>
                           handleSaveReleaseTag(rid, draftName.trim() || null, draftType)
                         }
-                        className="rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+                        className="rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
                       >
                         Save
                       </button>
@@ -582,7 +579,7 @@ export function SeriesManagerModal({
                           type="button"
                           disabled={busy}
                           onClick={() => handleSaveReleaseTag(rid, null, "other")}
-                          className="rounded-lg border border-[#2a3347] px-2 py-1.5 text-[11px] text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                          className="rounded-[2px] border border-ink/[0.16] px-2 py-1.5 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
                         >
                           Clear
                         </button>

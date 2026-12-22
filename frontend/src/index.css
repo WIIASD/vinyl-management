@@ -26,6 +26,7 @@
     overscroll-behavior: none;
     background-color: var(--bg);
     color: var(--ink);
+    color-scheme: dark;
   }
 
   * {

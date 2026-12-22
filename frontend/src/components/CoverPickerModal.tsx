@@ -155,23 +155,23 @@ export function CoverPickerModal({
   return (
     <div
       aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`drawer-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl ${
+        className={`drawer-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#222938] px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-ink/[0.12] px-5 py-4">
           <div className="min-w-0">
-            <h3 className="flex items-center gap-2 text-base font-semibold text-white">
-              <Sparkles className="h-4 w-4 text-amber-400" />
+            <h3 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
+              <Sparkles className="h-4 w-4 text-accent" />
               Upgrade Cover Art
             </h3>
-            <p className="mt-0.5 truncate text-xs text-slate-400">
+            <p className="mt-0.5 truncate text-xs text-muted">
               {displayRelease.title} — {displayRelease.artists.join(", ") || "Unknown Artist"}
             </p>
           </div>
@@ -179,35 +179,35 @@ export function CoverPickerModal({
             type="button"
             onClick={onClose}
             aria-label="Close cover picker"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+            <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2.5 text-xs text-[#f0b4ab]">
               {error}
             </div>
           )}
 
           {/* Current cover + audit summary */}
-          <div className="flex flex-col gap-4 rounded-xl border border-[#222938] bg-[#0f131b] p-3.5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-4 border-b border-ink/[0.1] pb-5 sm:flex-row sm:items-center">
             <CoverArt
               src={currentCoverUrl}
               title={displayRelease.title}
-              className="h-24 w-24 shrink-0 rounded-lg ring-1 ring-white/10"
+              className="h-24 w-24 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
             />
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="rounded-md bg-[#1c2333] px-2 py-0.5 font-medium text-slate-200">
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.04em]">
+                <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 text-ink/90">
                   Active: {sourceLabel(currentSource)}
                 </span>
                 {audit?.issues.map((issue) => (
                   <span
                     key={issue}
-                    className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-amber-300"
+                    className="rounded-[2px] border border-accent/40 bg-accent/10 px-2 py-0.5 text-accent"
                   >
                     {issueLabel(issue, audit.discogs_width, audit.discogs_height)}
                   </span>
@@ -215,14 +215,14 @@ export function CoverPickerModal({
                 {audit?.likely_vinyl_exclusive && (
                   <span
                     title={audit.vinyl_exclusive_reasons.join(" · ")}
-                    className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-sky-300"
+                    className="rounded-[2px] border border-[#89b4c4]/40 bg-[#89b4c4]/10 px-2 py-0.5 text-[#89b4c4]"
                   >
                     Vinyl-exclusive clue
                   </span>
                 )}
               </div>
               {audit?.likely_vinyl_exclusive && (
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-muted">
                   Check artwork carefully before replacing:{" "}
                   {audit.vinyl_exclusive_reasons.join(", ")}.
                 </p>
@@ -232,7 +232,7 @@ export function CoverPickerModal({
                   type="button"
                   disabled={applying !== null}
                   onClick={handleReset}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] px-2.5 py-1 text-xs text-slate-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
                 >
                   <RotateCcw className="h-3 w-3" />
                   {applying === "reset" ? "Resetting..." : "Reset to Discogs"}
@@ -244,19 +244,19 @@ export function CoverPickerModal({
           {/* Search bar */}
           <form onSubmit={handleSearch} className="flex gap-2">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search iTunes, Deezer & vinyl stores..."
-                className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
               />
             </div>
             <button
               type="submit"
               disabled={loading || !query.trim()}
-              className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+              className="rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
             >
               {loading ? "Searching..." : "Search"}
             </button>
@@ -264,16 +264,16 @@ export function CoverPickerModal({
 
           {/* Candidates grid */}
           <div>
-            <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+            <div className="mb-2.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
               <span>Digital &amp; Master Candidates</span>
               {data && <span>{data.candidates.length} found</span>}
             </div>
             {loading ? (
-              <div className="py-12 text-center text-xs text-slate-400">
+              <div className="py-12 text-center text-xs text-muted">
                 Searching iTunes, Deezer, vinyl stores, and Discogs Master...
               </div>
             ) : !data || data.candidates.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#2a3347] py-10 text-center text-xs text-slate-500">
+              <div className="rounded-[2px] border border-dashed border-ink/[0.18] py-10 text-center text-xs text-dim">
                 No candidates found. Try refining the search query above or paste a direct image URL below.
               </div>
             ) : (
@@ -287,38 +287,38 @@ export function CoverPickerModal({
                       type="button"
                       disabled={applying !== null}
                       onClick={() => handleApplyCandidate(cand)}
-                      className="group flex flex-col overflow-hidden rounded-xl border border-[#263044] bg-[#0f131b] p-2 text-left transition hover:border-amber-500/60 disabled:opacity-60"
+                      className="group flex flex-col overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2 text-left transition hover:border-accent/60 disabled:opacity-60"
                     >
-                      <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-lg bg-[#0b0d12]">
+                      <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
                         <CoverArt
                           src={cand.preview_url}
                           title={cand.title}
                           className="h-full w-full"
                         />
-                        <span className="absolute left-1.5 top-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200">
+                        <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
                           {sourceLabel(cand.source, cand.storefront)}
                         </span>
                         <span
-                          className={`absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
+                          className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
                             pct >= 72
-                              ? "bg-emerald-500 text-slate-950"
-                              : "bg-slate-800 text-slate-200"
+                              ? "bg-gain text-canvas"
+                              : "bg-[#241f1a]/95 text-ink"
                           }`}
                         >
                           {pct}%
                         </span>
                       </div>
-                      <div className="line-clamp-2 text-[11px] font-medium leading-snug text-slate-100 group-hover:text-amber-300">
+                      <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
                         {cand.title}
                       </div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] text-slate-400">
+                      <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
                         {cand.artist || "—"}
                       </div>
-                      <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-slate-500">
+                      <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-dim">
                         <span>
                           {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
                         </span>
-                        <span className="font-sans font-semibold text-amber-400">
+                        <span className="font-semibold uppercase tracking-[0.04em] text-accent">
                           {busy ? "Saving..." : "Use"}
                         </span>
                       </div>
@@ -332,11 +332,11 @@ export function CoverPickerModal({
           {/* Custom URL */}
           <form
             onSubmit={handleApplyCustomUrl}
-            className="space-y-2 rounded-xl border border-[#222938] bg-[#0f131b] p-3.5"
+            className="space-y-2 border-t border-ink/[0.1] pt-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                <Link2 className="h-3.5 w-3.5 text-sky-400" />
+              <label className="flex items-center gap-1.5 text-xs font-medium text-ink">
+                <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
                 Paste Custom Image URL
               </label>
               <a
@@ -345,12 +345,12 @@ export function CoverPickerModal({
                 )}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[11px] text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
               >
                 Google Images <ExternalLink className="h-2.5 w-2.5" />
               </a>
             </div>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-dim">
               Auto-upgrades eBay, Shopify, Amazon &amp; Spotify thumbnails to HD.
             </p>
             <div className="flex gap-2">
@@ -359,12 +359,12 @@ export function CoverPickerModal({
                 value={customUrl}
                 onChange={(e) => setCustomUrl(e.target.value)}
                 placeholder="https://... (JPEG, PNG, or WebP, max 10 MB)"
-                className="flex-1 rounded-lg border border-[#2a3347] bg-[#131720] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                className="flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={applying !== null || !customUrl.trim()}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
               >
                 <Check className="h-3.5 w-3.5" />
                 {applying === "custom_url" ? "Downloading..." : "Apply URL"}

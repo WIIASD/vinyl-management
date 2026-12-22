@@ -54,27 +54,29 @@ export function SettingsPage({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8 pb-8">
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
           {error}
         </div>
       )}
 
       {/* Sync Controls */}
-      <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <section className="border-b border-ink/[0.12] pb-7">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-white">Discogs Sync &amp; Price Refresh</h2>
-            <p className="text-xs text-slate-400">
-              Account: <span className="font-mono text-slate-200">{syncStatus?.discogs_username || "—"}</span> ·{" "}
+            <h2 className="font-serif text-xl font-medium text-ink">
+              Discogs Sync &amp; Price Refresh
+            </h2>
+            <p className="mt-1 font-mono text-[11px] text-muted">
+              Account: <span className="text-ink">{syncStatus?.discogs_username || "—"}</span> ·{" "}
               {syncStatus?.discogs_configured ? (
-                <span className="text-emerald-400">Token configured</span>
+                <span className="text-gain">Token configured</span>
               ) : (
-                <span className="text-rose-400">Token missing</span>
+                <span className="text-loss">Token missing</span>
               )}{" "}
               · Scheduler:{" "}
-              <span className={syncStatus?.scheduler_active ? "text-emerald-400" : "text-slate-400"}>
+              <span className={syncStatus?.scheduler_active ? "text-gain" : "text-dim"}>
                 {syncStatus?.scheduler_active ? "Active" : "Paused"}
               </span>
             </p>
@@ -84,7 +86,7 @@ export function SettingsPage({
               type="button"
               disabled={running || !syncStatus?.discogs_configured}
               onClick={() => onTriggerSync("light")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               Light Sync (~5s)
@@ -93,7 +95,7 @@ export function SettingsPage({
               type="button"
               disabled={running || !syncStatus?.discogs_configured}
               onClick={() => onTriggerSync("prices")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-2 font-mono text-[11px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Refresh All Prices (~2m)
@@ -102,7 +104,7 @@ export function SettingsPage({
               type="button"
               disabled={running || !syncStatus?.discogs_configured}
               onClick={() => onTriggerSync("full")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               Full Sync + Prices
@@ -111,16 +113,16 @@ export function SettingsPage({
         </div>
 
         {running && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
-            <div className="mb-1.5 flex items-center justify-between text-xs text-amber-200">
+          <div className="mt-4 border-l-2 border-accent bg-surface/65 px-4 py-3">
+            <div className="mb-1.5 flex items-center justify-between text-xs text-ink">
               <span>{syncStatus?.progress.message || "Running..."}</span>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono text-accent tabular-nums">
                 {syncStatus?.progress.current}/{syncStatus?.progress.total} ({pct}%)
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1a2030]">
+            <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
               <div
-                className="h-full bg-amber-500 transition-all duration-300"
+                className="h-full bg-accent transition-all duration-300"
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -130,29 +132,33 @@ export function SettingsPage({
 
       {/* Settings Form */}
       {form && (
-        <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-base font-semibold text-white">Scheduler &amp; Valuation Settings</h2>
+        <section className="border-b border-ink/[0.12] pb-7">
+          <div className="mb-5 flex items-center justify-between gap-2">
+            <h2 className="font-serif text-xl font-medium text-ink">
+              Scheduler &amp; Valuation Settings
+            </h2>
             {toast && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded-[2px] border border-gain/35 bg-gain/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] text-gain">
                 <Check className="h-3 w-3" /> {toast}
               </span>
             )}
           </div>
-          <form onSubmit={handleSave} className="space-y-4">
+          <form onSubmit={handleSave} className="space-y-6">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="flex items-center gap-2.5 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-2.5 text-xs text-slate-200">
+              <label className="flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90">
                 <input
                   type="checkbox"
                   checked={form.scheduler_enabled}
                   onChange={(e) => setForm({ ...form, scheduler_enabled: e.target.checked })}
-                  className="accent-amber-500"
+                  className="accent-[#d6a054]"
                 />
                 Enable daily auto-sync ({syncStatus?.timezone || "local"})
               </label>
 
               <label className="block">
-                <span className="text-[11px] text-slate-400">Daily Sync Time (HH:MM)</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                  Daily Sync Time (HH:MM)
+                </span>
                 <div className="mt-1 flex gap-2">
                   <input
                     type="number"
@@ -162,7 +168,7 @@ export function SettingsPage({
                     onChange={(e) =>
                       setForm({ ...form, daily_sync_hour: Number(e.target.value) })
                     }
-                    className="w-20 rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="w-20 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                   <input
                     type="number"
@@ -172,19 +178,21 @@ export function SettingsPage({
                     onChange={(e) =>
                       setForm({ ...form, daily_sync_minute: Number(e.target.value) })
                     }
-                    className="w-20 rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="w-20 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                 </div>
               </label>
 
               <label className="block">
-                <span className="text-[11px] text-slate-400">Price Refresh Cadence</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                  Price Refresh Cadence
+                </span>
                 <select
                   value={form.price_refresh_mode}
                   onChange={(e) =>
                     setForm({ ...form, price_refresh_mode: e.target.value as PriceRefreshMode })
                   }
-                  className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 text-xs text-white"
+                  className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
                 >
                   <option value="daily">Daily full (~1.8 min/day, recommended)</option>
                   <option value="weekly">Weekly full</option>
@@ -193,7 +201,9 @@ export function SettingsPage({
               </label>
 
               <label className="block">
-                <span className="text-[11px] text-slate-400">Placeholder Floor (USD)</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                  Placeholder Floor (USD)
+                </span>
                 <input
                   type="number"
                   step="0.25"
@@ -202,19 +212,21 @@ export function SettingsPage({
                   onChange={(e) =>
                     setForm({ ...form, price_floor_usd: Number(e.target.value) })
                   }
-                  className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                  className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                 />
               </label>
 
               {form.price_refresh_mode === "weekly" && (
                 <label className="block">
-                  <span className="text-[11px] text-slate-400">Weekly Refresh Day</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Weekly Refresh Day
+                  </span>
                   <select
                     value={form.price_refresh_weekday}
                     onChange={(e) =>
                       setForm({ ...form, price_refresh_weekday: Number(e.target.value) })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 text-xs text-white"
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
                   >
                     {WEEKDAYS.map((day, idx) => (
                       <option key={day} value={idx}>
@@ -227,7 +239,9 @@ export function SettingsPage({
 
               {form.price_refresh_mode === "rolling" && (
                 <label className="block">
-                  <span className="text-[11px] text-slate-400">Rolling Batch Size</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Rolling Batch Size
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -236,18 +250,20 @@ export function SettingsPage({
                     onChange={(e) =>
                       setForm({ ...form, rolling_batch_size: Number(e.target.value) })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                 </label>
               )}
             </div>
 
             <div>
-              <span className="text-[11px] text-slate-400">FX Rates to USD</span>
-              <div className="mt-1.5 grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                FX Rates to USD
+              </span>
+              <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {Object.entries(form.fx_rates).map(([code, rate]) => (
                   <label key={code} className="block">
-                    <span className="text-[11px] font-medium text-slate-300">{code}</span>
+                    <span className="font-mono text-[10px] font-medium text-muted">{code}</span>
                     <input
                       type="number"
                       step="0.0001"
@@ -263,18 +279,20 @@ export function SettingsPage({
                           },
                         })
                       }
-                      className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1.5 font-mono text-xs text-white disabled:opacity-50"
+                      className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none disabled:opacity-50"
                     />
                   </label>
                 ))}
               </div>
             </div>
 
-            <div className="border-t border-[#222938] pt-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="border-t border-ink/[0.08] pt-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Wantlist Price Monitor</h3>
-                  <p className="text-[11px] text-slate-400">
+                  <h3 className="font-serif text-base font-medium text-ink">
+                    Wantlist Price Monitor
+                  </h3>
+                  <p className="text-[11px] text-muted">
                     Tiered background polling via Discogs marketplace stats (change-only history).
                   </p>
                 </div>
@@ -282,26 +300,28 @@ export function SettingsPage({
                   type="button"
                   disabled={!syncStatus?.discogs_configured}
                   onClick={onRefreshWantlistBaseline}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Run Silent Baseline Seed
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                <label className="flex items-center gap-2.5 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-2.5 text-xs text-slate-200">
+                <label className="flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90">
                   <input
                     type="checkbox"
                     checked={form.wantlist_monitor_enabled}
                     onChange={(e) =>
                       setForm({ ...form, wantlist_monitor_enabled: e.target.checked })
                     }
-                    className="accent-amber-500"
+                    className="accent-[#d6a054]"
                   />
                   Enable monitor
                 </label>
                 <label className="block">
-                  <span className="text-[11px] text-slate-400">High Interval (min)</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    High Interval (min)
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -313,11 +333,13 @@ export function SettingsPage({
                         wantlist_high_interval_minutes: Number(e.target.value),
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[11px] text-slate-400">Normal Interval (min)</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Normal Interval (min)
+                  </span>
                   <input
                     type="number"
                     min={5}
@@ -329,11 +351,13 @@ export function SettingsPage({
                         wantlist_normal_interval_minutes: Number(e.target.value),
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[11px] text-slate-400">Drop Alert Threshold (%)</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Drop Alert Threshold (%)
+                  </span>
                   <input
                     type="number"
                     step="1"
@@ -346,11 +370,13 @@ export function SettingsPage({
                         wantlist_drop_pct_threshold: Number(e.target.value),
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[11px] text-slate-400">Alert Cooldown (hrs)</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Alert Cooldown (hrs)
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -362,17 +388,17 @@ export function SettingsPage({
                         wantlist_alert_cooldown_hours: Number(e.target.value),
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white"
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                   />
                 </label>
               </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex justify-end pt-1">
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saving ? "Saving..." : "Save Settings"}
@@ -383,16 +409,16 @@ export function SettingsPage({
       )}
 
       {/* Backup & Export */}
-      <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
-        <h2 className="mb-1 text-base font-semibold text-white">Backup &amp; Export</h2>
-        <p className="mb-3 text-xs text-slate-400">
+      <section className="border-b border-ink/[0.12] pb-7">
+        <h2 className="mb-1 font-serif text-xl font-medium text-ink">Backup &amp; Export</h2>
+        <p className="mb-4 text-xs text-muted">
           Download portable snapshots of your purchase ledger, preorders, unassigned purchases, and price history.
         </p>
         <div className="flex flex-wrap gap-2.5">
           <a
             href="/api/export/json"
             download
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#0f131b] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3.5 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent"
           >
             <Download className="h-3.5 w-3.5" />
             Download JSON Backup
@@ -400,7 +426,7 @@ export function SettingsPage({
           <a
             href="/api/export/csv"
             download
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#0f131b] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3.5 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent"
           >
             <Download className="h-3.5 w-3.5" />
             Download Purchases CSV
@@ -409,58 +435,58 @@ export function SettingsPage({
       </section>
 
       {/* Sync Run Log */}
-      <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
-        <h2 className="mb-3 text-base font-semibold text-white">Recent Sync Runs</h2>
+      <section>
+        <h2 className="mb-3 font-serif text-xl font-medium text-ink">Recent Sync Runs</h2>
         {runs.length === 0 ? (
-          <p className="py-6 text-center text-xs text-slate-500">No sync runs recorded yet.</p>
+          <p className="py-6 text-center text-xs text-dim">No sync runs recorded yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-xs">
+            <table className="w-full min-w-[680px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#222938] text-[11px] uppercase text-slate-500">
-                  <th className="py-2 pr-3 font-medium">Job</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2 font-medium">Started</th>
-                  <th className="px-3 py-2 text-right font-medium">Items</th>
-                  <th className="px-3 py-2 text-right font-medium">Deep</th>
-                  <th className="px-3 py-2 text-right font-medium">Prices</th>
-                  <th className="px-3 py-2 text-right font-medium">New</th>
-                  <th className="py-2 pl-3 font-medium">Details</th>
+                <tr className="border-b border-ink/[0.12] font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                  <th className="py-2.5 pr-3 font-medium">Job</th>
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-3 py-2.5 font-medium">Started</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Items</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Deep</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Prices</th>
+                  <th className="px-3 py-2.5 text-right font-medium">New</th>
+                  <th className="py-2.5 pl-3 font-medium">Details</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1d2433]">
+              <tbody className="divide-y divide-ink/[0.08]">
                 {runs.map((r) => (
-                  <tr key={r.id}>
-                    <td className="py-2.5 pr-3 font-mono text-slate-200">{r.job_type}</td>
+                  <tr key={r.id} className="transition hover:bg-surface/50">
+                    <td className="py-2.5 pr-3 font-mono text-ink">{r.job_type}</td>
                     <td className="px-3 py-2.5">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                        className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${
                           r.status === "success"
-                            ? "bg-emerald-500/20 text-emerald-300"
+                            ? "border-gain/35 bg-gain/10 text-gain"
                             : r.status === "failed"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-amber-500/20 text-amber-300"
+                              ? "border-loss/35 bg-loss/10 text-loss"
+                              : "border-accent/35 bg-accent/10 text-accent"
                         }`}
                       >
                         {r.status}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-400">
+                    <td className="px-3 py-2.5 font-mono text-[11px] text-muted">
                       {r.started_at.slice(0, 19).replace("T", " ")}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                    <td className="px-3 py-2.5 text-right font-mono text-ink/90 tabular-nums">
                       {r.items_synced}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                    <td className="px-3 py-2.5 text-right font-mono text-ink/90 tabular-nums">
                       {r.deep_fetched}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                    <td className="px-3 py-2.5 text-right font-mono text-ink/90 tabular-nums">
                       {r.prices_refreshed}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                    <td className="px-3 py-2.5 text-right font-mono text-ink/90 tabular-nums">
                       {r.new_releases}
                     </td>
-                    <td className="max-w-[260px] truncate py-2.5 pl-3 text-[11px] text-slate-400">
+                    <td className="max-w-[260px] truncate py-2.5 pl-3 text-[11px] text-muted">
                       {r.error_message || "—"}
                     </td>
                   </tr>

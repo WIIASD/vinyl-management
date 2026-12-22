@@ -72,16 +72,16 @@ const CONFIDENCE_RANK: Record<TriageConfidence, number> = {
 };
 
 const CONFIDENCE_STYLES: Record<TriageConfidence, string> = {
-  high: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-  medium: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-  low: "border-slate-500/40 bg-slate-500/15 text-slate-300",
+  high: "border-gain/40 bg-gain/10 text-gain",
+  medium: "border-accent/40 bg-accent/10 text-accent",
+  low: "border-ink/[0.18] bg-canvas-deep text-muted",
 };
 
 const ITEM_STATUS_STYLES: Record<string, string> = {
-  queued: "border-[#2a3347] bg-[#131720] text-slate-300",
-  scanning: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-  done: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
-  error: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  queued: "border-ink/[0.15] bg-surface text-muted",
+  scanning: "border-accent/45 bg-accent/10 text-accent",
+  done: "border-gain/35 bg-gain/10 text-gain",
+  error: "border-loss/40 bg-loss/10 text-loss",
 };
 
 function isPdfFile(file: File): boolean {
@@ -793,28 +793,28 @@ export function ReceiptScannerPanel({
   const formattedScanCost = queueState ? formatScanCost(queueState.usage.cost_usd) : null;
 
   return (
-    <div className="space-y-4">
-      <section className="space-y-4 rounded-2xl border border-[#222938] bg-[#131720] p-5">
+    <div className="space-y-6">
+      <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Sparkles className="h-4 w-4 text-amber-400" />
-            <h2 className="text-base font-semibold text-white">Receipt Intake (AI)</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Sparkles className="h-4 w-4 text-accent" />
+            <h2 className="font-serif text-xl font-medium text-ink">Receipt Intake (AI)</h2>
             {llmConfigured ? (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+              <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-2 py-0.5 font-mono text-[10px] text-gain">
                 {llmModel || "Vision LLM"}
               </span>
             ) : (
-              <span className="rounded-full border border-[#2a3347] bg-[#0f131b] px-2 py-0.5 text-[10px] text-slate-400">
+              <span className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-dim">
                 AI not configured
               </span>
             )}
             {coverage && (
               <>
-                <span className="rounded-full bg-[#1a2030] px-2.5 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
+                <span className="font-mono text-[11px] text-muted tabular-nums">
                   {coverage.with_receipt}/{onlineTarget} receipts
                 </span>
                 {noReceiptCount > 0 && (
-                  <span className="rounded-full border border-[#2a3347] bg-[#0f131b] px-2.5 py-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+                  <span className="font-mono text-[11px] text-dim tabular-nums">
                     {noReceiptCount} no receipt
                   </span>
                 )}
@@ -824,17 +824,17 @@ export function ReceiptScannerPanel({
 
           {llmConfigured && totalPriced > 0 && (
             <div
-              className="flex rounded-lg border border-[#2a3347] bg-[#0f131b] p-0.5 text-[11px]"
+              className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]"
               role="group"
               aria-label="Receipt scan scope"
             >
               <button
                 type="button"
                 onClick={() => setScanScope("missing_receipts")}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`rounded-[2px] px-2.5 py-1 transition ${
                   scanScope === "missing_receipts"
-                    ? "bg-amber-500 text-slate-950"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-accent font-semibold text-canvas"
+                    : "text-muted hover:text-ink"
                 }`}
               >
                 All Missing Receipts ({coverage?.missing_receipt ?? totalPriced})
@@ -842,10 +842,10 @@ export function ReceiptScannerPanel({
               <button
                 type="button"
                 onClick={() => setScanScope("missing_dates")}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`rounded-[2px] px-2.5 py-1 transition ${
                   scanScope === "missing_dates"
-                    ? "bg-amber-500 text-slate-950"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-accent font-semibold text-canvas"
+                    : "text-muted hover:text-ink"
                 }`}
               >
                 Missing Dates Only ({coverage?.missing_date ?? missingDateFallbackCount})
@@ -855,10 +855,10 @@ export function ReceiptScannerPanel({
         </div>
 
         {coverage && coverage.total_priced > 0 && (
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0f131b]">
+          <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
             <div
               className={`h-full transition-all duration-300 ${
-                coverage.missing_receipt === 0 ? "bg-emerald-500" : "bg-amber-500"
+                coverage.missing_receipt === 0 ? "bg-gain" : "bg-accent"
               }`}
               style={{ width: `${coveragePct}%` }}
             />
@@ -866,13 +866,13 @@ export function ReceiptScannerPanel({
         )}
 
         {totalPriced === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#2a3347] py-6 text-center text-xs text-slate-400">
+          <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-6 text-center text-xs text-dim">
             No priced purchases yet. Add purchase entries or sync your collection to scan receipts.
           </p>
         ) : !llmConfigured ? (
-          <p className="text-xs text-slate-400">
-            Set <code className="text-slate-200">LLM_ENV_FILE</code> or{" "}
-            <code className="text-slate-200">OPENROUTER_API_KEY</code> on the server to extract
+          <p className="text-xs text-muted">
+            Set <code className="text-ink">LLM_ENV_FILE</code> or{" "}
+            <code className="text-ink">OPENROUTER_API_KEY</code> on the server to extract
             order dates and archive details from buying-history screenshots or PDF receipts.
           </p>
         ) : (
@@ -884,22 +884,22 @@ export function ReceiptScannerPanel({
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
-              className={`flex flex-col gap-3 rounded-xl border border-dashed px-4 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+              className={`flex flex-col gap-3 rounded-[3px] border border-dashed px-4 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                 isDragging
-                  ? "border-amber-400 bg-amber-500/10"
-                  : "border-[#2a3347] bg-[#0f131b]"
+                  ? "border-accent bg-accent/10"
+                  : "border-accent/45 bg-surface"
               }`}
             >
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2a3347] bg-[#131720] text-slate-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] bg-canvas-deep text-accent">
                   {isQueueRunning || uploading ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+                    <Loader2 className="h-4 w-4 animate-spin text-accent" />
                   ) : (
                     <Upload className="h-4 w-4" />
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-medium text-slate-200">
+                  <div className="truncate text-xs font-medium text-ink">
                     {uploading
                       ? "Uploading receipts..."
                       : isQueueRunning && queueCounts
@@ -908,7 +908,7 @@ export function ReceiptScannerPanel({
                           ? `${queueCounts.done} scanned${queueCounts.error > 0 ? ` · ${queueCounts.error} failed` : ""}`
                           : "Drop order-history screenshots or PDF receipts here (or paste an image)"}
                   </div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-[11px] text-muted">
                     PDFs scan 1 per call; screenshots batch 3 per call. Matched receipts &amp; order
                     details are archived with each record.
                   </div>
@@ -932,7 +932,7 @@ export function ReceiptScannerPanel({
                   type="button"
                   disabled={uploading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
                 >
                   {uploading ? (
                     <>
@@ -951,7 +951,7 @@ export function ReceiptScannerPanel({
                     type="button"
                     disabled={savingKey === "scan-clear"}
                     onClick={() => void clearScan()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[11px] text-muted transition hover:text-ink disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                     Clear
@@ -966,7 +966,7 @@ export function ReceiptScannerPanel({
                   <span
                     key={item.id}
                     title={item.error_message || `${item.filename} (${item.status})`}
-                    className={`inline-flex max-w-[220px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
+                    className={`inline-flex max-w-[220px] items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
                   >
                     {item.status === "scanning" && (
                       <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
@@ -989,7 +989,7 @@ export function ReceiptScannerPanel({
                             orderTotal: existing?.order_total ?? null,
                           });
                         }}
-                        className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-white/10 text-current hover:bg-amber-500 hover:text-slate-950"
+                        className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] bg-ink/10 text-current transition hover:bg-accent hover:text-canvas"
                       >
                         <Plus className="h-2.5 w-2.5" />
                       </button>
@@ -997,7 +997,7 @@ export function ReceiptScannerPanel({
                   </span>
                 ))}
                 {queueItems.length > 10 && (
-                  <span className="rounded-full border border-[#2a3347] bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400">
+                  <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-dim">
                     +{queueItems.length - 10} more
                   </span>
                 )}
@@ -1005,7 +1005,7 @@ export function ReceiptScannerPanel({
             )}
 
             {scanError && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3 py-2 text-xs text-[#f0b4ab]">
                 {scanError}
               </div>
             )}
@@ -1014,20 +1014,20 @@ export function ReceiptScannerPanel({
       </section>
 
       {hasQueueContent && (
-        <section className="space-y-3 rounded-2xl border border-[#222938] bg-[#131720] p-5">
+        <section className="space-y-3 border-t border-ink/[0.12] pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <h3 className="text-sm font-semibold text-white">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <h3 className="font-serif text-lg font-medium text-ink">
                 Extracted Matches ({scanMatches.length})
               </h3>
               {queueState?.usage.total_tokens !== null &&
                 queueState?.usage.total_tokens !== undefined && (
-                  <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                  <span className="font-mono text-[10px] text-muted tabular-nums">
                     {queueState.usage.total_tokens} tok
                   </span>
                 )}
               {formattedScanCost && (
-                <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-emerald-300 tabular-nums">
+                <span className="font-mono text-[10px] text-gain tabular-nums">
                   {formattedScanCost}
                 </span>
               )}
@@ -1037,7 +1037,7 @@ export function ReceiptScannerPanel({
                 type="button"
                 disabled={selectedMatchList.length === 0 || savingKey !== null}
                 onClick={handleApplySelectedMatches}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
               >
                 <Check className="h-3.5 w-3.5" />
                 {savingKey === "scan-batch"
@@ -1048,41 +1048,41 @@ export function ReceiptScannerPanel({
           </div>
 
           {sharedBundles.length > 0 && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {sharedBundles.map((bundle) => {
                 const isSplitting = savingKey === `split-${bundle.receiptId}`;
                 return (
                   <div
                     key={bundle.receiptId}
-                    className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs"
+                    className="space-y-2.5 rounded-[3px] border border-accent/35 border-l-2 border-l-accent bg-surface p-3.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 text-amber-200">
+                      <div className="flex flex-wrap items-center gap-2 text-ink">
                         {bundle.receiptUrl ? (
                           <a
                             href={bundle.receiptUrl}
                             target="_blank"
                             rel="noreferrer"
                             aria-label={`Open receipt ${bundle.label}`}
-                            className="inline-flex items-center gap-1 font-semibold text-amber-100 underline decoration-amber-400/50 underline-offset-2 hover:text-white"
+                            className="inline-flex items-center gap-1 font-medium text-accent underline decoration-accent/45 underline-offset-2 hover:text-ink"
                           >
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
                             <span>{bundle.label}</span>
                             <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
                           </a>
                         ) : (
-                          <span className="font-semibold">{bundle.label}</span>
+                          <span className="font-medium text-accent">{bundle.label}</span>
                         )}
-                        <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                        <span className="rounded-[2px] border border-accent/30 bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-accent">
                           {bundle.matches.length} records linked
                         </span>
                         {bundle.orderNumber && (
-                          <span className="font-mono text-[10px] text-slate-300">
+                          <span className="font-mono text-[10px] text-muted">
                             Order #{bundle.orderNumber}
                           </span>
                         )}
                         {bundle.orderTotal != null && (
-                          <span className="font-mono text-[10px] text-emerald-300">
+                          <span className="font-mono text-[10px] text-gain">
                             Total {formatOrderAmount(bundle.orderTotal, bundle.currency)}
                           </span>
                         )}
@@ -1103,7 +1103,7 @@ export function ReceiptScannerPanel({
                               orderTotal: bundle.orderTotal,
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-[#0f131b] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-[10px] text-ink/90 transition hover:border-gain/50 hover:text-gain disabled:opacity-40"
                         >
                           <Plus className="h-3 w-3" />
                           Add Record
@@ -1113,7 +1113,7 @@ export function ReceiptScannerPanel({
                           aria-label={`Split bundle equally for ${bundle.label}`}
                           disabled={savingKey !== null}
                           onClick={() => void handleSplitBundle(bundle)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-[#0f131b] px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-40"
+                          className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/45 bg-canvas-deep px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/15 disabled:opacity-40"
                         >
                           {isSplitting ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -1132,10 +1132,10 @@ export function ReceiptScannerPanel({
                           type="button"
                           aria-label={`Jump to ${m.title}`}
                           onClick={() => handleJumpToMatch(m.release_id)}
-                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-amber-500/30 bg-[#0f131b]/90 px-2.5 py-0.5 text-[11px] text-slate-200 transition hover:border-amber-300 hover:text-white"
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2.5 py-0.5 text-[11px] text-ink/90 transition hover:border-accent hover:text-ink"
                         >
                           <span className="truncate">{m.title}</span>
-                          <span className="shrink-0 font-mono text-[10px] text-amber-300 tabular-nums">
+                          <span className="shrink-0 font-mono text-[10px] text-accent tabular-nums">
                             {m.item_price != null
                               ? formatOrderAmount(m.item_price, m.currency)
                               : "no price"}
@@ -1150,13 +1150,13 @@ export function ReceiptScannerPanel({
           )}
 
           {scanMatches.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-[#2a3347] py-4 text-center text-xs text-slate-400">
+            <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-4 text-center text-xs text-dim">
               {isQueueRunning
                 ? "Scanning receipts for matching purchases..."
                 : "No matching purchases detected in uploaded receipts."}
             </p>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {scanMatches.map((match) => {
                 const dateVal = matchDates[match.release_id] ?? match.purchase_date;
                 const isChecked = Boolean(selectedMatches[match.release_id]);
@@ -1171,10 +1171,10 @@ export function ReceiptScannerPanel({
                   <div
                     id={`triage-match-${match.release_id}`}
                     key={match.release_id}
-                    className={`space-y-2.5 rounded-xl border bg-[#0f131b] p-3 transition ${
+                    className={`space-y-2.5 rounded-[3px] border bg-surface p-3.5 transition ${
                       isHighlighted
-                        ? "border-amber-400/80 ring-2 ring-amber-400/40"
-                        : "border-[#263044]"
+                        ? "border-accent ring-2 ring-amber-400/40"
+                        : "border-ink/[0.13]"
                     }`}
                   >
                     <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
@@ -1189,25 +1189,25 @@ export function ReceiptScannerPanel({
                               [match.release_id]: e.target.checked,
                             }))
                           }
-                          className="mt-1 h-4 w-4 rounded border-[#2a3347] bg-[#131720] accent-amber-500"
+                          className="mt-1 h-4 w-4 accent-[#d6a054]"
                         />
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-xs font-semibold text-white">
+                            <span className="truncate font-serif text-[15px] text-ink">
                               {match.title}
                             </span>
                             <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${CONFIDENCE_STYLES[match.confidence]}`}
+                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${CONFIDENCE_STYLES[match.confidence]}`}
                             >
                               {match.confidence}
                             </span>
                             {isInSharedBundle && (
-                              <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                              <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
                                 {match.receipt_filename || `Receipt #${match.receipt_id}`}
                               </span>
                             )}
                             {match.already_dated && (
-                              <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                              <span className="rounded-[2px] border border-[#89b4c4]/40 bg-[#89b4c4]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#89b4c4]">
                                 Receipt backfill
                               </span>
                             )}
@@ -1224,7 +1224,7 @@ export function ReceiptScannerPanel({
                                           [match.release_id]: match.existing_purchase_date!,
                                         }))
                                       }
-                                      className="rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 font-mono text-[10px] text-slate-300 hover:bg-slate-500/20"
+                                      className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-muted transition hover:text-ink"
                                     >
                                       Keep existing: {match.existing_purchase_date}
                                     </button>
@@ -1238,7 +1238,7 @@ export function ReceiptScannerPanel({
                                           [match.release_id]: match.purchase_date,
                                         }))
                                       }
-                                      className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300 hover:bg-amber-500/20"
+                                      className="rounded-[2px] border border-accent/40 bg-accent/10 px-2 py-0.5 font-mono text-[10px] text-accent transition hover:bg-accent/20"
                                     >
                                       Use receipt: {match.purchase_date}
                                     </button>
@@ -1246,7 +1246,7 @@ export function ReceiptScannerPanel({
                                 </>
                               )}
                           </div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="text-[11px] text-muted">
                             {match.artists.join(", ") || "Unknown Artist"} · {match.retailer}
                           </div>
                           {(match.order_number ||
@@ -1255,29 +1255,29 @@ export function ReceiptScannerPanel({
                             match.tax_amount != null ||
                             match.order_total != null ||
                             match.receipt_url) && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10px]">
                               {match.order_number && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
                                   Order #{match.order_number}
                                 </span>
                               )}
                               {match.item_price != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
                                   Item {formatOrderAmount(match.item_price, match.currency)}
                                 </span>
                               )}
                               {match.shipping_cost != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
                                   Ship {formatOrderAmount(match.shipping_cost, match.currency)}
                                 </span>
                               )}
                               {match.tax_amount != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
+                                <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
                                   Tax {formatOrderAmount(match.tax_amount, match.currency)}
                                 </span>
                               )}
                               {match.order_total != null && (
-                                <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
+                                <span className="rounded-[2px] border border-gain/25 bg-canvas-deep px-1.5 py-0.5 text-gain">
                                   Total {formatOrderAmount(match.order_total, match.currency)}
                                 </span>
                               )}
@@ -1286,7 +1286,7 @@ export function ReceiptScannerPanel({
                                   href={match.receipt_url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1 rounded border border-[#2a3347] bg-[#131720] px-1.5 py-0.5 text-sky-300 hover:border-sky-500/40"
+                                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
                                 >
                                   <FileText className="h-2.5 w-2.5" />
                                   View Receipt
@@ -1295,7 +1295,7 @@ export function ReceiptScannerPanel({
                             </div>
                           )}
                           {match.evidence && (
-                            <div className="text-[11px] italic text-slate-500">
+                            <div className="text-[11px] italic text-dim">
                               “{match.evidence}”
                             </div>
                           )}
@@ -1313,17 +1313,17 @@ export function ReceiptScannerPanel({
                               [match.release_id]: e.target.value,
                             }))
                           }
-                          className="rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                          className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                         />
                         <button
                           type="button"
                           aria-label={`Edit details for ${match.title}`}
                           disabled={savingKey !== null}
                           onClick={() => openMatchEditor(match)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-40 ${
+                          className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-1 font-mono text-[10px] font-medium transition disabled:opacity-40 ${
                             isEditing
-                              ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                              : "border-[#2a3347] text-slate-300 hover:border-amber-500/40 hover:text-white"
+                              ? "border-accent/55 bg-accent/15 text-accent"
+                              : "border-ink/[0.16] text-muted hover:border-accent/50 hover:text-ink"
                           }`}
                         >
                           <Pencil className="h-3 w-3" />
@@ -1345,7 +1345,7 @@ export function ReceiptScannerPanel({
                                 orderTotal: match.order_total ?? null,
                               })
                             }
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-40"
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] font-medium text-muted transition hover:border-gain/50 hover:text-gain disabled:opacity-40"
                           >
                             <Plus className="h-3 w-3" />
                             Add Record
@@ -1355,7 +1355,7 @@ export function ReceiptScannerPanel({
                           type="button"
                           disabled={!dateVal || savingKey !== null}
                           onClick={() => handleApplySingleMatch(match)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/25 disabled:opacity-40"
                         >
                           {isApplying ? "Applying..." : "Apply"}
                         </button>
@@ -1364,7 +1364,7 @@ export function ReceiptScannerPanel({
                           aria-label={`Dismiss match for ${match.title}`}
                           disabled={savingKey !== null}
                           onClick={() => void handleDismissMatch(match.release_id)}
-                          className="inline-flex items-center justify-center rounded-lg border border-[#2a3347] p-1 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                          className="inline-flex items-center justify-center rounded-[2px] border border-ink/[0.14] p-1 text-dim transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
                         >
                           {isDismissing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1381,79 +1381,79 @@ export function ReceiptScannerPanel({
                           e.preventDefault();
                           void handleSaveMatchDetails(match.release_id);
                         }}
-                        className="space-y-2 border-t border-[#222938] pt-2.5"
+                        className="space-y-2.5 border-t border-ink/[0.1] pt-3"
                       >
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Currency</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Currency</span>
                             <input
                               type="text"
                               placeholder="USD"
                               value={editCurrency}
                               onChange={(e) => setEditCurrency(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Item Price</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Item Price</span>
                             <input
                               type="number"
                               step="0.01"
                               min="0"
                               value={editItemPrice}
                               onChange={(e) => setEditItemPrice(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Shipping</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Shipping</span>
                             <input
                               type="number"
                               step="0.01"
                               min="0"
                               value={editShipping}
                               onChange={(e) => setEditShipping(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Tax</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Tax</span>
                             <input
                               type="number"
                               step="0.01"
                               min="0"
                               value={editTax}
                               onChange={(e) => setEditTax(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Order Total</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Order Total</span>
                             <input
                               type="number"
                               step="0.01"
                               min="0"
                               value={editOrderTotal}
                               onChange={(e) => setEditOrderTotal(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Order #</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Order #</span>
                             <input
                               type="text"
                               value={editOrderNumber}
                               onChange={(e) => setEditOrderNumber(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-slate-400">Retailer</span>
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">Retailer</span>
                             <input
                               type="text"
                               value={editRetailer}
                               onChange={(e) => setEditRetailer(e.target.value)}
-                              className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
                             />
                           </label>
                         </div>
@@ -1461,14 +1461,14 @@ export function ReceiptScannerPanel({
                           <button
                             type="button"
                             onClick={() => setEditingMatchId(null)}
-                            className="rounded-lg border border-[#2a3347] px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+                            className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] text-muted transition hover:text-ink"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
                             disabled={isSavingEdit}
-                            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
                           >
                             <Check className="h-3 w-3" />
                             {isSavingEdit ? "Saving..." : "Save Details"}
@@ -1483,19 +1483,19 @@ export function ReceiptScannerPanel({
           )}
 
           {scanUnmatched.length > 0 && (
-            <div className="border-t border-[#222938] pt-3">
-              <div className="mb-1.5 text-[11px] font-medium text-slate-400">
+            <div className="border-t border-ink/[0.1] pt-3.5">
+              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                 Unmatched Orders Visible in Receipts ({scanUnmatched.length})
               </div>
               <ul className="space-y-1">
                 {scanUnmatched.map((item, idx) => (
                   <li
                     key={`${item.label}-${idx}`}
-                    className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500"
+                    className="flex flex-wrap items-center gap-x-2 text-[11px] text-dim"
                   >
-                    <span className="text-slate-300">{item.label}</span>
+                    <span className="text-ink/90">{item.label}</span>
                     {item.purchase_date && (
-                      <span className="font-mono text-slate-400">({item.purchase_date})</span>
+                      <span className="font-mono text-muted">({item.purchase_date})</span>
                     )}
                     {item.evidence && <span className="italic">“{item.evidence}”</span>}
                   </li>
@@ -1507,15 +1507,15 @@ export function ReceiptScannerPanel({
       )}
 
       {totalPriced > 0 && (
-        <section className="space-y-3 rounded-2xl border border-[#222938] bg-[#131720] p-5">
+        <section className="space-y-3 border-t border-ink/[0.12] pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold text-white">
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h3 className="font-serif text-lg font-medium text-ink">
                 {scanScope === "missing_dates"
                   ? `Missing Dates Scope (${scopeItems.length})`
                   : `Missing Receipts Scope (${scopeItems.length})`}
               </h3>
-              <span className="rounded-full bg-[#0f131b] px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+              <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim tabular-nums">
                 of {totalPriced} priced
               </span>
             </div>
@@ -1523,7 +1523,7 @@ export function ReceiptScannerPanel({
               type="button"
               aria-label="Toggle missing scope list"
               onClick={() => setScopeExpanded((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#2a3347] px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+              className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-muted transition hover:text-ink"
             >
               {scopeExpanded ? (
                 <>
@@ -1538,17 +1538,17 @@ export function ReceiptScannerPanel({
           </div>
 
           {scopeRetailers.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[10px] uppercase tracking-[0.04em]">
               <button
                 type="button"
                 onClick={() => {
                   setScopeRetailer("ALL");
                   setScopeExpanded(true);
                 }}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`border-b-2 pb-1 transition ${
                   scopeRetailer === "ALL" && scopeExpanded
-                    ? "bg-amber-500 text-slate-950"
-                    : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                    ? "border-accent text-ink"
+                    : "border-transparent text-muted hover:text-ink"
                 }`}
               >
                 All ({scopeItems.length})
@@ -1561,10 +1561,10 @@ export function ReceiptScannerPanel({
                     setScopeRetailer(ret);
                     setScopeExpanded(true);
                   }}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`border-b-2 pb-1 transition ${
                     scopeRetailer === ret
-                      ? "bg-amber-500 text-slate-950"
-                      : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                      ? "border-accent text-ink"
+                      : "border-transparent text-muted hover:text-ink"
                   }`}
                 >
                   {ret} ({count})
@@ -1576,7 +1576,7 @@ export function ReceiptScannerPanel({
           {scopeExpanded && (
             <div className="space-y-3 pt-1">
               {scopeItems.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 py-4 text-center text-xs text-emerald-400">
+                <p className="rounded-[2px] border border-dashed border-gain/35 bg-gain/5 py-4 text-center text-xs text-gain">
                   {scanScope === "missing_dates"
                     ? `All ${totalPriced} priced records have purchase dates.`
                     : noReceiptCount > 0
@@ -1585,22 +1585,22 @@ export function ReceiptScannerPanel({
                 </p>
               ) : (
                 <>
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                     <div className="relative flex-1">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                      <Search className="pointer-events-none absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
                       <input
                         type="text"
                         value={scopeQuery}
                         onChange={(e) => setScopeQuery(e.target.value)}
                         placeholder="Filter missing records by title, artist, retailer, or notes..."
-                        className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                        className="w-full border-b border-ink/[0.18] bg-transparent py-1.5 pl-6 pr-2 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                       />
                     </div>
                     <select
                       aria-label="Filter scope by retailer"
                       value={scopeRetailer}
                       onChange={(e) => setScopeRetailer(e.target.value)}
-                      className="rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-slate-300 focus:border-amber-500 focus:outline-none"
+                      className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-3 py-1.5 text-xs text-ink/90 focus:border-accent focus:outline-none"
                     >
                       <option value="ALL">All Retailers ({scopeItems.length})</option>
                       {scopeRetailers.map(([ret, count]) => (
@@ -1612,11 +1612,11 @@ export function ReceiptScannerPanel({
                   </div>
 
                   {filteredScopeItems.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-[#2a3347] py-4 text-center text-xs text-slate-400">
+                    <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-4 text-center text-xs text-dim">
                       No missing records match your filter.
                     </p>
                   ) : (
-                    <div className="max-h-[420px] space-y-1.5 overflow-y-auto overscroll-contain pr-1">
+                    <div className="max-h-[420px] divide-y divide-ink/[0.08] overflow-y-auto overscroll-contain pr-1">
                       {filteredScopeItems.map((item) => {
                         const purchase = item.purchase;
                         if (!purchase) return null;
@@ -1624,35 +1624,35 @@ export function ReceiptScannerPanel({
                         return (
                           <div
                             key={item.release_id}
-                            className="flex items-center gap-3 rounded-xl border border-[#263044] bg-[#0f131b] px-3 py-2"
+                            className="flex items-center gap-3 py-2.5"
                           >
                             <CoverArt
                               src={item.thumb || item.cover_image}
                               title={item.title}
-                              className="h-9 w-9 shrink-0 rounded-md ring-1 ring-white/10"
+                              className="h-9 w-9 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
                             />
                             <div className="min-w-0 flex-1">
                               <button
                                 type="button"
                                 onClick={() => onSelectRelease?.(item.release_id)}
-                                className="block max-w-full truncate text-left text-xs font-semibold text-white hover:text-amber-300"
+                                className="block max-w-full truncate text-left font-serif text-[14px] text-ink transition hover:text-accent"
                               >
                                 {item.title}
                               </button>
-                              <div className="truncate text-[11px] text-slate-400">
+                              <div className="truncate text-[11px] text-muted">
                                 {item.artists.join(", ") || "Unknown Artist"} · {purchase.retailer}
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-2 text-[11px]">
-                              <span className="font-mono text-slate-200 tabular-nums">
+                              <span className="font-mono text-ink tabular-nums">
                                 {formatUsd(purchase.price_usd)}
                               </span>
                               {hasDate ? (
-                                <span className="font-mono text-slate-400 tabular-nums">
+                                <span className="font-mono text-muted tabular-nums">
                                   {formatDateShort(purchase.purchase_date)}
                                 </span>
                               ) : (
-                                <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase text-accent">
                                   No date
                                 </span>
                               )}
@@ -1662,7 +1662,7 @@ export function ReceiptScannerPanel({
                                   aria-label={`Mark ${item.title} as no receipt`}
                                   disabled={savingKey !== null}
                                   onClick={() => void handleMarkNoReceipt(item)}
-                                  className="rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+                                  className="rounded-[2px] border border-ink/[0.16] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
                                 >
                                   {savingKey === `noreceipt-${item.release_id}`
                                     ? "Saving..."

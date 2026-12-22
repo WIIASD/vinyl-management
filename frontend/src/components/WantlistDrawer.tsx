@@ -173,21 +173,23 @@ export function WantlistDrawer({
       className={`fixed inset-0 z-40 flex justify-end ${exiting ? "pointer-events-none" : ""}`}
     >
       <div
-        className={`fixed inset-0 bg-black/70 ${
+        className={`fixed inset-0 bg-[#0c0a08]/75 ${
           exiting ? "modal-backdrop-exit" : "modal-backdrop-enter"
         }`}
         onClick={onClose}
       />
       <aside
-        className={`drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-[#222938] bg-[#0e121a] shadow-[-8px_0_24px_rgba(0,0,0,0.45)] ${
+        className={`drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-ink/[0.14] bg-surface shadow-[-12px_0_40px_rgba(0,0,0,0.62)] ${
           exiting ? "drawer-panel-exit" : "drawer-panel-enter"
         }`}
       >
-        <div className="flex items-center justify-between border-b border-[#222938] bg-[#131720] px-5 py-3.5">
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span className="font-mono">#{displayReleaseId}</span>
+        <div className="flex items-center justify-between border-b border-ink/[0.12] bg-canvas-deep/55 px-5 py-3.5">
+          <div className="flex items-center gap-2.5 text-xs text-muted">
+            <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
+              #{displayReleaseId}
+            </span>
             {toast && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded-[2px] border border-gain/35 bg-gain/10 px-2 py-0.5 font-mono text-[10px] font-medium text-gain">
                 <Check className="h-3 w-3" />
                 {toast}
               </span>
@@ -198,7 +200,7 @@ export function WantlistDrawer({
               type="button"
               disabled={!discogsConfigured || checking}
               onClick={handleCheckNow}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] px-2.5 py-1.5 text-xs text-slate-300 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
             >
               <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
               Check Now
@@ -207,7 +209,7 @@ export function WantlistDrawer({
               href={buyUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66]"
             >
               Buy Lowest <ExternalLink className="h-3 w-3" />
             </a>
@@ -215,95 +217,105 @@ export function WantlistDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close drawer"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        <div ref={scrollRef} className="drawer-scroll flex-1 space-y-5 overflow-y-auto p-5">
-          {loading && <div className="py-16 text-center text-sm text-slate-400">Loading...</div>}
+        <div ref={scrollRef} className="drawer-scroll flex-1 space-y-6 overflow-y-auto p-6">
+          {loading && <div className="py-16 text-center text-sm text-muted">Loading...</div>}
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
               {error}
             </div>
           )}
 
           {detail && !loading && (
             <>
-              <div className="flex gap-4">
+              <div className="flex gap-4 border-b border-ink/[0.1] pb-5">
                 <CoverArt
                   src={detail.cover_image || detail.thumb}
                   title={detail.title}
-                  className="h-32 w-32 shrink-0 rounded-xl shadow-xl ring-1 ring-white/10"
+                  className="h-28 w-28 shrink-0 rounded-[1.5px] shadow-[0_14px_26px_rgba(0,0,0,0.55)] ring-1 ring-ink/10"
                 />
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <h2 className="text-lg font-bold leading-tight text-white">{detail.title}</h2>
-                  <p className="text-xs font-medium text-amber-300">
+                  <h2 className="font-serif text-xl font-medium leading-tight text-ink">
+                    {detail.title}
+                  </h2>
+                  <p className="font-serif text-sm italic text-accent">
                     {detail.artists.join(", ") || "Unknown Artist"}
                   </p>
-                  <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                  <div className="flex flex-wrap gap-1.5 pt-1 font-mono text-[10px]">
                     {detail.year && (
-                      <span className="rounded bg-[#1c2333] px-2 py-0.5 font-mono text-slate-300">
+                      <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 text-muted">
                         {detail.year}
                       </span>
                     )}
                     {detail.styles.slice(0, 3).map((s) => (
                       <span
                         key={s}
-                        className="rounded border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-amber-300"
+                        className="rounded-[2px] border border-accent/30 bg-accent/10 px-2 py-0.5 text-accent"
                       >
                         {s}
                       </span>
                     ))}
                     {detail.blocked_from_sale && (
-                      <span className="rounded bg-rose-500/20 px-2 py-0.5 text-rose-300">
+                      <span className="rounded-[2px] border border-loss/40 bg-loss/10 px-2 py-0.5 text-loss">
                         Blocked from sale
                       </span>
                     )}
                   </div>
-                  <div className="pt-1 text-[11px] text-slate-500">
+                  <div className="pt-1 font-mono text-[10px] text-dim">
                     Checked {formatRelativeTime(detail.price_updated_at)}
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-xl border border-[#222938] bg-[#131720] p-2.5">
-                  <div className="text-[10px] uppercase text-slate-500">Lowest Price</div>
-                  <div className="font-mono text-sm font-bold text-white tabular-nums">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.1] pb-5 sm:grid-cols-4">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                    Lowest Price
+                  </div>
+                  <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
                     {formatUsd(detail.lowest_price)}
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="font-mono text-[10px] text-muted">
                     {detail.num_for_sale ?? "—"} for sale
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#222938] bg-[#131720] p-2.5">
-                  <div className="text-[10px] uppercase text-slate-500">Target</div>
-                  <div className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                    Target
+                  </div>
+                  <div className="mt-1 font-serif text-xl font-medium text-gain tabular-nums">
                     {formatUsd(detail.target_price_usd)}
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#222938] bg-[#131720] p-2.5">
-                  <div className="text-[10px] uppercase text-slate-500">All-Time Low</div>
-                  <div className="font-mono text-sm font-bold text-sky-400 tabular-nums">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                    All-Time Low
+                  </div>
+                  <div className="mt-1 font-serif text-xl font-medium text-[#89b4c4] tabular-nums">
                     {formatUsd(detail.all_time_low)}
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#222938] bg-[#131720] p-2.5">
-                  <div className="text-[10px] uppercase text-slate-500">All-Time High</div>
-                  <div className="font-mono text-sm font-bold text-slate-300 tabular-nums">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                    All-Time High
+                  </div>
+                  <div className="mt-1 font-serif text-xl font-medium text-muted tabular-nums">
                     {formatUsd(detail.all_time_high)}
                   </div>
                 </div>
               </div>
 
               {/* Price History */}
-              <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-white">Price Events</h3>
-                  <span className="text-[11px] text-slate-400">
+              <section className="border-b border-ink/[0.1] pb-5">
+                <div className="mb-3 flex items-baseline justify-between">
+                  <h3 className="font-serif text-base font-medium text-ink">Price Events</h3>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                     {chartData.length} recorded change{chartData.length === 1 ? "" : "s"}
                   </span>
                 </div>
@@ -311,7 +323,7 @@ export function WantlistDrawer({
                   <DrawerPriceChart
                     data={chartData}
                     gradientId="wlPriceGrad"
-                    strokeColor="#38bdf8"
+                    strokeColor="#d6a054"
                     referenceValue={detail.target_price_usd}
                     referenceLabel={
                       detail.target_price_usd !== null
@@ -322,23 +334,27 @@ export function WantlistDrawer({
                     tooltipLabelFromDate
                   />
                 ) : (
-                  <p className="py-6 text-center text-xs text-slate-500">
+                  <p className="py-6 text-center text-xs text-dim">
                     Price history chart appears once at least 2 price changes are recorded.
                   </p>
                 )}
               </section>
 
               {/* Watch Settings */}
-              <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-                <h3 className="mb-3 text-sm font-semibold text-white">Watch &amp; Alert Settings</h3>
-                <form onSubmit={handleSaveWatch} className="space-y-3">
+              <section className={detail.alerts.length > 0 ? "border-b border-ink/[0.1] pb-5" : ""}>
+                <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                  Watch &amp; Alert Settings
+                </h3>
+                <form onSubmit={handleSaveWatch} className="space-y-3.5">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">Priority</span>
+                      <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                        Priority
+                      </span>
                       <select
                         value={priority}
                         onChange={(e) => setPriority(e.target.value as WantlistPriority)}
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
                       >
                         <option value="high">High (Grail)</option>
                         <option value="normal">Normal</option>
@@ -346,7 +362,9 @@ export function WantlistDrawer({
                       </select>
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">Target Price (USD)</span>
+                      <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                        Target Price (USD)
+                      </span>
                       <input
                         type="number"
                         step="0.01"
@@ -354,11 +372,13 @@ export function WantlistDrawer({
                         value={targetPrice}
                         onChange={(e) => setTargetPrice(e.target.value)}
                         placeholder="Optional"
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">Drop Alert (%)</span>
+                      <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                        Drop Alert (%)
+                      </span>
                       <input
                         type="number"
                         step="1"
@@ -367,34 +387,36 @@ export function WantlistDrawer({
                         value={customDropPct}
                         onChange={(e) => setCustomDropPct(e.target.value)}
                         placeholder="Global default"
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                       />
                     </label>
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <label className="flex items-center gap-2 text-xs text-muted">
                     <input
                       type="checkbox"
                       checked={backInStock}
                       onChange={(e) => setBackInStock(e.target.checked)}
-                      className="accent-amber-500"
+                      className="accent-[#d6a054]"
                     />
                     Alert when back in stock (0 → 1+ listings)
                   </label>
                   <label className="block">
-                    <span className="text-[11px] text-slate-400">Personal Notes</span>
+                    <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                      Personal Notes
+                    </span>
                     <textarea
                       rows={2}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="e.g. NM+ with OBI, skip picture disc..."
-                      className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                      className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-2 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                     />
                   </label>
                   <div className="flex justify-end">
                     <button
                       type="submit"
                       disabled={saving}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
                     >
                       <Save className="h-3.5 w-3.5" />
                       {saving ? "Saving..." : "Save Watch"}
@@ -405,29 +427,26 @@ export function WantlistDrawer({
 
               {/* Recent Alerts */}
               {detail.alerts.length > 0 && (
-                <section className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-                  <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <Bell className="h-4 w-4 text-emerald-400" />
+                <section>
+                  <h3 className="mb-3 flex items-center gap-2 font-serif text-base font-medium text-ink">
+                    <Bell className="h-4 w-4 text-gain" />
                     Recent Alerts ({detail.alerts.length})
                   </h3>
-                  <div className="space-y-2 text-xs">
+                  <div className="divide-y divide-ink/[0.08] text-xs">
                     {detail.alerts.map((al) => (
-                      <div
-                        key={al.id}
-                        className="flex items-center justify-between rounded-lg bg-[#0f131b] px-3 py-2"
-                      >
+                      <div key={al.id} className="flex items-center justify-between py-2.5">
                         <div>
-                          <span className="font-semibold text-emerald-300">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-gain">
                             {alertLabel(al.alert_type)}
                           </span>{" "}
-                          <span className="font-mono text-white">
+                          <span className="ml-1 font-mono text-ink tabular-nums">
                             {formatUsd(al.new_price)}
                           </span>
                           {al.old_price !== null && (
-                            <span className="text-slate-500"> (was {formatUsd(al.old_price)})</span>
+                            <span className="text-dim"> (was {formatUsd(al.old_price)})</span>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-500">
+                        <span className="font-mono text-[10px] text-dim">
                           {formatRelativeTime(al.created_at)}
                         </span>
                       </div>
