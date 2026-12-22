@@ -20,6 +20,7 @@ interface LayoutProps {
   syncStatus: SyncStatus | null;
   onQuickSync: () => void;
   scrollContainerRef?: RefObject<HTMLDivElement>;
+  fullBleed?: boolean;
   authUsername?: string | null;
   showLogout?: boolean;
   onLogout?: () => void;
@@ -43,6 +44,7 @@ export function Layout({
   syncStatus,
   onQuickSync,
   scrollContainerRef,
+  fullBleed = false,
   authUsername,
   showLogout = false,
   onLogout,
@@ -181,7 +183,11 @@ export function Layout({
         ref={scrollContainerRef}
         className="app-scroll flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain"
       >
-        <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+        {fullBleed ? (
+          <main className="min-h-full">{children}</main>
+        ) : (
+          <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+        )}
       </div>
     </div>
   );

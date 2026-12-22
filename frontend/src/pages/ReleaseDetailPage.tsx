@@ -256,11 +256,11 @@ export function ReleaseDetailPage({
 
   const heroGradientStyle = palette
     ? {
-        backgroundImage: `radial-gradient(ellipse 78% 95% at 14% 18%, ${palette.primary} 0%, transparent 62%), radial-gradient(ellipse 68% 85% at 88% 8%, ${palette.secondary} 0%, transparent 65%), linear-gradient(180deg, rgba(16, 21, 31, 0.55) 0%, #10151f 92%)`,
+        backgroundImage: `radial-gradient(ellipse 72% 540px at 18% 110px, ${palette.primary} 0%, transparent 72%), radial-gradient(ellipse 64% 500px at 84% 70px, ${palette.secondary} 0%, transparent 74%), linear-gradient(180deg, ${palette.primary}4d 0%, ${palette.secondary}26 360px, rgba(11, 13, 18, 0.92) 740px, #0b0d12 100%)`,
       }
     : {
         backgroundImage:
-          "radial-gradient(ellipse 72% 80% at 14% 18%, rgba(245, 158, 11, 0.14) 0%, transparent 62%), radial-gradient(ellipse 60% 70% at 88% 12%, rgba(51, 65, 85, 0.35) 0%, transparent 65%), linear-gradient(180deg, #151b28 0%, #10151f 95%)",
+          "radial-gradient(ellipse 70% 480px at 18% 100px, rgba(245, 158, 11, 0.14) 0%, transparent 70%), radial-gradient(ellipse 60% 420px at 84% 80px, rgba(51, 65, 85, 0.30) 0%, transparent 72%), linear-gradient(180deg, rgba(21, 27, 40, 0.65) 0%, #0b0d12 720px, #0b0d12 100%)",
       };
 
   const handleSavePurchase = async (e: React.FormEvent) => {
@@ -380,19 +380,36 @@ export function ReleaseDetailPage({
   const receiptsCount = (detail?.receipts ?? []).length;
 
   return (
-    <div className="space-y-6">
+    <div className="relative min-h-full bg-[#0b0d12]">
+      <div
+        data-testid="release-hero-gradient"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+        style={heroGradientStyle}
+      />
+      {palette && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-80"
+          style={{
+            background: `linear-gradient(90deg, transparent 0%, ${palette.accent} 50%, transparent 100%)`,
+          }}
+        />
+      )}
+
+      <div className="relative z-10 mx-auto max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#131720] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/40 hover:text-amber-300"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/40 hover:bg-[#0b0d12]/85 hover:text-amber-300"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to {backLabel}
           </button>
-          <span className="rounded-lg border border-[#222938] bg-[#131720] px-2.5 py-1.5 font-mono text-[11px] text-slate-400">
+          <span className="rounded-lg border border-white/10 bg-[#0b0d12]/55 px-2.5 py-1.5 font-mono text-[11px] text-slate-300">
             #{releaseId}
           </span>
           {toast && (
@@ -405,18 +422,18 @@ export function ReleaseDetailPage({
 
         <div className="flex flex-wrap items-center gap-2">
           {showNav && (
-            <div className="flex items-center gap-1 rounded-xl border border-[#222938] bg-[#131720] p-1">
+            <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-[#0b0d12]/65 p-1">
               <button
                 type="button"
                 aria-label="Previous release"
                 disabled={prevReleaseId === null}
                 onClick={() => prevReleaseId !== null && onSelectRelease(prevReleaseId)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-[#1c2333] hover:text-white disabled:opacity-35"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Prev</span>
               </button>
-              <span className="px-2 font-mono text-[11px] text-slate-400 tabular-nums">
+              <span className="px-2 font-mono text-[11px] text-slate-300 tabular-nums">
                 {navIndex + 1} / {navReleaseIds.length}
               </span>
               <button
@@ -424,7 +441,7 @@ export function ReleaseDetailPage({
                 aria-label="Next release"
                 disabled={nextReleaseId === null}
                 onClick={() => nextReleaseId !== null && onSelectRelease(nextReleaseId)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-[#1c2333] hover:text-white disabled:opacity-35"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
               >
                 <span className="hidden sm:inline">Next</span>
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -436,7 +453,7 @@ export function ReleaseDetailPage({
               href={`https://www.discogs.com/release/${detail.release_id}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#131720] px-3 py-2 text-xs text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs text-slate-200 hover:border-amber-500/40 hover:bg-[#0b0d12]/85 hover:text-amber-300"
             >
               Discogs <ExternalLink className="h-3 w-3" />
             </a>
@@ -445,38 +462,21 @@ export function ReleaseDetailPage({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs text-rose-200">
           {error}
         </div>
       )}
 
       {loading && (
-        <div className="rounded-3xl border border-[#222938] bg-[#131720] py-28 text-center text-sm text-slate-400">
+        <div className="py-28 text-center text-sm text-slate-400">
           Loading release...
         </div>
       )}
 
       {detail && !loading && (
         <>
-          {/* Full-Width Dynamic Ambient Gradient Hero */}
-          <section className="relative overflow-hidden rounded-3xl border border-[#222938] bg-[#10151f] shadow-2xl">
-            <div
-              data-testid="release-hero-gradient"
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 transition-opacity duration-500"
-              style={heroGradientStyle}
-            />
-            {palette && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-80"
-                style={{
-                  background: `linear-gradient(90deg, transparent 0%, ${palette.accent} 50%, transparent 100%)`,
-                }}
-              />
-            )}
-
-            <div className="relative z-10 flex flex-col gap-5 p-5 sm:gap-6 sm:p-6 md:flex-row md:items-center md:gap-7 lg:gap-9 lg:p-8">
+          {/* Borderless Hero Directly on Full-Bleed Ambient Canvas */}
+          <section className="flex flex-col gap-5 py-2 sm:gap-6 md:flex-row md:items-center md:gap-8 lg:gap-10 lg:py-4">
               {/* Artwork Stage */}
               <div className="flex shrink-0 flex-col items-center gap-3 md:items-start">
                 <div className="group relative h-48 w-48 sm:h-56 sm:w-56 md:h-52 md:w-52 lg:h-64 lg:w-64 xl:h-72 xl:w-72">
@@ -500,7 +500,7 @@ export function ReleaseDetailPage({
                   <button
                     type="button"
                     onClick={() => setCoverPickerOpen(true)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0d1119]/90 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:bg-[#0b0d12]/85 hover:text-amber-300"
                   >
                     <ImagePlus className="h-3.5 w-3.5" />
                     Change Cover
@@ -706,7 +706,7 @@ export function ReleaseDetailPage({
 
                 {/* KPI Valuation Cards */}
                 <div className="grid max-w-2xl grid-cols-3 gap-2 pt-1 sm:gap-3">
-                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-2.5 sm:p-3.5">
+                  <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Paid
                     </div>
@@ -714,7 +714,7 @@ export function ReleaseDetailPage({
                       {detail.purchase ? formatUsd(detail.purchase.price_usd) : "—"}
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-2.5 sm:p-3.5">
+                  <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Market ({valueSourceLabel(detail.valuation.value_source)})
                     </div>
@@ -722,7 +722,7 @@ export function ReleaseDetailPage({
                       {formatUsd(detail.valuation.fallback_value)}
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-2.5 sm:p-3.5">
+                  <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Gain / Loss
                     </div>
@@ -774,18 +774,17 @@ export function ReleaseDetailPage({
                   )}
                 </div>
               </div>
-            </div>
           </section>
 
           {/* View Sub-Tabs */}
-          <div className="flex items-center gap-2 border-b border-[#222938] pb-3">
+          <div className="flex items-center gap-2 border-b border-white/10 pb-3">
             <button
               type="button"
               onClick={() => setActiveTab("overview")}
               className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
                 activeTab === "overview"
                   ? "bg-amber-500 text-slate-950"
-                  : "border border-[#222938] bg-[#131720] text-slate-300 hover:border-amber-500/40 hover:text-white"
+                  : "border border-white/10 bg-[#0b0d12]/50 text-slate-300 hover:border-amber-500/40 hover:text-white"
               }`}
             >
               Overview
@@ -796,7 +795,7 @@ export function ReleaseDetailPage({
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
                 activeTab === "manage"
                   ? "bg-amber-500 text-slate-950"
-                  : "border border-[#222938] bg-[#131720] text-slate-300 hover:border-amber-500/40 hover:text-white"
+                  : "border border-white/10 bg-[#0b0d12]/50 text-slate-300 hover:border-amber-500/40 hover:text-white"
               }`}
             >
               <span>Manage & Ledger</span>
@@ -805,7 +804,7 @@ export function ReleaseDetailPage({
                   className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                     activeTab === "manage"
                       ? "bg-slate-950 text-amber-400"
-                      : "bg-[#1c2333] text-slate-300"
+                      : "bg-white/10 text-slate-200"
                   }`}
                 >
                   {receiptsCount}
@@ -821,25 +820,28 @@ export function ReleaseDetailPage({
             </button>
           </div>
 
-          {/* Overview Tab */}
+          {/* Overview Tab (Unified Open Canvas with Hairline Dividers) */}
           {activeTab === "overview" && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6">
-              <div className="space-y-6 lg:col-span-7">
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0">
+              <div className="space-y-7 lg:col-span-7 lg:border-r lg:border-white/10 lg:pr-8">
                 {/* Tracklist */}
-                <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
+                <section>
                   <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
                     <Music2 className="h-4 w-4 text-amber-400" />
                     Tracklist ({detail.tracklist.filter((t) => t.type !== "heading").length})
                   </h2>
                   {detail.tracklist.length > 0 ? (
-                    <div className="divide-y divide-[#1d2433] text-xs">
+                    <div className="divide-y divide-white/[0.06] text-xs">
                       {detail.tracklist.map((t, i) =>
                         t.type === "heading" ? (
                           <div key={i} className="pb-1.5 pt-3 font-semibold text-amber-300">
                             {t.title}
                           </div>
                         ) : (
-                          <div key={i} className="flex items-center justify-between gap-3 py-2">
+                          <div
+                            key={i}
+                            className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-white/[0.04]"
+                          >
                             <div className="flex min-w-0 items-center gap-3">
                               <span className="w-8 shrink-0 font-mono text-[11px] text-slate-500">
                                 {t.position}
@@ -862,19 +864,19 @@ export function ReleaseDetailPage({
 
                 {/* Videos */}
                 {detail.videos.length > 0 && (
-                  <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
+                  <section className="border-t border-white/10 pt-6">
                     <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
                       <Video className="h-4 w-4 text-amber-400" />
                       Videos ({detail.videos.length})
                     </h2>
-                    <div className="space-y-1.5 text-xs">
+                    <div className="space-y-1 text-xs">
                       {detail.videos.slice(0, 12).map((v, i) => (
                         <a
                           key={i}
                           href={v.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-slate-300 hover:bg-[#1c2333] hover:text-amber-300"
+                          className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-slate-300 transition hover:bg-white/[0.05] hover:text-amber-300"
                         >
                           <span className="truncate">{v.title || v.url}</span>
                           <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
@@ -885,35 +887,37 @@ export function ReleaseDetailPage({
                 )}
               </div>
 
-              <div className="space-y-6 lg:col-span-5">
+              <div className="space-y-7 lg:col-span-5 lg:pl-8">
                 {/* Price History */}
-                <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
+                <section>
                   <div className="mb-3 flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-white">Price History</h2>
                     <span className="text-[11px] text-slate-400">
                       {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
                     </span>
                   </div>
-                  {chartData.length >= 2 ? (
-                    <DrawerPriceChart
-                      data={chartData}
-                      gradientId="relPriceGrad"
-                      strokeColor={palette?.accent || "#f59e0b"}
-                      referenceValue={detail.purchase?.price_usd ?? null}
-                      referenceLabel={
-                        detail.purchase ? `Paid ${formatUsd(detail.purchase.price_usd)}` : undefined
-                      }
-                      formatXAxis={formatMonthDay}
-                    />
-                  ) : (
-                    <p className="py-6 text-center text-xs text-slate-500">
-                      Not enough price snapshots yet for a chart.
-                    </p>
-                  )}
+                  <div className="rounded-2xl border border-white/[0.07] bg-[#0b0d12]/45 p-4">
+                    {chartData.length >= 2 ? (
+                      <DrawerPriceChart
+                        data={chartData}
+                        gradientId="relPriceGrad"
+                        strokeColor={palette?.accent || "#f59e0b"}
+                        referenceValue={detail.purchase?.price_usd ?? null}
+                        referenceLabel={
+                          detail.purchase ? `Paid ${formatUsd(detail.purchase.price_usd)}` : undefined
+                        }
+                        formatXAxis={formatMonthDay}
+                      />
+                    ) : (
+                      <p className="py-6 text-center text-xs text-slate-500">
+                        Not enough price snapshots yet for a chart.
+                      </p>
+                    )}
+                  </div>
                 </section>
 
                 {/* Pressing & Ownership Summary */}
-                <section className="space-y-4 rounded-2xl border border-[#222938] bg-[#131720] p-5">
+                <section className="space-y-4 border-t border-white/10 pt-6">
                   <div className="flex items-center justify-between">
                     <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
                       <Disc3 className="h-4 w-4 text-amber-400" />
@@ -929,7 +933,7 @@ export function ReleaseDetailPage({
                   </div>
 
                   <dl className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="rounded-xl border border-[#222938] bg-[#0f131b] p-3">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
                       <dt className="text-[10px] uppercase tracking-wider text-slate-500">
                         Media / Sleeve
                       </dt>
@@ -937,11 +941,11 @@ export function ReleaseDetailPage({
                         {detail.media_condition || "Unset"} / {detail.sleeve_condition || "Unset"}
                       </dd>
                     </div>
-                    <div className="rounded-xl border border-[#222938] bg-[#0f131b] p-3">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
                       <dt className="text-[10px] uppercase tracking-wider text-slate-500">Folder</dt>
                       <dd className="mt-1 font-medium text-slate-200">{currentFolderName}</dd>
                     </div>
-                    <div className="rounded-xl border border-[#222938] bg-[#0f131b] p-3">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
                       <dt className="text-[10px] uppercase tracking-wider text-slate-500">
                         Retailer & Date
                       </dt>
@@ -951,7 +955,7 @@ export function ReleaseDetailPage({
                           : "No purchase logged"}
                       </dd>
                     </div>
-                    <div className="rounded-xl border border-[#222938] bg-[#0f131b] p-3">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
                       <dt className="text-[10px] uppercase tracking-wider text-slate-500">
                         Receipts
                       </dt>
@@ -961,7 +965,7 @@ export function ReleaseDetailPage({
                             {receiptsCount} archived
                           </span>
                         ) : detail.purchase?.no_receipt ? (
-                          <span className="rounded bg-[#1c2333] px-1.5 py-0.5 text-[10px] text-slate-300">
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200">
                             In-person / No receipt
                           </span>
                         ) : (
@@ -979,7 +983,7 @@ export function ReleaseDetailPage({
                           href={rc.file_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-sky-300 hover:border-sky-400/50 hover:text-sky-200"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0b0d12]/50 px-2.5 py-1.5 text-[11px] text-sky-300 hover:border-sky-400/50 hover:text-sky-200"
                         >
                           <FileText className="h-3 w-3 shrink-0" />
                           <span className="max-w-[200px] truncate">{rc.filename}</span>
@@ -990,7 +994,7 @@ export function ReleaseDetailPage({
                   )}
 
                   {(detail.notes_text || detail.purchase?.notes) && (
-                    <div className="space-y-2 border-t border-[#222938] pt-3 text-xs">
+                    <div className="space-y-2 border-t border-white/10 pt-3 text-xs">
                       {detail.purchase?.notes && (
                         <div>
                           <div className="text-[10px] uppercase tracking-wider text-slate-500">
@@ -1015,7 +1019,7 @@ export function ReleaseDetailPage({
                   )}
 
                   {detail.identifiers.length > 0 && (
-                    <div className="space-y-1.5 border-t border-[#222938] pt-3">
+                    <div className="space-y-1.5 border-t border-white/10 pt-3">
                       <div className="text-[10px] uppercase tracking-wider text-slate-500">
                         Identifiers
                       </div>
@@ -1023,7 +1027,7 @@ export function ReleaseDetailPage({
                         {detail.identifiers.slice(0, 8).map((ident, idx) => (
                           <span
                             key={`${ident.type}-${ident.value}-${idx}`}
-                            className="rounded bg-[#0f131b] px-2 py-0.5 font-mono text-slate-400 ring-1 ring-[#222938]"
+                            className="rounded bg-[#0b0d12]/50 px-2 py-0.5 font-mono text-slate-400 ring-1 ring-white/[0.08]"
                           >
                             {ident.type}: {ident.value}
                           </span>
@@ -1036,12 +1040,12 @@ export function ReleaseDetailPage({
             </div>
           )}
 
-          {/* Manage & Ledger Tab */}
+          {/* Manage & Ledger Tab (Unified Open Canvas with Center Divider) */}
           {activeTab === "manage" && (
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:gap-6">
+            <div className="grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0">
               {/* Left Column: Purchase Ledger + Archived Receipts */}
-              <div className="space-y-6">
-                <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
+              <div className="space-y-7 md:border-r md:border-white/10 md:pr-8">
+                <section>
                   <h2 className="mb-3 text-sm font-semibold text-white">
                     Purchase Ledger (Local)
                   </h2>
@@ -1056,7 +1060,7 @@ export function ReleaseDetailPage({
                           required
                           value={paidUsd}
                           onChange={(e) => setPaidUsd(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
                           placeholder="0.00"
                         />
                       </label>
@@ -1068,7 +1072,7 @@ export function ReleaseDetailPage({
                           list="retailer-options"
                           value={retailer}
                           onChange={(e) => setRetailer(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                           placeholder="e.g. Laced Records"
                         />
                         <datalist id="retailer-options">
@@ -1083,7 +1087,7 @@ export function ReleaseDetailPage({
                           type="date"
                           value={purchaseDate}
                           onChange={(e) => setPurchaseDate(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
                         />
                       </label>
                     </div>
@@ -1094,7 +1098,7 @@ export function ReleaseDetailPage({
                         value={purchaseNotes}
                         onChange={(e) => setPurchaseNotes(e.target.value)}
                         placeholder="Order #, shipping breakdown, condition..."
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                       />
                     </label>
                     <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -1102,7 +1106,7 @@ export function ReleaseDetailPage({
                         type="checkbox"
                         checked={noReceipt}
                         onChange={(e) => setNoReceipt(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-[#2a3347] bg-[#0f131b] accent-amber-500"
+                        className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0d12]/75 accent-amber-500"
                       />
                       In-person / no receipt expected
                     </label>
@@ -1144,7 +1148,7 @@ export function ReleaseDetailPage({
 
                 {/* Archived Receipts & Order Details */}
                 {(detail.receipts ?? []).length > 0 && (
-                  <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
+                  <section className="border-t border-white/10 pt-6">
                     <div className="mb-3 flex items-center justify-between">
                       <h2 className="text-sm font-semibold text-white">
                         Archived Receipts & Order Details ({(detail.receipts ?? []).length})
@@ -1167,7 +1171,7 @@ export function ReleaseDetailPage({
                         return (
                           <div
                             key={receipt.id}
-                            className="space-y-2.5 rounded-xl border border-[#263044] bg-[#0f131b] p-3"
+                            className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3"
                           >
                             <div className="flex items-start gap-3">
                               <a
@@ -1504,7 +1508,7 @@ export function ReleaseDetailPage({
               </div>
 
               {/* Right Column: Discogs Live Editor */}
-              <section className="h-fit rounded-2xl border border-[#222938] bg-[#131720] p-5">
+              <section className="h-fit md:pl-8">
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-white">Discogs Entry (Live Sync)</h2>
                   {!discogsConfigured && (
@@ -1522,7 +1526,7 @@ export function ReleaseDetailPage({
                           type="button"
                           aria-label={`Rate ${star} stars`}
                           onClick={() => setRating(rating === star ? 0 : star)}
-                          className="rounded p-1 hover:bg-[#1e2536]"
+                          className="rounded p-1 hover:bg-white/10"
                         >
                           <Star
                             className={`h-5 w-5 ${
@@ -1551,7 +1555,7 @@ export function ReleaseDetailPage({
                       <select
                         value={mediaCond}
                         onChange={(e) => setMediaCond(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                       >
                         <option value="">Unset</option>
                         {mediaOpts.map((opt) => (
@@ -1566,7 +1570,7 @@ export function ReleaseDetailPage({
                       <select
                         value={sleeveCond}
                         onChange={(e) => setSleeveCond(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                       >
                         <option value="">Unset</option>
                         {sleeveOpts.map((opt) => (
@@ -1581,7 +1585,7 @@ export function ReleaseDetailPage({
                       <select
                         value={folderId}
                         onChange={(e) => setFolderId(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                       >
                         {writableFolders.map((f) => (
                           <option key={f.folder_id} value={f.folder_id}>
@@ -1598,7 +1602,7 @@ export function ReleaseDetailPage({
                       rows={4}
                       value={notesText}
                       onChange={(e) => setNotesText(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                     />
                   </label>
 
@@ -1628,6 +1632,8 @@ export function ReleaseDetailPage({
           )}
         </>
       )}
+
+      </div>
 
       <CoverPickerModal
         open={coverPickerOpen}

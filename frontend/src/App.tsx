@@ -410,6 +410,7 @@ export function App() {
       syncStatus={syncStatus}
       onQuickSync={() => handleTriggerSync("light")}
       scrollContainerRef={scrollContainerRef}
+      fullBleed={selectedReleaseId !== null}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}
