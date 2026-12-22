@@ -14,12 +14,21 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverArt } from "../components/CoverArt";
 import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { buildReleaseGradientStyle } from "../components/ReleaseCloseOverlay";
 import { mediaTypeLabel } from "../components/SeriesManagerModal";
 import { api } from "../lib/api";
 import {
@@ -30,23 +39,18 @@ import {
   formatUsd,
   valueSourceLabel,
 } from "../lib/format";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import type {
   CoverPaletteInfo,
   FieldInfo,
   FolderInfo,
+  RectSnapshot,
+  ReleaseCloseSnapshot,
   ReleaseDetail,
   ReleaseSummary,
   ReleaseTransitionOrigin,
   SeriesMediaType,
 } from "../types";
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 const formatMonthDay = (value: string) => String(value).slice(5);
 
@@ -69,6 +73,7 @@ interface ReleaseDetailPageProps {
   fxRates: Record<string, number>;
   discogsConfigured: boolean;
   onBack: () => void;
+  onPrepareCloseTransition?: (snapshot: ReleaseCloseSnapshot) => void;
   onSelectRelease: (releaseId: number) => void;
   onChanged: () => void;
   onFilterSeries?: (seriesName: string) => void;
@@ -101,6 +106,7 @@ export function ReleaseDetailPage({
   fxRates,
   discogsConfigured,
   onBack,
+  onPrepareCloseTransition,
   onSelectRelease,
   onChanged,
   onFilterSeries,
@@ -112,13 +118,16 @@ export function ReleaseDetailPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [enterMode, setEnterMode] = useState<"none" | "morph" | "soft">("none");
+  const [enterMode, setEnterMode] = useState<
+    "none" | "morph" | "soft" | "slide-next" | "slide-prev"
+  >("none");
   const [gradientVisible, setGradientVisible] = useState(false);
 
   const pageRootRef = useRef<HTMLDivElement>(null);
   const veilRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
   const heroTitleRef = useRef<HTMLHeadingElement>(null);
+  const navDirectionRef = useRef<"prev" | "next" | null>(null);
 
   const activeDetail = detail && detail.release_id === releaseId ? detail : null;
   const heroItem: ReleaseSummary | null =
@@ -189,6 +198,9 @@ export function ReleaseDetailPage({
       scrollEl.scrollTop = 0;
     }
 
+    const navDir = navDirectionRef.current;
+    navDirectionRef.current = null;
+
     const coverEl = heroCoverRef.current;
     const titleEl = heroTitleRef.current;
     const veilEl = veilRef.current;
@@ -198,6 +210,7 @@ export function ReleaseDetailPage({
         coverEl.style.transform = "";
         coverEl.style.transition = "";
         coverEl.style.transformOrigin = "";
+        coverEl.style.opacity = "";
         coverEl.style.willChange = "";
         coverEl.style.zIndex = "";
       }
@@ -334,6 +347,49 @@ export function ReleaseDetailPage({
       }
     }
 
+    if (navDir === "next" || navDir === "prev") {
+      const offsetX = navDir === "next" ? 18 : -18;
+      if (coverEl) {
+        coverEl.style.transition = "none";
+        coverEl.style.transform = `translate3d(${offsetX}px, 0, 0)`;
+        coverEl.style.opacity = "0";
+        coverEl.style.willChange = "transform, opacity";
+      }
+      if (titleEl) {
+        titleEl.style.transition = "none";
+        titleEl.style.transform = `translate3d(${offsetX}px, 0, 0)`;
+        titleEl.style.opacity = "0";
+        titleEl.style.willChange = "transform, opacity";
+      }
+      if (coverEl) {
+        void coverEl.offsetWidth;
+      }
+      setEnterMode(navDir === "next" ? "slide-next" : "slide-prev");
+      setGradientVisible(false);
+
+      const rafId = window.requestAnimationFrame(() => {
+        if (coverEl) {
+          coverEl.style.transition =
+            "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out";
+          coverEl.style.transform = "translate3d(0, 0, 0)";
+          coverEl.style.opacity = "1";
+        }
+        if (titleEl) {
+          titleEl.style.transition =
+            "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out";
+          titleEl.style.transform = "translate3d(0, 0, 0)";
+          titleEl.style.opacity = "1";
+        }
+      });
+
+      const cleanupTimer = window.setTimeout(clearFlightStyles, 280);
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(cleanupTimer);
+        clearFlightStyles();
+      };
+    }
+
     clearFlightStyles();
     setEnterMode("soft");
     setGradientVisible(false);
@@ -413,19 +469,82 @@ export function ReleaseDetailPage({
     };
   }, [releaseId]);
 
+  const handleBackClick = useCallback(() => {
+    if (onPrepareCloseTransition && heroItem && heroCoverRef.current && !prefersReducedMotion()) {
+      const rawCover = heroCoverRef.current.getBoundingClientRect();
+      const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+      const rawVp = scrollEl?.getBoundingClientRect();
+      const fromViewportRect: RectSnapshot =
+        rawVp && rawVp.width > 0 && rawVp.height > 0
+          ? { top: rawVp.top, left: rawVp.left, width: rawVp.width, height: rawVp.height }
+          : {
+              top: 0,
+              left: 0,
+              width: window.innerWidth || 1,
+              height: window.innerHeight || 1,
+            };
+      if (
+        rawCover.width > 0 &&
+        rawCover.height > 0 &&
+        fromViewportRect.width > 0 &&
+        fromViewportRect.height > 0
+      ) {
+        const fromCoverRect: RectSnapshot = {
+          top: rawCover.top,
+          left: rawCover.left,
+          width: rawCover.width,
+          height: rawCover.height,
+        };
+        const coverVisible =
+          fromCoverRect.top + fromCoverRect.height > fromViewportRect.top &&
+          fromCoverRect.top < fromViewportRect.top + fromViewportRect.height;
+        const titleEl = heroTitleRef.current;
+        const rawTitle = titleEl?.getBoundingClientRect();
+        const fromTitleRect: RectSnapshot | null =
+          rawTitle && rawTitle.width > 0 && rawTitle.height > 0
+            ? { top: rawTitle.top, left: rawTitle.left, width: rawTitle.width, height: rawTitle.height }
+            : null;
+        const rawFontSize = titleEl ? window.getComputedStyle(titleEl).fontSize : "";
+        const fromTitleFontSize = rawFontSize.endsWith("px")
+          ? Number.parseFloat(rawFontSize) || 30
+          : 30;
+        onPrepareCloseTransition({
+          releaseId: heroItem.release_id,
+          title: heroItem.title,
+          coverSrc: heroItem.cover_image || heroItem.thumb,
+          palette,
+          fromViewportRect,
+          fromCoverRect,
+          fromTitleRect,
+          fromTitleFontSize,
+          coverVisible,
+        });
+      }
+    }
+    onBack();
+  }, [onPrepareCloseTransition, heroItem, palette, onBack]);
+
+  const navigateSibling = useCallback(
+    (id: number, dir: "prev" | "next") => {
+      navDirectionRef.current = dir;
+      onSelectRelease(id);
+    },
+    [onSelectRelease],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (coverPickerOpen || confirmDelete || editingSeries) return;
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
-        onBack();
+        handleBackClick();
       } else if (e.key === "ArrowLeft" && prevReleaseId !== null) {
         e.preventDefault();
-        onSelectRelease(prevReleaseId);
+        navigateSibling(prevReleaseId, "prev");
       } else if (e.key === "ArrowRight" && nextReleaseId !== null) {
         e.preventDefault();
-        onSelectRelease(nextReleaseId);
+        navigateSibling(nextReleaseId, "next");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -434,8 +553,8 @@ export function ReleaseDetailPage({
     coverPickerOpen,
     confirmDelete,
     editingSeries,
-    onBack,
-    onSelectRelease,
+    handleBackClick,
+    navigateSibling,
     prevReleaseId,
     nextReleaseId,
   ]);
@@ -449,14 +568,7 @@ export function ReleaseDetailPage({
     writableFolders.find((f) => f.folder_id === (heroItem?.folder_id ?? folderId))?.name ??
     "Uncategorized";
 
-  const heroGradientStyle = palette
-    ? {
-        backgroundImage: `radial-gradient(ellipse 72% 540px at 18% 110px, ${palette.primary} 0%, transparent 72%), radial-gradient(ellipse 64% 500px at 84% 70px, ${palette.secondary} 0%, transparent 74%), linear-gradient(180deg, ${palette.primary}4d 0%, ${palette.secondary}26 360px, rgba(11, 13, 18, 0.92) 740px, #0b0d12 100%)`,
-      }
-    : {
-        backgroundImage:
-          "radial-gradient(ellipse 70% 480px at 18% 100px, rgba(245, 158, 11, 0.14) 0%, transparent 70%), radial-gradient(ellipse 60% 420px at 84% 80px, rgba(51, 65, 85, 0.30) 0%, transparent 72%), linear-gradient(180deg, rgba(21, 27, 40, 0.65) 0%, #0b0d12 720px, #0b0d12 100%)",
-      };
+  const heroGradientStyle = buildReleaseGradientStyle(palette);
 
   const handleSavePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -578,15 +690,23 @@ export function ReleaseDetailPage({
   const metaAnimClass =
     enterMode === "morph"
       ? "release-enter-meta"
-      : enterMode === "soft"
-        ? "release-enter-soft"
-        : "";
+      : enterMode === "slide-next"
+        ? "release-enter-next"
+        : enterMode === "slide-prev"
+          ? "release-enter-prev"
+          : enterMode === "soft"
+            ? "release-enter-soft"
+            : "";
   const bodyAnimClass =
     enterMode === "morph"
       ? "release-enter-body"
-      : enterMode === "soft"
-        ? "release-enter-soft"
-        : "";
+      : enterMode === "slide-next"
+        ? "release-enter-next"
+        : enterMode === "slide-prev"
+          ? "release-enter-prev"
+          : enterMode === "soft"
+            ? "release-enter-soft"
+            : "";
 
   return (
     <div ref={pageRootRef} className="relative min-h-full bg-[#0b0d12]">
@@ -626,7 +746,7 @@ export function ReleaseDetailPage({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={onBack}
+            onClick={handleBackClick}
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/40 hover:bg-[#0b0d12]/85 hover:text-amber-300"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -650,7 +770,7 @@ export function ReleaseDetailPage({
                 type="button"
                 aria-label="Previous release"
                 disabled={prevReleaseId === null}
-                onClick={() => prevReleaseId !== null && onSelectRelease(prevReleaseId)}
+                onClick={() => prevReleaseId !== null && navigateSibling(prevReleaseId, "prev")}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -663,7 +783,7 @@ export function ReleaseDetailPage({
                 type="button"
                 aria-label="Next release"
                 disabled={nextReleaseId === null}
-                onClick={() => nextReleaseId !== null && onSelectRelease(nextReleaseId)}
+                onClick={() => nextReleaseId !== null && navigateSibling(nextReleaseId, "next")}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
               >
                 <span className="hidden sm:inline">Next</span>
@@ -701,9 +821,21 @@ export function ReleaseDetailPage({
           {/* Borderless Hero Directly on Full-Bleed Ambient Canvas */}
           <section className="flex flex-col gap-5 py-2 sm:gap-6 md:flex-row md:items-center md:gap-8 lg:gap-10 lg:py-4">
               {/* Artwork Stage */}
-              <div className="flex shrink-0 flex-col items-center gap-3 md:items-start">
-                <div className="group relative h-48 w-48 sm:h-56 sm:w-56 md:h-52 md:w-52 lg:h-64 lg:w-64 xl:h-72 xl:w-72">
-                  <div className="vinyl-peek" />
+              <div className="flex shrink-0 flex-col items-center gap-3 md:mr-7 md:items-start lg:mr-8 xl:mr-10">
+                <div className="relative h-48 w-48 sm:h-56 sm:w-56 md:h-52 md:w-52 lg:h-64 lg:w-64 xl:h-72 xl:w-72">
+                  <div
+                    key={`vinyl-disc-${releaseId}`}
+                    data-testid="release-hero-vinyl-peek"
+                    aria-hidden="true"
+                    style={
+                      {
+                        "--vinyl-delay": enterMode === "morph" ? "320ms" : "80ms",
+                      } as CSSProperties
+                    }
+                    className={`vinyl-peek vinyl-peek-hero ${
+                      enterMode !== "none" ? "vinyl-peek-hero-enter" : ""
+                    }`}
+                  />
                   <div
                     ref={heroCoverRef}
                     className="relative h-full w-full overflow-hidden rounded-2xl bg-[#0d1017] ring-1 ring-white/15"
@@ -1069,7 +1201,7 @@ export function ReleaseDetailPage({
 
           {/* Overview Tab (Unified Open Canvas with Hairline Dividers) */}
           {activeDetail && activeTab === "overview" && (
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0">
+            <div key="overview" className="subtab-enter grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0">
               <div className="space-y-7 lg:col-span-7 lg:border-r lg:border-white/10 lg:pr-8">
                 {/* Tracklist */}
                 <section>
@@ -1292,7 +1424,7 @@ export function ReleaseDetailPage({
 
           {/* Manage & Ledger Tab (Unified Open Canvas with Center Divider) */}
           {activeDetail && activeTab === "manage" && (
-            <div className="grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0">
+            <div key="manage" className="subtab-enter grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0">
               {/* Left Column: Purchase Ledger + Archived Receipts */}
               <div className="space-y-7 md:border-r md:border-white/10 md:pr-8">
                 <section>

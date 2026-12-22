@@ -62,8 +62,9 @@ export const ReleaseCard = memo(function ReleaseCard({
   return (
     <button
       type="button"
+      data-release-card={item.release_id}
       onClick={handleClick}
-      className="release-card group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29]"
+      className="release-card group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29] active:scale-[0.985]"
     >
       <div className="relative mb-2.5 aspect-square w-full">
         <div className="vinyl-peek" />

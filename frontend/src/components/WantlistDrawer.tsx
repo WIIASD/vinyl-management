@@ -2,6 +2,7 @@ import { Bell, Check, ExternalLink, RefreshCw, Save, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { formatRelativeTime, formatUsd } from "../lib/format";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavior";
 import type { WantlistDetail, WantlistPriority } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -51,6 +52,10 @@ export function WantlistDrawer({
   const scrollRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(releaseId !== null);
   useScrollPointerGuard(scrollRef, releaseId !== null);
+  const { mounted, exiting } = useAnimatedMount(releaseId !== null, 210);
+  const lastReleaseIdRef = useRef<number | null>(releaseId);
+  if (releaseId !== null) lastReleaseIdRef.current = releaseId;
+  const displayReleaseId = releaseId ?? lastReleaseIdRef.current;
 
   const chartData = useMemo(
     () =>
@@ -71,8 +76,7 @@ export function WantlistDrawer({
 
   useEffect(() => {
     if (releaseId === null) {
-      setDetail(null);
-      return;
+      return undefined;
     }
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
@@ -105,6 +109,13 @@ export function WantlistDrawer({
   }, [releaseId]);
 
   useEffect(() => {
+    if (!mounted) {
+      setDetail(null);
+      lastReleaseIdRef.current = null;
+    }
+  }, [mounted]);
+
+  useEffect(() => {
     if (releaseId === null) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -113,7 +124,7 @@ export function WantlistDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [releaseId, onClose]);
 
-  if (releaseId === null) return null;
+  if (!mounted || displayReleaseId === null) return null;
 
   const handleSaveWatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,15 +165,27 @@ export function WantlistDrawer({
     }
   };
 
-  const buyUrl = `https://www.discogs.com/sell/release/${releaseId}?sort=price%2Casc&ev=rb`;
+  const buyUrl = `https://www.discogs.com/sell/release/${displayReleaseId}?sort=price%2Casc&ev=rb`;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="fixed inset-0 bg-black/70" onClick={onClose} />
-      <aside className="drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-[#222938] bg-[#0e121a] shadow-[-8px_0_24px_rgba(0,0,0,0.45)]">
+    <div
+      aria-hidden={exiting || undefined}
+      className={`fixed inset-0 z-40 flex justify-end ${exiting ? "pointer-events-none" : ""}`}
+    >
+      <div
+        className={`fixed inset-0 bg-black/70 ${
+          exiting ? "modal-backdrop-exit" : "modal-backdrop-enter"
+        }`}
+        onClick={onClose}
+      />
+      <aside
+        className={`drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-[#222938] bg-[#0e121a] shadow-[-8px_0_24px_rgba(0,0,0,0.45)] ${
+          exiting ? "drawer-panel-exit" : "drawer-panel-enter"
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-[#222938] bg-[#131720] px-5 py-3.5">
           <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span className="font-mono">#{releaseId}</span>
+            <span className="font-mono">#{displayReleaseId}</span>
             {toast && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
                 <Check className="h-3 w-3" />

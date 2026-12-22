@@ -1,6 +1,7 @@
 import { Check, ImagePlus, RotateCcw, Search, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -39,6 +40,7 @@ export function CoverAuditModal({
   const stopRef = useRef(false);
 
   useBodyScrollLock(open);
+  const { mounted, exiting } = useAnimatedMount(open, 150);
 
   useEffect(() => {
     if (!open) {
@@ -86,7 +88,7 @@ export function CoverAuditModal({
     [visibleItems, bestMatches],
   );
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const handleScanVisible = async () => {
     const queue = visibleItems.filter((i) => !(i.release_id in bestMatches));
@@ -168,8 +170,17 @@ export function CoverAuditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="drawer-panel flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl">
+    <div
+      aria-hidden={exiting || undefined}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 ${
+        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
+      }`}
+    >
+      <div
+        className={`drawer-panel flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#2a3347] bg-[#131720] shadow-2xl ${
+          exiting ? "modal-panel-exit" : "modal-panel-enter"
+        }`}
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#222938] px-5 py-4">
           <div>
