@@ -62,36 +62,37 @@ import type {
 const LIFTED_COVER_SHADOW =
   "0 24px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(242, 236, 225, 0.14)";
 
+function getEffectiveElementScale(el: HTMLElement, rect: DOMRect): number {
+  return el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
+}
+
 function setCardCoverHidden(
   cardEl: HTMLElement | null,
   hidden: boolean,
   fadeBadgesOnRestore = false,
 ): void {
   if (!cardEl) return;
+  const coverWrapper = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
   const mediaEls = cardEl.querySelectorAll<HTMLElement>("[data-transition-cover-media]");
   const badgeEls = cardEl.querySelectorAll<HTMLElement>("[data-card-badge]");
-  if (mediaEls.length > 0) {
-    mediaEls.forEach((el) => {
-      el.style.visibility = hidden ? "hidden" : "";
-    });
-    badgeEls.forEach((el) => {
-      if (hidden) {
-        el.classList.remove("card-badge-reveal");
-        el.style.visibility = "hidden";
-      } else {
-        el.style.visibility = "";
-        if (fadeBadgesOnRestore) {
-          el.classList.add("card-badge-reveal");
-          window.setTimeout(() => el.classList.remove("card-badge-reveal"), 140);
-        }
-      }
-    });
-    return;
-  }
-  const coverWrapper = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
   if (coverWrapper) {
     coverWrapper.style.visibility = hidden ? "hidden" : "";
   }
+  mediaEls.forEach((el) => {
+    el.style.visibility = hidden ? "hidden" : "";
+  });
+  badgeEls.forEach((el) => {
+    if (hidden) {
+      el.classList.remove("card-badge-reveal");
+      el.style.visibility = "hidden";
+    } else {
+      el.style.visibility = "";
+      if (fadeBadgesOnRestore) {
+        el.classList.add("card-badge-reveal");
+        window.setTimeout(() => el.classList.remove("card-badge-reveal"), 140);
+      }
+    }
+  });
 }
 
 function findReleaseCard(
@@ -276,12 +277,15 @@ export function ReleaseDetailPage({
   );
   const [gradientVisible, setGradientVisible] = useState(false);
   const [closeKind, setCloseKind] = useState<"none" | "morph" | "fade">("none");
+  const [siblingExitDir, setSiblingExitDir] = useState<"prev" | "next" | null>(null);
 
   const pageRootRef = useRef<HTMLDivElement>(null);
   const ambientRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
   const vinylStageRef = useRef<VinylStageHandle>(null);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
+  const siblingNavSeqRef = useRef(0);
+  const preservePaletteOnSwitchRef = useRef(false);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
   const onCloseAnimationEndRef = useRef(onCloseAnimationEnd);
@@ -417,8 +421,9 @@ export function ReleaseDetailPage({
         const sourceCard = findReleaseCard(baseScrollRef?.current, releaseId, false);
         setCardCoverHidden(sourceCard, true);
 
-        const dx = origin.coverRect.left - destCover.left;
-        const dy = origin.coverRect.top - destCover.top;
+        const effectiveScale = getEffectiveElementScale(coverEl, destCover);
+        const dx = (origin.coverRect.left - destCover.left) / effectiveScale;
+        const dy = (origin.coverRect.top - destCover.top) / effectiveScale;
         const coverScale = origin.coverRect.width / destCover.width;
         coverEl.style.transition = "none";
         coverEl.style.transformOrigin = "top left";
@@ -465,37 +470,58 @@ export function ReleaseDetailPage({
     }
 
     if (navDir === "next" || navDir === "prev") {
-      setCoverFlightActive(false);
-      const offsetX = navDir === "next" ? 18 : -18;
+      coverEl?.getAnimations?.().forEach((a) => a.cancel());
+      clearFlightStyles();
+      const preservePalette = preservePaletteOnSwitchRef.current;
+
+      let landTimer = 0;
+      let raf2 = 0;
+      const dirSign = navDir === "next" ? 1 : -1;
       if (coverEl) {
+        const rect = coverEl.getBoundingClientRect();
+        const effectiveScale = getEffectiveElementScale(coverEl, rect);
+        const slidePx =
+          Math.min(340, Math.round((window.innerWidth || 1024) * 0.44)) / effectiveScale;
+        const liftPx = -10 / effectiveScale;
         coverEl.style.transition = "none";
-        coverEl.style.transform = `translate3d(${offsetX}px, 0, 0)`;
+        coverEl.style.transformOrigin = "center center";
+        coverEl.style.transform = `translate3d(${dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`;
         coverEl.style.opacity = "0";
+        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
         coverEl.style.willChange = "transform, opacity";
+        coverEl.style.zIndex = "30";
         void coverEl.offsetWidth;
       }
+      setCoverFlightActive(true);
       setEnterMode(navDir === "next" ? "slide-next" : "slide-prev");
-      setGradientVisible(false);
+      if (!preservePalette) {
+        setGradientVisible(false);
+      }
 
-      let raf2 = 0;
       const raf1 = window.requestAnimationFrame(() => {
         raf2 = window.requestAnimationFrame(() => {
           if (coverEl) {
             coverEl.style.transition =
-              "transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 240ms ease-out";
-            coverEl.style.transform = "translate3d(0, 0, 0)";
+              "transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease-out, box-shadow 340ms ease-out";
+            coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
             coverEl.style.opacity = "1";
+            coverEl.style.boxShadow = "";
           }
+          landTimer = window.setTimeout(() => {
+            setCoverFlightActive(false);
+          }, 310);
         });
       });
 
       const cleanupTimer = window.setTimeout(() => {
         clearFlightStyles();
+        setCoverFlightActive(false);
         onOpenAnimationEndRef.current?.();
-      }, 340);
+      }, 360);
       return () => {
         window.cancelAnimationFrame(raf1);
         if (raf2) window.cancelAnimationFrame(raf2);
+        if (landTimer) window.clearTimeout(landTimer);
         window.clearTimeout(cleanupTimer);
         clearFlightStyles();
       };
@@ -586,8 +612,9 @@ export function ReleaseDetailPage({
 
         animateThicknessChildren(coverEl, currentPkg, "close", currentPhys.closeMs);
 
-        const dx = destCoverRect.left - fromCoverRect.left;
-        const dy = destCoverRect.top - fromCoverRect.top;
+        const effectiveScale = getEffectiveElementScale(coverEl, fromCoverRect);
+        const dx = (destCoverRect.left - fromCoverRect.left) / effectiveScale;
+        const dy = (destCoverRect.top - fromCoverRect.top) / effectiveScale;
         const scale = destCoverRect.width / fromCoverRect.width;
 
         raf1 = window.requestAnimationFrame(() => {
@@ -657,14 +684,22 @@ export function ReleaseDetailPage({
     setEditingSeries(false);
     setEditingReceiptId(null);
     setConfirmDelete(false);
-    setPalette(null);
+    const preservePalette = preservePaletteOnSwitchRef.current;
+    preservePaletteOnSwitchRef.current = false;
+    if (!preservePalette) {
+      setPalette(null);
+    }
 
     api
       .getRelease(releaseId)
       .then((data) => {
         if (cancelled) return;
         setDetail(data);
-        setPalette(data.cover_palette ?? null);
+        if (data.cover_palette) {
+          setPalette(data.cover_palette);
+        } else if (!data.cover_image && !data.thumb) {
+          setPalette(null);
+        }
         setPaidUsd(data.purchase ? String(data.purchase.price_usd) : "");
         setRetailer(data.purchase?.retailer ?? "");
         setPurchaseDate(data.purchase?.purchase_date ?? "");
@@ -706,12 +741,100 @@ export function ReleaseDetailPage({
     };
   }, [releaseId]);
 
+  useEffect(() => {
+    if (isClosing) {
+      siblingNavSeqRef.current += 1;
+      setSiblingExitDir(null);
+    }
+  }, [isClosing]);
+
+  useEffect(
+    () => () => {
+      siblingNavSeqRef.current += 1;
+    },
+    [],
+  );
+
   const navigateSibling = useCallback(
-    (id: number, dir: "prev" | "next") => {
+    async (id: number, dir: "prev" | "next") => {
+      if (isClosing || siblingExitDir !== null) return;
+      if (
+        prefersReducedMotion() ||
+        typeof Element === "undefined" ||
+        typeof Element.prototype.animate !== "function"
+      ) {
+        navDirectionRef.current = dir;
+        onSelectRelease(id);
+        return;
+      }
+
+      const seq = ++siblingNavSeqRef.current;
+      setSiblingExitDir(dir);
+      await vinylStageRef.current?.retractDiscs();
+      if (siblingNavSeqRef.current !== seq) return;
+
+      const coverEl = heroCoverRef.current;
+      if (coverEl) {
+        coverEl.getAnimations?.().forEach((a) => a.cancel());
+        const rect = coverEl.getBoundingClientRect();
+        const effectiveScale = getEffectiveElementScale(coverEl, rect);
+        const dirSign = dir === "next" ? 1 : -1;
+        const slidePx =
+          Math.min(340, Math.round((window.innerWidth || 1024) * 0.44)) / effectiveScale;
+        const liftPx = -10 / effectiveScale;
+        coverEl.style.transformOrigin = "center center";
+        const anim = coverEl.animate(
+          [
+            {
+              transform: "translate3d(0, 0, 0) scale(1)",
+              opacity: 1,
+              boxShadow: LIFTED_COVER_SHADOW,
+              offset: 0,
+            },
+            {
+              transform: `translate3d(${-dirSign * slidePx * 0.12}px, ${liftPx}px, 0) scale(0.99)`,
+              opacity: 1,
+              boxShadow: LIFTED_COVER_SHADOW,
+              offset: 0.25,
+            },
+            {
+              transform: `translate3d(${-dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`,
+              opacity: 0,
+              boxShadow: LIFTED_COVER_SHADOW,
+              offset: 1,
+            },
+          ],
+          { duration: 240, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "forwards" },
+        );
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 280);
+          anim.finished.then(
+            () => {
+              window.clearTimeout(timer);
+              finish();
+            },
+            () => {
+              window.clearTimeout(timer);
+              finish();
+            },
+          );
+        });
+        if (siblingNavSeqRef.current !== seq) return;
+      }
+
+      preservePaletteOnSwitchRef.current = true;
       navDirectionRef.current = dir;
+      setCoverFlightActive(true);
+      setSiblingExitDir(null);
       onSelectRelease(id);
     },
-    [onSelectRelease],
+    [isClosing, siblingExitDir, onSelectRelease],
   );
 
   useEffect(() => {
@@ -880,8 +1003,15 @@ export function ReleaseDetailPage({
 
   const contentExitClass = isClosing && closeKind === "morph" ? "release-exit-content" : "";
   const pageExitClass = isClosing && closeKind === "fade" ? "release-exit-page" : "";
+  const siblingExitClass =
+    siblingExitDir === "next"
+      ? "release-exit-sibling-next"
+      : siblingExitDir === "prev"
+        ? "release-exit-sibling-prev"
+        : "";
   const metaAnimClass =
     contentExitClass ||
+    siblingExitClass ||
     (enterMode === "morph"
       ? "release-enter-meta"
       : enterMode === "slide-next"
@@ -893,6 +1023,7 @@ export function ReleaseDetailPage({
             : "");
   const bodyAnimClass =
     contentExitClass ||
+    siblingExitClass ||
     (enterMode === "morph"
       ? "release-enter-body"
       : enterMode === "slide-next"
@@ -903,13 +1034,14 @@ export function ReleaseDetailPage({
             ? "release-enter-soft"
             : "");
 
-  const dividerAnimClass = isClosing
-    ? "gatefold-divider-exit"
-    : enterMode === "morph"
-      ? "gatefold-divider-enter-morph"
-      : enterMode !== "none"
-        ? "gatefold-divider-enter-soft"
-        : "";
+  const dividerAnimClass =
+    isClosing || siblingExitDir !== null
+      ? "gatefold-divider-exit"
+      : enterMode === "morph"
+        ? "gatefold-divider-enter-morph"
+        : enterMode !== "none"
+          ? "gatefold-divider-enter-soft"
+          : "";
 
   const shownDiscIdx = activeDiscIdx === -1 ? 0 : Math.min(activeDiscIdx, pressing.discs.length - 1);
   const shownDisc = pressing.discs[shownDiscIdx];
@@ -949,23 +1081,30 @@ export function ReleaseDetailPage({
         className={`detail-ambient z-[1] transition-[opacity,transform] ${
           isClosing
             ? "duration-[480ms] [transition-timing-function:cubic-bezier(0.45,0,0.55,1)] opacity-0 scale-[0.84]"
-            : gradientVisible
-              ? "opacity-100 scale-100 [transition-timing-function:cubic-bezier(0.37,0,0.2,1)]"
-              : "opacity-0 scale-[0.84]"
+            : siblingExitDir !== null
+              ? "opacity-45 scale-[0.94] [transition-timing-function:cubic-bezier(0.4,0,0.2,1)]"
+              : gradientVisible
+                ? "opacity-100 scale-100 [transition-timing-function:cubic-bezier(0.37,0,0.2,1)]"
+                : "opacity-0 scale-[0.84]"
         }`}
         style={{
           ...heroGradientStyle,
-          transitionDuration: isClosing ? `${phys.closeMs + 140}ms` : `${phys.bgMs}ms`,
+          transitionDuration: isClosing
+            ? `${phys.closeMs + 140}ms`
+            : siblingExitDir !== null
+              ? "240ms"
+              : `${phys.bgMs}ms`,
         }}
       />
 
       <div
         className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col px-4 pb-14 pt-4 sm:px-8 sm:pt-6 ${pageExitClass}`}
       >
-        {/* Editorial Top Action Bar */}
+        {/* Editorial Top Action Bar (stays stationary across sibling switches) */}
         <div
-          key={`bar-${releaseId}`}
-          className={`flex flex-wrap items-center justify-between gap-3 pb-4 ${metaAnimClass}`}
+          className={`flex flex-wrap items-center justify-between gap-3 pb-4 ${
+            contentExitClass || (enterMode === "morph" ? "release-enter-meta" : "")
+          }`}
         >
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -993,7 +1132,7 @@ export function ReleaseDetailPage({
                 <button
                   type="button"
                   aria-label="Previous release"
-                  disabled={prevReleaseId === null}
+                  disabled={prevReleaseId === null || siblingExitDir !== null || isClosing}
                   onClick={() => prevReleaseId !== null && navigateSibling(prevReleaseId, "prev")}
                   className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
                 >
@@ -1005,7 +1144,7 @@ export function ReleaseDetailPage({
                 <button
                   type="button"
                   aria-label="Next release"
-                  disabled={nextReleaseId === null}
+                  disabled={nextReleaseId === null || siblingExitDir !== null || isClosing}
                   onClick={() => nextReleaseId !== null && navigateSibling(nextReleaseId, "next")}
                   className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
                 >
@@ -1051,10 +1190,14 @@ export function ReleaseDetailPage({
                 activeDiscIdx={activeDiscIdx}
                 onSelectDisc={handleSelectDisc}
                 heroCoverRef={heroCoverRef}
-                enterDelayMs={enterMode === "morph" ? 0 : 80}
+                enterDelayMs={
+                  enterMode === "morph" || enterMode === "slide-next" || enterMode === "slide-prev"
+                    ? 0
+                    : 80
+                }
                 skipFanEnter={enterMode === "none"}
                 holdForFlight={coverFlightActive}
-                isClosing={isClosing}
+                isClosing={isClosing || siblingExitDir !== null}
                 animateMetaClass={metaAnimClass}
               />
 

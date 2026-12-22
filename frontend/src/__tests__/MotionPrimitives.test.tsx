@@ -468,6 +468,17 @@ describe("MotionPrimitives", () => {
       const collectionWrapper = baseScroll.querySelector("main > div") as HTMLElement;
       expect(collectionWrapper.className).not.toContain("page-enter");
       expect(baseScroll.querySelector('[data-release-card="101"]')).not.toBeNull();
+
+      // Open again, then simulate external browser Back / swipe-back (hashchange without in-app Back button)
+      await user.click(await screen.findByText("The Odyssey OST"));
+      expect(await screen.findByTestId("layout-overlay-scroll")).toBeInTheDocument();
+      act(() => {
+        window.location.hash = "#/";
+        window.dispatchEvent(new Event("hashchange"));
+      });
+      // Must close IMMEDIATELY with zero reverse close animation
+      expect(screen.queryByTestId("layout-overlay-scroll")).toBeNull();
+      expect(baseScroll.querySelector('[data-release-card="101"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
     }

@@ -678,6 +678,7 @@ describe("ReleaseDetailPage", () => {
       const divider = screen.getByTestId("gatefold-divider");
       expect(cover.style.transform).toContain("translate3d(30px, 120px, 0)");
       expect(title.style.transform).toBe("");
+      expect(sourceCover.style.visibility).toBe("hidden");
       expect(sourceMedia.style.visibility).toBe("hidden");
       expect(disc.style.visibility).toBe("hidden");
       expect(disc.style.opacity).toBe("0");
@@ -710,6 +711,7 @@ describe("ReleaseDetailPage", () => {
         vi.advanceTimersByTime(320);
       });
       expect(cover.style.transform).toBe("");
+      expect(sourceCover.style.visibility).toBe("");
       expect(sourceMedia.style.visibility).toBe("");
       expect(disc.style.visibility).toBe("");
       expect(onOpenAnimationEnd).toHaveBeenCalledTimes(1);
@@ -865,6 +867,7 @@ describe("ReleaseDetailPage", () => {
         />,
       );
 
+      expect(destCover.style.visibility).toBe("hidden");
       expect(destMedia.style.visibility).toBe("hidden");
       expect(destBadge.style.visibility).toBe("hidden");
       expect(baseMainEl.style.transform).toBe("scale(0.978)");
@@ -890,6 +893,7 @@ describe("ReleaseDetailPage", () => {
       act(() => {
         vi.advanceTimersByTime(370);
       });
+      expect(destCover.style.visibility).toBe("");
       expect(destMedia.style.visibility).toBe("");
       expect(destBadge.style.visibility).toBe("");
       expect(destBadge.className).toContain("card-badge-reveal");
@@ -1006,6 +1010,352 @@ describe("ReleaseDetailPage", () => {
       );
       expect(onCloseReduced).toHaveBeenCalledTimes(1);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("compensates Open and Close FLIP deltas by effective stageScale on mobile", async () => {
+    vi.useFakeTimers();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const baseScrollEl = document.createElement("div");
+    const destCard = document.createElement("button");
+    destCard.setAttribute("data-release-card", "500");
+    const destCover = document.createElement("div");
+    destCover.setAttribute("data-transition-cover", "");
+    destCard.appendChild(destCover);
+    baseScrollEl.appendChild(destCard);
+    document.body.appendChild(baseScrollEl);
+
+    const baseScrollRef = createRef<HTMLDivElement>();
+    (baseScrollRef as { current: HTMLDivElement | null }).current = baseScrollEl;
+
+    const makeRect = (top: number, left: number, width: number, height: number): DOMRect =>
+      ({
+        top,
+        left,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const offsetSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute("data-testid") === "release-hero-cover" ? 230 : 0;
+      });
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === baseScrollEl) return makeRect(64, 0, 390, 780);
+        if (this === destCard) return makeRect(400, 18, 160, 160);
+        if (this === destCover) return makeRect(400, 18, 160, 160);
+        if (this.getAttribute("data-testid") === "release-hero-cover") {
+          // effectiveScale = 138 / 230 = 0.6
+          return makeRect(100, 78, 138, 138);
+        }
+        return makeRect(0, 0, 0, 0);
+      });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 })),
+    );
+
+    const summary: ReleaseSummary = {
+      instance_id: DETAIL.instance_id,
+      release_id: DETAIL.release_id,
+      folder_id: DETAIL.folder_id,
+      date_added: DETAIL.date_added,
+      rating: DETAIL.rating,
+      title: DETAIL.title,
+      artists: DETAIL.artists,
+      year: DETAIL.year,
+      genres: DETAIL.genres,
+      styles: DETAIL.styles,
+      labels: DETAIL.labels,
+      formats: DETAIL.formats,
+      cover_image: null,
+      thumb: null,
+      master_id: DETAIL.master_id,
+      media_condition: DETAIL.media_condition,
+      sleeve_condition: DETAIL.sleeve_condition,
+      notes_text: DETAIL.notes_text,
+      lowest_price: DETAIL.lowest_price,
+      num_for_sale: DETAIL.num_for_sale,
+      price_updated_at: DETAIL.price_updated_at,
+      track_titles: DETAIL.track_titles,
+      purchase: DETAIL.purchase,
+      valuation: DETAIL.valuation,
+    };
+
+    try {
+      const { rerender } = render(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          transitionOrigin={{
+            releaseId: 500,
+            cardRect: { top: 400, left: 18, width: 160, height: 160 },
+            coverRect: { top: 400, left: 18, width: 160, height: 160 },
+          }}
+          baseScrollRef={baseScrollRef}
+          isClosing={false}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      // Open FLIP: dx = (18 - 78) / 0.6 = -100, dy = (400 - 100) / 0.6 = 500
+      const cover = screen.getByTestId("release-hero-cover");
+      expect(cover.style.transform).toContain("translate3d(-100px, 500px, 0)");
+
+      act(() => {
+        vi.advanceTimersByTime(450);
+      });
+
+      rerender(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          baseScrollRef={baseScrollRef}
+          isClosing
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      act(() => {
+        let guard = 0;
+        while (rafCallbacks.length > 0 && guard < 10) {
+          guard += 1;
+          const batch = rafCallbacks.splice(0, rafCallbacks.length);
+          for (const cb of batch) cb(guard * 16);
+        }
+      });
+
+      // Close FLIP: dx = (18 - 78) / 0.6 = -100, dy = (400 - 100) / 0.6 = 500
+      expect(cover.style.transform).toContain("translate3d(-100px, 500px, 0)");
+    } finally {
+      offsetSpy.mockRestore();
+      rectSpy.mockRestore();
+      baseScrollEl.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("orchestrates 4-beat sibling switch: retracts discs and exits sleeve before switching, then holds incoming discs until landed", async () => {
+    vi.useFakeTimers();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const origAnimate = Element.prototype.animate;
+    const animRecords: Array<{ el: Element; keyframes: Keyframe[]; resolve: () => void }> = [];
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+    ): Animation {
+      let resolveFinished!: () => void;
+      const finished = new Promise<Animation>((resolve) => {
+        resolveFinished = () => resolve({} as Animation);
+      });
+      const rec = {
+        el: this,
+        keyframes: Array.isArray(keyframes) ? keyframes : [],
+        resolve: resolveFinished,
+      };
+      animRecords.push(rec);
+      return {
+        finished,
+        cancel: vi.fn(),
+        finish: () => resolveFinished(),
+        play: vi.fn(),
+        pause: vi.fn(),
+        onfinish: null,
+        oncancel: null,
+      } as unknown as Animation;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const id = Number(String(input).split("/").pop());
+        return new Response(
+          JSON.stringify({ ...DETAIL, release_id: id, title: `Release ${id}`, cover_image: null, thumb: null }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const makeSummary = (id: number): ReleaseSummary => ({
+      instance_id: id,
+      release_id: id,
+      folder_id: 1,
+      date_added: "2026-10-01T00:00:00Z",
+      rating: 4,
+      title: `Release ${id}`,
+      artists: ["Choro Club"],
+      year: 2026,
+      genres: ["Stage & Screen"],
+      styles: ["Anison"],
+      labels: [{ name: "FlyingDog", catno: "FD-1" }],
+      formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }],
+      cover_image: null,
+      thumb: null,
+      master_id: null,
+      media_condition: null,
+      sleeve_condition: null,
+      notes_text: null,
+      lowest_price: 55,
+      num_for_sale: 4,
+      price_updated_at: null,
+      track_titles: ["Undine"],
+      purchase: null,
+      valuation: DETAIL.valuation,
+    });
+
+    let activeId = 500;
+    const onSelectRelease = vi.fn((nextId: number) => {
+      activeId = nextId;
+    });
+
+    try {
+      const { rerender } = render(
+        <ReleaseDetailPage
+          releaseId={activeId}
+          initialSummary={makeSummary(500)}
+          backLabel="Collection"
+          navReleaseIds={[400, 500, 600]}
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 3 }]}
+          fields={[]}
+          retailers={[]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={onSelectRelease}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      // Click Next > — Beat 1 (retract discs) runs first; onSelectRelease must NOT fire yet
+      fireEvent.click(screen.getByLabelText("Next release"));
+      expect(onSelectRelease).not.toHaveBeenCalled();
+      expect(screen.getByTestId("release-hero-meta").className).toContain(
+        "release-exit-sibling-next",
+      );
+      expect(screen.getByTestId("gatefold-divider").className).toContain("gatefold-divider-exit");
+
+      // Finish Beat 1 disc retract (safety timeout in VinylStage is 195ms)
+      await act(async () => {
+        vi.advanceTimersByTime(220);
+        await Promise.resolve();
+      });
+
+      // Beat 2 sleeve exit WAAPI animation runs on release-hero-cover; still not switched yet
+      const exitCoverAnim = animRecords.find(
+        (r) => r.el.getAttribute("data-testid") === "release-hero-cover",
+      );
+      expect(exitCoverAnim).toBeDefined();
+      expect(onSelectRelease).not.toHaveBeenCalled();
+
+      // Finish Beat 2 sleeve exit -> triggers onSelectRelease(600)
+      await act(async () => {
+        exitCoverAnim!.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onSelectRelease).toHaveBeenCalledWith(600);
+
+      // Re-render with release 600 (Beat 3: sleeve enters from right, discs stay hidden)
+      rerender(
+        <ReleaseDetailPage
+          releaseId={600}
+          initialSummary={makeSummary(600)}
+          backLabel="Collection"
+          navReleaseIds={[400, 500, 600]}
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 3 }]}
+          fields={[]}
+          retailers={[]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={onSelectRelease}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      const newCover = screen.getByTestId("release-hero-cover");
+      const newDisc = screen.getByTestId("release-hero-vinyl-peek");
+      expect(newCover.style.transform).toContain("translate3d(");
+      expect(newCover.style.transform).not.toContain("translate3d(-");
+      expect(newDisc.style.visibility).toBe("hidden");
+      expect(newDisc.style.opacity).toBe("0");
+
+      // Advance rAF1 + rAF2 -> glides in, then Beat 4 reveals discs after 310ms
+      act(() => {
+        let guard = 0;
+        while (rafCallbacks.length > 0 && guard < 10) {
+          guard += 1;
+          const batch = rafCallbacks.splice(0, rafCallbacks.length);
+          for (const cb of batch) cb(guard * 16);
+        }
+      });
+      expect(newCover.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
+
+      act(() => {
+        vi.advanceTimersByTime(360);
+      });
+      expect(newDisc.style.visibility).toBe("");
+    } finally {
+      Element.prototype.animate = origAnimate;
       vi.useRealTimers();
     }
   });

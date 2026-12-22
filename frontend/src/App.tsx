@@ -207,6 +207,7 @@ export function App() {
   }, [returnTab, purchasesSubTab, setHashSilently]);
 
   const finishCloseRelease = useCallback(() => {
+    lastWrittenHashRef.current = null;
     setSelectedReleaseId(null);
     setOverlayState("closed");
     setTransitionOrigin(null);
@@ -246,7 +247,9 @@ export function App() {
       if (selectedReleaseIdRef.current !== null && next.tab === activeTabRef.current) {
         if (overlayStateRef.current !== "closing") {
           setPageDirection("none");
-          setOverlayState("closing");
+          setTransitionOrigin(null);
+          setOverlayState("closed");
+          setSelectedReleaseId(null);
         }
         return;
       }
