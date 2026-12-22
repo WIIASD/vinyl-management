@@ -333,4 +333,94 @@ describe("CollectionPage", () => {
     expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
     expect(onVisibleOrderChange).toHaveBeenLastCalledWith([202]);
   });
+
+  it("captures transition origin on ReleaseCard click while keeping 1-arg onSelectRelease", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onPrepareTransition = vi.fn();
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute("data-transition-cover")) {
+          return {
+            top: 210,
+            left: 50,
+            width: 160,
+            height: 160,
+            right: 210,
+            bottom: 370,
+            x: 50,
+            y: 210,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        if (this.hasAttribute("data-transition-title")) {
+          return {
+            top: 380,
+            left: 50,
+            width: 160,
+            height: 32,
+            right: 210,
+            bottom: 412,
+            x: 50,
+            y: 380,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        if (this.classList.contains("release-card")) {
+          return {
+            top: 200,
+            left: 40,
+            width: 180,
+            height: 260,
+            right: 220,
+            bottom: 460,
+            x: 40,
+            y: 200,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 0,
+          left: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    try {
+      render(
+        <CollectionPage
+          items={SAMPLE_ITEMS}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={onSelect}
+          onPrepareTransition={onPrepareTransition}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByText("The Odyssey OST"));
+      expect(onPrepareTransition).toHaveBeenCalledTimes(1);
+      expect(onPrepareTransition).toHaveBeenCalledWith({
+        releaseId: 101,
+        cardRect: { top: 200, left: 40, width: 180, height: 260 },
+        coverRect: { top: 210, left: 50, width: 160, height: 160 },
+        titleRect: { top: 380, left: 50, width: 160, height: 32 },
+        titleFontSize: 13,
+      });
+      expect(onSelect).toHaveBeenCalledWith(101);
+      expect(onSelect.mock.calls[0]).toHaveLength(1);
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });

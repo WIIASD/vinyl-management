@@ -67,3 +67,37 @@
 .app-scroll {
   -webkit-overflow-scrolling: touch;
 }
+
+@keyframes releaseFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--release-rise, 12px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.release-enter-meta {
+  --release-rise: 10px;
+  animation: releaseFadeUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.release-enter-body {
+  --release-rise: 16px;
+  animation: releaseFadeUp 400ms cubic-bezier(0.22, 1, 0.36, 1) 190ms both;
+}
+
+.release-enter-soft {
+  --release-rise: 8px;
+  animation: releaseFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .release-enter-meta,
+  .release-enter-body,
+  .release-enter-soft {
+    animation: none !important;
+  }
+}
