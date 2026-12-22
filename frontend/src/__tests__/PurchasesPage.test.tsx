@@ -493,7 +493,7 @@ describe("PurchasesPage", () => {
 
     expect(await screen.findByText("Extracted Matches (3)")).toBeInTheDocument();
     expect(screen.getByText("950 tok")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Apply Selected (3)" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Apply Selected (3)" })).toBeInTheDocument();
 
     // Dismiss one match cleanly via backend DELETE
     await user.click(screen.getByRole("button", { name: "Dismiss match for Aria Tre" }));
