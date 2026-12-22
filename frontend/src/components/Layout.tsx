@@ -55,9 +55,9 @@ export function Layout({
   const lastFinished = syncStatus?.last_run?.finished_at;
 
   return (
-    <div className="min-h-screen bg-[#0b0d12] text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-[#222938]/90 bg-[#0b0d12]/95">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <div className="min-h-[100dvh] bg-[#0b0d12] text-slate-100">
+      <header className="fixed inset-x-0 top-0 z-30 h-16 border-b border-[#222938] bg-[#0b0d12]">
+        <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -166,7 +166,7 @@ export function Layout({
           </div>
         </div>
         {running && syncStatus?.progress.total ? (
-          <div className="h-0.5 w-full bg-[#1a2030]">
+          <div className="absolute inset-x-0 bottom-0 h-0.5 w-full bg-[#1a2030]">
             <div
               className="h-full bg-amber-500 transition-all duration-300"
               style={{ width: `${pct}%` }}
@@ -175,7 +175,7 @@ export function Layout({
         ) : null}
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">{children}</main>
+      <main className="mx-auto max-w-[1600px] px-4 pb-6 pt-[88px] sm:px-6">{children}</main>
     </div>
   );
 }

@@ -175,7 +175,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (selectedReleaseId !== null || pendingScrollRestoreRef.current === null) return;
+    if (selectedReleaseId !== null) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (pendingScrollRestoreRef.current === null) return;
     const y = pendingScrollRestoreRef.current;
     pendingScrollRestoreRef.current = null;
     window.requestAnimationFrame(() => window.scrollTo(0, y));
@@ -214,7 +218,6 @@ export function App() {
       const path = `#/release/${releaseId}`;
       if (window.location.hash !== path) window.location.hash = path;
       setSelectedReleaseId(releaseId);
-      window.scrollTo(0, 0);
     },
     [selectedReleaseId, activeTab],
   );
@@ -245,8 +248,8 @@ export function App() {
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
+      pendingScrollRestoreRef.current = 0;
       navigate("collection");
-      window.scrollTo(0, 0);
     },
     [navigate],
   );
@@ -259,8 +262,8 @@ export function App() {
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
+      pendingScrollRestoreRef.current = 0;
       navigate("collection");
-      window.scrollTo(0, 0);
     },
     [navigate],
   );

@@ -534,7 +534,6 @@ export function ReleaseDetailPage({
                           artist.toLowerCase() === "various artists";
                         return (
                           <span key={artist} className="inline-flex items-center">
-                            {idx > 0 && <span className="mr-1 text-amber-300/60">,</span>}
                             {onFilterArtist && !isVarious ? (
                               <button
                                 type="button"
@@ -545,6 +544,9 @@ export function ReleaseDetailPage({
                               </button>
                             ) : (
                               <span>{artist}</span>
+                            )}
+                            {idx < cleanArtists.length - 1 && (
+                              <span className="text-amber-300/60">,</span>
                             )}
                           </span>
                         );
