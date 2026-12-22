@@ -1,0 +1,102 @@
+# Vinyl Archive — Warm Analog Listening Room Design System
+
+This document defines the visual language, spatial grammar, motion physics, and page-level architecture for **Vinyl Archive**. All new features and refactors should follow these rules so the application feels like browsing physical records in a warm listening room rather than inspecting dark SaaS cards.
+
+---
+
+## 1. Aesthetic Direction & Palette
+
+Dark walnut/espresso room tone illuminated by a gentle overhead warm-lamp wash, high-contrast cream typography, muted brass accents, and zero glassmorphism.
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--bg` (`canvas`) | `#171411` | Primary listening-room canvas |
+| `--bg-deep` (`canvas-deep`) | `#15120f` | Scrim behind Gatefold detail, form inputs |
+| `--surface` (`surface`) | `#1d1915` | Elevated interactive work zones only (popovers, dropzone, match review cards, drawers, modals) |
+| `--surface-elevated` | `#241f1a` | Hover state on `#1d1915` interactive controls |
+| `--ink` | `#f2ece1` | Primary cream ink, headings, active tabs |
+| `--muted` | `#a39686` | Secondary metadata, body descriptions, inactive actions |
+| `--dim` | `#796d5e` | Micro-labels, table headers, placeholders |
+| `--line` | `rgba(242, 236, 225, 0.13)` | Primary horizontal/vertical hairlines |
+| `--line-subtle` | `rgba(242, 236, 225, 0.08)` | Row dividers, quiet separators |
+| `--accent` | `#d6a054` | Muted brass — active nav/tab underlines, focus rings, primary CTAs, Grails |
+| `--gain` | `#85c299` | Desaturated sage — positive returns, target hits, high confidence |
+| `--loss` | `#d98276` | Muted terracotta — negative returns, errors |
+
+### Non-Negotiables
+- **Zero `backdrop-filter` and zero CSS `filter: blur(...)`** anywhere in the UI. Depth is created with tonal contrast, hairlines, directional shadows, and subtle scale transforms. (`drop-shadow` on vinyl discs is allowed.)
+- **Keep corners crisp:** `1.5px` on sleeves, `2px` on chips/buttons/inputs, `3px` on elevated `#1d1915` panels. Reserve `999px` strictly for vinyl discs and miniature disc swatch chips.
+
+---
+
+## 2. Typography
+
+Three Google Fonts loaded in `index.html`:
+
+- **`Newsreader` (`font-serif`):** Editorial brand title (`Vinyl Archive`), page `<h1>` titles, album titles, KPI numerals, shelf captions, section headings, and italic collector notes / artist subtitles.
+- **`Inter` (`font-sans`):** Compact UI prose, body text, form labels, and table controls.
+- **`JetBrains Mono` (`font-mono`):** Tabular metrics (`tabular-nums`), uppercase eyebrows/labels (`letter-spacing: 0.06–0.12em`), catalog numbers, track positions/durations, inline header stats, and status pills.
+
+---
+
+## 3. Surface Hierarchy (Anti-Card Rule)
+
+1. **Base canvas (`#171411` + subtle overhead warm radial glow):** Pages sit flat on the room canvas separated by `1px` hairlines (`border-b` / `border-t`). Avoid wrapping entire pages, KPI strips, filter bars, or tables inside rounded dark card boxes.
+2. **Walnut planks:** Exclusively for owned records on the **Collection** shelf. Unowned items (Wantlist) and active pre-orders never sit on wooden planks.
+3. **Elevated `#1d1915` rectangular work zones (`3px` radius, `1px` hairline):** Reserved strictly for interactive workspaces:
+   - Collapsible Collection `Filters` popover
+   - Purchases receipt upload dropzone (dashed brass border) & pending match review cards
+   - Wantlist slide-over Watch Drawer
+   - Modals (Cover Picker, Cover Audit, Franchise Manager, Release Picker, Confirm Dialog)
+
+---
+
+## 4. Collection Shelf Grammar
+
+- **Shelf-first header:** Single editorial top bar (`Vinyl Archive`, compact inline mono metrics on desktop, horizontal nav track with **sliding brass bottom underline**, quiet mono `Sync` button).
+- **Compact utility strip:** Slim bottom-bordered search input on the left; sliding brass underline group switcher (`All` | `By Franchise` | `By Artist`), Grid/Table icon toggle, `Franchises` & `Covers` buttons, and collapsible **`Filters` popover** on the right.
+- **Uniform flat `1:1` shelf sleeves:** Every sleeve on the walnut plank is a clean square cover with **no overlay badges** and **no physical thickness on the shelf** (keeps rows visually consistent across desktop, tablet, and phone).
+- **Responsive plank chunking:** `4` sleeves per walnut plank on desktop (`>= 980px`), `3` on tablet (`640–979px`), `2` on mobile (`< 640px`). Captions sit below the plank: truncated `Newsreader` title + monospace format/market value and gain %.
+- **Grouped views (`By Franchise` / `By Artist`):** Clean serif section heading with bottom hairline, inline count/valuation metrics, `Filter`/`Rename` actions, and walnut shelf rows underneath.
+
+---
+
+## 5. Gatefold Vinyl Detail & Album Worlds
+
+- **Album-world full-bleed background:** 4-layer CSS gradient built from the cover's extracted color palette (edge vignette + strong left/right radial glows + deep linear base). Layer uses `inset: -22%` with `transform-origin: 35% 48%` so `scale(0.84) → scale(1)` blooms seamlessly past all viewport edges with zero vertical seam.
+- **Desktop `47% / 53%` editorial Gatefold:** Center hairline divider on large screens; stacks cleanly to single column on tablet/mobile. Mobile scales the entire vinyl stage proportionally via CSS `--s` inside `.sleeve-stage-sizer` so disc/sleeve coordinates remain sub-pixel identical across breakpoints.
+- **Discogs-derived packaging & spinning vinyl discs (`vinylPressing.ts`):**
+  - Parses real Discogs `FormatInfo[]` into `1lp`, `2lp`, `3lp`, or `boxset` (`4–8LP` rigid 3D slipcase with `clip-path` bevel corners) and expands multi-entry per-disc colors into up to 8 discs.
+  - Supports 8 procedural SVG finishes: `black`, `solid`, `translucent`, `splatter`, `swirl`, `split`, `metallic`, `galaxy`.
+  - Discs spin slowly (`26s linear infinite` on `.disc-rotor`, staggered out of phase by `-discIdx * 4.3s`). Room-light sheen and `<circle class="disc-hit">` remain stationary. Disabled under `prefers-reduced-motion`.
+- **Zero-overlap covered-disc pull-out choreography:**
+  - Clicking either a disc's exposed crescent or its swatch chip pulls that LP to the front and filters the right-hand tracklist to that disc's sides (with a `Show All` toggle when useful).
+  - Blocking discs remain `100%` opaque and tuck gently behind the jacket while the jacket recoils `-22px`. The selected disc travels strictly behind them (`z-index: 14 - i`) until clearing both the sleeve and every blocking disc at its apex. Only at `0px` overlap does it promote to `z-index: 30`, swing forward over the sleeve, and gently dim the remaining discs (`opacity: 0.56`).
+  - Closing while any disc is pulled out waits for `retractDiscs()` to tuck all discs behind the sleeve before launching the reverse sleeve FLIP.
+
+---
+
+## 6. Gravity & Weight Motion System
+
+Motion reflects physical record mass:
+
+| Packaging | Open FLIP | Open Curve | Close FLIP | Close Curve | Weighted `sagY` | Ambient Bloom | Disc Delay / Dur / Stagger |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `1lp` | `350ms` | `cubic-bezier(0.24, 0.86, 0.24, 1)` | `270ms` | `cubic-bezier(0.28, 0.82, 0.24, 1)` | `0px` | `620ms` | `190ms` / `420ms` / `0ms` |
+| `2lp` | `420ms` | `cubic-bezier(0.30, 0.74, 0.12, 1)` | `330ms` | `cubic-bezier(0.32, 0.72, 0, 1)` | `2px` | `700ms` | `250ms` / `470ms` / `48ms` |
+| `3lp` | `500ms` | `cubic-bezier(0.36, 0.64, 0.10, 1)` | `395ms` | `cubic-bezier(0.34, 0.66, 0.08, 1)` | `4px` | `780ms` | `320ms` / `510ms` / `54ms` |
+| `boxset` | `610ms` | `cubic-bezier(0.42, 0.56, 0.12, 1)` | `475ms` | `cubic-bezier(0.38, 0.60, 0.08, 1)` | `7px` | `880ms` | `410ms` / `550ms` / `56ms` |
+
+- **Animatable thickness:** Physical edges (`.pkg-edge-right`, `.pkg-spine`, `.pkg-top-lid`) are real child DOM elements shared by `#heroCover` and flying `.flip-clone` nodes (with `--edge-s` keeping mobile scaling exact). Thickness extrudes over `22% → 94%` of open FLIP and flattens over `0% → 72%` of close FLIP.
+- **Weighted takeoff & touchdown:** Multi-LP records use 3-keyframe FLIP (`offset: 0.14` downward `sagY` dip on open, `offset: 0.86` weighted settle on close).
+- **Symmetric background transition:** Open blooms `detail-ambient` (`delay: 60ms`, `opacity: 0 → 1`, `scale(0.84) → 1`, `cubic-bezier(0.37, 0, 0.2, 1)`). Close dissolves symmetrically (`opacity: 1 → 0`, `scale(1) → 0.84`, `cubic-bezier(0.45, 0, 0.55, 1)`) spanning retract + close FLIP + `closeBgTail`, while topbar and center divider fade cleanly.
+- **Reduced motion:** `@media (prefers-reduced-motion: reduce)` and `prefersReducedMotion()` bypass all non-essential transforms, animations, and disc spin.
+
+---
+
+## 7. Secondary Pages Blueprint (PR 2)
+
+- **Portfolio (`StatsPage`):** Flat hairline KPI rule strip (`Releases`, `Cost Basis`, `Market Value`, `Net Return`), brass collection value curve, editorial return ledger + genre/retailer/year breakdowns.
+- **Purchases (`PurchasesPage`):** Hairline KPI strip, sliding brass underline sub-tabs (`Receipt Intake`, `Pre-Orders & Unassigned`, `Triage`). Dropzone & bundle match review cards sit on `#1d1915`; verified orders, pre-orders, and triage queues sit flat on hairline rows.
+- **Wantlist (`WantlistPage` + `WantlistDrawer`):** Clean editorial ledger (never on walnut planks), hairline KPI strip, quiet sage left-accented alert bar, sliding filter tabs (`All`, `Target Hits`, `Grails`, `In Stock`), and slide-over `#1d1915` Watch Drawer.
+- **Settings & Modals:** Flat hairline-ruled configuration sections; modals (`CoverAuditModal`, `CoverPickerModal`, `SeriesManagerModal`, `ReleasePickerModal`, `ConfirmDialog`) share `#1d1915` rectangular surfaces, `1px` borders, and brass primary CTAs.

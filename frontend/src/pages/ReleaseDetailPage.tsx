@@ -3,7 +3,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Disc3,
   ExternalLink,
   FileText,
   ImagePlus,
@@ -15,7 +14,6 @@ import {
   Video,
 } from "lucide-react";
 import {
-  type CSSProperties,
   type RefObject,
   useCallback,
   useEffect,
@@ -25,11 +23,11 @@ import {
   useState,
 } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { CoverArt } from "../components/CoverArt";
 import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { mediaTypeLabel } from "../components/SeriesManagerModal";
+import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
 import {
   extractCleanArtists,
@@ -42,6 +40,12 @@ import {
 import { buildReleaseGradientStyle } from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
+import {
+  parseVinylPressing,
+  partitionTracksByDisc,
+  PKG_PHYSICS,
+  type VinylPackaging,
+} from "../lib/vinylPressing";
 import type {
   CoverPaletteInfo,
   FieldInfo,
@@ -53,7 +57,7 @@ import type {
 } from "../types";
 
 const LIFTED_COVER_SHADOW =
-  "0 24px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.14)";
+  "0 24px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(242, 236, 225, 0.14)";
 
 function setCardCoverHidden(
   cardEl: HTMLElement | null,
@@ -114,6 +118,56 @@ function findReleaseCard(
     fallback.scrollIntoView?.({ block: "center", behavior: "instant" as ScrollBehavior });
   }
   return fallback;
+}
+
+function animateThicknessChildren(
+  coverEl: HTMLElement | null,
+  packaging: VinylPackaging,
+  mode: "open" | "close",
+  durMs: number,
+): void {
+  if (!coverEl) return;
+  const isOpen = mode === "open";
+  const easeEdge = "cubic-bezier(0.42, 0, 0.58, 1)";
+  const apply = (el: HTMLElement | null, flatTf: string, fullTf: string) => {
+    if (!el || typeof el.animate !== "function") return;
+    el.getAnimations?.().forEach((a) => a.cancel());
+    if (isOpen) {
+      el.style.opacity = "0";
+      el.style.transform = flatTf;
+      const anim = el.animate(
+        [
+          { transform: flatTf, opacity: 0, offset: 0 },
+          { transform: flatTf, opacity: 0, offset: 0.22, easing: easeEdge },
+          { transform: fullTf, opacity: 1, offset: 0.94 },
+          { transform: fullTf, opacity: 1, offset: 1 },
+        ],
+        { duration: durMs, easing: "linear", fill: "forwards" },
+      );
+      anim.onfinish = () => {
+        el.getAnimations?.().forEach((a) => a.cancel());
+        el.style.opacity = "";
+        el.style.transform = "";
+      };
+    } else {
+      el.style.opacity = "1";
+      el.style.transform = fullTf;
+      el.animate(
+        [
+          { transform: fullTf, opacity: 1, offset: 0, easing: easeEdge },
+          { transform: flatTf, opacity: 0, offset: 0.72 },
+          { transform: flatTf, opacity: 0, offset: 1 },
+        ],
+        { duration: durMs, easing: "linear", fill: "forwards" },
+      );
+    }
+  };
+  if (packaging === "2lp" || packaging === "3lp") {
+    apply(coverEl.querySelector<HTMLElement>(".pkg-edge-right"), "scaleX(0)", "scaleX(1)");
+  } else if (packaging === "boxset") {
+    apply(coverEl.querySelector<HTMLElement>(".pkg-spine"), "scaleX(0)", "scaleX(1)");
+    apply(coverEl.querySelector<HTMLElement>(".pkg-top-lid"), "scale(0, 0)", "scale(1, 1)");
+  }
 }
 
 const formatMonthDay = (value: string) => String(value).slice(5);
@@ -185,6 +239,8 @@ export function ReleaseDetailPage({
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [palette, setPalette] = useState<CoverPaletteInfo | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "manage">("overview");
+  const [activeDiscIdx, setActiveDiscIdx] = useState<number>(-1);
+  const [showAllTracks, setShowAllTracks] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
     tab: "overview" | "manage";
     dir: "left" | "right" | "none";
@@ -211,8 +267,9 @@ export function ReleaseDetailPage({
   const [closeKind, setCloseKind] = useState<"none" | "morph" | "fade">("none");
 
   const pageRootRef = useRef<HTMLDivElement>(null);
+  const ambientRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
-  const vinylDiscRef = useRef<HTMLDivElement>(null);
+  const vinylStageRef = useRef<VinylStageHandle>(null);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
@@ -223,6 +280,21 @@ export function ReleaseDetailPage({
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
+
+  const pressing = useMemo(
+    () => parseVinylPressing(heroItem?.formats ?? []),
+    [heroItem?.formats],
+  );
+  const phys = PKG_PHYSICS[pressing.packaging];
+  const physRef = useRef(phys);
+  physRef.current = phys;
+  const packagingRef = useRef(pressing.packaging);
+  packagingRef.current = pressing.packaging;
+
+  const discSides = useMemo(
+    () => partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length),
+    [activeDetail?.tracklist, pressing.discs.length],
+  );
 
   // Purchase form
   const [paidUsd, setPaidUsd] = useState("");
@@ -282,7 +354,11 @@ export function ReleaseDetailPage({
     [activeDetail?.price_history],
   );
 
+  // Open FLIP with gravity/mass physics + thickness extrusion
   useLayoutEffect(() => {
+    setActiveDiscIdx(-1);
+    setShowAllTracks(false);
+
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) {
       scrollEl.scrollTop = 0;
@@ -292,6 +368,8 @@ export function ReleaseDetailPage({
     navDirectionRef.current = null;
 
     const coverEl = heroCoverRef.current;
+    const currentPhys = physRef.current;
+    const currentPkg = packagingRef.current;
 
     const clearFlightStyles = () => {
       if (coverEl) {
@@ -341,11 +419,12 @@ export function ReleaseDetailPage({
         setEnterMode("morph");
         setGradientVisible(false);
 
+        animateThicknessChildren(coverEl, currentPkg, "open", currentPhys.openMs);
+
         let raf2 = 0;
         const raf1 = window.requestAnimationFrame(() => {
           raf2 = window.requestAnimationFrame(() => {
-            coverEl.style.transition =
-              "transform 420ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 420ms ease-out";
+            coverEl.style.transition = `transform ${currentPhys.openMs}ms ${currentPhys.openEase}, box-shadow ${currentPhys.openMs}ms ease-out`;
             coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
             coverEl.style.boxShadow = "";
           });
@@ -355,7 +434,7 @@ export function ReleaseDetailPage({
           clearFlightStyles();
           setCardCoverHidden(sourceCard, false);
           onOpenAnimationEndRef.current?.();
-        }, 450);
+        }, currentPhys.openMs + 30);
         return () => {
           window.cancelAnimationFrame(raf1);
           if (raf2) window.cancelAnimationFrame(raf2);
@@ -413,6 +492,7 @@ export function ReleaseDetailPage({
     };
   }, [releaseId]);
 
+  // Reverse close FLIP: retract all discs first, flatten thickness, dissolve ambient world symmetrically
   useLayoutEffect(() => {
     if (!isClosing) {
       setCloseKind("none");
@@ -424,104 +504,111 @@ export function ReleaseDetailPage({
       return undefined;
     }
 
-    const coverEl = heroCoverRef.current;
-    const discEl = vinylDiscRef.current;
-    const destCard = findReleaseCard(baseScrollRef?.current, releaseId, true);
-    const destCoverEl = destCard?.querySelector<HTMLElement>("[data-transition-cover]") ?? null;
-    const destCoverRect = destCoverEl?.getBoundingClientRect() ?? null;
-    const fromCoverRect = coverEl?.getBoundingClientRect() ?? null;
-    const overlayScrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
-    const overlayRect = overlayScrollEl?.getBoundingClientRect() ?? null;
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let doneTimer = 0;
+    const currentPhys = physRef.current;
+    const currentPkg = packagingRef.current;
+    const baseMain = baseScrollRef?.current?.querySelector<HTMLElement>("main") ?? null;
+    const clearBaseMain = () => {
+      if (!baseMain) return;
+      baseMain.style.transition = "";
+      baseMain.style.transform = "";
+      baseMain.style.willChange = "";
+    };
 
-    const coverVisible = Boolean(
-      fromCoverRect &&
-        fromCoverRect.width > 0 &&
-        fromCoverRect.height > 0 &&
-        (!overlayRect ||
-          overlayRect.height <= 0 ||
-          (fromCoverRect.bottom > overlayRect.top && fromCoverRect.top < overlayRect.bottom)),
-    );
+    const runReverseFlip = () => {
+      if (cancelled) return;
+      const coverEl = heroCoverRef.current;
+      const destCard = findReleaseCard(baseScrollRef?.current, releaseId, true);
+      const destCoverEl = destCard?.querySelector<HTMLElement>("[data-transition-cover]") ?? null;
+      const destCoverRect = destCoverEl?.getBoundingClientRect() ?? null;
+      const fromCoverRect = coverEl?.getBoundingClientRect() ?? null;
+      const overlayScrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+      const overlayRect = overlayScrollEl?.getBoundingClientRect() ?? null;
 
-    if (
-      destCard &&
-      coverEl &&
-      fromCoverRect &&
-      destCoverRect &&
-      destCoverRect.width > 0 &&
-      destCoverRect.height > 0 &&
-      coverVisible
-    ) {
-      setCloseKind("morph");
-      const baseMain = baseScrollRef?.current?.querySelector<HTMLElement>("main") ?? null;
-      const clearBaseMain = () => {
-        if (!baseMain) return;
-        baseMain.style.transition = "";
-        baseMain.style.transform = "";
-        baseMain.style.willChange = "";
-      };
+      const coverVisible = Boolean(
+        fromCoverRect &&
+          fromCoverRect.width > 0 &&
+          fromCoverRect.height > 0 &&
+          (!overlayRect ||
+            overlayRect.height <= 0 ||
+            (fromCoverRect.bottom > overlayRect.top && fromCoverRect.top < overlayRect.bottom)),
+      );
 
-      setCardCoverHidden(destCard, true);
+      if (
+        destCard &&
+        coverEl &&
+        fromCoverRect &&
+        destCoverRect &&
+        destCoverRect.width > 0 &&
+        destCoverRect.height > 0 &&
+        coverVisible
+      ) {
+        setCloseKind("morph");
+        setCardCoverHidden(destCard, true);
 
-      if (baseMain) {
-        baseMain.style.transition = "none";
-        baseMain.style.transform = "scale(0.978)";
-        baseMain.style.willChange = "transform";
-      }
+        if (baseMain) {
+          baseMain.style.transition = "none";
+          baseMain.style.transform = "scale(0.978)";
+          baseMain.style.willChange = "transform";
+        }
 
-      if (discEl) {
-        discEl.style.animation = "none";
-        discEl.style.transition =
-          "transform 170ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease-in";
-        discEl.style.transform = "translate3d(0%, 0, 0)";
-        discEl.style.opacity = "0";
-      }
+        coverEl.style.transition = "none";
+        coverEl.style.transformOrigin = "top left";
+        coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
+        coverEl.style.willChange = "transform";
+        coverEl.style.zIndex = "30";
+        void coverEl.offsetWidth;
 
-      coverEl.style.transition = "none";
-      coverEl.style.transformOrigin = "top left";
-      coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
-      coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
-      coverEl.style.willChange = "transform";
-      coverEl.style.zIndex = "30";
-      void coverEl.offsetWidth;
+        animateThicknessChildren(coverEl, currentPkg, "close", currentPhys.closeMs);
 
-      const dx = destCoverRect.left - fromCoverRect.left;
-      const dy = destCoverRect.top - fromCoverRect.top;
-      const scale = destCoverRect.width / fromCoverRect.width;
+        const dx = destCoverRect.left - fromCoverRect.left;
+        const dy = destCoverRect.top - fromCoverRect.top;
+        const scale = destCoverRect.width / fromCoverRect.width;
 
-      let raf2 = 0;
-      const raf1 = window.requestAnimationFrame(() => {
-        raf2 = window.requestAnimationFrame(() => {
-          coverEl.style.transition =
-            "transform 340ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 320ms ease-out";
-          coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
-          if (baseMain) {
-            baseMain.style.transition = "transform 340ms cubic-bezier(0.32, 0.72, 0, 1)";
-            baseMain.style.transform = "scale(1)";
-          }
+        raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            coverEl.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}, box-shadow ${currentPhys.closeMs}ms ease-out`;
+            coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+            if (baseMain) {
+              baseMain.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}`;
+              baseMain.style.transform = "scale(1)";
+            }
+          });
         });
-      });
 
-      const doneTimer = window.setTimeout(() => {
-        clearBaseMain();
-        setCardCoverHidden(destCard, false, true);
+        doneTimer = window.setTimeout(() => {
+          clearBaseMain();
+          setCardCoverHidden(destCard, false, true);
+          onCloseAnimationEndRef.current?.();
+        }, currentPhys.closeMs + 30);
+        return;
+      }
+
+      setCloseKind("fade");
+      doneTimer = window.setTimeout(() => {
         onCloseAnimationEndRef.current?.();
-      }, 360);
+      }, 210);
+    };
 
-      return () => {
-        window.cancelAnimationFrame(raf1);
-        if (raf2) window.cancelAnimationFrame(raf2);
-        window.clearTimeout(doneTimer);
-        clearBaseMain();
-        setCardCoverHidden(destCard, false);
-      };
+    const retractHandle = vinylStageRef.current;
+    if (retractHandle && typeof document !== "undefined" && typeof Element.prototype.animate === "function") {
+      // Wait for real WAAPI retraction in real browsers; jsdom runs synchronously without Element.animate
+      void retractHandle.retractDiscs().then(runReverseFlip);
+    } else {
+      void retractHandle?.retractDiscs();
+      runReverseFlip();
     }
 
-    setCloseKind("fade");
-    const doneTimer = window.setTimeout(() => {
-      onCloseAnimationEndRef.current?.();
-    }, 210);
     return () => {
-      window.clearTimeout(doneTimer);
+      cancelled = true;
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (doneTimer) window.clearTimeout(doneTimer);
+      clearBaseMain();
     };
   }, [isClosing, releaseId, baseScrollRef]);
 
@@ -530,7 +617,7 @@ export function ReleaseDetailPage({
       setGradientVisible(true);
       return undefined;
     }
-    const delayMs = palette !== null ? 16 : 60;
+    const delayMs = palette !== null ? 60 : 80;
     const timer = window.setTimeout(() => {
       setGradientVisible(true);
     }, delayMs);
@@ -582,7 +669,7 @@ export function ReleaseDetailPage({
               }
             })
             .catch(() => {
-              // Keep graceful dark fallback when palette extraction is unavailable
+              // Keep graceful warm fallback when palette extraction is unavailable
             });
         }
       })
@@ -644,6 +731,7 @@ export function ReleaseDetailPage({
     "Uncategorized";
 
   const heroGradientStyle = buildReleaseGradientStyle(palette);
+  const accentColor = palette?.accent || "#d6a054";
 
   const handleSavePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -767,6 +855,7 @@ export function ReleaseDetailPage({
     setItemRef: setDetailTabItemRef,
     pill: detailTabPill,
   } = useSlidingPill<"overview" | "manage">(activeTab, [receiptsCount, Boolean(heroItem?.purchase)]);
+
   const contentExitClass = isClosing && closeKind === "morph" ? "release-exit-content" : "";
   const pageExitClass = isClosing && closeKind === "fade" ? "release-exit-page" : "";
   const metaAnimClass =
@@ -792,224 +881,226 @@ export function ReleaseDetailPage({
             ? "release-enter-soft"
             : "");
 
+  const shownDiscIdx = activeDiscIdx === -1 ? 0 : Math.min(activeDiscIdx, pressing.discs.length - 1);
+  const shownDisc = pressing.discs[shownDiscIdx];
+  const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
+
+  const handleSelectDisc = useCallback((nextIdx: number) => {
+    setActiveDiscIdx(nextIdx);
+    setShowAllTracks(false);
+    setActiveTab("overview");
+  }, []);
+
+  const inputCls =
+    "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
+
   return (
-    <div ref={pageRootRef} className="relative min-h-full">
+    <div
+      ref={pageRootRef}
+      className="relative min-h-full overflow-x-hidden"
+      style={{ ["--detail-accent" as string]: accentColor }}
+    >
+      {/* Solid dark scrim behind expanding album-world bloom */}
       <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-0 bg-[#15120f] transition-opacity ${
+          isClosing
+            ? "duration-[360ms] ease-out opacity-0"
+            : gradientVisible
+              ? "duration-[320ms] ease-out opacity-100"
+              : "duration-[200ms] ease-out opacity-0"
+        }`}
+      />
+      {/* Seamless 4-layer album-world bloom (inset -22% eliminates scale edges) */}
+      <div
+        ref={ambientRef}
         data-testid="release-hero-gradient"
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 z-[1] bg-[#0b0d12] transition-opacity ${
+        className={`detail-ambient z-[1] transition-[opacity,transform] ${
           isClosing
-            ? "duration-[260ms] ease-out opacity-0"
+            ? "duration-[480ms] [transition-timing-function:cubic-bezier(0.45,0,0.55,1)] opacity-0 scale-[0.84]"
             : gradientVisible
-              ? "duration-[280ms] ease-out opacity-100"
-              : "duration-[220ms] ease-out opacity-0"
+              ? "opacity-100 scale-100 [transition-timing-function:cubic-bezier(0.37,0,0.2,1)]"
+              : "opacity-0 scale-[0.84]"
         }`}
-        style={heroGradientStyle}
+        style={{
+          ...heroGradientStyle,
+          transitionDuration: isClosing ? `${phys.closeMs + 140}ms` : `${phys.bgMs}ms`,
+        }}
       />
-      {palette && (
+
+      <div
+        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col px-4 pb-14 pt-4 sm:px-8 sm:pt-6 ${pageExitClass}`}
+      >
+        {/* Editorial Top Action Bar */}
         <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 top-0 z-[1] h-px transition-opacity ${
-            isClosing
-              ? "duration-[260ms] ease-out opacity-0"
-              : gradientVisible
-                ? "duration-[280ms] ease-out opacity-80"
-                : "duration-[220ms] ease-out opacity-0"
-          }`}
-          style={{
-            background: `linear-gradient(90deg, transparent 0%, ${palette.accent} 50%, transparent 100%)`,
-          }}
-        />
-      )}
-
-      <div
-        className={`relative z-10 mx-auto max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 sm:py-7 lg:px-8 ${pageExitClass}`}
-      >
-      {/* Top Action Bar */}
-      <div
-        key={`bar-${releaseId}`}
-        className={`flex flex-wrap items-center justify-between gap-3 ${metaAnimClass}`}
-      >
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/40 hover:bg-[#0b0d12]/85 hover:text-amber-300"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Back to {backLabel}
-          </button>
-          <span className="rounded-lg border border-white/10 bg-[#0b0d12]/55 px-2.5 py-1.5 font-mono text-[11px] text-slate-300">
-            #{releaseId}
-          </span>
-          {toast && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
-              <Check className="h-3 w-3" />
-              {toast}
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {showNav && (
-            <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-[#0b0d12]/65 p-1">
-              <button
-                type="button"
-                aria-label="Previous release"
-                disabled={prevReleaseId === null}
-                onClick={() => prevReleaseId !== null && navigateSibling(prevReleaseId, "prev")}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Prev</span>
-              </button>
-              <span className="px-2 font-mono text-[11px] text-slate-300 tabular-nums">
-                {navIndex + 1} / {navReleaseIds.length}
-              </span>
-              <button
-                type="button"
-                aria-label="Next release"
-                disabled={nextReleaseId === null}
-                onClick={() => nextReleaseId !== null && navigateSibling(nextReleaseId, "next")}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
-              >
-                <span className="hidden sm:inline">Next</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-          {heroItem && (
-            <a
-              href={`https://www.discogs.com/release/${heroItem.release_id}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs text-slate-200 hover:border-amber-500/40 hover:bg-[#0b0d12]/85 hover:text-amber-300"
+          key={`bar-${releaseId}`}
+          className={`flex flex-wrap items-center justify-between gap-3 pb-4 ${metaAnimClass}`}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
             >
-              Discogs <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-        </div>
-      </div>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to {backLabel}
+            </button>
+            <span className="font-mono text-[10px] tracking-[0.06em] text-[rgba(246,241,232,0.48)]">
+              #{releaseId}
+            </span>
+            {toast && (
+              <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#85c299]/35 bg-[#85c299]/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#85c299]">
+                <Check className="h-3 w-3" />
+                {toast}
+              </span>
+            )}
+          </div>
 
-      {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs text-rose-200">
-          {error}
-        </div>
-      )}
-
-      {!heroItem && loading && (
-        <div className="py-28 text-center text-sm text-slate-400">
-          Loading release...
-        </div>
-      )}
-
-      {heroItem && (
-        <>
-          {/* Borderless Hero Directly on Full-Bleed Ambient Canvas */}
-          <section className="flex flex-col gap-5 py-2 sm:gap-6 md:flex-row md:items-center md:gap-8 lg:gap-10 lg:py-4">
-              {/* Artwork Stage */}
-              <div className="flex shrink-0 flex-col items-center gap-3 md:mr-7 md:items-start lg:mr-8 xl:mr-10">
-                <div className="relative h-48 w-48 sm:h-56 sm:w-56 md:h-52 md:w-52 lg:h-64 lg:w-64 xl:h-72 xl:w-72">
-                  <div
-                    key={`vinyl-disc-${releaseId}`}
-                    ref={vinylDiscRef}
-                    data-testid="release-hero-vinyl-peek"
-                    aria-hidden="true"
-                    style={
-                      {
-                        "--vinyl-delay": enterMode === "morph" ? "270ms" : "80ms",
-                      } as CSSProperties
-                    }
-                    className={`vinyl-peek vinyl-peek-hero ${
-                      enterMode !== "none" ? "vinyl-peek-hero-enter" : ""
-                    }`}
-                  />
-                  <div
-                    ref={heroCoverRef}
-                    data-testid="release-hero-cover"
-                    className="relative h-full w-full overflow-hidden rounded-2xl bg-[#0d1017] ring-1 ring-white/15"
-                    style={
-                      palette
-                        ? { boxShadow: `0 22px 50px -12px ${palette.primary}` }
-                        : { boxShadow: "0 22px 50px -12px rgba(0, 0, 0, 0.7)" }
-                    }
-                  >
-                    <CoverArt
-                      eager
-                      src={heroItem.cover_image || heroItem.thumb}
-                      title={heroItem.title}
-                      className="h-full w-full"
-                    />
-                  </div>
-                </div>
-                <div
-                  key={`cover-actions-${releaseId}`}
-                  className={`flex w-48 items-center gap-2 sm:w-56 md:w-52 lg:w-64 xl:w-72 ${metaAnimClass}`}
+          <div className="flex flex-wrap items-center gap-3">
+            {showNav && (
+              <div className="inline-flex items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-[rgba(246,241,232,0.62)] tabular-nums">
+                <button
+                  type="button"
+                  aria-label="Previous release"
+                  disabled={prevReleaseId === null}
+                  onClick={() => prevReleaseId !== null && navigateSibling(prevReleaseId, "prev")}
+                  className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
                 >
-                  <button
-                    type="button"
-                    disabled={!activeDetail}
-                    onClick={() => setCoverPickerOpen(true)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:bg-[#0b0d12]/85 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <ImagePlus className="h-3.5 w-3.5" />
-                    Change Cover
-                  </button>
-                  {heroItem.cover_audit?.status === "flagged" && (
-                    <span className="rounded-lg bg-amber-500/20 px-2 py-2 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
-                      Flag
-                    </span>
-                  )}
-                  {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
-                    <span className="rounded-lg bg-emerald-500/20 px-2 py-2 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
-                      HD
-                    </span>
-                  )}
-                </div>
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span>
+                  {navIndex + 1} / {navReleaseIds.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next release"
+                  disabled={nextReleaseId === null}
+                  onClick={() => nextReleaseId !== null && navigateSibling(nextReleaseId, "next")}
+                  className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
               </div>
+            )}
+            {heroItem && (
+              <a
+                href={`https://www.discogs.com/release/${heroItem.release_id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+              >
+                Discogs <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+        </div>
 
-              {/* Identity, Tags & KPI Cards */}
-              <div className="min-w-0 flex-1 space-y-3.5">
-                <div
-                  key={`meta-${releaseId}`}
-                  data-testid="release-hero-meta"
-                  className={`space-y-3.5 ${metaAnimClass}`}
+        {error && (
+          <div className="mb-4 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-4 py-3 text-xs text-[#f6f1e8]">
+            {error}
+          </div>
+        )}
+
+        {!heroItem && loading && (
+          <div className="py-28 text-center font-serif italic text-base text-[rgba(246,241,232,0.68)]">
+            Loading pressing…
+          </div>
+        )}
+
+        {heroItem && (
+          <div className="grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0">
+            {/* LEFT GATEFOLD: Multi-LP Spinning Disc Stage + Swatch Chips */}
+            <div className="flex flex-col items-center justify-start gap-5 pt-4 lg:sticky lg:top-8 lg:self-start lg:pr-8 lg:pt-12">
+              <VinylStage
+                ref={vinylStageRef}
+                releaseId={releaseId}
+                title={heroItem.title}
+                coverSrc={heroItem.cover_image || heroItem.thumb}
+                pressing={pressing}
+                activeDiscIdx={activeDiscIdx}
+                onSelectDisc={handleSelectDisc}
+                heroCoverRef={heroCoverRef}
+                enterDelayMs={enterMode === "morph" ? phys.discDelay : 80}
+                skipFanEnter={enterMode === "none"}
+                isClosing={isClosing}
+                animateMetaClass={metaAnimClass}
+              />
+
+              <div className={`flex items-center gap-2 ${metaAnimClass}`}>
+                <button
+                  type="button"
+                  disabled={!activeDetail}
+                  onClick={() => setCoverPickerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <h1 className="text-xl font-bold leading-tight tracking-tight text-white sm:text-2xl lg:text-3xl xl:text-4xl">
-                    {heroItem.title}
-                  </h1>
-                  <p className="flex flex-wrap items-center gap-x-1 text-base font-medium text-amber-300">
-                    {(() => {
-                      const cleanArtists = extractCleanArtists(heroItem.artists);
-                      if (cleanArtists.length === 0) return "Unknown Artist";
-                      return cleanArtists.map((artist, idx) => {
-                        const isVarious =
-                          artist.toLowerCase() === "various" ||
-                          artist.toLowerCase() === "various artists";
-                        return (
-                          <span key={artist} className="inline-flex items-center">
-                            {onFilterArtist && !isVarious ? (
-                              <button
-                                type="button"
-                                onClick={() => onFilterArtist(artist)}
-                                className="hover:text-amber-200 hover:underline"
-                              >
-                                {artist}
-                              </button>
-                            ) : (
-                              <span>{artist}</span>
-                            )}
-                            {idx < cleanArtists.length - 1 && (
-                              <span className="text-amber-300/60">,</span>
-                            )}
-                          </span>
-                        );
-                      });
-                    })()}
-                  </p>
+                  <ImagePlus className="h-3 w-3" />
+                  Change Cover
+                </button>
+                {heroItem.cover_audit?.status === "flagged" && (
+                  <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
+                    Flag
+                  </span>
+                )}
+                {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
+                  <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
+                    HD
+                  </span>
+                )}
+              </div>
+            </div>
 
-                {/* Franchise / Series chip & inline editor */}
-                <div>
+            {/* RIGHT GATEFOLD: Editorial Metadata, Tracklist & Ledger */}
+            <div className="flex flex-col lg:border-l lg:border-[rgba(246,241,232,0.12)] lg:pl-12 lg:pt-6">
+              <div
+                key={`meta-${releaseId}`}
+                data-testid="release-hero-meta"
+                className={`space-y-3 ${metaAnimClass}`}
+              >
+                <div className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--detail-accent)]">
+                  {pressing.label} · {pressing.discCount}{" "}
+                  {pressing.discCount === 1 ? "Vinyl" : "Vinyls"}
+                </div>
+
+                <h1 className="font-serif text-[30px] font-medium leading-[1.08] tracking-[-0.015em] text-[#f6f1e8] sm:text-[38px]">
+                  {heroItem.title}
+                </h1>
+
+                <p className="flex flex-wrap items-center gap-x-1 font-serif text-[17px] italic text-[rgba(246,241,232,0.74)]">
+                  {(() => {
+                    const cleanArtists = extractCleanArtists(heroItem.artists);
+                    if (cleanArtists.length === 0) return "Unknown Artist";
+                    return cleanArtists.map((artist, idx) => {
+                      const isVarious =
+                        artist.toLowerCase() === "various" ||
+                        artist.toLowerCase() === "various artists";
+                      return (
+                        <span key={artist} className="inline-flex items-center">
+                          {onFilterArtist && !isVarious ? (
+                            <button
+                              type="button"
+                              onClick={() => onFilterArtist(artist)}
+                              className="hover:text-[#f6f1e8] hover:underline"
+                            >
+                              {artist}
+                            </button>
+                          ) : (
+                            <span>{artist}</span>
+                          )}
+                          {idx < cleanArtists.length - 1 && (
+                            <span className="opacity-60">,</span>
+                          )}
+                        </span>
+                      );
+                    });
+                  })()}
+                  {heroItem.year ? (
+                    <span className="opacity-70"> · {heroItem.year}</span>
+                  ) : null}
+                </p>
+
+                {/* Inline Franchise Tag / Editor */}
+                <div className="pt-0.5">
                   {editingSeries && activeDetail ? (
                     <form
                       onSubmit={(e) => {
@@ -1028,15 +1119,15 @@ export function ReleaseDetailPage({
                         list="release-series-options"
                         value={seriesDraftName}
                         onChange={(e) => setSeriesDraftName(e.target.value)}
-                        placeholder="e.g. Demon Slayer, NieR, Mobile Suit Gundam"
+                        placeholder="e.g. Demon Slayer, NieR, Gundam"
                         aria-label="Franchise name"
-                        className="w-56 rounded-lg border border-white/15 bg-[#0d1119] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                        className="w-56 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[#15120f]/90 px-2.5 py-1.5 text-xs text-[#f6f1e8] placeholder:text-[#796d5e] focus:border-[var(--detail-accent)] focus:outline-none"
                       />
                       <select
                         aria-label="Franchise media type"
                         value={seriesDraftMedia}
                         onChange={(e) => setSeriesDraftMedia(e.target.value as SeriesMediaType)}
-                        className="rounded-lg border border-white/15 bg-[#0d1119] px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
+                        className="rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[#15120f]/90 px-2.5 py-1.5 text-xs text-[#f6f1e8] focus:border-[var(--detail-accent)] focus:outline-none"
                       >
                         <option value="anime">Anime</option>
                         <option value="game">Game</option>
@@ -1047,7 +1138,7 @@ export function ReleaseDetailPage({
                       <button
                         type="submit"
                         disabled={savingSeries}
-                        className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                        className="rounded-[2px] bg-[#d6a054] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#161310] disabled:opacity-50"
                       >
                         Save
                       </button>
@@ -1056,7 +1147,7 @@ export function ReleaseDetailPage({
                           type="button"
                           disabled={savingSeries}
                           onClick={() => handleSaveSeries(null, "other")}
-                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                          className="rounded-[2px] border border-[#d98276]/45 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[#d98276] disabled:opacity-50"
                         >
                           Clear
                         </button>
@@ -1069,28 +1160,28 @@ export function ReleaseDetailPage({
                           setSeriesDraftName(activeDetail.series?.name ?? "");
                           setSeriesDraftMedia(activeDetail.series?.media_type ?? "other");
                         }}
-                        className="rounded-lg border border-white/15 bg-[#0d1119] px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                        className="rounded-[2px] border border-[rgba(246,241,232,0.20)] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.72)]"
                       >
                         Cancel
                       </button>
                     </form>
                   ) : heroItem.series ? (
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       {onFilterSeries ? (
                         <button
                           type="button"
                           onClick={() => onFilterSeries(heroItem.series!.name)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-[#0d1119]/85 px-2.5 py-1 font-medium text-sky-300 hover:border-sky-300/60 hover:text-sky-200"
+                          className="inline-flex items-center gap-2 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.3)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)]"
                         >
                           <span>Franchise: {heroItem.series.name}</span>
-                          <span className="text-[10px] text-sky-400/85">
+                          <span className="text-[var(--detail-accent)]">
                             {mediaTypeLabel(heroItem.series.media_type)}
                           </span>
                         </button>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-[#0d1119]/85 px-2.5 py-1 font-medium text-sky-300">
+                        <span className="inline-flex items-center gap-2 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.3)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8]">
                           <span>Franchise: {heroItem.series.name}</span>
-                          <span className="text-[10px] text-sky-400/85">
+                          <span className="text-[var(--detail-accent)]">
                             {mediaTypeLabel(heroItem.series.media_type)}
                           </span>
                         </span>
@@ -1104,7 +1195,7 @@ export function ReleaseDetailPage({
                           setSeriesDraftMedia(heroItem.series?.media_type ?? "other");
                           setEditingSeries(true);
                         }}
-                        className="rounded-lg bg-[#0d1119]/80 p-1.5 text-slate-400 ring-1 ring-white/10 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-[2px] border border-[rgba(246,241,232,0.16)] p-1 text-[rgba(246,241,232,0.65)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-40"
                       >
                         <Pencil className="h-3 w-3" />
                       </button>
@@ -1118,1025 +1209,1043 @@ export function ReleaseDetailPage({
                         setSeriesDraftMedia("other");
                         setEditingSeries(true);
                       }}
-                      className="rounded-lg border border-dashed border-white/25 bg-[#0d1119]/60 px-2.5 py-1 text-xs text-slate-300 hover:border-sky-400/50 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-[2px] border border-dashed border-[rgba(246,241,232,0.24)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.7)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-40"
                     >
                       + Add Franchise
                     </button>
                   )}
                 </div>
 
-                {/* Release Metadata Pills */}
-                <div className="flex flex-wrap gap-1.5 text-[11px]">
-                  {heroItem.year && (
-                    <span className="rounded-md border border-white/10 bg-[#0d1119]/85 px-2 py-0.5 font-mono text-slate-200">
-                      {heroItem.year}
-                    </span>
+                {/* Hairline Valuation Ledger */}
+                <div className="mt-4 border-y border-[rgba(246,241,232,0.16)] py-3 font-mono text-[10.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] tabular-nums sm:text-[11px]">
+                  <span>
+                    Paid {heroItem.purchase ? formatUsd(heroItem.purchase.price_usd) : "—"}
+                  </span>
+                  <span className="mx-2 opacity-40">·</span>
+                  <span>
+                    Market ({valueSourceLabel(heroItem.valuation.value_source)}){" "}
+                    {formatUsd(heroItem.valuation.fallback_value)}
+                  </span>
+                  <span className="mx-2 opacity-40">·</span>
+                  <span
+                    className={
+                      heroItem.valuation.gain_usd === null
+                        ? "opacity-60"
+                        : heroItem.valuation.gain_usd >= 0
+                          ? "text-[#85c299]"
+                          : "text-[#d98276]"
+                    }
+                  >
+                    {heroItem.valuation.gain_pct !== null
+                      ? formatPct(heroItem.valuation.gain_pct)
+                      : "—"}
+                  </span>
+                  {heroItem.labels[0]?.catno && (
+                    <>
+                      <span className="mx-2 opacity-40">·</span>
+                      <span className="opacity-75">{heroItem.labels[0].catno}</span>
+                    </>
                   )}
-                  {heroItem.labels.slice(0, 3).map((lbl, idx) => (
-                    <span
-                      key={`${lbl.name}-${idx}`}
-                      className="rounded-md border border-white/10 bg-[#0d1119]/85 px-2 py-0.5 text-slate-200"
-                    >
-                      {lbl.name}
-                      {lbl.catno ? ` · ${lbl.catno}` : ""}
-                    </span>
-                  ))}
-                  {heroItem.styles.map((s) => (
-                    <span
-                      key={s}
-                      className="rounded-md border border-amber-500/35 bg-[#1a1610]/90 px-2 py-0.5 text-amber-300"
-                    >
+                </div>
+
+                {/* Quiet format/style/community row */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px] tracking-[0.04em] text-[rgba(246,241,232,0.58)] tabular-nums">
+                  {heroItem.styles.slice(0, 3).map((s) => (
+                    <span key={s} className="text-[var(--detail-accent)]">
                       {s}
                     </span>
                   ))}
-                  {extractFormatTags(heroItem.formats).slice(0, 4).map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-md border border-white/10 bg-[#0d1119]/80 px-2 py-0.5 text-slate-300"
-                    >
-                      {t}
-                    </span>
+                  {extractFormatTags(heroItem.formats).slice(0, 3).map((t) => (
+                    <span key={t}>{t}</span>
                   ))}
-                </div>
-
-                {/* KPI Valuation Cards */}
-                <div className="grid max-w-2xl grid-cols-3 gap-2 pt-1 sm:gap-3">
-                  <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                      Paid
-                    </div>
-                    <div className="mt-1 font-mono text-base font-bold text-white tabular-nums sm:text-lg lg:text-xl">
-                      {heroItem.purchase ? formatUsd(heroItem.purchase.price_usd) : "—"}
-                    </div>
-                  </div>
-                  <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                      Market ({valueSourceLabel(heroItem.valuation.value_source)})
-                    </div>
-                    <div className="mt-1 font-mono text-base font-bold text-white tabular-nums sm:text-lg lg:text-xl">
-                      {formatUsd(heroItem.valuation.fallback_value)}
-                    </div>
-                  </div>
-                  <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                      Gain / Loss
-                    </div>
-                    <div
-                      className={`mt-1 font-mono text-base font-bold tabular-nums sm:text-lg lg:text-xl ${
-                        heroItem.valuation.gain_usd === null
-                          ? "text-slate-500"
-                          : heroItem.valuation.gain_usd >= 0
-                            ? "text-emerald-400"
-                            : "text-rose-400"
-                      }`}
-                    >
-                      {heroItem.valuation.gain_pct !== null
-                        ? formatPct(heroItem.valuation.gain_pct)
-                        : "—"}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Community Metrics */}
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-300">
-                  <span>
-                    Have:{" "}
-                    <strong className="font-mono text-white">
-                      {activeDetail?.community.have ?? "—"}
-                    </strong>
-                  </span>
-                  <span>
-                    Want:{" "}
-                    <strong className="font-mono text-white">
-                      {activeDetail?.community.want ?? "—"}
-                    </strong>
-                  </span>
-                  <span>
-                    Community:{" "}
-                    <strong className="font-mono text-white">
-                      {activeDetail?.community.rating
-                        ? activeDetail.community.rating.toFixed(2)
-                        : "—"}
-                    </strong>
-                  </span>
-                  <span>
-                    For sale:{" "}
-                    <strong className="font-mono text-white">{heroItem.num_for_sale ?? "—"}</strong>
-                  </span>
-                  <span>
-                    Added:{" "}
-                    <strong className="font-mono text-white">
-                      {formatDateShort(heroItem.date_added)}
-                    </strong>
-                  </span>
+                  <span>Have {activeDetail?.community.have ?? "—"}</span>
+                  <span>Want {activeDetail?.community.want ?? "—"}</span>
+                  <span>For sale {heroItem.num_for_sale ?? "—"}</span>
+                  <span>Added {formatDateShort(heroItem.date_added)}</span>
                   {heroItem.rating > 0 && (
-                    <span className="inline-flex items-center gap-1 text-amber-300">
-                      <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                    <span className="inline-flex items-center gap-1 text-[var(--detail-accent)]">
+                      <Star className="h-3 w-3 fill-current" />
                       {heroItem.rating}/5
                     </span>
                   )}
                 </div>
-                </div>
-              </div>
-          </section>
-
-          <div key={`body-${releaseId}`} className={`space-y-6 ${bodyAnimClass}`}>
-          {/* View Sub-Tabs */}
-          <div className="border-b border-white/10 pb-3">
-            <div
-              ref={detailTabPillRef}
-              className="relative inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0d12]/55 p-1"
-            >
-              {detailTabPill.width > 0 && (
-                <span
-                  aria-hidden="true"
-                  data-testid="detail-subtab-pill"
-                  className="nav-pill-indicator pointer-events-none absolute inset-y-1 left-0 rounded-lg bg-amber-500 shadow-sm"
-                  style={{
-                    width: `${detailTabPill.width}px`,
-                    transform: `translate3d(${detailTabPill.left}px, 0, 0)`,
-                    transition: detailTabPill.ready
-                      ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
-                      : "none",
-                  }}
-                />
-              )}
-              <button
-                ref={setDetailTabItemRef("overview")}
-                type="button"
-                onClick={() => setActiveTab("overview")}
-                className={`relative z-10 rounded-lg px-4 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
-                  activeTab === "overview"
-                    ? detailTabPill.width > 0
-                      ? "text-slate-950"
-                      : "bg-amber-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                Overview
-              </button>
-              <button
-                ref={setDetailTabItemRef("manage")}
-                type="button"
-                onClick={() => setActiveTab("manage")}
-                className={`relative z-10 inline-flex items-center gap-2 rounded-lg px-4 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
-                  activeTab === "manage"
-                    ? detailTabPill.width > 0
-                      ? "text-slate-950"
-                      : "bg-amber-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                <span>Manage & Ledger</span>
-                {receiptsCount > 0 ? (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
-                      activeTab === "manage"
-                        ? "bg-slate-950 text-amber-400"
-                        : "bg-white/10 text-slate-200"
-                    }`}
-                  >
-                    {receiptsCount}
-                  </span>
-                ) : !heroItem.purchase ? (
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      activeTab === "manage" ? "bg-slate-950" : "bg-amber-400"
-                    }`}
-                    title="Purchase details missing"
-                  />
-                ) : null}
-              </button>
-            </div>
-          </div>
-
-          {!activeDetail && loading && (
-            <div className="min-h-[240px]" aria-busy="true" />
-          )}
-
-          {/* Overview Tab (Unified Open Canvas with Hairline Dividers) */}
-          {activeDetail && activeTab === "overview" && (
-            <div
-              key="overview"
-              className={`${subTabAnimClass} grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0`}
-            >
-              <div className="space-y-7 lg:col-span-7 lg:border-r lg:border-white/10 lg:pr-8">
-                {/* Tracklist */}
-                <section>
-                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <Music2 className="h-4 w-4 text-amber-400" />
-                    Tracklist ({activeDetail.tracklist.filter((t) => t.type !== "heading").length})
-                  </h2>
-                  {activeDetail.tracklist.length > 0 ? (
-                    <div className="divide-y divide-white/[0.06] text-xs">
-                      {activeDetail.tracklist.map((t, i) =>
-                        t.type === "heading" ? (
-                          <div key={i} className="pb-1.5 pt-3 font-semibold text-amber-300">
-                            {t.title}
-                          </div>
-                        ) : (
-                          <div
-                            key={i}
-                            className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-white/[0.04]"
-                          >
-                            <div className="flex min-w-0 items-center gap-3">
-                              <span className="w-8 shrink-0 font-mono text-[11px] text-slate-500">
-                                {t.position}
-                              </span>
-                              <span className="truncate text-slate-200">{t.title}</span>
-                            </div>
-                            <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
-                              {t.duration}
-                            </span>
-                          </div>
-                        ),
-                      )}
-                    </div>
-                  ) : (
-                    <p className="py-6 text-center text-xs text-slate-500">
-                      No tracklist metadata synced yet.
-                    </p>
-                  )}
-                </section>
-
-                {/* Videos */}
-                {activeDetail.videos.length > 0 && (
-                  <section className="border-t border-white/10 pt-6">
-                    <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                      <Video className="h-4 w-4 text-amber-400" />
-                      Videos ({activeDetail.videos.length})
-                    </h2>
-                    <div className="space-y-1 text-xs">
-                      {activeDetail.videos.slice(0, 12).map((v, i) => (
-                        <a
-                          key={i}
-                          href={v.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-slate-300 transition hover:bg-white/[0.05] hover:text-amber-300"
-                        >
-                          <span className="truncate">{v.title || v.url}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-                        </a>
-                      ))}
-                    </div>
-                  </section>
-                )}
               </div>
 
-              <div className="space-y-7 lg:col-span-5 lg:pl-8">
-                {/* Price History */}
-                <section>
-                  <div className="mb-3 flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-white">Price History</h2>
-                    <span className="text-[11px] text-slate-400">
-                      {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.07] bg-[#0b0d12]/45 p-4">
-                    {chartData.length >= 2 ? (
-                      <DrawerPriceChart
-                        data={chartData}
-                        gradientId="relPriceGrad"
-                        strokeColor={palette?.accent || "#f59e0b"}
-                        referenceValue={activeDetail.purchase?.price_usd ?? null}
-                        referenceLabel={
-                          activeDetail.purchase
-                            ? `Paid ${formatUsd(activeDetail.purchase.price_usd)}`
-                            : undefined
-                        }
-                        formatXAxis={formatMonthDay}
-                      />
-                    ) : (
-                      <p className="py-6 text-center text-xs text-slate-500">
-                        Not enough price snapshots yet for a chart.
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                {/* Pressing & Ownership Summary */}
-                <section className="space-y-4 border-t border-white/10 pt-6">
-                  <div className="flex items-center justify-between">
-                    <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-                      <Disc3 className="h-4 w-4 text-amber-400" />
-                      Pressing & Ownership
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("manage")}
-                      className="text-xs font-medium text-amber-400 hover:text-amber-300"
-                    >
-                      Edit Record & Ledger →
-                    </button>
-                  </div>
-
-                  <dl className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
-                      <dt className="text-[10px] uppercase tracking-wider text-slate-500">
-                        Media / Sleeve
-                      </dt>
-                      <dd className="mt-1 font-medium text-slate-200">
-                        {activeDetail.media_condition || "Unset"} /{" "}
-                        {activeDetail.sleeve_condition || "Unset"}
-                      </dd>
-                    </div>
-                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
-                      <dt className="text-[10px] uppercase tracking-wider text-slate-500">Folder</dt>
-                      <dd className="mt-1 font-medium text-slate-200">{currentFolderName}</dd>
-                    </div>
-                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
-                      <dt className="text-[10px] uppercase tracking-wider text-slate-500">
-                        Retailer & Date
-                      </dt>
-                      <dd className="mt-1 font-medium text-slate-200">
-                        {activeDetail.purchase
-                          ? `${activeDetail.purchase.retailer} · ${formatDateShort(activeDetail.purchase.purchase_date)}`
-                          : "No purchase logged"}
-                      </dd>
-                    </div>
-                    <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
-                      <dt className="text-[10px] uppercase tracking-wider text-slate-500">
-                        Receipts
-                      </dt>
-                      <dd className="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-slate-200">
-                        {receiptsCount > 0 ? (
-                          <span>
-                            {receiptsCount} archived
-                          </span>
-                        ) : activeDetail.purchase?.no_receipt ? (
-                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200">
-                            In-person / No receipt
-                          </span>
-                        ) : (
-                          <span className="text-slate-500">None</span>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  {receiptsCount > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {(activeDetail.receipts ?? []).map((rc) => (
-                        <a
-                          key={rc.id}
-                          href={rc.file_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0b0d12]/50 px-2.5 py-1.5 text-[11px] text-sky-300 hover:border-sky-400/50 hover:text-sky-200"
-                        >
-                          <FileText className="h-3 w-3 shrink-0" />
-                          <span className="max-w-[200px] truncate">{rc.filename}</span>
-                          <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-
-                  {(activeDetail.notes_text || activeDetail.purchase?.notes) && (
-                    <div className="space-y-2 border-t border-white/10 pt-3 text-xs">
-                      {activeDetail.purchase?.notes && (
-                        <div>
-                          <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                            Purchase Notes
-                          </div>
-                          <p className="mt-0.5 whitespace-pre-wrap text-slate-300">
-                            {activeDetail.purchase.notes}
-                          </p>
-                        </div>
-                      )}
-                      {activeDetail.notes_text && (
-                        <div>
-                          <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                            Discogs Notes
-                          </div>
-                          <p className="mt-0.5 whitespace-pre-wrap text-slate-300">
-                            {activeDetail.notes_text}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {activeDetail.identifiers.length > 0 && (
-                    <div className="space-y-1.5 border-t border-white/10 pt-3">
-                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                        Identifiers
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 text-[10px]">
-                        {activeDetail.identifiers.slice(0, 8).map((ident, idx) => (
-                          <span
-                            key={`${ident.type}-${ident.value}-${idx}`}
-                            className="rounded bg-[#0b0d12]/50 px-2 py-0.5 font-mono text-slate-400 ring-1 ring-white/[0.08]"
-                          >
-                            {ident.type}: {ident.value}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              </div>
-            </div>
-          )}
-
-          {/* Manage & Ledger Tab (Unified Open Canvas with Center Divider) */}
-          {activeDetail && activeTab === "manage" && (
-            <div
-              key="manage"
-              className={`${subTabAnimClass} grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0`}
-            >
-              {/* Left Column: Purchase Ledger + Archived Receipts */}
-              <div className="space-y-7 md:border-r md:border-white/10 md:pr-8">
-                <section>
-                  <h2 className="mb-3 text-sm font-semibold text-white">
-                    Purchase Ledger (Local)
-                  </h2>
-                  <form onSubmit={handleSavePurchase} className="space-y-3">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <label className="block">
-                        <span className="text-[11px] text-slate-400">Paid Total (USD)</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          required
-                          value={paidUsd}
-                          onChange={(e) => setPaidUsd(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                          placeholder="0.00"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="text-[11px] text-slate-400">Retailer</span>
-                        <input
-                          type="text"
-                          required
-                          list="retailer-options"
-                          value={retailer}
-                          onChange={(e) => setRetailer(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-                          placeholder="e.g. Laced Records"
-                        />
-                        <datalist id="retailer-options">
-                          {retailers.map((r) => (
-                            <option key={r} value={r} />
-                          ))}
-                        </datalist>
-                      </label>
-                      <label className="block">
-                        <span className="text-[11px] text-slate-400">Purchase Date</span>
-                        <input
-                          type="date"
-                          value={purchaseDate}
-                          onChange={(e) => setPurchaseDate(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                    <label className="block">
-                      <span className="text-[11px] text-slate-400">Purchase Notes</span>
-                      <input
-                        type="text"
-                        value={purchaseNotes}
-                        onChange={(e) => setPurchaseNotes(e.target.value)}
-                        placeholder="Order #, shipping breakdown, condition..."
-                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex items-center gap-2 text-xs text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={noReceipt}
-                        onChange={(e) => setNoReceipt(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0d12]/75 accent-amber-500"
-                      />
-                      In-person / no receipt expected
-                    </label>
-                    <FxShippingCalc
-                      fxRates={fxRates}
-                      onApply={(usd, snippet, currency, origAmt) => {
-                        setPaidUsd(usd.toFixed(2));
-                        setPurchaseCurrency(currency);
-                        setOrigAmount(origAmt);
-                        if (snippet) {
-                          setPurchaseNotes((prev) => (prev ? `${prev} | ${snippet}` : snippet));
-                        }
+              {/* Sliding brass underline sub-tabs */}
+              <div className={`mt-5 ${bodyAnimClass}`}>
+                <div
+                  ref={detailTabPillRef}
+                  className="relative flex items-center gap-6 border-b border-[rgba(246,241,232,0.12)]"
+                >
+                  {detailTabPill.width > 0 && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="detail-subtab-pill"
+                      className="nav-pill-indicator pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-[var(--detail-accent)]"
+                      style={{
+                        width: `${detailTabPill.width}px`,
+                        transform: `translate3d(${detailTabPill.left}px, 0, 0)`,
+                        transition: detailTabPill.ready
+                          ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                          : "none",
                       }}
                     />
-                    <div className="flex items-center justify-between pt-1">
-                      {activeDetail.purchase ? (
+                  )}
+                  <button
+                    ref={setDetailTabItemRef("overview")}
+                    type="button"
+                    onClick={() => setActiveTab("overview")}
+                    className={`relative z-10 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
+                      activeTab === "overview"
+                        ? "text-[#f6f1e8]"
+                        : "text-[rgba(246,241,232,0.56)] hover:text-[rgba(246,241,232,0.9)]"
+                    }`}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    ref={setDetailTabItemRef("manage")}
+                    type="button"
+                    onClick={() => setActiveTab("manage")}
+                    className={`relative z-10 inline-flex items-center gap-2 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
+                      activeTab === "manage"
+                        ? "text-[#f6f1e8]"
+                        : "text-[rgba(246,241,232,0.56)] hover:text-[rgba(246,241,232,0.9)]"
+                    }`}
+                  >
+                    <span>Manage &amp; Ledger</span>
+                    {receiptsCount > 0 ? (
+                      <span className="rounded-[2px] bg-[rgba(246,241,232,0.12)] px-1.5 py-px font-mono text-[9.5px] text-[#f6f1e8] tabular-nums">
+                        {receiptsCount}
+                      </span>
+                    ) : !heroItem.purchase ? (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-[#d6a054]"
+                        title="Purchase details missing"
+                      />
+                    ) : null}
+                  </button>
+                </div>
+
+                {!activeDetail && loading && <div className="min-h-[240px]" aria-busy="true" />}
+
+                {/* OVERVIEW PANE */}
+                {activeDetail && activeTab === "overview" && (
+                  <div key="overview" className={`mt-5 space-y-6 ${subTabAnimClass}`}>
+                    {/* Tracklist (filtered by active LP when lettered sides exist) */}
+                    <section>
+                      {discSides.length > 0 && shownDisc && !showAllTracks ? (
+                        <div>
+                          <div className="mb-3 flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
+                            <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/25"
+                                style={{
+                                  background:
+                                    shownDisc.finish === "split"
+                                      ? `linear-gradient(135deg, ${shownDisc.base} 50%, ${shownDisc.secondary} 50%)`
+                                      : shownDisc.base,
+                                }}
+                              />
+                              <span className="truncate">
+                                LP {shownDiscIdx + 1} · {shownDisc.label}
+                              </span>
+                            </span>
+                            <div className="flex shrink-0 items-center gap-3">
+                              {shownSides.length > 0 && (
+                                <span className="text-[var(--detail-accent)]">
+                                  {shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")}
+                                </span>
+                              )}
+                              {pressing.discs.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAllTracks(true)}
+                                  className="text-[rgba(246,241,232,0.58)] hover:text-[#f6f1e8]"
+                                >
+                                  All
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {shownSides.length > 0 ? (
+                            <div className="space-y-4">
+                              {shownSides.map((grp) => (
+                                <div key={grp.side}>
+                                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                                    {grp.side}
+                                  </div>
+                                  <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
+                                    {grp.tracks.map((t, i) => (
+                                      <li
+                                        key={`${grp.side}-${i}`}
+                                        className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[13.5px] text-[rgba(246,241,232,0.92)]"
+                                      >
+                                        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+                                          {t.position}
+                                        </span>
+                                        <span className="truncate">{t.title}</span>
+                                        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+                                          {t.duration}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
+                              No tracks mapped to LP {shownDiscIdx + 1}.{" "}
+                              <button
+                                type="button"
+                                onClick={() => setShowAllTracks(true)}
+                                className="text-[var(--detail-accent)] hover:underline"
+                              >
+                                Show full tracklist
+                              </button>
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="mb-2.5 flex items-center justify-between">
+                            <h2 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                              <Music2 className="h-3.5 w-3.5" />
+                              Tracklist (
+                              {activeDetail.tracklist.filter((t) => t.type !== "heading").length})
+                            </h2>
+                            {discSides.length > 0 && showAllTracks && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllTracks(false)}
+                                className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
+                              >
+                                LP {shownDiscIdx + 1} only
+                              </button>
+                            )}
+                          </div>
+                          {activeDetail.tracklist.length > 0 ? (
+                            <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+                              {activeDetail.tracklist.map((t, i) =>
+                                t.type === "heading" ? (
+                                  <div
+                                    key={i}
+                                    className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
+                                  >
+                                    {t.title}
+                                  </div>
+                                ) : (
+                                  <div
+                                    key={i}
+                                    className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
+                                  >
+                                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+                                      {t.position}
+                                    </span>
+                                    <span className="truncate">{t.title}</span>
+                                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+                                      {t.duration}
+                                    </span>
+                                  </div>
+                                ),
+                              )}
+                            </div>
+                          ) : (
+                            <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">
+                              No tracklist metadata synced yet.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Market Price Trend */}
+                    <section className="border-t border-[rgba(246,241,232,0.12)] pt-5">
+                      <div className="mb-2 flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
+                        <span>Market Price Trend</span>
+                        <span>
+                          {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      {chartData.length >= 2 ? (
+                        <DrawerPriceChart
+                          data={chartData}
+                          gradientId="relPriceGrad"
+                          strokeColor={accentColor}
+                          referenceValue={activeDetail.purchase?.price_usd ?? null}
+                          referenceLabel={
+                            activeDetail.purchase
+                              ? `Paid ${formatUsd(activeDetail.purchase.price_usd)}`
+                              : undefined
+                          }
+                          formatXAxis={formatMonthDay}
+                        />
+                      ) : (
+                        <p className="py-4 text-xs text-[rgba(246,241,232,0.52)]">
+                          Not enough price snapshots yet for a chart.
+                        </p>
+                      )}
+                    </section>
+
+                    {/* Pressing & Ownership Summary */}
+                    <section className="space-y-3 border-t border-[rgba(246,241,232,0.12)] pt-5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
+                          Pressing &amp; Ownership
+                        </span>
                         <button
                           type="button"
-                          onClick={handleClearPurchase}
-                          disabled={savingPurchase}
-                          className="text-xs text-rose-400 hover:text-rose-300"
+                          onClick={() => setActiveTab("manage")}
+                          className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--detail-accent)] hover:underline"
                         >
-                          Clear purchase entry
+                          Edit Ledger →
                         </button>
-                      ) : (
-                        <span />
-                      )}
-                      <button
-                        type="submit"
-                        disabled={savingPurchase}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        {savingPurchase ? "Saving..." : "Save Purchase"}
-                      </button>
-                    </div>
-                  </form>
-                </section>
+                      </div>
+                      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-xs">
+                        <div>
+                          <dt className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.5)]">
+                            Media / Sleeve
+                          </dt>
+                          <dd className="mt-0.5 text-[#f6f1e8]">
+                            {activeDetail.media_condition || "Unset"} /{" "}
+                            {activeDetail.sleeve_condition || "Unset"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.5)]">
+                            Folder
+                          </dt>
+                          <dd className="mt-0.5 text-[#f6f1e8]">{currentFolderName}</dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.5)]">
+                            Retailer &amp; Date
+                          </dt>
+                          <dd className="mt-0.5 text-[#f6f1e8]">
+                            {activeDetail.purchase
+                              ? `${activeDetail.purchase.retailer} · ${formatDateShort(activeDetail.purchase.purchase_date)}`
+                              : "No purchase logged"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.5)]">
+                            Receipts
+                          </dt>
+                          <dd className="mt-0.5 text-[#f6f1e8]">
+                            {receiptsCount > 0
+                              ? `${receiptsCount} archived`
+                              : activeDetail.purchase?.no_receipt
+                                ? "In-person / No receipt"
+                                : "None"}
+                          </dd>
+                        </div>
+                      </dl>
 
-                {/* Archived Receipts & Order Details */}
-                {(activeDetail.receipts ?? []).length > 0 && (
-                  <section className="border-t border-white/10 pt-6">
-                    <div className="mb-3 flex items-center justify-between">
-                      <h2 className="text-sm font-semibold text-white">
-                        Archived Receipts & Order Details ({(activeDetail.receipts ?? []).length})
+                      {receiptsCount > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {(activeDetail.receipts ?? []).map((rc) => (
+                            <a
+                              key={rc.id}
+                              href={rc.file_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.3)] px-2.5 py-1 font-mono text-[10px] text-[#f6f1e8] hover:border-[var(--detail-accent)]"
+                            >
+                              <FileText className="h-3 w-3 shrink-0 text-[var(--detail-accent)]" />
+                              <span className="max-w-[200px] truncate">{rc.filename}</span>
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+
+                      {(activeDetail.notes_text || activeDetail.purchase?.notes) && (
+                        <div className="space-y-2 border-t border-[rgba(246,241,232,0.08)] pt-3">
+                          {activeDetail.purchase?.notes && (
+                            <p className="font-serif text-[15px] italic leading-relaxed text-[rgba(246,241,232,0.82)]">
+                              “{activeDetail.purchase.notes}”
+                            </p>
+                          )}
+                          {activeDetail.notes_text && (
+                            <p className="whitespace-pre-wrap text-xs leading-relaxed text-[rgba(246,241,232,0.68)]">
+                              {activeDetail.notes_text}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {activeDetail.videos.length > 0 && (
+                        <div className="space-y-1 border-t border-[rgba(246,241,232,0.08)] pt-3">
+                          <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
+                            <Video className="h-3 w-3 text-[var(--detail-accent)]" />
+                            Videos ({activeDetail.videos.length})
+                          </div>
+                          {activeDetail.videos.slice(0, 6).map((v, i) => (
+                            <a
+                              key={i}
+                              href={v.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex items-center justify-between gap-2 py-1 text-xs text-[rgba(246,241,232,0.78)] hover:text-[var(--detail-accent)]"
+                            >
+                              <span className="truncate">{v.title || v.url}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0 opacity-50" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+
+                      {activeDetail.identifiers.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 border-t border-[rgba(246,241,232,0.08)] pt-3 font-mono text-[9.5px] text-[rgba(246,241,232,0.55)]">
+                          {activeDetail.identifiers.slice(0, 8).map((ident, idx) => (
+                            <span
+                              key={`${ident.type}-${ident.value}-${idx}`}
+                              className="rounded-[2px] border border-[rgba(246,241,232,0.10)] px-2 py-0.5"
+                            >
+                              {ident.type}: {ident.value}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+
+                {/* MANAGE & LEDGER PANE */}
+                {activeDetail && activeTab === "manage" && (
+                  <div key="manage" className={`mt-5 space-y-7 ${subTabAnimClass}`}>
+                    <section>
+                      <h2 className="mb-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                        Purchase Ledger (Local)
                       </h2>
-                    </div>
-                    <div className="space-y-2.5">
-                      {(activeDetail.receipts ?? []).map((receipt) => {
-                        const isPdf = receipt.content_type === "application/pdf";
-                        const isEditingRc = editingReceiptId === receipt.receipt_id;
-                        const isSavingRc = savingReceiptId === receipt.receipt_id;
-                        const parseOptNum = (raw: string): number | null => {
-                          const t = raw.trim();
-                          if (!t) return null;
-                          const n = Number(t);
-                          if (!Number.isFinite(n) || n < 0) {
-                            throw new Error("Receipt amounts must be non-negative numbers.");
-                          }
-                          return Math.round(n * 100) / 100;
-                        };
-                        return (
-                          <div
-                            key={receipt.id}
-                            className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3"
+                      <form onSubmit={handleSavePurchase} className="space-y-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                              Paid Total (USD)
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              required
+                              value={paidUsd}
+                              onChange={(e) => setPaidUsd(e.target.value)}
+                              className={`${inputCls} font-mono`}
+                              placeholder="0.00"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                              Retailer
+                            </span>
+                            <input
+                              type="text"
+                              required
+                              list="retailer-options"
+                              value={retailer}
+                              onChange={(e) => setRetailer(e.target.value)}
+                              className={inputCls}
+                              placeholder="e.g. Laced Records"
+                            />
+                            <datalist id="retailer-options">
+                              {retailers.map((r) => (
+                                <option key={r} value={r} />
+                              ))}
+                            </datalist>
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                              Purchase Date
+                            </span>
+                            <input
+                              type="date"
+                              value={purchaseDate}
+                              onChange={(e) => setPurchaseDate(e.target.value)}
+                              className={`${inputCls} font-mono`}
+                            />
+                          </label>
+                        </div>
+                        <label className="block">
+                          <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                            Purchase Notes
+                          </span>
+                          <input
+                            type="text"
+                            value={purchaseNotes}
+                            onChange={(e) => setPurchaseNotes(e.target.value)}
+                            placeholder="Order #, shipping breakdown, condition..."
+                            className={inputCls}
+                          />
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-[rgba(246,241,232,0.78)]">
+                          <input
+                            type="checkbox"
+                            checked={noReceipt}
+                            onChange={(e) => setNoReceipt(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded-[2px] border-[rgba(246,241,232,0.25)] bg-[#15120f] accent-[#d6a054]"
+                          />
+                          In-person / no receipt expected
+                        </label>
+                        <FxShippingCalc
+                          fxRates={fxRates}
+                          onApply={(usd, snippet, currency, origAmt) => {
+                            setPaidUsd(usd.toFixed(2));
+                            setPurchaseCurrency(currency);
+                            setOrigAmount(origAmt);
+                            if (snippet) {
+                              setPurchaseNotes((prev) => (prev ? `${prev} | ${snippet}` : snippet));
+                            }
+                          }}
+                        />
+                        <div className="flex items-center justify-between pt-1">
+                          {activeDetail.purchase ? (
+                            <button
+                              type="button"
+                              onClick={handleClearPurchase}
+                              disabled={savingPurchase}
+                              className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#d98276] hover:underline"
+                            >
+                              Clear purchase entry
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="submit"
+                            disabled={savingPurchase}
+                            className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3.5 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:brightness-110 disabled:opacity-50"
                           >
-                            <div className="flex items-start gap-3">
-                              <a
-                                href={receipt.file_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#2a3347] bg-[#131720] text-amber-300 hover:border-amber-400"
+                            <Save className="h-3.5 w-3.5" />
+                            {savingPurchase ? "Saving..." : "Save Purchase"}
+                          </button>
+                        </div>
+                      </form>
+                    </section>
+
+                    {(activeDetail.receipts ?? []).length > 0 && (
+                      <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
+                        <h2 className="mb-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                          Archived Receipts &amp; Order Details ({(activeDetail.receipts ?? []).length})
+                        </h2>
+                        <div className="space-y-2.5">
+                          {(activeDetail.receipts ?? []).map((receipt) => {
+                            const isPdf = receipt.content_type === "application/pdf";
+                            const isEditingRc = editingReceiptId === receipt.receipt_id;
+                            const isSavingRc = savingReceiptId === receipt.receipt_id;
+                            const parseOptNum = (raw: string): number | null => {
+                              const t = raw.trim();
+                              if (!t) return null;
+                              const n = Number(t);
+                              if (!Number.isFinite(n) || n < 0) {
+                                throw new Error("Receipt amounts must be non-negative numbers.");
+                              }
+                              return Math.round(n * 100) / 100;
+                            };
+                            return (
+                              <div
+                                key={receipt.id}
+                                className="space-y-2.5 rounded-[3px] border border-[rgba(242,236,225,0.14)] bg-[#1d1915] p-3"
                               >
-                                {isPdf ? (
-                                  <FileText className="h-5 w-5" />
-                                ) : (
-                                  <img
-                                    src={receipt.file_url}
-                                    alt={receipt.filename}
-                                    className="h-full w-full object-cover"
-                                  />
-                                )}
-                              </a>
-                              <div className="min-w-0 flex-1 space-y-1.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-start gap-3">
                                   <a
                                     href={receipt.file_url}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex min-w-0 items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200"
+                                    className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] text-[#d6a054] hover:border-[#d6a054]"
                                   >
-                                    <span className="truncate">{receipt.filename}</span>
-                                    <ExternalLink className="h-3 w-3 shrink-0" />
+                                    {isPdf ? (
+                                      <FileText className="h-5 w-5" />
+                                    ) : (
+                                      <img
+                                        src={receipt.file_url}
+                                        alt={receipt.filename}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    )}
                                   </a>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      aria-label={`Edit receipt ${receipt.filename}`}
-                                      disabled={
-                                        removingReceiptId !== null || savingReceiptId !== null
-                                      }
-                                      onClick={() => {
-                                        setError(null);
-                                        if (isEditingRc) {
-                                          setEditingReceiptId(null);
-                                          return;
-                                        }
-                                        setEditingReceiptId(receipt.receipt_id);
-                                        setRcDate(receipt.purchase_date ?? "");
-                                        setRcCurrency(receipt.currency ?? "");
-                                        setRcItemPrice(
-                                          receipt.item_price != null
-                                            ? String(receipt.item_price)
-                                            : "",
-                                        );
-                                        setRcShipping(
-                                          receipt.shipping_cost != null
-                                            ? String(receipt.shipping_cost)
-                                            : "",
-                                        );
-                                        setRcTax(
-                                          receipt.tax_amount != null
-                                            ? String(receipt.tax_amount)
-                                            : "",
-                                        );
-                                        setRcOrderTotal(
-                                          receipt.order_total != null
-                                            ? String(receipt.order_total)
-                                            : "",
-                                        );
-                                        setRcOrderNumber(receipt.order_number ?? "");
-                                        setRcRetailer(receipt.retailer_detected ?? "");
-                                      }}
-                                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] disabled:opacity-40 ${
-                                        isEditingRc
-                                          ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                                          : "border-[#2a3347] text-slate-300 hover:border-amber-500/40 hover:text-white"
-                                      }`}
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                      Edit
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label={`Remove receipt ${receipt.filename}`}
-                                      disabled={
-                                        removingReceiptId !== null || savingReceiptId !== null
-                                      }
-                                      onClick={async () => {
-                                        setRemovingReceiptId(receipt.receipt_id);
-                                        setError(null);
-                                        try {
-                                          await api.deleteReleaseReceipt(
-                                            activeDetail.release_id,
-                                            receipt.receipt_id,
-                                          );
-                                          setDetail((prev) =>
-                                            prev
-                                              ? {
-                                                  ...prev,
-                                                  receipts: (prev.receipts ?? []).filter(
-                                                    (r) => r.receipt_id !== receipt.receipt_id,
-                                                  ),
-                                                }
-                                              : prev,
-                                          );
-                                          if (editingReceiptId === receipt.receipt_id) {
-                                            setEditingReceiptId(null);
+                                  <div className="min-w-0 flex-1 space-y-1.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <a
+                                        href={receipt.file_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-[#f2ece1] hover:text-[#d6a054]"
+                                      >
+                                        <span className="truncate">{receipt.filename}</span>
+                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                      </a>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          aria-label={`Edit receipt ${receipt.filename}`}
+                                          disabled={
+                                            removingReceiptId !== null || savingReceiptId !== null
                                           }
-                                          showToast("Receipt unlinked");
-                                        } catch (err) {
-                                          setError(
-                                            err instanceof Error
-                                              ? err.message
-                                              : "Failed to unlink receipt",
-                                          );
-                                        } finally {
-                                          setRemovingReceiptId(null);
-                                        }
-                                      }}
-                                      className="inline-flex items-center gap-1 rounded-md border border-[#2a3347] px-2 py-0.5 text-[10px] text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                      Remove
-                                    </button>
+                                          onClick={() => {
+                                            setError(null);
+                                            if (isEditingRc) {
+                                              setEditingReceiptId(null);
+                                              return;
+                                            }
+                                            setEditingReceiptId(receipt.receipt_id);
+                                            setRcDate(receipt.purchase_date ?? "");
+                                            setRcCurrency(receipt.currency ?? "");
+                                            setRcItemPrice(
+                                              receipt.item_price != null
+                                                ? String(receipt.item_price)
+                                                : "",
+                                            );
+                                            setRcShipping(
+                                              receipt.shipping_cost != null
+                                                ? String(receipt.shipping_cost)
+                                                : "",
+                                            );
+                                            setRcTax(
+                                              receipt.tax_amount != null
+                                                ? String(receipt.tax_amount)
+                                                : "",
+                                            );
+                                            setRcOrderTotal(
+                                              receipt.order_total != null
+                                                ? String(receipt.order_total)
+                                                : "",
+                                            );
+                                            setRcOrderNumber(receipt.order_number ?? "");
+                                            setRcRetailer(receipt.retailer_detected ?? "");
+                                          }}
+                                          className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] disabled:opacity-40 ${
+                                            isEditingRc
+                                              ? "border-[#d6a054]/55 bg-[#d6a054]/15 text-[#d6a054]"
+                                              : "border-[rgba(242,236,225,0.16)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                                          }`}
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Remove receipt ${receipt.filename}`}
+                                          disabled={
+                                            removingReceiptId !== null || savingReceiptId !== null
+                                          }
+                                          onClick={async () => {
+                                            setRemovingReceiptId(receipt.receipt_id);
+                                            setError(null);
+                                            try {
+                                              await api.deleteReleaseReceipt(
+                                                activeDetail.release_id,
+                                                receipt.receipt_id,
+                                              );
+                                              setDetail((prev) =>
+                                                prev
+                                                  ? {
+                                                      ...prev,
+                                                      receipts: (prev.receipts ?? []).filter(
+                                                        (r) => r.receipt_id !== receipt.receipt_id,
+                                                      ),
+                                                    }
+                                                  : prev,
+                                              );
+                                              if (editingReceiptId === receipt.receipt_id) {
+                                                setEditingReceiptId(null);
+                                              }
+                                              showToast("Receipt unlinked");
+                                            } catch (err) {
+                                              setError(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : "Failed to unlink receipt",
+                                              );
+                                            } finally {
+                                              setRemovingReceiptId(null);
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] hover:border-[#d98276]/50 hover:text-[#d98276] disabled:opacity-40"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                          Remove
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#a39686]">
+                                      {receipt.order_number && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5 text-[#f2ece1]">
+                                          Order #{receipt.order_number}
+                                        </span>
+                                      )}
+                                      {receipt.purchase_date && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5">
+                                          Date {receipt.purchase_date}
+                                        </span>
+                                      )}
+                                      {receipt.retailer_detected && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5">
+                                          {receipt.retailer_detected}
+                                        </span>
+                                      )}
+                                      {receipt.item_price != null && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5">
+                                          Item{" "}
+                                          {formatReceiptAmount(receipt.item_price, receipt.currency)}
+                                        </span>
+                                      )}
+                                      {receipt.shipping_cost != null && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5">
+                                          Ship{" "}
+                                          {formatReceiptAmount(
+                                            receipt.shipping_cost,
+                                            receipt.currency,
+                                          )}
+                                        </span>
+                                      )}
+                                      {receipt.tax_amount != null && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5">
+                                          Tax{" "}
+                                          {formatReceiptAmount(receipt.tax_amount, receipt.currency)}
+                                        </span>
+                                      )}
+                                      {receipt.order_total != null && (
+                                        <span className="rounded-[2px] bg-[#15120f] px-1.5 py-0.5 text-[#85c299]">
+                                          Total{" "}
+                                          {formatReceiptAmount(
+                                            receipt.order_total,
+                                            receipt.currency,
+                                          )}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {receipt.evidence && (
+                                      <p className="font-serif text-[12px] italic text-[#796d5e]">
+                                        “{receipt.evidence}”
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                                  {receipt.order_number && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-200">
-                                      Order #{receipt.order_number}
-                                    </span>
-                                  )}
-                                  {receipt.purchase_date && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                      Date {receipt.purchase_date}
-                                    </span>
-                                  )}
-                                  {receipt.retailer_detected && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 text-slate-300">
-                                      {receipt.retailer_detected}
-                                    </span>
-                                  )}
-                                  {receipt.item_price != null && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                      Item {formatReceiptAmount(receipt.item_price, receipt.currency)}
-                                    </span>
-                                  )}
-                                  {receipt.shipping_cost != null && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                      Ship{" "}
-                                      {formatReceiptAmount(receipt.shipping_cost, receipt.currency)}
-                                    </span>
-                                  )}
-                                  {receipt.tax_amount != null && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-slate-300">
-                                      Tax {formatReceiptAmount(receipt.tax_amount, receipt.currency)}
-                                    </span>
-                                  )}
-                                  {receipt.order_total != null && (
-                                    <span className="rounded bg-[#171c28] px-1.5 py-0.5 font-mono text-emerald-300">
-                                      Total{" "}
-                                      {formatReceiptAmount(receipt.order_total, receipt.currency)}
-                                    </span>
-                                  )}
-                                </div>
-                                {receipt.evidence && (
-                                  <p className="text-[11px] italic text-slate-500">
-                                    “{receipt.evidence}”
-                                  </p>
+
+                                {isEditingRc && (
+                                  <form
+                                    onSubmit={async (e) => {
+                                      e.preventDefault();
+                                      setError(null);
+                                      let payload;
+                                      try {
+                                        payload = {
+                                          purchase_date: rcDate.trim() || null,
+                                          currency: rcCurrency.trim() || null,
+                                          item_price: parseOptNum(rcItemPrice),
+                                          shipping_cost: parseOptNum(rcShipping),
+                                          tax_amount: parseOptNum(rcTax),
+                                          order_total: parseOptNum(rcOrderTotal),
+                                          order_number: rcOrderNumber.trim() || null,
+                                          retailer_detected: rcRetailer.trim() || null,
+                                        };
+                                      } catch (err) {
+                                        setError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Invalid receipt values",
+                                        );
+                                        return;
+                                      }
+                                      setSavingReceiptId(receipt.receipt_id);
+                                      try {
+                                        const updated = await api.updateReleaseReceipt(
+                                          activeDetail.release_id,
+                                          receipt.receipt_id,
+                                          payload,
+                                        );
+                                        setDetail((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                receipts: (prev.receipts ?? []).map((r) =>
+                                                  r.receipt_id === receipt.receipt_id ? updated : r,
+                                                ),
+                                              }
+                                            : prev,
+                                        );
+                                        setEditingReceiptId(null);
+                                        showToast("Receipt details updated");
+                                      } catch (err) {
+                                        setError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Failed to update receipt details",
+                                        );
+                                      } finally {
+                                        setSavingReceiptId(null);
+                                      }
+                                    }}
+                                    className="space-y-2 border-t border-[rgba(242,236,225,0.10)] pt-2.5"
+                                  >
+                                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Date
+                                        </span>
+                                        <input
+                                          type="date"
+                                          value={rcDate}
+                                          onChange={(e) => setRcDate(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Currency
+                                        </span>
+                                        <input
+                                          type="text"
+                                          placeholder="USD"
+                                          value={rcCurrency}
+                                          onChange={(e) => setRcCurrency(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Item Price
+                                        </span>
+                                        <input
+                                          type="number"
+                                          step="0.01"
+                                          min="0"
+                                          value={rcItemPrice}
+                                          onChange={(e) => setRcItemPrice(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Shipping
+                                        </span>
+                                        <input
+                                          type="number"
+                                          step="0.01"
+                                          min="0"
+                                          value={rcShipping}
+                                          onChange={(e) => setRcShipping(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Tax
+                                        </span>
+                                        <input
+                                          type="number"
+                                          step="0.01"
+                                          min="0"
+                                          value={rcTax}
+                                          onChange={(e) => setRcTax(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Order Total
+                                        </span>
+                                        <input
+                                          type="number"
+                                          step="0.01"
+                                          min="0"
+                                          value={rcOrderTotal}
+                                          onChange={(e) => setRcOrderTotal(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Order #
+                                        </span>
+                                        <input
+                                          type="text"
+                                          value={rcOrderNumber}
+                                          onChange={(e) => setRcOrderNumber(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 font-mono text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className="font-mono text-[9.5px] uppercase text-[#796d5e]">
+                                          Retailer
+                                        </span>
+                                        <input
+                                          type="text"
+                                          value={rcRetailer}
+                                          onChange={(e) => setRcRetailer(e.target.value)}
+                                          className="mt-0.5 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2 py-1 text-xs text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+                                        />
+                                      </label>
+                                    </div>
+                                    <div className="flex items-center justify-end gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingReceiptId(null)}
+                                        className="rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2.5 py-1 font-mono text-[10px] uppercase text-[#a39686] hover:text-[#f2ece1]"
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="submit"
+                                        disabled={isSavingRc}
+                                        className="inline-flex items-center gap-1 rounded-[2px] bg-[#d6a054] px-3 py-1 font-mono text-[10px] font-semibold uppercase text-[#161310] disabled:opacity-50"
+                                      >
+                                        <Check className="h-3 w-3" />
+                                        {isSavingRc ? "Saving..." : "Save"}
+                                      </button>
+                                    </div>
+                                  </form>
                                 )}
                               </div>
-                            </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
 
-                            {isEditingRc && (
-                              <form
-                                onSubmit={async (e) => {
-                                  e.preventDefault();
-                                  setError(null);
-                                  let payload;
-                                  try {
-                                    payload = {
-                                      purchase_date: rcDate.trim() || null,
-                                      currency: rcCurrency.trim() || null,
-                                      item_price: parseOptNum(rcItemPrice),
-                                      shipping_cost: parseOptNum(rcShipping),
-                                      tax_amount: parseOptNum(rcTax),
-                                      order_total: parseOptNum(rcOrderTotal),
-                                      order_number: rcOrderNumber.trim() || null,
-                                      retailer_detected: rcRetailer.trim() || null,
-                                    };
-                                  } catch (err) {
-                                    setError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Invalid receipt values",
-                                    );
-                                    return;
-                                  }
-                                  setSavingReceiptId(receipt.receipt_id);
-                                  try {
-                                    const updated = await api.updateReleaseReceipt(
-                                      activeDetail.release_id,
-                                      receipt.receipt_id,
-                                      payload,
-                                    );
-                                    setDetail((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            receipts: (prev.receipts ?? []).map((r) =>
-                                              r.receipt_id === receipt.receipt_id ? updated : r,
-                                            ),
-                                          }
-                                        : prev,
-                                    );
-                                    setEditingReceiptId(null);
-                                    showToast("Receipt details updated");
-                                  } catch (err) {
-                                    setError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Failed to update receipt details",
-                                    );
-                                  } finally {
-                                    setSavingReceiptId(null);
-                                  }
-                                }}
-                                className="space-y-2 border-t border-[#222938] pt-2.5"
+                    <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                          Discogs Entry (Live Sync)
+                        </h2>
+                        {!discogsConfigured && (
+                          <span className="font-mono text-[10px] text-[#d6a054]">
+                            Token not configured
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-3.5">
+                        <div>
+                          <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                            Rating
+                          </span>
+                          <div className="mt-1 flex items-center gap-1">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                aria-label={`Rate ${star} stars`}
+                                onClick={() => setRating(rating === star ? 0 : star)}
+                                className="rounded-[2px] p-1 hover:bg-white/10"
                               >
-                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Date</span>
-                                    <input
-                                      type="date"
-                                      value={rcDate}
-                                      onChange={(e) => setRcDate(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Currency</span>
-                                    <input
-                                      type="text"
-                                      placeholder="USD"
-                                      value={rcCurrency}
-                                      onChange={(e) => setRcCurrency(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Item Price</span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={rcItemPrice}
-                                      onChange={(e) => setRcItemPrice(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Shipping</span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={rcShipping}
-                                      onChange={(e) => setRcShipping(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Tax</span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={rcTax}
-                                      onChange={(e) => setRcTax(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Order Total</span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={rcOrderTotal}
-                                      onChange={(e) => setRcOrderTotal(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Order #</span>
-                                    <input
-                                      type="text"
-                                      value={rcOrderNumber}
-                                      onChange={(e) => setRcOrderNumber(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 font-mono text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                  <label className="block">
-                                    <span className="text-[10px] text-slate-400">Retailer</span>
-                                    <input
-                                      type="text"
-                                      value={rcRetailer}
-                                      onChange={(e) => setRcRetailer(e.target.value)}
-                                      className="mt-0.5 w-full rounded-lg border border-[#2a3347] bg-[#131720] px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
-                                    />
-                                  </label>
-                                </div>
-                                <div className="flex items-center justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingReceiptId(null)}
-                                    className="rounded-lg border border-[#2a3347] px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    type="submit"
-                                    disabled={isSavingRc}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-                                  >
-                                    <Check className="h-3 w-3" />
-                                    {isSavingRc ? "Saving..." : "Save"}
-                                  </button>
-                                </div>
-                              </form>
+                                <Star
+                                  className={`h-5 w-5 ${
+                                    star <= rating
+                                      ? "fill-[#d6a054] text-[#d6a054]"
+                                      : "text-[#796d5e]"
+                                  }`}
+                                />
+                              </button>
+                            ))}
+                            {rating > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setRating(0)}
+                                className="ml-2 font-mono text-[10px] uppercase text-[rgba(246,241,232,0.55)] hover:text-[#f6f1e8]"
+                              >
+                                Clear
+                              </button>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  </section>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                              Media Condition
+                            </span>
+                            <select
+                              value={mediaCond}
+                              onChange={(e) => setMediaCond(e.target.value)}
+                              className={inputCls}
+                            >
+                              <option value="">Unset</option>
+                              {mediaOpts.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                              Sleeve Condition
+                            </span>
+                            <select
+                              value={sleeveCond}
+                              onChange={(e) => setSleeveCond(e.target.value)}
+                              className={inputCls}
+                            >
+                              <option value="">Unset</option>
+                              {sleeveOpts.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                              Folder
+                            </span>
+                            <select
+                              value={folderId}
+                              onChange={(e) => setFolderId(Number(e.target.value))}
+                              className={inputCls}
+                            >
+                              {writableFolders.map((f) => (
+                                <option key={f.folder_id} value={f.folder_id}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <label className="block">
+                          <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.55)]">
+                            Discogs Notes (Field 3)
+                          </span>
+                          <textarea
+                            rows={4}
+                            value={notesText}
+                            onChange={(e) => setNotesText(e.target.value)}
+                            className={inputCls}
+                          />
+                        </label>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(true)}
+                            disabled={!discogsConfigured}
+                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d98276]/40 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.07em] text-[#d98276] hover:bg-[#d98276]/10 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Remove from Discogs
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveDiscogs}
+                            disabled={savingDiscogs || !discogsConfigured}
+                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-3.5 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#d6a054] hover:bg-[#d6a054]/25 disabled:opacity-40"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            {savingDiscogs ? "Syncing..." : "Save to Discogs"}
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
                 )}
               </div>
-
-              {/* Right Column: Discogs Live Editor */}
-              <section className="h-fit md:pl-8">
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-white">Discogs Entry (Live Sync)</h2>
-                  {!discogsConfigured && (
-                    <span className="text-[11px] text-amber-400">Token not configured</span>
-                  )}
-                </div>
-
-                <div className="space-y-3.5">
-                  <div>
-                    <span className="text-[11px] text-slate-400">Rating</span>
-                    <div className="mt-1 flex items-center gap-1">
-                      {[1, 2, 3, 4, 5].map((star) => (
-                        <button
-                          key={star}
-                          type="button"
-                          aria-label={`Rate ${star} stars`}
-                          onClick={() => setRating(rating === star ? 0 : star)}
-                          className="rounded p-1 hover:bg-white/10"
-                        >
-                          <Star
-                            className={`h-5 w-5 ${
-                              star <= rating
-                                ? "fill-amber-400 text-amber-400"
-                                : "text-slate-600"
-                            }`}
-                          />
-                        </button>
-                      ))}
-                      {rating > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setRating(0)}
-                          className="ml-2 text-[11px] text-slate-500 hover:text-slate-300"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <label className="block">
-                      <span className="text-[11px] text-slate-400">Media Condition</span>
-                      <select
-                        value={mediaCond}
-                        onChange={(e) => setMediaCond(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-                      >
-                        <option value="">Unset</option>
-                        {mediaOpts.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] text-slate-400">Sleeve Condition</span>
-                      <select
-                        value={sleeveCond}
-                        onChange={(e) => setSleeveCond(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-                      >
-                        <option value="">Unset</option>
-                        {sleeveOpts.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] text-slate-400">Folder</span>
-                      <select
-                        value={folderId}
-                        onChange={(e) => setFolderId(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-2.5 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-                      >
-                        {writableFolders.map((f) => (
-                          <option key={f.folder_id} value={f.folder_id}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-
-                  <label className="block">
-                    <span className="text-[11px] text-slate-400">Discogs Notes (Field 3)</span>
-                    <textarea
-                      rows={4}
-                      value={notesText}
-                      onChange={(e) => setNotesText(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#0b0d12]/75 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-                    />
-                  </label>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(true)}
-                      disabled={!discogsConfigured}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 px-3 py-2 text-xs font-medium text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Remove from Discogs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveDiscogs}
-                      disabled={savingDiscogs || !discogsConfigured}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      {savingDiscogs ? "Syncing..." : "Save to Discogs"}
-                    </button>
-                  </div>
-                </div>
-              </section>
             </div>
-          )}
           </div>
-        </>
-      )}
-
+        )}
       </div>
 
       <CoverPickerModal
@@ -2182,7 +2291,7 @@ export function ReleaseDetailPage({
               type="checkbox"
               checked={deleteAlsoPurchase}
               onChange={(e) => setDeleteAlsoPurchase(e.target.checked)}
-              className="rounded border-slate-600 bg-slate-900 accent-rose-500"
+              className="rounded border-slate-600 bg-slate-900 accent-[#d98276]"
             />
             Also delete local purchase ledger record
           </label>

@@ -490,7 +490,7 @@ describe("ReleaseDetailPage", () => {
 
     expect(screen.getByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
     expect(screen.getByText("Choro Club")).toBeInTheDocument();
-    expect(screen.getByText("$45.00")).toBeInTheDocument();
+    expect(screen.getByText(/\$45\.00/)).toBeInTheDocument();
     expect(screen.queryByText("Loading release...")).not.toBeInTheDocument();
     expect(screen.queryByText("Undine")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Change Cover/i })).toBeDisabled();
@@ -541,7 +541,7 @@ describe("ReleaseDetailPage", () => {
             toJSON: () => ({}),
           } as DOMRect;
         }
-        if (this.classList.contains("rounded-2xl") && this.classList.contains("overflow-hidden")) {
+        if (this.getAttribute("data-testid") === "release-hero-cover") {
           return {
             top: 90,
             left: 40,
@@ -691,7 +691,7 @@ describe("ReleaseDetailPage", () => {
         for (const cb of batch) cb(32);
       });
       expect(cover.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
-      expect(cover.style.transition).toContain("420ms cubic-bezier(0.32, 0.72, 0, 1)");
+      expect(cover.style.transition).toContain("350ms cubic-bezier(0.24, 0.86, 0.24, 1)");
 
       act(() => {
         vi.advanceTimersByTime(470);
@@ -829,8 +829,8 @@ describe("ReleaseDetailPage", () => {
       expect(heroImg.getAttribute("decoding")).toBe("sync");
 
       const vinylDisc = screen.getByTestId("release-hero-vinyl-peek");
-      expect(vinylDisc.className).toContain("vinyl-peek-hero");
-      expect(vinylDisc.parentElement?.className).not.toContain("group");
+      expect(vinylDisc.className).toContain("vinyl-disc");
+      expect(vinylDisc.className).toContain("is-fanned");
 
       rerender(
         <ReleaseDetailPage
@@ -854,7 +854,7 @@ describe("ReleaseDetailPage", () => {
       expect(destMedia.style.visibility).toBe("hidden");
       expect(destBadge.style.visibility).toBe("hidden");
       expect(baseMainEl.style.transform).toBe("scale(0.978)");
-      expect(vinylDisc.style.transform).toBe("translate3d(0%, 0, 0)");
+      expect(vinylDisc.style.transform).toBe("translateX(0) rotate(-26deg)");
       expect(vinylDisc.style.opacity).toBe("0");
       expect(screen.getByTestId("release-hero-meta").className).toContain("release-exit-content");
       expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-0");
@@ -869,7 +869,7 @@ describe("ReleaseDetailPage", () => {
       });
       const cover = screen.getByTestId("release-hero-cover");
       expect(cover.style.transform).toContain("translate3d(18px, 130px, 0)");
-      expect(cover.style.transition).toContain("340ms cubic-bezier(0.32, 0.72, 0, 1)");
+      expect(cover.style.transition).toContain("270ms cubic-bezier(0.28, 0.82, 0.24, 1)");
       expect(baseMainEl.style.transform).toBe("scale(1)");
 
       act(() => {

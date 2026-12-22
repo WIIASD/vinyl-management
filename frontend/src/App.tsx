@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
 import { api, setUnauthorizedHandler } from "./lib/api";
+import { formatUsd } from "./lib/format";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
@@ -492,9 +493,16 @@ export function App() {
     }
   };
 
+  const collectionSummary = useMemo(() => {
+    if (!stats && items.length === 0) return null;
+    const count = stats?.total_records ?? items.length;
+    const val = stats ? formatUsd(stats.fallback_value_usd) : null;
+    return val ? `${count} Releases · ${val}` : `${count} Releases`;
+  }, [stats, items.length]);
+
   if (!authChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0b0d12] text-sm text-slate-400">
+      <div className="listening-stage flex min-h-screen items-center justify-center text-sm text-[#a39686]">
         Loading...
       </div>
     );
@@ -561,6 +569,8 @@ export function App() {
       inboxCount={inbox.length}
       wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
+      collectionSummary={collectionSummary}
+      collectionGainPct={stats ? stats.traded_gain_pct : null}
       onQuickSync={() => handleTriggerSync("light")}
       scrollContainerRef={scrollContainerRef}
       overlay={releaseOverlay}
@@ -572,7 +582,7 @@ export function App() {
       readOnly={Boolean(authStatus?.read_only)}
     >
       {error && (
-        <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="mb-4 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-4 py-3 text-xs text-[#f2ece1]">
           {error}
         </div>
       )}

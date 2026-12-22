@@ -1,0 +1,348 @@
+import { useMemo } from "react";
+import type { VinylDiscSpec } from "../lib/vinylPressing";
+
+interface VinylDiscSvgProps {
+  disc: VinylDiscSpec;
+  uid: string;
+  mini?: boolean;
+  discIdx?: number;
+  onHitClick?: () => void;
+}
+
+function makeRng(seedStr: string): () => number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return () => {
+    h += 0x6d2b79f5;
+    let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function VinylDiscSvg({
+  disc,
+  uid,
+  mini = false,
+  discIdx = 0,
+  onHitClick,
+}: VinylDiscSvgProps) {
+  const safeId = useMemo(
+    () => `vd-${uid.replace(/[^a-zA-Z0-9]/g, "")}-${mini ? "m" : "f"}`,
+    [uid, mini],
+  );
+
+  const c = 132;
+  const R = 129;
+  const discOpacity = disc.finish === "translucent" ? 0.74 : 1;
+  const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
+  const labelR = mini ? 46 : 44;
+
+  const procedural = useMemo(() => {
+    const rng = makeRng(uid);
+    if (disc.finish === "swirl") {
+      const ribbons = Array.from({ length: 8 }, (_, i) => {
+        const ang = (i / 8) * Math.PI * 2 + rng() * 0.4;
+        const r1 = 44 + rng() * 34;
+        const r2 = 88 + rng() * 44;
+        return {
+          d: `M ${(c + Math.cos(ang) * r1).toFixed(1)} ${(c + Math.sin(ang) * r1).toFixed(1)} Q ${(c + Math.cos(ang + 0.65) * (r2 + 22)).toFixed(1)} ${(c + Math.sin(ang + 0.65) * (r2 + 22)).toFixed(1)} ${(c + Math.cos(ang + 1.3) * r2).toFixed(1)} ${(c + Math.sin(ang + 1.3) * r2).toFixed(1)}`,
+          stroke: i % 2 === 0 ? disc.secondary : disc.tertiary || disc.secondary,
+          sw: 12 + rng() * 14,
+          op: 0.56 + rng() * 0.28,
+        };
+      });
+      return { ribbons, splats: [], clouds: [], specks: [] };
+    }
+    if (disc.finish === "splatter") {
+      const cols = [disc.secondary, disc.tertiary || disc.secondary];
+      const count = mini ? 10 : 26;
+      const splats = Array.from({ length: count }, (_, i) => {
+        const ang = rng() * Math.PI * 2;
+        const len = 62 + rng() * 68;
+        const spread = 2.5 + rng() * 5.2;
+        const x1 = c + Math.cos(ang) * 40;
+        const y1 = c + Math.sin(ang) * 40;
+        const px = -Math.sin(ang) * spread;
+        const py = Math.cos(ang) * spread;
+        const x2 = c + Math.cos(ang) * len;
+        const y2 = c + Math.sin(ang) * len;
+        const dot = !mini
+          ? {
+              cx: c + Math.cos(ang + (rng() - 0.5) * 0.14) * (len + rng() * 14),
+              cy: c + Math.sin(ang + (rng() - 0.5) * 0.14) * (len + rng() * 14),
+              r: 1.6 + rng() * 3.4,
+            }
+          : null;
+        return {
+          points: `${(x1 + px * 0.45).toFixed(1)},${(y1 + py * 0.45).toFixed(1)} ${(x1 - px * 0.45).toFixed(1)},${(y1 - py * 0.45).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`,
+          fill: cols[i % cols.length],
+          op: 0.76 + rng() * 0.2,
+          dot,
+        };
+      });
+      return { ribbons: [], splats, clouds: [], specks: [] };
+    }
+    if (disc.finish === "galaxy") {
+      const clouds = Array.from({ length: 6 }, (_, i) => {
+        const ang = (i / 6) * Math.PI * 2 + rng() * 0.5;
+        const rad = 52 + rng() * 44;
+        const cx = c + Math.cos(ang) * rad;
+        const cy = c + Math.sin(ang) * rad;
+        return {
+          cx,
+          cy,
+          rx: 52 + rng() * 28,
+          ry: 28 + rng() * 22,
+          rot: Math.round(rng() * 180),
+          col: i % 2 === 0 ? disc.secondary : disc.tertiary || disc.secondary,
+        };
+      });
+      const specks = !mini
+        ? Array.from({ length: 34 }, () => {
+            const ang = rng() * Math.PI * 2;
+            const r = 52 + rng() * 72;
+            return {
+              cx: c + Math.cos(ang) * r,
+              cy: c + Math.sin(ang) * r,
+              r: 0.8 + rng() * 1.4,
+              op: 0.42 + rng() * 0.45,
+            };
+          })
+        : [];
+      return { ribbons: [], splats: [], clouds, specks };
+    }
+    return { ribbons: [], splats: [], clouds: [], specks: [] };
+  }, [disc.finish, disc.secondary, disc.tertiary, mini, uid]);
+
+  const grooveRadii = [122, 116, 110, 104, 98, 92, 86, 80, 74, 68, 62];
+  const showCatchArcs =
+    !mini &&
+    (disc.finish === "black" || disc.finish === "solid" || disc.finish === "translucent");
+
+  const body = (
+    <>
+      {disc.finish === "black" && <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />}
+      {disc.finish === "solid" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={disc.base} />
+          <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} opacity={0.72} />
+        </>
+      )}
+      {disc.finish === "translucent" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />
+          <circle
+            cx={c}
+            cy={c}
+            r={R - 1.5}
+            fill="none"
+            stroke={disc.secondary || "#ffffff"}
+            strokeOpacity={0.48}
+            strokeWidth={2.2}
+          />
+        </>
+      )}
+      {disc.finish === "split" && (
+        <>
+          <rect x={0} y={0} width={264} height={264} fill={disc.base} />
+          <polygon
+            points="0,0 264,0 0,264"
+            fill={disc.secondary}
+            transform="rotate(14 132 132) scale(1.2) translate(-22 -22)"
+          />
+        </>
+      )}
+      {disc.finish === "metallic" && <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />}
+      {disc.finish === "swirl" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={disc.base} />
+          {procedural.ribbons.map((rb, idx) => (
+            <path
+              key={idx}
+              d={rb.d}
+              fill="none"
+              stroke={rb.stroke}
+              strokeWidth={rb.sw}
+              strokeLinecap="round"
+              opacity={rb.op}
+            />
+          ))}
+        </>
+      )}
+      {disc.finish === "splatter" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={disc.base} opacity={0.88} />
+          {procedural.splats.map((sp, idx) => (
+            <g key={idx}>
+              <polygon points={sp.points} fill={sp.fill} opacity={sp.op} />
+              {sp.dot && (
+                <circle cx={sp.dot.cx} cy={sp.dot.cy} r={sp.dot.r} fill={sp.fill} opacity={0.88} />
+              )}
+            </g>
+          ))}
+        </>
+      )}
+      {disc.finish === "galaxy" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={disc.base} />
+          {procedural.clouds.map((cl, idx) => (
+            <ellipse
+              key={idx}
+              cx={cl.cx}
+              cy={cl.cy}
+              rx={cl.rx}
+              ry={cl.ry}
+              transform={`rotate(${cl.rot} ${cl.cx} ${cl.cy})`}
+              fill={`url(#${safeId}-g${idx})`}
+            />
+          ))}
+          {procedural.specks.map((sk, idx) => (
+            <circle
+              key={idx}
+              cx={sk.cx}
+              cy={sk.cy}
+              r={sk.r}
+              fill={disc.tertiary || "#fff"}
+              opacity={sk.op}
+            />
+          ))}
+        </>
+      )}
+      {!mini &&
+        grooveRadii.map((r, i) => (
+          <circle
+            key={r}
+            cx={c}
+            cy={c}
+            r={r}
+            fill="none"
+            stroke={i % 2 === 0 ? "rgba(255,255,255,0.085)" : "rgba(0,0,0,0.20)"}
+            strokeWidth={0.85}
+          />
+        ))}
+      {showCatchArcs && (
+        <>
+          <circle
+            cx={c}
+            cy={c}
+            r={108}
+            fill="none"
+            stroke="rgba(255,255,255,0.075)"
+            strokeWidth={1.1}
+            strokeDasharray="42 180"
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={84}
+            fill="none"
+            stroke="rgba(255,255,255,0.06)"
+            strokeWidth={1}
+            strokeDasharray="28 140"
+            transform="rotate(135 132 132)"
+          />
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <clipPath id={`${safeId}-clip`}>
+          <circle cx={c} cy={c} r={R} />
+        </clipPath>
+        <linearGradient id={`${safeId}-sheen`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="rgba(255,255,255,0)" />
+          <stop offset="30%" stopColor="rgba(255,255,255,0.20)" />
+          <stop offset="47%" stopColor="rgba(255,255,255,0.02)" />
+          <stop offset="68%" stopColor="rgba(255,255,255,0.16)" />
+          <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+        </linearGradient>
+        {disc.finish === "black" && (
+          <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#1b1c20" />
+            <stop offset="48%" stopColor="#090a0c" />
+            <stop offset="78%" stopColor="#18191d" />
+            <stop offset="100%" stopColor="#060708" />
+          </radialGradient>
+        )}
+        {disc.finish === "solid" && (
+          <radialGradient id={`${safeId}-b`} cx="44%" cy="38%" r="62%">
+            <stop offset="0%" stopColor={disc.secondary || disc.base} />
+            <stop offset="72%" stopColor={disc.base} />
+            <stop offset="100%" stopColor="rgba(0,0,0,0.45)" />
+          </radialGradient>
+        )}
+        {disc.finish === "translucent" && (
+          <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="52%">
+            <stop offset="0%" stopColor={disc.base} stopOpacity={0.88} />
+            <stop offset="58%" stopColor={disc.base} stopOpacity={0.62} />
+            <stop offset="88%" stopColor={disc.secondary || disc.base} stopOpacity={0.78} />
+            <stop offset="100%" stopColor={disc.secondary || disc.base} stopOpacity={0.96} />
+          </radialGradient>
+        )}
+        {disc.finish === "metallic" && (
+          <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={disc.base} />
+            <stop offset="28%" stopColor={disc.secondary} />
+            <stop offset="48%" stopColor="#fff0e0" stopOpacity={0.78} />
+            <stop offset="68%" stopColor={disc.base} />
+            <stop offset="100%" stopColor={disc.secondary} />
+          </linearGradient>
+        )}
+        {disc.finish === "galaxy" &&
+          procedural.clouds.map((cl, idx) => (
+            <radialGradient key={idx} id={`${safeId}-g${idx}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={cl.col} stopOpacity={0.72} />
+              <stop offset="62%" stopColor={cl.col} stopOpacity={0.22} />
+              <stop offset="100%" stopColor={cl.col} stopOpacity={0} />
+            </radialGradient>
+          ))}
+      </defs>
+      <g clipPath={`url(#${safeId}-clip)`} opacity={discOpacity}>
+        {mini ? (
+          body
+        ) : (
+          <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+            {body}
+          </g>
+        )}
+        <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-sheen)`} />
+      </g>
+      <circle
+        cx={c}
+        cy={c}
+        r={R}
+        fill="none"
+        stroke="rgba(255,255,255,0.18)"
+        strokeWidth={mini ? 2 : 0.9}
+      />
+      <circle cx={c} cy={c} r={labelR} fill={disc.labelColor} />
+      {!mini && (
+        <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+          <circle cx={c} cy={c} r={39} fill="none" stroke="rgba(20,16,12,0.26)" strokeWidth={0.8} />
+          <rect x={110} y={112} width={44} height={3} rx={1} fill="rgba(20,16,12,0.40)" />
+          <rect x={116} y={119} width={32} height={2} rx={1} fill="rgba(20,16,12,0.28)" />
+          <rect x={114} y={149} width={36} height={2} rx={1} fill="rgba(20,16,12,0.34)" />
+        </g>
+      )}
+      <circle cx={c} cy={c} r={mini ? 12 : 5.5} fill="#15120f" />
+      {!mini && (
+        <circle
+          className="disc-hit"
+          cx={c}
+          cy={c}
+          r={R}
+          fill="transparent"
+          onClick={onHitClick}
+        />
+      )}
+    </svg>
+  );
+}

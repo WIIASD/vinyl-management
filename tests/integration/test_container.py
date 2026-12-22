@@ -306,7 +306,7 @@ def main() -> None:
         # SPA HTML
         code, html = _http_text(base_url, "/")
         assert code == 200
-        assert "<title>Vinyl Dashboard</title>" in html
+        assert "<title>Vinyl Archive</title>" in html
 
         # Full sync triggers auto-discovery of demo_user + deep fetch + price stats + wantlist
         code, trig = _http_json(

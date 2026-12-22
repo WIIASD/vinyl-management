@@ -2,6 +2,21 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg: #171411;
+  --bg-deep: #15120f;
+  --ink: #f2ece1;
+  --muted: #a39686;
+  --dim: #796d5e;
+  --accent: #d6a054;
+  --line: rgba(242, 236, 225, 0.13);
+  --line-subtle: rgba(242, 236, 225, 0.08);
+  --gain: #85c299;
+  --loss: #d98276;
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-disc: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @layer base {
   html,
   body,
@@ -9,63 +24,506 @@
     height: 100%;
     overflow: hidden;
     overscroll-behavior: none;
-    background-color: #0b0d12;
-    color: #f1f5f9;
+    background-color: var(--bg);
+    color: var(--ink);
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2b3447 transparent;
+    scrollbar-color: rgba(242, 236, 225, 0.16) transparent;
   }
-}
-
-:root {
-  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-.vinyl-peek {
-  position: absolute;
-  inset: 6%;
-  border-radius: 9999px;
-  background: radial-gradient(circle at center, #f59e0b 0%, #f59e0b 11%, #1b1f29 12%, #0c0f15 48%, #1e2433 50%, #0a0c10 72%, #181e2c 74%, #090b0f 100%);
-  transform: translateX(0%);
-  transition: transform 320ms var(--ease-fluid), opacity 300ms ease;
-  opacity: 0;
-  pointer-events: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+.listening-stage {
+  background:
+    radial-gradient(
+      ellipse 74% 48% at 50% -8%,
+      rgba(154, 108, 60, 0.2) 0%,
+      rgba(74, 50, 28, 0.08) 44%,
+      transparent 74%
+    ),
+    var(--bg);
+}
+
+/* =========================================================
+   WALNUT SHELF (Uniform flat 1:1 sleeves on shelf)
+   ========================================================= */
+.shelf-row {
+  display: grid;
+  grid-template-columns: repeat(var(--shelf-cols, 4), minmax(0, 1fr));
+  justify-items: center;
+  align-items: end;
+  gap: 0 24px;
+  padding: 0 26px;
+  position: relative;
+  z-index: 2;
+}
+
+.sleeve-card {
+  width: 100%;
+  max-width: 198px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform 110ms ease-out;
+}
+.sleeve-card:active {
+  transform: scale(0.97);
+}
+
+.sleeve-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 1.5px;
+  background: #221d18;
+  box-shadow:
+    0 14px 20px -4px rgba(0, 0, 0, 0.72),
+    0 3px 6px rgba(0, 0, 0, 0.56),
+    0 0 0 1px rgba(242, 236, 225, 0.09);
+  transition:
+    transform 240ms var(--ease-fluid),
+    box-shadow 240ms ease;
+}
+
+.sleeve-art-clip {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 1.5px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .group:hover .vinyl-peek {
-    transform: translateX(18%);
-    opacity: 1;
+  .sleeve-card:hover .sleeve-frame {
+    transform: translateY(-6px);
+    box-shadow:
+      0 22px 28px -6px rgba(0, 0, 0, 0.8),
+      0 0 0 1px rgba(214, 160, 84, 0.3);
   }
 }
 
-@keyframes vinylSlideOut {
+.walnut-plank {
+  position: relative;
+  z-index: 1;
+  height: 16px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 214, 168, 0.03) 0px,
+      rgba(255, 214, 168, 0.03) 1px,
+      rgba(0, 0, 0, 0.06) 2px,
+      rgba(0, 0, 0, 0.02) 4px
+    ),
+    linear-gradient(180deg, #946b45 0%, #68462b 26%, #49301c 72%, #291a0e 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 222, 186, 0.32),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.52),
+    0 16px 28px rgba(0, 0, 0, 0.74),
+    0 3px 6px rgba(0, 0, 0, 0.62);
+}
+
+.plank-sheen {
+  position: absolute;
+  inset: 0 2% auto 2%;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 220, 175, 0.22) 18%,
+    rgba(255, 220, 175, 0.34) 50%,
+    rgba(255, 220, 175, 0.22) 82%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.shelf-captions {
+  display: grid;
+  grid-template-columns: repeat(var(--shelf-cols, 4), minmax(0, 1fr));
+  justify-items: center;
+  gap: 0 24px;
+  padding: 13px 26px 0;
+}
+
+@media (max-width: 979px) {
+  .shelf-row,
+  .shelf-captions {
+    padding-left: 18px;
+    padding-right: 18px;
+    gap: 0 20px;
+  }
+}
+
+@media (max-width: 639px) {
+  .shelf-row,
+  .shelf-captions {
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 0 16px;
+  }
+  .walnut-plank {
+    height: 13px;
+  }
+}
+
+/* =========================================================
+   FILTER POPOVER (#1d1915 elevated work zone, zero blur)
+   ========================================================= */
+.filter-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(352px, calc(100vw - 32px));
+  max-height: min(74vh, 560px);
+  overflow-y: auto;
+  background: #1d1915;
+  border: 1px solid rgba(242, 236, 225, 0.16);
+  border-radius: 3px;
+  padding: 18px;
+  box-shadow:
+    0 22px 44px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(0, 0, 0, 0.45);
+  z-index: 60;
+  transform-origin: top right;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 160ms var(--ease-fluid),
+    transform 180ms var(--ease-fluid),
+    visibility 160ms ease;
+}
+
+.filter-popover.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+}
+
+/* =========================================================
+   GATEFOLD DETAIL, ALBUM WORLD, THICKNESS & SPINNING DISCS
+   ========================================================= */
+.detail-ambient {
+  position: fixed;
+  inset: -22%;
+  pointer-events: none;
+  transform-origin: 35% 48%;
+  will-change: opacity, transform;
+}
+
+.sleeve-stage-sizer {
+  position: relative;
+  width: calc(var(--base-w, 416px) * var(--s, 1));
+  height: calc(var(--base-h, 272px) * var(--s, 1));
+  flex-shrink: 0;
+}
+
+.sleeve-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  transform: scale(var(--s, 1));
+  transform-origin: top left;
+}
+
+.sleeve-stage.pkg-1lp {
+  width: 416px;
+  height: 272px;
+}
+.sleeve-stage.pkg-2lp {
+  width: 432px;
+  height: 258px;
+}
+.sleeve-stage.pkg-3lp {
+  width: 452px;
+  height: 246px;
+}
+.sleeve-stage.pkg-boxset {
+  width: 492px;
+  height: 236px;
+}
+
+.hero-cover {
+  position: relative;
+  z-index: 20;
+  border-radius: 1.5px;
+  background: #231e19;
+  box-shadow:
+    0 26px 50px rgba(0, 0, 0, 0.74),
+    0 0 0 1px rgba(242, 236, 225, 0.12);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.hero-cover-clip {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 1.5px;
+}
+
+.sleeve-stage.pkg-1lp .hero-cover {
+  width: 272px;
+  height: 272px;
+}
+.sleeve-stage.pkg-2lp .hero-cover {
+  width: 258px;
+  height: 258px;
+}
+.sleeve-stage.pkg-3lp .hero-cover {
+  width: 246px;
+  height: 246px;
+}
+.sleeve-stage.pkg-boxset .hero-cover {
+  width: 230px;
+  height: 234px;
+  margin-left: 16px;
+  border-radius: 0 2px 2px 0;
+  box-shadow:
+    0 30px 58px rgba(0, 0, 0, 0.86),
+    0 6px 14px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 1px rgba(242, 236, 225, 0.16);
+}
+.sleeve-stage.pkg-boxset .hero-cover-clip {
+  border-radius: 0 1.5px 1.5px 0;
+}
+
+/* Shared animatable physical thickness elements (used inside #heroCover and .flip-clone).
+   Inside #heroCover, --edge-s defaults to 1 (stage applies scale(--s)). On .flip-clone, JS sets --edge-s = stageScale. */
+.pkg-edge-right,
+.pkg-spine,
+.pkg-top-lid {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.pkg-2lp .pkg-edge-right {
+  top: calc(3px * var(--edge-s, 1));
+  bottom: calc(3px * var(--edge-s, 1));
+  right: calc(-5px * var(--edge-s, 1));
+  width: calc(5px * var(--edge-s, 1));
+  border-radius: 0 1px 1px 0;
+  background: linear-gradient(90deg, #1b1612 0%, #52473c 48%, #211c17 100%);
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.65);
+  transform-origin: left center;
+}
+
+.pkg-3lp .pkg-edge-right {
+  top: calc(3px * var(--edge-s, 1));
+  bottom: calc(3px * var(--edge-s, 1));
+  right: calc(-9px * var(--edge-s, 1));
+  width: calc(9px * var(--edge-s, 1));
+  border-radius: 0 1px 1px 0;
+  background: repeating-linear-gradient(90deg, #1a1511 0px, #55493d 2px, #16110e 3px);
+  box-shadow: 3px 4px 10px rgba(0, 0, 0, 0.72);
+  transform-origin: left center;
+}
+
+.pkg-boxset .pkg-spine {
+  top: calc(-6px * var(--edge-s, 1));
+  bottom: 0;
+  left: calc(-15px * var(--edge-s, 1));
+  width: calc(15px * var(--edge-s, 1));
+  background: linear-gradient(90deg, #1d1712 0%, #44382c 56%, #231c16 100%);
+  clip-path: polygon(
+    0 0,
+    100% calc(6px * var(--edge-s, 1)),
+    100% 100%,
+    0 calc(100% - 3px * var(--edge-s, 1))
+  );
+  box-shadow: inset -1px 0 0 rgba(214, 160, 84, 0.36);
+  transform-origin: right center;
+}
+
+.pkg-boxset .pkg-top-lid {
+  top: calc(-6px * var(--edge-s, 1));
+  left: calc(-15px * var(--edge-s, 1));
+  right: 0;
+  height: calc(6px * var(--edge-s, 1));
+  background: linear-gradient(180deg, #56483b 0%, #2a221a 100%);
+  clip-path: polygon(
+    0 0,
+    calc(100% - 6px * var(--edge-s, 1)) 0,
+    100% 100%,
+    calc(15px * var(--edge-s, 1)) 100%
+  );
+  transform-origin: right bottom;
+}
+
+@keyframes vinylSpin {
   from {
-    transform: translate3d(0%, 0, 0) rotate(-24deg);
-    opacity: 0;
+    transform: rotate(0deg);
   }
   to {
-    transform: translate3d(22%, 0, 0) rotate(0deg);
-    opacity: 1;
+    transform: rotate(360deg);
   }
 }
 
-.vinyl-peek-hero {
-  transform: translate3d(22%, 0, 0);
+.disc-rotor {
+  transform-origin: 132px 132px;
+  transform-box: view-box;
+  animation: vinylSpin 26s linear infinite;
+  will-change: transform;
+}
+
+.vinyl-disc {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition:
+    filter 200ms ease,
+    opacity 240ms ease;
+  border-radius: 50%;
+  filter: drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58));
+}
+
+.vinyl-disc svg {
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.vinyl-disc .disc-hit {
+  pointer-events: fill;
+  cursor: pointer;
+}
+.vinyl-disc.is-retracting .disc-hit {
+  pointer-events: none;
+  cursor: default;
+}
+.vinyl-disc.is-focused {
+  filter: drop-shadow(10px 8px 18px rgba(0, 0, 0, 0.72));
+}
+.vinyl-disc.is-front {
+  filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.74));
+}
+.vinyl-disc.is-fanned {
   opacity: 1;
 }
-
-.vinyl-peek-hero-enter {
-  animation: vinylSlideOut 440ms var(--ease-fluid) var(--vinyl-delay, 270ms) both;
+.vinyl-disc.is-dimmed {
+  opacity: 0.56;
 }
 
+.sleeve-stage.pkg-1lp .vinyl-disc {
+  top: 8px;
+  left: 16px;
+  width: 256px;
+  height: 256px;
+}
+.sleeve-stage.pkg-2lp .vinyl-disc {
+  top: 9px;
+  left: 16px;
+  width: 240px;
+  height: 240px;
+}
+.sleeve-stage.pkg-3lp .vinyl-disc {
+  top: 9px;
+  left: 16px;
+  width: 228px;
+  height: 228px;
+}
+.sleeve-stage.pkg-boxset .vinyl-disc {
+  top: 10px;
+  left: 30px;
+  width: 214px;
+  height: 214px;
+}
+
+.flip-clone {
+  position: fixed;
+  z-index: 160;
+  pointer-events: none;
+  overflow: visible;
+  transform-origin: top left;
+  border-radius: 1.5px;
+  will-change: transform, box-shadow;
+}
+.flip-clone.pkg-boxset {
+  border-radius: 0 2px 2px 0;
+}
+.flip-clone-art {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.disc-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 5px;
+  border: 1px solid rgba(246, 241, 232, 0.14);
+  border-radius: 999px;
+  background: rgba(10, 9, 8, 0.28);
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-size: 9.8px;
+  letter-spacing: 0.04em;
+  color: rgba(246, 241, 232, 0.78);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 140ms var(--ease-fluid);
+}
+.disc-swatch-btn:hover,
+.disc-swatch-btn.active {
+  border-color: var(--detail-accent, var(--accent));
+  background: rgba(255, 255, 255, 0.08);
+  color: #f6f1e8;
+  transform: translateY(-1px);
+}
+.disc-swatch-btn.compact {
+  padding: 4px 9px 4px 5px;
+}
+@media (max-width: 639px) {
+  .disc-swatch-btn.compact {
+    padding: 3px 6px 3px 3px;
+    gap: 4px;
+    font-size: 8.8px;
+  }
+  .disc-swatch-btn.compact .swatch-mini {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+.swatch-mini {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: block;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+.swatch-mini svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* =========================================================
+   LEGACY DRAWER / MOTION PRIMITIVES (Preserved)
+   ========================================================= */
 .drawer-panel {
   contain: layout style paint;
   isolation: isolate;
@@ -230,34 +688,6 @@
   }
 }
 
-.page-enter {
-  animation: pageEnter 240ms var(--ease-fluid) both;
-}
-
-.page-enter-right {
-  --page-slide-x: 12px;
-  animation: pageSlideX 240ms var(--ease-fluid) both;
-}
-
-.page-enter-left {
-  --page-slide-x: -12px;
-  animation: pageSlideX 240ms var(--ease-fluid) both;
-}
-
-.subtab-enter {
-  animation: subtabEnter 220ms var(--ease-fluid) both;
-}
-
-.subtab-enter-right {
-  --page-slide-x: 10px;
-  animation: subtabSlideX 220ms var(--ease-fluid) both;
-}
-
-.subtab-enter-left {
-  --page-slide-x: -10px;
-  animation: subtabSlideX 220ms var(--ease-fluid) both;
-}
-
 @keyframes baseDepthRecede {
   from {
     transform: scale(1);
@@ -298,66 +728,74 @@
   }
 }
 
+.page-enter {
+  animation: pageEnter 240ms var(--ease-fluid) both;
+}
+.page-enter-right {
+  --page-slide-x: 12px;
+  animation: pageSlideX 240ms var(--ease-fluid) both;
+}
+.page-enter-left {
+  --page-slide-x: -12px;
+  animation: pageSlideX 240ms var(--ease-fluid) both;
+}
+.subtab-enter {
+  animation: subtabEnter 220ms var(--ease-fluid) both;
+}
+.subtab-enter-right {
+  --page-slide-x: 10px;
+  animation: subtabSlideX 220ms var(--ease-fluid) both;
+}
+.subtab-enter-left {
+  --page-slide-x: -10px;
+  animation: subtabSlideX 220ms var(--ease-fluid) both;
+}
 .base-depth-recede {
   animation: baseDepthRecede 340ms var(--ease-fluid) both;
 }
-
 .card-badge-reveal {
   animation: badgeReveal 120ms ease-out both;
 }
-
 .release-exit-content {
   animation: releaseContentExit 130ms ease-out forwards;
 }
-
 .release-exit-page {
   animation: releasePageExit 200ms ease-out forwards;
 }
-
 .release-enter-meta {
   --release-rise: 12px;
   animation: releaseFadeUp 320ms var(--ease-fluid) 160ms both;
 }
-
 .release-enter-body {
   --release-rise: 16px;
   animation: releaseFadeUp 360ms var(--ease-fluid) 220ms both;
 }
-
 .release-enter-soft {
   animation: releaseZoomIn 300ms var(--ease-fluid) both;
 }
-
 .release-enter-next {
   --release-slide-x: 18px;
   animation: releaseSlideX 300ms var(--ease-fluid) both;
 }
-
 .release-enter-prev {
   --release-slide-x: -18px;
   animation: releaseSlideX 300ms var(--ease-fluid) both;
 }
-
 .modal-backdrop-enter {
   animation: backdropIn 200ms ease-out both;
 }
-
 .modal-backdrop-exit {
   animation: backdropOut 160ms ease-out forwards;
 }
-
 .modal-panel-enter {
   animation: modalIn 260ms var(--ease-fluid) both;
 }
-
 .modal-panel-exit {
   animation: modalOut 160ms ease-out forwards;
 }
-
 .drawer-panel-enter {
   animation: drawerIn 320ms var(--ease-fluid) both;
 }
-
 .drawer-panel-exit {
   animation: drawerOut 220ms var(--ease-fluid) forwards;
 }
@@ -378,13 +816,16 @@
   .release-enter-soft,
   .release-enter-next,
   .release-enter-prev,
-  .vinyl-peek-hero-enter,
   .modal-backdrop-enter,
   .modal-backdrop-exit,
   .modal-panel-enter,
   .modal-panel-exit,
   .drawer-panel-enter,
   .drawer-panel-exit {
+    animation: none !important;
+  }
+
+  .disc-rotor {
     animation: none !important;
   }
 
