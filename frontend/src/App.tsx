@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
 import { api, setUnauthorizedHandler } from "./lib/api";
@@ -19,6 +19,7 @@ import type {
   PreorderRecord,
   PurchasesSubTab,
   ReleaseSummary,
+  ReleaseTransitionOrigin,
   SyncRunRecord,
   SyncStatus,
   UnassignedRecord,
@@ -120,6 +121,8 @@ export function App() {
     DEFAULT_COLLECTION_VIEW_STATE,
   );
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
+  const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
+  const pendingOriginRef = useRef<ReleaseTransitionOrigin | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const savedScrollYRef = useRef<number>(0);
   const pendingScrollRestoreRef = useRef<number | null>(null);
@@ -160,6 +163,8 @@ export function App() {
 
   useEffect(() => {
     const onHash = () => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
       const next = parseHashRoute();
       if (next.releaseId !== null) {
         setSelectedReleaseId(next.releaseId);
@@ -193,6 +198,8 @@ export function App() {
   }, [selectedReleaseId, activeTab]);
 
   const navigatePurchasesSubTab = useCallback((subTab: PurchasesSubTab) => {
+    pendingOriginRef.current = null;
+    setTransitionOrigin(null);
     const path = `#/purchases/${subTab}`;
     if (window.location.hash !== path) window.location.hash = path;
     setSelectedReleaseId(null);
@@ -206,6 +213,8 @@ export function App() {
         navigatePurchasesSubTab("receipts");
         return;
       }
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
       const path = tab === "collection" ? "#/" : `#/${tab}`;
       if (window.location.hash !== path) window.location.hash = path;
       setSelectedReleaseId(null);
@@ -214,8 +223,15 @@ export function App() {
     [navigatePurchasesSubTab],
   );
 
+  const handlePrepareTransition = useCallback((origin: ReleaseTransitionOrigin) => {
+    pendingOriginRef.current = origin;
+  }, []);
+
   const openRelease = useCallback(
     (releaseId: number, fromTab?: "collection" | "stats" | "purchases") => {
+      const pending = pendingOriginRef.current;
+      pendingOriginRef.current = null;
+      setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
       if (selectedReleaseId === null) {
         savedScrollYRef.current = scrollContainerRef.current?.scrollTop ?? 0;
         const resolvedReturn =
@@ -227,6 +243,14 @@ export function App() {
       setSelectedReleaseId(releaseId);
     },
     [selectedReleaseId, activeTab],
+  );
+
+  const selectedSummary = useMemo(
+    () =>
+      selectedReleaseId !== null
+        ? items.find((i) => i.release_id === selectedReleaseId) ?? null
+        : null,
+    [items, selectedReleaseId],
   );
 
   const handleBackFromRelease = useCallback(() => {
@@ -425,6 +449,8 @@ export function App() {
       {selectedReleaseId !== null ? (
         <ReleaseDetailPage
           releaseId={selectedReleaseId}
+          initialSummary={selectedSummary}
+          transitionOrigin={transitionOrigin}
           backLabel={
             returnTab === "stats"
               ? "Portfolio"
@@ -458,6 +484,7 @@ export function App() {
               onViewStateChange={setCollectionViewState}
               onVisibleOrderChange={setCollectionNavIds}
               onSelectRelease={(id) => openRelease(id, "collection")}
+              onPrepareTransition={handlePrepareTransition}
               onOpenInbox={handleOpenInbox}
               onRefresh={loadAll}
             />

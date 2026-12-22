@@ -1,18 +1,24 @@
 import { Star } from "lucide-react";
-import { memo } from "react";
+import { memo, type MouseEvent } from "react";
 import { formatPct, formatUsd } from "../lib/format";
-import type { ReleaseSummary } from "../types";
+import type { RectSnapshot, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 import { CoverArt } from "./CoverArt";
 
 interface ReleaseCardProps {
   item: ReleaseSummary;
   onSelect: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   hideSeriesBadge?: boolean;
+}
+
+function snapshotRect(rect: DOMRect): RectSnapshot {
+  return { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
 }
 
 export const ReleaseCard = memo(function ReleaseCard({
   item,
   onSelect,
+  onPrepareTransition,
   hideSeriesBadge = false,
 }: ReleaseCardProps) {
   const gain = item.valuation.gain_usd;
@@ -20,15 +26,51 @@ export const ReleaseCard = memo(function ReleaseCard({
   const hasGain = gain !== null && gainPct !== null;
   const isUp = (gain ?? 0) >= 0;
 
+  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
+    if (onPrepareTransition) {
+      const cardEl = e.currentTarget;
+      const coverEl = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
+      const titleEl = cardEl.querySelector<HTMLElement>("[data-transition-title]");
+      const cardRect = snapshotRect(cardEl.getBoundingClientRect());
+      const coverRect = coverEl ? snapshotRect(coverEl.getBoundingClientRect()) : null;
+      if (
+        cardRect.width > 0 &&
+        cardRect.height > 0 &&
+        coverRect &&
+        coverRect.width > 0 &&
+        coverRect.height > 0
+      ) {
+        const rawTitleRect = titleEl ? snapshotRect(titleEl.getBoundingClientRect()) : null;
+        const titleRect =
+          rawTitleRect && rawTitleRect.width > 0 && rawTitleRect.height > 0 ? rawTitleRect : null;
+        const rawFontSize = titleEl ? window.getComputedStyle(titleEl).fontSize : "";
+        const titleFontSize = rawFontSize.endsWith("px")
+          ? Number.parseFloat(rawFontSize) || 13
+          : 13;
+        onPrepareTransition({
+          releaseId: item.release_id,
+          cardRect,
+          coverRect,
+          titleRect,
+          titleFontSize,
+        });
+      }
+    }
+    onSelect(item.release_id);
+  };
+
   return (
     <button
       type="button"
-      onClick={() => onSelect(item.release_id)}
+      onClick={handleClick}
       className="release-card group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29]"
     >
       <div className="relative mb-2.5 aspect-square w-full">
         <div className="vinyl-peek" />
-        <div className="relative h-full w-full overflow-hidden rounded-xl bg-[#0d1017] shadow-lg ring-1 ring-white/5">
+        <div
+          data-transition-cover
+          className="relative h-full w-full overflow-hidden rounded-xl bg-[#0d1017] shadow-lg ring-1 ring-white/5"
+        >
           <CoverArt src={item.cover_image || item.thumb} title={item.title} className="h-full w-full" />
           {!item.purchase && (
             <span className="absolute left-2 top-2 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow">
@@ -48,7 +90,10 @@ export const ReleaseCard = memo(function ReleaseCard({
       </div>
 
       <div className="flex flex-1 flex-col gap-1 px-0.5">
-        <h3 className="line-clamp-2 text-[13px] font-semibold leading-snug text-slate-100 group-hover:text-amber-300">
+        <h3
+          data-transition-title
+          className="line-clamp-2 text-[13px] font-semibold leading-snug text-slate-100 group-hover:text-amber-300"
+        >
           {item.title}
         </h3>
         <p className="line-clamp-1 text-xs text-slate-400">

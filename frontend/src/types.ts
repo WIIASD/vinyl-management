@@ -143,6 +143,21 @@ export interface CoverOverrideResponse {
   audit: CoverAuditInfo;
 }
 
+export interface RectSnapshot {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+export interface ReleaseTransitionOrigin {
+  releaseId: number;
+  cardRect: RectSnapshot;
+  coverRect: RectSnapshot;
+  titleRect: RectSnapshot | null;
+  titleFontSize: number;
+}
+
 export interface ReleaseSummary {
   instance_id: number;
   release_id: number;

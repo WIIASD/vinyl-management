@@ -26,6 +26,7 @@ import type {
   CollectionViewState,
   PortfolioStats,
   ReleaseSummary,
+  ReleaseTransitionOrigin,
   SeriesMediaType,
 } from "../types";
 
@@ -59,6 +60,7 @@ interface CollectionPageProps {
   onVisibleOrderChange?: (releaseIds: number[]) => void;
   externalFilter?: { kind: "series" | "artist"; value: string; seq: number } | null;
   onSelectRelease: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onOpenInbox: () => void;
   onRefresh?: () => void;
 }
@@ -97,6 +99,7 @@ export function CollectionPage({
   onVisibleOrderChange,
   externalFilter = null,
   onSelectRelease,
+  onPrepareTransition,
   onOpenInbox,
   onRefresh,
 }: CollectionPageProps) {
@@ -1053,6 +1056,7 @@ export function CollectionPage({
                         key={`${group.key}-${item.instance_id}`}
                         item={item}
                         onSelect={onSelectRelease}
+                        onPrepareTransition={onPrepareTransition}
                         hideSeriesBadge={groupBy === "series"}
                       />
                     ))}
@@ -1113,6 +1117,7 @@ export function CollectionPage({
                           key={`other-${item.instance_id}`}
                           item={item}
                           onSelect={onSelectRelease}
+                          onPrepareTransition={onPrepareTransition}
                           hideSeriesBadge={groupBy === "series"}
                         />
                       ))}
@@ -1128,7 +1133,12 @@ export function CollectionPage({
       ) : viewMode === "grid" ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {filtered.map((item) => (
-            <ReleaseCard key={item.instance_id} item={item} onSelect={onSelectRelease} />
+            <ReleaseCard
+              key={item.instance_id}
+              item={item}
+              onSelect={onSelectRelease}
+              onPrepareTransition={onPrepareTransition}
+            />
           ))}
         </div>
       ) : (

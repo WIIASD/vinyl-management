@@ -14,7 +14,7 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverArt } from "../components/CoverArt";
 import { CoverPickerModal } from "../components/CoverPickerModal";
@@ -35,8 +35,18 @@ import type {
   FieldInfo,
   FolderInfo,
   ReleaseDetail,
+  ReleaseSummary,
+  ReleaseTransitionOrigin,
   SeriesMediaType,
 } from "../types";
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 const formatMonthDay = (value: string) => String(value).slice(5);
 
@@ -48,6 +58,8 @@ function formatReceiptAmount(amount: number, currency: string | null | undefined
 
 interface ReleaseDetailPageProps {
   releaseId: number;
+  initialSummary?: ReleaseSummary | null;
+  transitionOrigin?: ReleaseTransitionOrigin | null;
   backLabel: string;
   navReleaseIds?: number[];
   folders: FolderInfo[];
@@ -78,6 +90,8 @@ const DEFAULT_SLEEVE_OPTS = ["Generic", "No Cover", ...DEFAULT_MEDIA_OPTS];
 
 export function ReleaseDetailPage({
   releaseId,
+  initialSummary = null,
+  transitionOrigin = null,
   backLabel,
   navReleaseIds = [],
   folders,
@@ -98,6 +112,18 @@ export function ReleaseDetailPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [enterMode, setEnterMode] = useState<"none" | "morph" | "soft">("none");
+  const [gradientVisible, setGradientVisible] = useState(false);
+
+  const pageRootRef = useRef<HTMLDivElement>(null);
+  const veilRef = useRef<HTMLDivElement>(null);
+  const heroCoverRef = useRef<HTMLDivElement>(null);
+  const heroTitleRef = useRef<HTMLHeadingElement>(null);
+
+  const activeDetail = detail && detail.release_id === releaseId ? detail : null;
+  const heroItem: ReleaseSummary | null =
+    activeDetail ??
+    (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
 
   // Purchase form
   const [paidUsd, setPaidUsd] = useState("");
@@ -148,14 +174,183 @@ export function ReleaseDetailPage({
 
   const chartData = useMemo(
     () =>
-      (detail?.price_history ?? [])
+      (activeDetail?.price_history ?? [])
         .filter((pt): pt is typeof pt & { lowest_price: number } => pt.lowest_price !== null)
         .map((pt) => ({
           date: pt.snapshot_date,
           price: pt.lowest_price,
         })),
-    [detail?.price_history],
+    [activeDetail?.price_history],
   );
+
+  useLayoutEffect(() => {
+    const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+    if (scrollEl) {
+      scrollEl.scrollTop = 0;
+    }
+
+    const coverEl = heroCoverRef.current;
+    const titleEl = heroTitleRef.current;
+    const veilEl = veilRef.current;
+
+    const clearFlightStyles = () => {
+      if (coverEl) {
+        coverEl.style.transform = "";
+        coverEl.style.transition = "";
+        coverEl.style.transformOrigin = "";
+        coverEl.style.willChange = "";
+        coverEl.style.zIndex = "";
+      }
+      if (titleEl) {
+        titleEl.style.transform = "";
+        titleEl.style.transition = "";
+        titleEl.style.transformOrigin = "";
+        titleEl.style.opacity = "";
+        titleEl.style.willChange = "";
+      }
+      if (veilEl) {
+        veilEl.style.display = "none";
+        veilEl.style.top = "";
+        veilEl.style.left = "";
+        veilEl.style.width = "";
+        veilEl.style.height = "";
+        veilEl.style.transform = "";
+        veilEl.style.transition = "";
+        veilEl.style.transformOrigin = "";
+        veilEl.style.opacity = "";
+        veilEl.style.willChange = "";
+      }
+    };
+
+    if (prefersReducedMotion()) {
+      clearFlightStyles();
+      setEnterMode("none");
+      setGradientVisible(true);
+      return;
+    }
+
+    const origin =
+      transitionOrigin && transitionOrigin.releaseId === releaseId ? transitionOrigin : null;
+
+    if (origin && coverEl) {
+      const destCover = coverEl.getBoundingClientRect();
+      if (
+        destCover.width > 0 &&
+        destCover.height > 0 &&
+        origin.coverRect.width > 0 &&
+        origin.coverRect.height > 0
+      ) {
+        const rawScrollRect = scrollEl?.getBoundingClientRect();
+        const scrollRect =
+          rawScrollRect && rawScrollRect.width > 0 && rawScrollRect.height > 0
+            ? rawScrollRect
+            : {
+                top: 0,
+                left: 0,
+                width: window.innerWidth || 1,
+                height: window.innerHeight || 1,
+              };
+
+        if (veilEl) {
+          const vx = origin.cardRect.left - scrollRect.left;
+          const vy = origin.cardRect.top - scrollRect.top;
+          const vsx = origin.cardRect.width / scrollRect.width;
+          const vsy = origin.cardRect.height / scrollRect.height;
+          veilEl.style.display = "block";
+          veilEl.style.top = `${scrollRect.top}px`;
+          veilEl.style.left = `${scrollRect.left}px`;
+          veilEl.style.width = `${scrollRect.width}px`;
+          veilEl.style.height = `${scrollRect.height}px`;
+          veilEl.style.transition = "none";
+          veilEl.style.transformOrigin = "top left";
+          veilEl.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vsx}, ${vsy})`;
+          veilEl.style.opacity = "0.96";
+          veilEl.style.willChange = "transform, opacity";
+        }
+
+        const dx = origin.coverRect.left - destCover.left;
+        const dy = origin.coverRect.top - destCover.top;
+        const coverScale = origin.coverRect.width / destCover.width;
+        coverEl.style.transition = "none";
+        coverEl.style.transformOrigin = "top left";
+        coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${coverScale})`;
+        coverEl.style.willChange = "transform";
+        coverEl.style.zIndex = "20";
+
+        let animateTitle = false;
+        if (titleEl && origin.titleRect) {
+          const destTitle = titleEl.getBoundingClientRect();
+          if (
+            destTitle.width > 0 &&
+            destTitle.height > 0 &&
+            origin.titleRect.width > 0 &&
+            origin.titleRect.height > 0
+          ) {
+            const rawDestSize = window.getComputedStyle(titleEl).fontSize;
+            const destFontSize = rawDestSize.endsWith("px")
+              ? Number.parseFloat(rawDestSize) || 30
+              : 30;
+            const tScale = Math.min(0.85, Math.max(0.4, origin.titleFontSize / destFontSize));
+            const tx = origin.titleRect.left - destTitle.left;
+            const ty = origin.titleRect.top - destTitle.top;
+            titleEl.style.transition = "none";
+            titleEl.style.transformOrigin = "top left";
+            titleEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${tScale})`;
+            titleEl.style.opacity = "0.72";
+            titleEl.style.willChange = "transform, opacity";
+            animateTitle = true;
+          }
+        }
+
+        void coverEl.offsetWidth;
+        setEnterMode("morph");
+        setGradientVisible(false);
+
+        const rafId = window.requestAnimationFrame(() => {
+          coverEl.style.transition = "transform 460ms cubic-bezier(0.22, 1, 0.36, 1)";
+          coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+
+          if (animateTitle && titleEl) {
+            titleEl.style.transition =
+              "transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease-out";
+            titleEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+            titleEl.style.opacity = "1";
+          }
+
+          if (veilEl) {
+            veilEl.style.transition =
+              "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 380ms ease-out 60ms";
+            veilEl.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
+            veilEl.style.opacity = "0";
+          }
+        });
+
+        const fallbackTimer = window.setTimeout(clearFlightStyles, 540);
+        return () => {
+          window.cancelAnimationFrame(rafId);
+          window.clearTimeout(fallbackTimer);
+          clearFlightStyles();
+        };
+      }
+    }
+
+    clearFlightStyles();
+    setEnterMode("soft");
+    setGradientVisible(false);
+    return undefined;
+  }, [releaseId]);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setGradientVisible(true);
+      return undefined;
+    }
+    const delayMs = palette !== null ? (enterMode === "morph" ? 80 : 20) : !loading ? 140 : 220;
+    const timer = window.setTimeout(() => {
+      setGradientVisible(true);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [releaseId, palette, loading, enterMode]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -251,7 +446,7 @@ export function ReleaseDetailPage({
   const sleeveOpts = sleeveField?.options?.length ? sleeveField.options : DEFAULT_SLEEVE_OPTS;
   const writableFolders = folders.filter((f) => f.folder_id !== 0);
   const currentFolderName =
-    writableFolders.find((f) => f.folder_id === (detail?.folder_id ?? folderId))?.name ??
+    writableFolders.find((f) => f.folder_id === (heroItem?.folder_id ?? folderId))?.name ??
     "Uncategorized";
 
   const heroGradientStyle = palette
@@ -265,7 +460,7 @@ export function ReleaseDetailPage({
 
   const handleSavePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!detail) return;
+    if (!activeDetail) return;
     const price = parseFloat(paidUsd);
     if (Number.isNaN(price) || price < 0 || !retailer.trim()) {
       setError("Enter a valid price and retailer name.");
@@ -274,7 +469,7 @@ export function ReleaseDetailPage({
     setSavingPurchase(true);
     setError(null);
     try {
-      await api.upsertPurchase(detail.release_id, {
+      await api.upsertPurchase(activeDetail.release_id, {
         price_usd: price,
         retailer: retailer.trim(),
         purchase_date: purchaseDate || null,
@@ -283,7 +478,7 @@ export function ReleaseDetailPage({
         notes: purchaseNotes.trim() || null,
         no_receipt: noReceipt,
       });
-      const refreshed = await api.getRelease(detail.release_id);
+      const refreshed = await api.getRelease(activeDetail.release_id);
       setDetail(refreshed);
       onChanged();
       showToast("Purchase saved");
@@ -295,12 +490,12 @@ export function ReleaseDetailPage({
   };
 
   const handleClearPurchase = async () => {
-    if (!detail || !detail.purchase) return;
+    if (!activeDetail || !activeDetail.purchase) return;
     setSavingPurchase(true);
     setError(null);
     try {
-      await api.deletePurchase(detail.release_id);
-      const refreshed = await api.getRelease(detail.release_id);
+      await api.deletePurchase(activeDetail.release_id);
+      const refreshed = await api.getRelease(activeDetail.release_id);
       setDetail(refreshed);
       setPaidUsd("");
       setRetailer("");
@@ -317,11 +512,11 @@ export function ReleaseDetailPage({
   };
 
   const handleSaveDiscogs = async () => {
-    if (!detail) return;
+    if (!activeDetail) return;
     setSavingDiscogs(true);
     setError(null);
     try {
-      const updated = await api.updateDiscogs(detail.release_id, {
+      const updated = await api.updateDiscogs(activeDetail.release_id, {
         rating,
         folder_id: folderId,
         media_condition: mediaCond,
@@ -339,11 +534,11 @@ export function ReleaseDetailPage({
   };
 
   const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
-    if (!detail) return;
+    if (!activeDetail) return;
     setSavingSeries(true);
     setError(null);
     try {
-      const res = await api.setReleaseSeries(detail.release_id, {
+      const res = await api.setReleaseSeries(activeDetail.release_id, {
         series_name: seriesName,
         media_type: mediaType,
       });
@@ -361,11 +556,11 @@ export function ReleaseDetailPage({
   };
 
   const handleDeleteRelease = async () => {
-    if (!detail) return;
+    if (!activeDetail) return;
     setDeleting(true);
     setError(null);
     try {
-      await api.deleteRelease(detail.release_id, deleteAlsoPurchase);
+      await api.deleteRelease(activeDetail.release_id, deleteAlsoPurchase);
       setConfirmDelete(false);
       onChanged();
       onBack();
@@ -377,29 +572,57 @@ export function ReleaseDetailPage({
     }
   };
 
-  const receiptsCount = (detail?.receipts ?? []).length;
+  const receiptsCount = activeDetail
+    ? (activeDetail.receipts ?? []).length
+    : (heroItem?.receipt_count ?? 0);
+  const metaAnimClass =
+    enterMode === "morph"
+      ? "release-enter-meta"
+      : enterMode === "soft"
+        ? "release-enter-soft"
+        : "";
+  const bodyAnimClass =
+    enterMode === "morph"
+      ? "release-enter-body"
+      : enterMode === "soft"
+        ? "release-enter-soft"
+        : "";
 
   return (
-    <div className="relative min-h-full bg-[#0b0d12]">
+    <div ref={pageRootRef} className="relative min-h-full bg-[#0b0d12]">
       <div
         data-testid="release-hero-gradient"
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+        className={`pointer-events-none absolute inset-0 z-[1] transition-opacity duration-[650ms] ease-out ${
+          gradientVisible ? "opacity-100" : "opacity-0"
+        }`}
         style={heroGradientStyle}
       />
       {palette && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-80"
+          className={`pointer-events-none absolute inset-x-0 top-0 z-[1] h-px transition-opacity duration-[650ms] ease-out ${
+            gradientVisible ? "opacity-80" : "opacity-0"
+          }`}
           style={{
             background: `linear-gradient(90deg, transparent 0%, ${palette.accent} 50%, transparent 100%)`,
           }}
         />
       )}
+      <div
+        ref={veilRef}
+        data-testid="release-card-veil"
+        aria-hidden="true"
+        style={{ display: "none" }}
+        className="pointer-events-none fixed z-[5] rounded-2xl border border-white/10 bg-[#131720] shadow-2xl"
+      />
 
       <div className="relative z-10 mx-auto max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div
+        key={`bar-${releaseId}`}
+        className={`flex flex-wrap items-center justify-between gap-3 ${metaAnimClass}`}
+      >
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -448,9 +671,9 @@ export function ReleaseDetailPage({
               </button>
             </div>
           )}
-          {detail && (
+          {heroItem && (
             <a
-              href={`https://www.discogs.com/release/${detail.release_id}`}
+              href={`https://www.discogs.com/release/${heroItem.release_id}`}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs text-slate-200 hover:border-amber-500/40 hover:bg-[#0b0d12]/85 hover:text-amber-300"
@@ -467,13 +690,13 @@ export function ReleaseDetailPage({
         </div>
       )}
 
-      {loading && (
+      {!heroItem && loading && (
         <div className="py-28 text-center text-sm text-slate-400">
           Loading release...
         </div>
       )}
 
-      {detail && !loading && (
+      {heroItem && (
         <>
           {/* Borderless Hero Directly on Full-Bleed Ambient Canvas */}
           <section className="flex flex-col gap-5 py-2 sm:gap-6 md:flex-row md:items-center md:gap-8 lg:gap-10 lg:py-4">
@@ -482,6 +705,7 @@ export function ReleaseDetailPage({
                 <div className="group relative h-48 w-48 sm:h-56 sm:w-56 md:h-52 md:w-52 lg:h-64 lg:w-64 xl:h-72 xl:w-72">
                   <div className="vinyl-peek" />
                   <div
+                    ref={heroCoverRef}
                     className="relative h-full w-full overflow-hidden rounded-2xl bg-[#0d1017] ring-1 ring-white/15"
                     style={
                       palette
@@ -490,27 +714,31 @@ export function ReleaseDetailPage({
                     }
                   >
                     <CoverArt
-                      src={detail.cover_image || detail.thumb}
-                      title={detail.title}
+                      src={heroItem.cover_image || heroItem.thumb}
+                      title={heroItem.title}
                       className="h-full w-full"
                     />
                   </div>
                 </div>
-                <div className="flex w-48 items-center gap-2 sm:w-56 md:w-52 lg:w-64 xl:w-72">
+                <div
+                  key={`cover-actions-${releaseId}`}
+                  className={`flex w-48 items-center gap-2 sm:w-56 md:w-52 lg:w-64 xl:w-72 ${metaAnimClass}`}
+                >
                   <button
                     type="button"
+                    disabled={!activeDetail}
                     onClick={() => setCoverPickerOpen(true)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:bg-[#0b0d12]/85 hover:text-amber-300"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0b0d12]/65 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:bg-[#0b0d12]/85 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <ImagePlus className="h-3.5 w-3.5" />
                     Change Cover
                   </button>
-                  {detail.cover_audit?.status === "flagged" && (
+                  {heroItem.cover_audit?.status === "flagged" && (
                     <span className="rounded-lg bg-amber-500/20 px-2 py-2 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
                       Flag
                     </span>
                   )}
-                  {detail.cover_source && detail.cover_source !== "discogs" && (
+                  {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
                     <span className="rounded-lg bg-emerald-500/20 px-2 py-2 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
                       HD
                     </span>
@@ -520,13 +748,17 @@ export function ReleaseDetailPage({
 
               {/* Identity, Tags & KPI Cards */}
               <div className="min-w-0 flex-1 space-y-3.5">
-                <div className="space-y-2">
-                  <h1 className="text-xl font-bold leading-tight tracking-tight text-white sm:text-2xl lg:text-3xl xl:text-4xl">
-                    {detail.title}
-                  </h1>
+                <h1
+                  ref={heroTitleRef}
+                  className="text-xl font-bold leading-tight tracking-tight text-white sm:text-2xl lg:text-3xl xl:text-4xl"
+                >
+                  {heroItem.title}
+                </h1>
+
+                <div key={`meta-${releaseId}`} className={`space-y-3.5 ${metaAnimClass}`}>
                   <p className="flex flex-wrap items-center gap-x-1 text-base font-medium text-amber-300">
                     {(() => {
-                      const cleanArtists = extractCleanArtists(detail.artists);
+                      const cleanArtists = extractCleanArtists(heroItem.artists);
                       if (cleanArtists.length === 0) return "Unknown Artist";
                       return cleanArtists.map((artist, idx) => {
                         const isVarious =
@@ -553,11 +785,10 @@ export function ReleaseDetailPage({
                       });
                     })()}
                   </p>
-                </div>
 
                 {/* Franchise / Series chip & inline editor */}
                 <div>
-                  {editingSeries ? (
+                  {editingSeries && activeDetail ? (
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -598,7 +829,7 @@ export function ReleaseDetailPage({
                       >
                         Save
                       </button>
-                      {detail.series && (
+                      {activeDetail.series && (
                         <button
                           type="button"
                           disabled={savingSeries}
@@ -613,44 +844,45 @@ export function ReleaseDetailPage({
                         disabled={savingSeries}
                         onClick={() => {
                           setEditingSeries(false);
-                          setSeriesDraftName(detail.series?.name ?? "");
-                          setSeriesDraftMedia(detail.series?.media_type ?? "other");
+                          setSeriesDraftName(activeDetail.series?.name ?? "");
+                          setSeriesDraftMedia(activeDetail.series?.media_type ?? "other");
                         }}
                         className="rounded-lg border border-white/15 bg-[#0d1119] px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
                       >
                         Cancel
                       </button>
                     </form>
-                  ) : detail.series ? (
+                  ) : heroItem.series ? (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       {onFilterSeries ? (
                         <button
                           type="button"
-                          onClick={() => onFilterSeries(detail.series!.name)}
+                          onClick={() => onFilterSeries(heroItem.series!.name)}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-[#0d1119]/85 px-2.5 py-1 font-medium text-sky-300 hover:border-sky-300/60 hover:text-sky-200"
                         >
-                          <span>Franchise: {detail.series.name}</span>
+                          <span>Franchise: {heroItem.series.name}</span>
                           <span className="text-[10px] text-sky-400/85">
-                            {mediaTypeLabel(detail.series.media_type)}
+                            {mediaTypeLabel(heroItem.series.media_type)}
                           </span>
                         </button>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-[#0d1119]/85 px-2.5 py-1 font-medium text-sky-300">
-                          <span>Franchise: {detail.series.name}</span>
+                          <span>Franchise: {heroItem.series.name}</span>
                           <span className="text-[10px] text-sky-400/85">
-                            {mediaTypeLabel(detail.series.media_type)}
+                            {mediaTypeLabel(heroItem.series.media_type)}
                           </span>
                         </span>
                       )}
                       <button
                         type="button"
                         aria-label="Edit franchise"
+                        disabled={!activeDetail}
                         onClick={() => {
-                          setSeriesDraftName(detail.series?.name ?? "");
-                          setSeriesDraftMedia(detail.series?.media_type ?? "other");
+                          setSeriesDraftName(heroItem.series?.name ?? "");
+                          setSeriesDraftMedia(heroItem.series?.media_type ?? "other");
                           setEditingSeries(true);
                         }}
-                        className="rounded-lg bg-[#0d1119]/80 p-1.5 text-slate-400 ring-1 ring-white/10 hover:text-sky-300"
+                        className="rounded-lg bg-[#0d1119]/80 p-1.5 text-slate-400 ring-1 ring-white/10 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Pencil className="h-3 w-3" />
                       </button>
@@ -658,12 +890,13 @@ export function ReleaseDetailPage({
                   ) : (
                     <button
                       type="button"
+                      disabled={!activeDetail}
                       onClick={() => {
                         setSeriesDraftName("");
                         setSeriesDraftMedia("other");
                         setEditingSeries(true);
                       }}
-                      className="rounded-lg border border-dashed border-white/25 bg-[#0d1119]/60 px-2.5 py-1 text-xs text-slate-300 hover:border-sky-400/50 hover:text-sky-300"
+                      className="rounded-lg border border-dashed border-white/25 bg-[#0d1119]/60 px-2.5 py-1 text-xs text-slate-300 hover:border-sky-400/50 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       + Add Franchise
                     </button>
@@ -672,12 +905,12 @@ export function ReleaseDetailPage({
 
                 {/* Release Metadata Pills */}
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
-                  {detail.year && (
+                  {heroItem.year && (
                     <span className="rounded-md border border-white/10 bg-[#0d1119]/85 px-2 py-0.5 font-mono text-slate-200">
-                      {detail.year}
+                      {heroItem.year}
                     </span>
                   )}
-                  {detail.labels.slice(0, 3).map((lbl, idx) => (
+                  {heroItem.labels.slice(0, 3).map((lbl, idx) => (
                     <span
                       key={`${lbl.name}-${idx}`}
                       className="rounded-md border border-white/10 bg-[#0d1119]/85 px-2 py-0.5 text-slate-200"
@@ -686,7 +919,7 @@ export function ReleaseDetailPage({
                       {lbl.catno ? ` · ${lbl.catno}` : ""}
                     </span>
                   ))}
-                  {detail.styles.map((s) => (
+                  {heroItem.styles.map((s) => (
                     <span
                       key={s}
                       className="rounded-md border border-amber-500/35 bg-[#1a1610]/90 px-2 py-0.5 text-amber-300"
@@ -694,7 +927,7 @@ export function ReleaseDetailPage({
                       {s}
                     </span>
                   ))}
-                  {extractFormatTags(detail.formats).slice(0, 4).map((t) => (
+                  {extractFormatTags(heroItem.formats).slice(0, 4).map((t) => (
                     <span
                       key={t}
                       className="rounded-md border border-white/10 bg-[#0d1119]/80 px-2 py-0.5 text-slate-300"
@@ -711,15 +944,15 @@ export function ReleaseDetailPage({
                       Paid
                     </div>
                     <div className="mt-1 font-mono text-base font-bold text-white tabular-nums sm:text-lg lg:text-xl">
-                      {detail.purchase ? formatUsd(detail.purchase.price_usd) : "—"}
+                      {heroItem.purchase ? formatUsd(heroItem.purchase.price_usd) : "—"}
                     </div>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                      Market ({valueSourceLabel(detail.valuation.value_source)})
+                      Market ({valueSourceLabel(heroItem.valuation.value_source)})
                     </div>
                     <div className="mt-1 font-mono text-base font-bold text-white tabular-nums sm:text-lg lg:text-xl">
-                      {formatUsd(detail.valuation.fallback_value)}
+                      {formatUsd(heroItem.valuation.fallback_value)}
                     </div>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-[#0b0d12]/55 p-2.5 sm:p-3.5">
@@ -728,15 +961,15 @@ export function ReleaseDetailPage({
                     </div>
                     <div
                       className={`mt-1 font-mono text-base font-bold tabular-nums sm:text-lg lg:text-xl ${
-                        detail.valuation.gain_usd === null
+                        heroItem.valuation.gain_usd === null
                           ? "text-slate-500"
-                          : detail.valuation.gain_usd >= 0
+                          : heroItem.valuation.gain_usd >= 0
                             ? "text-emerald-400"
                             : "text-rose-400"
                       }`}
                     >
-                      {detail.valuation.gain_pct !== null
-                        ? formatPct(detail.valuation.gain_pct)
+                      {heroItem.valuation.gain_pct !== null
+                        ? formatPct(heroItem.valuation.gain_pct)
                         : "—"}
                     </div>
                   </div>
@@ -745,37 +978,47 @@ export function ReleaseDetailPage({
                 {/* Community Metrics */}
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-300">
                   <span>
-                    Have: <strong className="font-mono text-white">{detail.community.have ?? "—"}</strong>
+                    Have:{" "}
+                    <strong className="font-mono text-white">
+                      {activeDetail?.community.have ?? "—"}
+                    </strong>
                   </span>
                   <span>
-                    Want: <strong className="font-mono text-white">{detail.community.want ?? "—"}</strong>
+                    Want:{" "}
+                    <strong className="font-mono text-white">
+                      {activeDetail?.community.want ?? "—"}
+                    </strong>
                   </span>
                   <span>
                     Community:{" "}
                     <strong className="font-mono text-white">
-                      {detail.community.rating ? detail.community.rating.toFixed(2) : "—"}
+                      {activeDetail?.community.rating
+                        ? activeDetail.community.rating.toFixed(2)
+                        : "—"}
                     </strong>
                   </span>
                   <span>
                     For sale:{" "}
-                    <strong className="font-mono text-white">{detail.num_for_sale ?? "—"}</strong>
+                    <strong className="font-mono text-white">{heroItem.num_for_sale ?? "—"}</strong>
                   </span>
                   <span>
                     Added:{" "}
                     <strong className="font-mono text-white">
-                      {formatDateShort(detail.date_added)}
+                      {formatDateShort(heroItem.date_added)}
                     </strong>
                   </span>
-                  {detail.rating > 0 && (
+                  {heroItem.rating > 0 && (
                     <span className="inline-flex items-center gap-1 text-amber-300">
                       <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                      {detail.rating}/5
+                      {heroItem.rating}/5
                     </span>
                   )}
+                </div>
                 </div>
               </div>
           </section>
 
+          <div key={`body-${releaseId}`} className={`space-y-6 ${bodyAnimClass}`}>
           {/* View Sub-Tabs */}
           <div className="flex items-center gap-2 border-b border-white/10 pb-3">
             <button
@@ -809,7 +1052,7 @@ export function ReleaseDetailPage({
                 >
                   {receiptsCount}
                 </span>
-              ) : !detail.purchase ? (
+              ) : !heroItem.purchase ? (
                 <span
                   className={`h-2 w-2 rounded-full ${
                     activeTab === "manage" ? "bg-slate-950" : "bg-amber-400"
@@ -820,19 +1063,23 @@ export function ReleaseDetailPage({
             </button>
           </div>
 
+          {!activeDetail && loading && (
+            <div className="min-h-[240px]" aria-busy="true" />
+          )}
+
           {/* Overview Tab (Unified Open Canvas with Hairline Dividers) */}
-          {activeTab === "overview" && (
+          {activeDetail && activeTab === "overview" && (
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0">
               <div className="space-y-7 lg:col-span-7 lg:border-r lg:border-white/10 lg:pr-8">
                 {/* Tracklist */}
                 <section>
                   <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
                     <Music2 className="h-4 w-4 text-amber-400" />
-                    Tracklist ({detail.tracklist.filter((t) => t.type !== "heading").length})
+                    Tracklist ({activeDetail.tracklist.filter((t) => t.type !== "heading").length})
                   </h2>
-                  {detail.tracklist.length > 0 ? (
+                  {activeDetail.tracklist.length > 0 ? (
                     <div className="divide-y divide-white/[0.06] text-xs">
-                      {detail.tracklist.map((t, i) =>
+                      {activeDetail.tracklist.map((t, i) =>
                         t.type === "heading" ? (
                           <div key={i} className="pb-1.5 pt-3 font-semibold text-amber-300">
                             {t.title}
@@ -863,14 +1110,14 @@ export function ReleaseDetailPage({
                 </section>
 
                 {/* Videos */}
-                {detail.videos.length > 0 && (
+                {activeDetail.videos.length > 0 && (
                   <section className="border-t border-white/10 pt-6">
                     <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
                       <Video className="h-4 w-4 text-amber-400" />
-                      Videos ({detail.videos.length})
+                      Videos ({activeDetail.videos.length})
                     </h2>
                     <div className="space-y-1 text-xs">
-                      {detail.videos.slice(0, 12).map((v, i) => (
+                      {activeDetail.videos.slice(0, 12).map((v, i) => (
                         <a
                           key={i}
                           href={v.url}
@@ -902,9 +1149,11 @@ export function ReleaseDetailPage({
                         data={chartData}
                         gradientId="relPriceGrad"
                         strokeColor={palette?.accent || "#f59e0b"}
-                        referenceValue={detail.purchase?.price_usd ?? null}
+                        referenceValue={activeDetail.purchase?.price_usd ?? null}
                         referenceLabel={
-                          detail.purchase ? `Paid ${formatUsd(detail.purchase.price_usd)}` : undefined
+                          activeDetail.purchase
+                            ? `Paid ${formatUsd(activeDetail.purchase.price_usd)}`
+                            : undefined
                         }
                         formatXAxis={formatMonthDay}
                       />
@@ -938,7 +1187,8 @@ export function ReleaseDetailPage({
                         Media / Sleeve
                       </dt>
                       <dd className="mt-1 font-medium text-slate-200">
-                        {detail.media_condition || "Unset"} / {detail.sleeve_condition || "Unset"}
+                        {activeDetail.media_condition || "Unset"} /{" "}
+                        {activeDetail.sleeve_condition || "Unset"}
                       </dd>
                     </div>
                     <div className="rounded-xl border border-white/[0.07] bg-[#0b0d12]/45 p-3">
@@ -950,8 +1200,8 @@ export function ReleaseDetailPage({
                         Retailer & Date
                       </dt>
                       <dd className="mt-1 font-medium text-slate-200">
-                        {detail.purchase
-                          ? `${detail.purchase.retailer} · ${formatDateShort(detail.purchase.purchase_date)}`
+                        {activeDetail.purchase
+                          ? `${activeDetail.purchase.retailer} · ${formatDateShort(activeDetail.purchase.purchase_date)}`
                           : "No purchase logged"}
                       </dd>
                     </div>
@@ -964,7 +1214,7 @@ export function ReleaseDetailPage({
                           <span>
                             {receiptsCount} archived
                           </span>
-                        ) : detail.purchase?.no_receipt ? (
+                        ) : activeDetail.purchase?.no_receipt ? (
                           <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200">
                             In-person / No receipt
                           </span>
@@ -977,7 +1227,7 @@ export function ReleaseDetailPage({
 
                   {receiptsCount > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {(detail.receipts ?? []).map((rc) => (
+                      {(activeDetail.receipts ?? []).map((rc) => (
                         <a
                           key={rc.id}
                           href={rc.file_url}
@@ -993,38 +1243,38 @@ export function ReleaseDetailPage({
                     </div>
                   )}
 
-                  {(detail.notes_text || detail.purchase?.notes) && (
+                  {(activeDetail.notes_text || activeDetail.purchase?.notes) && (
                     <div className="space-y-2 border-t border-white/10 pt-3 text-xs">
-                      {detail.purchase?.notes && (
+                      {activeDetail.purchase?.notes && (
                         <div>
                           <div className="text-[10px] uppercase tracking-wider text-slate-500">
                             Purchase Notes
                           </div>
                           <p className="mt-0.5 whitespace-pre-wrap text-slate-300">
-                            {detail.purchase.notes}
+                            {activeDetail.purchase.notes}
                           </p>
                         </div>
                       )}
-                      {detail.notes_text && (
+                      {activeDetail.notes_text && (
                         <div>
                           <div className="text-[10px] uppercase tracking-wider text-slate-500">
                             Discogs Notes
                           </div>
                           <p className="mt-0.5 whitespace-pre-wrap text-slate-300">
-                            {detail.notes_text}
+                            {activeDetail.notes_text}
                           </p>
                         </div>
                       )}
                     </div>
                   )}
 
-                  {detail.identifiers.length > 0 && (
+                  {activeDetail.identifiers.length > 0 && (
                     <div className="space-y-1.5 border-t border-white/10 pt-3">
                       <div className="text-[10px] uppercase tracking-wider text-slate-500">
                         Identifiers
                       </div>
                       <div className="flex flex-wrap gap-1.5 text-[10px]">
-                        {detail.identifiers.slice(0, 8).map((ident, idx) => (
+                        {activeDetail.identifiers.slice(0, 8).map((ident, idx) => (
                           <span
                             key={`${ident.type}-${ident.value}-${idx}`}
                             className="rounded bg-[#0b0d12]/50 px-2 py-0.5 font-mono text-slate-400 ring-1 ring-white/[0.08]"
@@ -1041,7 +1291,7 @@ export function ReleaseDetailPage({
           )}
 
           {/* Manage & Ledger Tab (Unified Open Canvas with Center Divider) */}
-          {activeTab === "manage" && (
+          {activeDetail && activeTab === "manage" && (
             <div className="grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0">
               {/* Left Column: Purchase Ledger + Archived Receipts */}
               <div className="space-y-7 md:border-r md:border-white/10 md:pr-8">
@@ -1122,7 +1372,7 @@ export function ReleaseDetailPage({
                       }}
                     />
                     <div className="flex items-center justify-between pt-1">
-                      {detail.purchase ? (
+                      {activeDetail.purchase ? (
                         <button
                           type="button"
                           onClick={handleClearPurchase}
@@ -1147,15 +1397,15 @@ export function ReleaseDetailPage({
                 </section>
 
                 {/* Archived Receipts & Order Details */}
-                {(detail.receipts ?? []).length > 0 && (
+                {(activeDetail.receipts ?? []).length > 0 && (
                   <section className="border-t border-white/10 pt-6">
                     <div className="mb-3 flex items-center justify-between">
                       <h2 className="text-sm font-semibold text-white">
-                        Archived Receipts & Order Details ({(detail.receipts ?? []).length})
+                        Archived Receipts & Order Details ({(activeDetail.receipts ?? []).length})
                       </h2>
                     </div>
                     <div className="space-y-2.5">
-                      {(detail.receipts ?? []).map((receipt) => {
+                      {(activeDetail.receipts ?? []).map((receipt) => {
                         const isPdf = receipt.content_type === "application/pdf";
                         const isEditingRc = editingReceiptId === receipt.receipt_id;
                         const isSavingRc = savingReceiptId === receipt.receipt_id;
@@ -1260,7 +1510,7 @@ export function ReleaseDetailPage({
                                         setError(null);
                                         try {
                                           await api.deleteReleaseReceipt(
-                                            detail.release_id,
+                                            activeDetail.release_id,
                                             receipt.receipt_id,
                                           );
                                           setDetail((prev) =>
@@ -1369,7 +1619,7 @@ export function ReleaseDetailPage({
                                   setSavingReceiptId(receipt.receipt_id);
                                   try {
                                     const updated = await api.updateReleaseReceipt(
-                                      detail.release_id,
+                                      activeDetail.release_id,
                                       receipt.receipt_id,
                                       payload,
                                     );
@@ -1630,6 +1880,7 @@ export function ReleaseDetailPage({
               </section>
             </div>
           )}
+          </div>
         </>
       )}
 
@@ -1637,11 +1888,11 @@ export function ReleaseDetailPage({
 
       <CoverPickerModal
         open={coverPickerOpen}
-        release={detail}
+        release={activeDetail}
         onUpdated={() => {
-          if (detail) {
+          if (activeDetail) {
             api
-              .getRelease(detail.release_id)
+              .getRelease(activeDetail.release_id)
               .then((refreshed) => {
                 setDetail(refreshed);
                 if (refreshed.cover_palette) {
@@ -1649,7 +1900,7 @@ export function ReleaseDetailPage({
                 } else {
                   setPalette(null);
                   api
-                    .getCoverPalette(detail.release_id)
+                    .getCoverPalette(activeDetail.release_id)
                     .then((res) => {
                       if (res.palette) setPalette(res.palette);
                     })
@@ -1667,7 +1918,7 @@ export function ReleaseDetailPage({
       <ConfirmDialog
         open={confirmDelete}
         title="Remove from Discogs Collection?"
-        description={`This will permanently remove "${detail?.title ?? ""}" from your Discogs collection and local cache.`}
+        description={`This will permanently remove "${activeDetail?.title ?? heroItem?.title ?? ""}" from your Discogs collection and local cache.`}
         confirmLabel="Remove"
         busy={deleting}
         onConfirm={handleDeleteRelease}

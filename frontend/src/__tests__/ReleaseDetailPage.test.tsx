@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
-import type { ReleaseDetail } from "../types";
+import type { ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 
 const DETAIL: ReleaseDetail = {
   instance_id: 10,
@@ -416,5 +416,250 @@ describe("ReleaseDetailPage", () => {
       );
       expect(screen.queryByText("Archived Receipts & Order Details (1)")).not.toBeInTheDocument();
     });
+  });
+
+  it("renders hero immediately from initialSummary while detail fetch is pending, then hydrates tracklist and palette", async () => {
+    let resolveDetail!: (response: Response) => void;
+    const deferredDetail = new Promise<Response>((resolve) => {
+      resolveDetail = resolve;
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/collection/500") return deferredDetail;
+      if (url === "/api/covers/500/palette") {
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            palette: {
+              primary: "#1e4b6b",
+              secondary: "#192842",
+              accent: "#60b8e6",
+              is_monochrome: false,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const summary: ReleaseSummary = {
+      instance_id: DETAIL.instance_id,
+      release_id: DETAIL.release_id,
+      folder_id: DETAIL.folder_id,
+      date_added: DETAIL.date_added,
+      rating: DETAIL.rating,
+      title: DETAIL.title,
+      artists: DETAIL.artists,
+      year: DETAIL.year,
+      genres: DETAIL.genres,
+      styles: DETAIL.styles,
+      labels: DETAIL.labels,
+      formats: DETAIL.formats,
+      cover_image: DETAIL.cover_image,
+      thumb: DETAIL.thumb,
+      master_id: DETAIL.master_id,
+      media_condition: DETAIL.media_condition,
+      sleeve_condition: DETAIL.sleeve_condition,
+      notes_text: DETAIL.notes_text,
+      lowest_price: DETAIL.lowest_price,
+      num_for_sale: DETAIL.num_for_sale,
+      price_updated_at: DETAIL.price_updated_at,
+      track_titles: DETAIL.track_titles,
+      purchase: DETAIL.purchase,
+      valuation: DETAIL.valuation,
+    };
+
+    const { container } = render(
+      <ReleaseDetailPage
+        releaseId={500}
+        initialSummary={summary}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    expect(screen.getByText("Choro Club")).toBeInTheDocument();
+    expect(screen.getByText("$45.00")).toBeInTheDocument();
+    expect(screen.queryByText("Loading release...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Undine")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Change Cover/i })).toBeDisabled();
+
+    resolveDetail(new Response(JSON.stringify(DETAIL), { status: 200 }));
+
+    expect(await screen.findByText("Undine")).toBeInTheDocument();
+    await waitFor(() => {
+      const heroBg = screen.getByTestId("release-hero-gradient");
+      expect(heroBg.style.backgroundImage).toContain("#1e4b6b");
+    });
+    expect(screen.getByRole("button", { name: /Change Cover/i })).toBeEnabled();
+    expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+  });
+
+  it("runs FLIP cover/title/veil transition from transitionOrigin and cleans up inline styles", async () => {
+    vi.useFakeTimers();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.tagName === "H1") {
+          return {
+            top: 120,
+            left: 340,
+            width: 400,
+            height: 44,
+            right: 740,
+            bottom: 164,
+            x: 340,
+            y: 120,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        if (this.classList.contains("rounded-2xl") && this.classList.contains("overflow-hidden")) {
+          return {
+            top: 90,
+            left: 40,
+            width: 256,
+            height: 256,
+            right: 296,
+            bottom: 346,
+            x: 40,
+            y: 90,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 0,
+          left: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ...DETAIL,
+            cover_image: null,
+            thumb: null,
+            cover_palette: {
+              primary: "#1e4b6b",
+              secondary: "#192842",
+              accent: "#60b8e6",
+              is_monochrome: false,
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const summary: ReleaseSummary = {
+      instance_id: DETAIL.instance_id,
+      release_id: DETAIL.release_id,
+      folder_id: DETAIL.folder_id,
+      date_added: DETAIL.date_added,
+      rating: DETAIL.rating,
+      title: DETAIL.title,
+      artists: DETAIL.artists,
+      year: DETAIL.year,
+      genres: DETAIL.genres,
+      styles: DETAIL.styles,
+      labels: DETAIL.labels,
+      formats: DETAIL.formats,
+      cover_image: null,
+      thumb: null,
+      master_id: DETAIL.master_id,
+      media_condition: DETAIL.media_condition,
+      sleeve_condition: DETAIL.sleeve_condition,
+      notes_text: DETAIL.notes_text,
+      lowest_price: DETAIL.lowest_price,
+      num_for_sale: DETAIL.num_for_sale,
+      price_updated_at: DETAIL.price_updated_at,
+      track_titles: DETAIL.track_titles,
+      purchase: DETAIL.purchase,
+      valuation: DETAIL.valuation,
+    };
+
+    const origin: ReleaseTransitionOrigin = {
+      releaseId: 500,
+      cardRect: { top: 200, left: 60, width: 180, height: 260 },
+      coverRect: { top: 210, left: 70, width: 160, height: 160 },
+      titleRect: { top: 380, left: 70, width: 160, height: 32 },
+      titleFontSize: 13,
+    };
+
+    try {
+      render(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          transitionOrigin={origin}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      const veil = screen.getByTestId("release-card-veil");
+      const title = screen.getByRole("heading", { name: "Aria OST" });
+      expect(veil.style.display).toBe("block");
+      expect(veil.style.transform).toContain("translate3d(60px, 200px, 0)");
+      expect(title.style.transform).toContain("translate3d(");
+
+      act(() => {
+        for (const cb of rafCallbacks) cb(16);
+      });
+      expect(veil.style.opacity).toBe("0");
+      expect(title.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
+
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(veil.style.display).toBe("none");
+      expect(veil.style.transform).toBe("");
+      expect(title.style.transform).toBe("");
+      expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-100");
+    } finally {
+      rectSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
