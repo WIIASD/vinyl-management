@@ -9,16 +9,18 @@ import {
   Layers,
   List,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { mediaTypeLabel, SeriesManagerModal } from "../components/SeriesManagerModal";
 import { extractCleanArtists, extractFormatTags, formatPct, formatUsd } from "../lib/format";
 import { useSlidingPill } from "../lib/useSlidingPill";
+import { parseVinylPressing } from "../lib/vinylPressing";
 import type {
   CollectionFacets,
   CollectionGroupMode,
@@ -89,10 +91,113 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
   { value: "other", label: "Other" },
 ];
 
+function getShelfCols(): number {
+  if (typeof window === "undefined") return 4;
+  if (window.innerWidth < 640) return 2;
+  if (window.innerWidth < 980) return 3;
+  return 4;
+}
+
+function WalnutShelfGrid({
+  items,
+  cols,
+  onSelect,
+  onPrepareTransition,
+}: {
+  items: ReleaseSummary[];
+  cols: number;
+  onSelect: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
+}) {
+  const chunks: ReleaseSummary[][] = [];
+  for (let i = 0; i < items.length; i += cols) {
+    chunks.push(items.slice(i, i + cols));
+  }
+
+  return (
+    <div
+      className="flex flex-col gap-7 sm:gap-8"
+      style={{ "--shelf-cols": cols } as CSSProperties}
+    >
+      {chunks.map((row, rowIdx) => (
+        <div
+          key={row.map((r) => r.instance_id).join("-") || rowIdx}
+          className="walnut-shelf-block"
+        >
+          <div className="shelf-row">
+            {row.map((item) => (
+              <ReleaseCard
+                key={item.instance_id}
+                item={item}
+                onSelect={onSelect}
+                onPrepareTransition={onPrepareTransition}
+              />
+            ))}
+          </div>
+          <div className="walnut-plank">
+            <div className="plank-sheen" />
+          </div>
+          <div className="shelf-captions">
+            {row.map((item) => {
+              const pressing = parseVinylPressing(item.formats);
+              const gainPct = item.valuation.gain_pct;
+              const hasGain = item.valuation.gain_usd !== null && gainPct !== null;
+              const isUp = (item.valuation.gain_usd ?? 0) >= 0;
+              return (
+                <button
+                  key={`cap-${item.instance_id}`}
+                  type="button"
+                  onClick={(e) => {
+                    if (onPrepareTransition) {
+                      const shelfBlock = e.currentTarget.closest(".walnut-shelf-block");
+                      const cardEl = shelfBlock?.querySelector<HTMLElement>(
+                        `[data-release-card="${item.release_id}"]`,
+                      );
+                      const coverEl = cardEl?.querySelector<HTMLElement>("[data-transition-cover]");
+                      if (cardEl && coverEl) {
+                        const cr = cardEl.getBoundingClientRect();
+                        const vr = coverEl.getBoundingClientRect();
+                        if (cr.width > 0 && cr.height > 0 && vr.width > 0 && vr.height > 0) {
+                          onPrepareTransition({
+                            releaseId: item.release_id,
+                            cardRect: { top: cr.top, left: cr.left, width: cr.width, height: cr.height },
+                            coverRect: { top: vr.top, left: vr.left, width: vr.width, height: vr.height },
+                          });
+                        }
+                      }
+                    }
+                    onSelect(item.release_id);
+                  }}
+                  className="w-full max-w-[198px] min-w-0 text-left transition hover:opacity-90"
+                >
+                  <div className="truncate font-serif text-[14.5px] font-medium leading-snug text-[#f2ece1] sm:text-[15.5px]">
+                    {item.title}
+                  </div>
+                  <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
+                    <span className="truncate">
+                      {pressing.shortPkg} · {formatUsd(item.valuation.fallback_value)}
+                    </span>
+                    {hasGain ? (
+                      <span className={isUp ? "text-[#85c299]" : "text-[#d98276]"}>
+                        {formatPct(gainPct)}
+                      </span>
+                    ) : !item.purchase ? (
+                      <span className="text-[#d6a054]">No Cost</span>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function CollectionPage({
   items,
   facets,
-  stats,
   inboxCount,
   loading,
   viewState: controlledViewState,
@@ -169,16 +274,44 @@ export function CollectionPage({
   const setViewMode = (value: "grid" | "table") =>
     updateViewState((s) => ({ ...s, viewMode: value }));
 
+  const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
+  const [filterOpen, setFilterOpen] = useState(false);
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
   const [hasSwitchedGroup, setHasSwitchedGroup] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const filterAnchorRef = useRef<HTMLDivElement>(null);
+
   const {
     containerRef: groupPillRef,
     setItemRef: setGroupItemRef,
     pill: groupPill,
   } = useSlidingPill<GroupMode>(groupBy);
+
+  useEffect(() => {
+    const onResize = () => setShelfCols(getShelfCols());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (filterAnchorRef.current && !filterAnchorRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFilterOpen(false);
+    };
+    document.addEventListener("click", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [filterOpen]);
 
   const flaggedCoversCount = useMemo(
     () => items.filter((item) => item.cover_audit?.status === "flagged").length,
@@ -487,17 +620,19 @@ export function CollectionPage({
     return singletons;
   }, [filtered, groupBy]);
 
-  const hasActiveFilters =
-    query.trim() !== "" ||
-    styleFilter !== "ALL" ||
-    genreFilter !== "ALL" ||
-    retailerFilter !== "ALL" ||
-    formatFilter !== "ALL" ||
-    seriesFilter !== "ALL" ||
-    artistFilter !== "ALL" ||
-    mediaTypeFilter !== "ALL" ||
-    purchaseFilter !== "ALL" ||
-    minRating > 0;
+  const activeFilterCount =
+    (styleFilter !== "ALL" ? 1 : 0) +
+    (genreFilter !== "ALL" ? 1 : 0) +
+    (retailerFilter !== "ALL" ? 1 : 0) +
+    (formatFilter !== "ALL" ? 1 : 0) +
+    (seriesFilter !== "ALL" ? 1 : 0) +
+    (artistFilter !== "ALL" ? 1 : 0) +
+    (mediaTypeFilter !== "ALL" ? 1 : 0) +
+    (purchaseFilter !== "ALL" ? 1 : 0) +
+    (minRating > 0 ? 1 : 0) +
+    (sortBy !== "date_added" || sortDir !== "desc" ? 1 : 0);
+
+  const hasActiveFilters = query.trim() !== "" || activeFilterCount > 0;
 
   const clearFilters = () => {
     updateViewState((s) => ({
@@ -523,220 +658,43 @@ export function CollectionPage({
     onVisibleOrderChange(ids);
   }, [filtered, onVisibleOrderChange]);
 
+  const selectCls =
+    "w-full rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
+
   return (
-    <div className="space-y-5">
-      {/* KPI strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Records
-          </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-white tabular-nums">
-              {stats?.total_records ?? items.length}
-            </span>
-            <span className="text-xs text-slate-400">
-              {stats ? `${stats.records_with_purchase}/${stats.total_records} priced` : ""}
-            </span>
-          </div>
-        </div>
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Portfolio Value
-          </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-white tabular-nums">
-              {stats ? formatUsd(stats.fallback_value_usd) : "—"}
-            </span>
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
-            {stats?.discogs_median_usd
-              ? `Discogs median ${formatUsd(stats.discogs_median_usd)}`
-              : stats
-                ? `Live listings ${formatUsd(stats.realtime_listings_usd)}`
-                : ""}
-          </div>
-        </div>
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Total Cost Basis
-          </div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-slate-100 tabular-nums">
-            {stats ? formatUsd(stats.total_cost_usd) : "—"}
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
-            {stats ? `Avg ${formatUsd(stats.avg_cost_usd)} / record` : ""}
-          </div>
-        </div>
-        <div className="rounded-2xl border border-[#222938] bg-[#131720] p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Net Gain (Traded)
-          </div>
-          <div
-            className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
-              !stats
-                ? "text-slate-400"
-                : stats.traded_gain_usd >= 0
-                  ? "text-emerald-400"
-                  : "text-rose-400"
-            }`}
-          >
-            {stats ? formatUsd(stats.traded_gain_usd, true) : "—"}
-          </div>
-          <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
-            {stats ? formatPct(stats.traded_gain_pct) : ""}
-          </div>
-        </div>
-      </div>
-
-      {/* Purchase inbox banner */}
-      {inboxCount > 0 && (
-        <button
-          type="button"
-          onClick={onOpenInbox}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-left transition hover:bg-amber-500/15"
-        >
-          <div className="flex items-center gap-3">
-            <AlertCircle className="h-5 w-5 shrink-0 text-amber-400" />
-            <div>
-              <div className="text-xs font-semibold text-amber-200">
-                {inboxCount} record{inboxCount === 1 ? "" : "s"} need purchase details
-              </div>
-              <div className="text-[11px] text-amber-300/80">
-                Open the Purchase Inbox to confirm auto-parsed prices from your Discogs notes.
-              </div>
-            </div>
-          </div>
-          <span className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950">
-            Review Inbox
-          </span>
-        </button>
-      )}
-
-      {/* Search & Controls */}
-      <div className="space-y-3 rounded-2xl border border-[#222938] bg-[#131720] p-4">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              ref={searchRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search title, artist, label, catalog #, track, or notes... (/ or ⌘K)"
-              className="w-full rounded-xl border border-[#2a3347] bg-[#0f131b] py-2.5 pl-10 pr-9 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Sort by"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
-            >
-              <option value="date_added">Recently Added</option>
-              <option value="title">Title</option>
-              <option value="artist">Artist</option>
-              <option value="year">Release Year</option>
-              <option value="paid">Price Paid</option>
-              <option value="value">Market Value</option>
-              <option value="gain_usd">Gain ($)</option>
-              <option value="gain_pct">Gain (%)</option>
-              <option value="rating">Rating</option>
-            </select>
+    <div className="space-y-6">
+      {/* Compact editorial utility bar */}
+      <div className="relative flex flex-col gap-3 border-b border-[rgba(242,236,225,0.08)] pb-3 md:flex-row md:items-center md:justify-between md:gap-5">
+        <div className="flex flex-1 items-center gap-2 border-b border-transparent py-0.5 transition focus-within:border-[#d6a054]/55 md:max-w-[340px]">
+          <Search className="h-3.5 w-3.5 shrink-0 text-[#796d5e]" />
+          <input
+            ref={searchRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search title, artist, label, catalog #, track, or notes... (/ or ⌘K)"
+            className="w-full bg-transparent text-[13px] text-[#f2ece1] placeholder:text-[#796d5e] focus:outline-none"
+          />
+          {query && (
             <button
               type="button"
-              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-              title={`Sort ${sortDir === "asc" ? "ascending" : "descending"}`}
-              aria-label="Toggle sort direction"
-              className="rounded-xl border border-[#2a3347] bg-[#0f131b] p-2 text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+              className="text-[#796d5e] hover:text-[#f2ece1]"
             >
-              {sortDir === "asc" ? (
-                <ArrowUpNarrowWide className="h-4 w-4" />
-              ) : (
-                <ArrowDownWideNarrow className="h-4 w-4" />
-              )}
+              <X className="h-3.5 w-3.5" />
             </button>
-            <div className="flex rounded-xl border border-[#2a3347] bg-[#0f131b] p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode("grid")}
-                aria-label="Grid view"
-                className={`rounded-lg p-1.5 ${
-                  viewMode === "grid" ? "bg-amber-500 text-slate-950" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <Grid3x3 className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("table")}
-                aria-label="Table view"
-                className={`rounded-lg p-1.5 ${
-                  viewMode === "table" ? "bg-amber-500 text-slate-950" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <List className="h-4 w-4" />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSeriesModalFocus(null);
-                setSeriesModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs font-medium text-slate-200 hover:border-sky-500/40 hover:text-sky-300"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>Franchises</span>
-              {taggedCount > 0 ? (
-                <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-sky-300 tabular-nums">
-                  {taggedCount}
-                </span>
-              ) : (
-                <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950">
-                  AI
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCoverAuditOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3347] bg-[#0f131b] px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-amber-300"
-            >
-              <ImagePlus className="h-3.5 w-3.5" />
-              <span>Covers</span>
-              {flaggedCoversCount > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-slate-950 tabular-nums">
-                  {flaggedCoversCount}
-                </span>
-              )}
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* Group By + contextual pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            ref={groupPillRef}
-            className="relative flex rounded-xl border border-[#2a3347] bg-[#0f131b] p-0.5"
-          >
+        <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end md:gap-5">
+          {/* Sliding brass underline group switcher */}
+          <div ref={groupPillRef} className="relative flex items-center gap-4">
             {groupPill.width > 0 && (
               <span
                 aria-hidden="true"
                 data-testid="collection-group-pill"
-                className="nav-pill-indicator pointer-events-none absolute inset-y-0.5 left-0 rounded-lg bg-amber-500"
+                className="nav-pill-indicator pointer-events-none absolute -bottom-[3px] left-0 h-[1.5px] bg-[#d6a054]"
                 style={{
                   width: `${groupPill.width}px`,
                   transform: `translate3d(${groupPill.left}px, 0, 0)`,
@@ -762,12 +720,10 @@ export function CollectionPage({
                   setGroupBy(opt.value);
                   setShowOtherBucket(false);
                 }}
-                className={`relative z-10 rounded-lg px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.96] ${
+                className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] transition active:scale-[0.97] ${
                   groupBy === opt.value
-                    ? groupPill.width > 0
-                      ? "text-slate-950"
-                      : "bg-amber-500 text-slate-950"
-                    : "text-slate-400 hover:text-white"
+                    ? "text-[#f2ece1]"
+                    : "text-[#796d5e] hover:text-[#d8ccb9]"
                 }`}
               >
                 {opt.label}
@@ -775,85 +731,350 @@ export function CollectionPage({
             ))}
           </div>
 
-          <div
-            key={`pills-${groupBy}`}
-            className={`flex flex-wrap items-center gap-1.5 ${
-              hasSwitchedGroup ? "subtab-enter" : ""
-            }`}
-          >
-
-          {groupBy === "none" && (
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-[2px] border border-[rgba(242,236,225,0.13)]">
               <button
                 type="button"
-                onClick={() => setStyleFilter("ALL")}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                  styleFilter === "ALL"
-                    ? "bg-amber-500 text-slate-950"
-                    : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
+                onClick={() => setViewMode("grid")}
+                aria-label="Grid view"
+                className={`p-1.5 transition ${
+                  viewMode === "grid"
+                    ? "bg-[#d6a054]/15 text-[#d6a054]"
+                    : "text-[#796d5e] hover:text-[#f2ece1]"
                 }`}
               >
-                All Styles
+                <Grid3x3 className="h-3.5 w-3.5" />
               </button>
-              {topStyles.map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                    styleFilter === style
-                      ? "bg-amber-500 text-slate-950"
-                      : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
-                  }`}
-                >
-                  {style}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => setViewMode("table")}
+                aria-label="Table view"
+                className={`border-l border-[rgba(242,236,225,0.13)] p-1.5 transition ${
+                  viewMode === "table"
+                    ? "bg-[#d6a054]/15 text-[#d6a054]"
+                    : "text-[#796d5e] hover:text-[#f2ece1]"
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
             </div>
-          )}
 
-          {groupBy === "series" && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {MEDIA_TYPE_PILLS.map((pill) => (
-                <button
-                  key={pill.value}
-                  type="button"
-                  onClick={() => setMediaTypeFilter(pill.value)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                    mediaTypeFilter === pill.value
-                      ? "bg-sky-500 text-slate-950"
-                      : "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-sky-500/40"
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              ))}
-              {groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyMultiGroups((cur) => !cur)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                    onlyMultiGroups
-                      ? "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
-                      : "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30"
-                  }`}
-                >
-                  {onlyMultiGroups
-                    ? `Include 1-Record (${totalSingletonGroups})`
-                    : "2+ Records Only"}
-                </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSeriesModalFocus(null);
+                setSeriesModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+            >
+              <Layers className="h-3 w-3" />
+              <span className="hidden sm:inline">Franchises</span>
+              {taggedCount > 0 ? (
+                <span className="text-[#d6a054] tabular-nums">{taggedCount}</span>
+              ) : (
+                <span className="rounded-[2px] bg-[#d6a054] px-1 py-px text-[9px] font-semibold text-[#161310]">
+                  AI
+                </span>
               )}
-            </div>
-          )}
+            </button>
 
-          {groupBy === "artist" && groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
+            <button
+              type="button"
+              onClick={() => setCoverAuditOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+            >
+              <ImagePlus className="h-3 w-3" />
+              <span className="hidden sm:inline">Covers</span>
+              {flaggedCoversCount > 0 && (
+                <span className="rounded-[2px] bg-[#d6a054] px-1 py-px text-[9px] font-semibold text-[#161310] tabular-nums">
+                  {flaggedCoversCount}
+                </span>
+              )}
+            </button>
+
+            {/* Collapsible #1d1915 Filters Popover (mounted for keyboard & a11y testability) */}
+            <div ref={filterAnchorRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={filterOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFilterOpen((cur) => !cur);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition ${
+                  filterOpen
+                    ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#f2ece1]"
+                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="rounded-[2px] bg-[#d6a054] px-1 py-px text-[9px] font-semibold leading-none text-[#161310] tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+
+              <div
+                role="dialog"
+                aria-label="Filter and sort collection"
+                onClick={(e) => e.stopPropagation()}
+                className={`filter-popover space-y-4 ${filterOpen ? "is-open" : ""}`}
+              >
+                {groupBy === "none" && topStyles.length > 0 && (
+                  <div>
+                    <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
+                      Style
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setStyleFilter("ALL")}
+                        className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
+                          styleFilter === "ALL"
+                            ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
+                            : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        All Styles
+                      </button>
+                      {topStyles.map((style) => (
+                        <button
+                          key={style}
+                          type="button"
+                          onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
+                          className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
+                            styleFilter === style
+                              ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
+                              : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                          }`}
+                        >
+                          {style}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                      Franchise
+                    </div>
+                    <select
+                      aria-label="Filter by franchise"
+                      value={seriesFilter}
+                      onChange={(e) => setSeriesFilter(e.target.value)}
+                      className={selectCls}
+                    >
+                      <option value="ALL">All Franchises</option>
+                      <option value="__UNTAGGED__">Standalone / Untagged</option>
+                      {seriesCounts.map(([name, count]) => (
+                        <option key={name} value={name}>
+                          {name} ({count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                      Artist
+                    </div>
+                    <select
+                      aria-label="Filter by artist"
+                      value={artistFilter}
+                      onChange={(e) => setArtistFilter(e.target.value)}
+                      className={selectCls}
+                    >
+                      <option value="ALL">All Artists</option>
+                      {artistCounts.map((entry) => (
+                        <option key={entry.display} value={entry.display}>
+                          {entry.display} ({entry.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                      Genre
+                    </div>
+                    <select
+                      aria-label="Filter by genre"
+                      value={genreFilter}
+                      onChange={(e) => setGenreFilter(e.target.value)}
+                      className={selectCls}
+                    >
+                      <option value="ALL">All Genres</option>
+                      {facets.genres.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                      Format
+                    </div>
+                    <select
+                      aria-label="Filter by format"
+                      value={formatFilter}
+                      onChange={(e) => setFormatFilter(e.target.value)}
+                      className={selectCls}
+                    >
+                      <option value="ALL">All Formats</option>
+                      {facets.formats.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                      Retailer
+                    </div>
+                    <select
+                      aria-label="Filter by retailer"
+                      value={retailerFilter}
+                      onChange={(e) => setRetailerFilter(e.target.value)}
+                      className={selectCls}
+                    >
+                      <option value="ALL">All Retailers</option>
+                      {facets.retailers.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                      Rating
+                    </div>
+                    <select
+                      aria-label="Filter by rating"
+                      value={minRating}
+                      onChange={(e) => setMinRating(Number(e.target.value))}
+                      className={selectCls}
+                    >
+                      <option value={0}>Any Rating</option>
+                      <option value={5}>5 Stars</option>
+                      <option value={4}>4+ Stars</option>
+                      <option value={3}>3+ Stars</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                    Purchase Status
+                  </div>
+                  <select
+                    aria-label="Filter by purchase status"
+                    value={purchaseFilter}
+                    onChange={(e) =>
+                      setPurchaseFilter(e.target.value as CollectionPurchaseFilter)
+                    }
+                    className={selectCls}
+                  >
+                    <option value="ALL">All Purchase Status</option>
+                    <option value="PRICED">Has Purchase Data</option>
+                    <option value="MISSING">Missing Purchase Data</option>
+                    <option value="MISSING_RECEIPT">Missing Receipt</option>
+                    <option value="HAS_RECEIPT">Has Archived Receipt</option>
+                    <option value="NO_RECEIPT">No Receipt (In-Person)</option>
+                    <option value="MISSING_DATE">Missing Purchase Date</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                    Sort Order
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Sort by"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortKey)}
+                      className={selectCls}
+                    >
+                      <option value="date_added">Recently Added</option>
+                      <option value="title">Title</option>
+                      <option value="artist">Artist</option>
+                      <option value="year">Release Year</option>
+                      <option value="paid">Price Paid</option>
+                      <option value="value">Market Value</option>
+                      <option value="gain_usd">Gain ($)</option>
+                      <option value="gain_pct">Gain (%)</option>
+                      <option value="rating">Rating</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                      title={`Sort ${sortDir === "asc" ? "ascending" : "descending"}`}
+                      aria-label="Toggle sort direction"
+                      className="rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
+                    >
+                      {sortDir === "asc" ? (
+                        <ArrowUpNarrowWide className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[rgba(242,236,225,0.08)] pt-3 font-mono text-[10px] text-[#796d5e] tabular-nums">
+                  <span>
+                    {filtered.length} / {items.length} shown
+                  </span>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Contextual Franchise / Artist sub-filter strip */}
+      {(groupBy === "series" || groupBy === "artist") && (
+        <div
+          key={`pills-${groupBy}`}
+          className={`flex flex-wrap items-center gap-1.5 ${hasSwitchedGroup ? "subtab-enter" : ""}`}
+        >
+          {groupBy === "series" &&
+            MEDIA_TYPE_PILLS.map((pill) => (
+              <button
+                key={pill.value}
+                type="button"
+                onClick={() => setMediaTypeFilter(pill.value)}
+                className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
+                  mediaTypeFilter === pill.value
+                    ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
+                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          {groupedSections.hasMultiGroup && totalSingletonGroups > 0 && (
             <button
               type="button"
               onClick={() => setOnlyMultiGroups((cur) => !cur)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
                 onlyMultiGroups
-                  ? "border border-[#263044] bg-[#0f131b] text-slate-300 hover:border-amber-500/40"
-                  : "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30"
+                  ? "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                  : "border-[#d6a054]/45 bg-[#d6a054]/12 text-[#d6a054]"
               }`}
             >
               {onlyMultiGroups
@@ -861,152 +1082,54 @@ export function CollectionPage({
                 : "2+ Records Only"}
             </button>
           )}
-          </div>
         </div>
+      )}
 
-        {/* Secondary dropdown filters */}
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <select
-            aria-label="Filter by franchise"
-            value={seriesFilter}
-            onChange={(e) => setSeriesFilter(e.target.value)}
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="ALL">All Franchises</option>
-            <option value="__UNTAGGED__">Standalone / Untagged</option>
-            {seriesCounts.map(([name, count]) => (
-              <option key={name} value={name}>
-                {name} ({count})
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by artist"
-            value={artistFilter}
-            onChange={(e) => setArtistFilter(e.target.value)}
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="ALL">All Artists</option>
-            {artistCounts.map((entry) => (
-              <option key={entry.display} value={entry.display}>
-                {entry.display} ({entry.count})
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by genre"
-            value={genreFilter}
-            onChange={(e) => setGenreFilter(e.target.value)}
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="ALL">All Genres</option>
-            {facets.genres.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by format"
-            value={formatFilter}
-            onChange={(e) => setFormatFilter(e.target.value)}
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="ALL">All Formats</option>
-            {facets.formats.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by retailer"
-            value={retailerFilter}
-            onChange={(e) => setRetailerFilter(e.target.value)}
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="ALL">All Retailers</option>
-            {facets.retailers.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by purchase status"
-            value={purchaseFilter}
-            onChange={(e) =>
-              setPurchaseFilter(
-                e.target.value as
-                  | "ALL"
-                  | "PRICED"
-                  | "MISSING"
-                  | "HAS_RECEIPT"
-                  | "MISSING_RECEIPT"
-                  | "NO_RECEIPT"
-                  | "MISSING_DATE",
-              )
-            }
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="ALL">All Purchase Status</option>
-            <option value="PRICED">Has Purchase Data</option>
-            <option value="MISSING">Missing Purchase Data</option>
-            <option value="MISSING_RECEIPT">Missing Receipt</option>
-            <option value="HAS_RECEIPT">Has Archived Receipt</option>
-            <option value="NO_RECEIPT">No Receipt (In-Person)</option>
-            <option value="MISSING_DATE">Missing Purchase Date</option>
-          </select>
-          <select
-            aria-label="Filter by rating"
-            value={minRating}
-            onChange={(e) => setMinRating(Number(e.target.value))}
-            className="rounded-lg border border-[#263044] bg-[#0f131b] px-2.5 py-1.5 text-[11px] text-slate-300 focus:border-amber-500 focus:outline-none"
-          >
-            <option value={0}>Any Rating</option>
-            <option value={5}>5 Stars</option>
-            <option value={4}>4+ Stars</option>
-            <option value={3}>3+ Stars</option>
-          </select>
-
-          <div className="ml-auto flex items-center gap-3 text-[11px] text-slate-400">
-            <span className="font-mono tabular-nums">
-              {filtered.length} / {items.length}
+      {/* Quiet Purchase Inbox Banner */}
+      {inboxCount > 0 && (
+        <button
+          type="button"
+          onClick={onOpenInbox}
+          className="flex w-full flex-wrap items-center justify-between gap-3 rounded-[2px] border border-[#d6a054]/30 border-l-2 border-l-[#d6a054] bg-[#d6a054]/[0.06] px-4 py-2.5 text-left transition hover:bg-[#d6a054]/[0.10]"
+        >
+          <div className="flex items-center gap-2.5 text-xs text-[#f2ece1]">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#d6a054]" />
+            <span>
+              {inboxCount} record{inboxCount === 1 ? "" : "s"} need purchase details
             </span>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="text-amber-400 hover:text-amber-300"
-              >
-                Clear filters
-              </button>
-            )}
           </div>
-        </div>
-      </div>
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#d6a054]">
+            Review Inbox →
+          </span>
+        </button>
+      )}
 
       {/* Results */}
       {loading ? (
-        <div className="py-20 text-center text-sm text-slate-400">Loading collection...</div>
+        <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
+          Loading shelves…
+        </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#2a3347] bg-[#131720]/60 py-16 text-center">
-          <p className="text-sm text-slate-300">No records match your current filters.</p>
+        <div className="border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
+          <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
+          <p className="mt-1 text-xs text-[#a39686]">
+            Try clearing your search or active filter selection.
+          </p>
           {hasActiveFilters && (
             <button
               type="button"
               onClick={clearFilters}
-              className="mt-3 rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950"
+              className="mt-4 rounded-[2px] bg-[#d6a054] px-4 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
             >
               Reset filters
             </button>
           )}
         </div>
       ) : groupBy === "series" && taggedCount === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#2a3347] bg-[#131720]/70 py-16 text-center">
-          <Sparkles className="mx-auto h-7 w-7 text-amber-400" />
-          <p className="mt-3 text-sm font-medium text-slate-200">No franchises tagged yet</p>
-          <p className="mt-1 text-xs text-slate-400">
+        <div className="border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
+          <Sparkles className="mx-auto h-6 w-6 text-[#d6a054]" />
+          <p className="mt-3 font-serif text-xl text-[#f2ece1]">No franchises tagged yet</p>
+          <p className="mt-1 text-xs text-[#a39686]">
             Let AI group your soundtracks, theme singles, and series albums together, or tag them
             manually.
           </p>
@@ -1016,7 +1139,7 @@ export function CollectionPage({
               setSeriesModalFocus(null);
               setSeriesModalOpen(true);
             }}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Auto-Tag Franchises with AI
@@ -1025,39 +1148,37 @@ export function CollectionPage({
       ) : groupBy !== "none" ? (
         <div
           key={`results-${groupBy}`}
-          className={`space-y-5 ${hasSwitchedGroup ? "subtab-enter" : ""}`}
+          className={`space-y-9 ${hasSwitchedGroup ? "subtab-enter" : ""}`}
         >
           {groupedSections.visibleGroups.map((group) => {
             const gain = group.totalValue - group.totalPaid;
             return (
-              <section
-                key={group.key}
-                className="space-y-3 rounded-2xl border border-[#222938] bg-[#131720]/70 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold text-white">{group.title}</h3>
+              <section key={group.key} className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[rgba(242,236,225,0.13)] pb-2">
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <h3 className="font-serif text-[20px] font-medium text-[#f2ece1]">
+                      {group.title}
+                    </h3>
                     {group.mediaType && (
-                      <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/20">
+                      <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#d6a054]">
                         {mediaTypeLabel(group.mediaType)}
                       </span>
                     )}
-                    <span className="rounded bg-[#1c2333] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
-                      {group.items.length} record{group.items.length === 1 ? "" : "s"}
-                    </span>
-                    <span className="font-mono text-[11px] font-medium text-slate-200 tabular-nums">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#796d5e] tabular-nums">
+                      {group.items.length} record{group.items.length === 1 ? "" : "s"} ·{" "}
                       {formatUsd(group.totalValue)}
                     </span>
                     {group.pricedCount > 0 && (
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                        Paid {formatUsd(group.totalPaid)}{" "}
-                        <span className={gain >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                          ({formatUsd(gain, true)})
-                        </span>
+                      <span
+                        className={`font-mono text-[10px] tabular-nums ${
+                          gain >= 0 ? "text-[#85c299]" : "text-[#d98276]"
+                        }`}
+                      >
+                        {formatUsd(gain, true)}
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.07em]">
                     <button
                       type="button"
                       onClick={() => {
@@ -1070,7 +1191,7 @@ export function CollectionPage({
                         }
                         setGroupBy("none");
                       }}
-                      className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1 text-[11px] text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+                      className="text-[#a39686] hover:text-[#d6a054]"
                     >
                       Filter
                     </button>
@@ -1081,7 +1202,7 @@ export function CollectionPage({
                           setSeriesModalFocus(group.title);
                           setSeriesModalOpen(true);
                         }}
-                        className="rounded-lg border border-[#2a3347] bg-[#0f131b] px-2.5 py-1 text-[11px] text-slate-300 hover:border-sky-500/40 hover:text-sky-300"
+                        className="text-[#a39686] hover:text-[#d6a054]"
                       >
                         Rename
                       </button>
@@ -1089,17 +1210,12 @@ export function CollectionPage({
                   </div>
                 </div>
                 {viewMode === "grid" ? (
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                    {group.items.map((item) => (
-                      <ReleaseCard
-                        key={`${group.key}-${item.instance_id}`}
-                        item={item}
-                        onSelect={onSelectRelease}
-                        onPrepareTransition={onPrepareTransition}
-                        hideSeriesBadge={groupBy === "series"}
-                      />
-                    ))}
-                  </div>
+                  <WalnutShelfGrid
+                    items={group.items}
+                    cols={shelfCols}
+                    onSelect={onSelectRelease}
+                    onPrepareTransition={onPrepareTransition}
+                  />
                 ) : (
                   <ReleaseTable items={group.items} onSelect={onSelectRelease} />
                 )}
@@ -1108,7 +1224,7 @@ export function CollectionPage({
           })}
 
           {groupedSections.hiddenSingletons > 0 && (
-            <div className="text-center text-xs text-slate-400">
+            <div className="text-center font-mono text-[10.5px] text-[#a39686]">
               <span>
                 {groupedSections.hiddenSingletons} single-record{" "}
                 {groupBy === "series" ? "franchise" : "artist"}
@@ -1117,7 +1233,7 @@ export function CollectionPage({
               <button
                 type="button"
                 onClick={() => setOnlyMultiGroups(false)}
-                className="font-medium text-amber-400 hover:text-amber-300"
+                className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
               >
                 Show all
               </button>
@@ -1125,44 +1241,42 @@ export function CollectionPage({
           )}
 
           {groupedSections.otherItems.length > 0 && (
-            <section className="rounded-2xl border border-[#222938] bg-[#131720]/50">
+            <section className="border-t border-[rgba(242,236,225,0.08)] pt-4">
               <button
                 type="button"
                 onClick={() => setShowOtherBucket((cur) => !cur)}
-                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-slate-300 hover:text-white"
+                className="flex w-full items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2 font-serif text-[17px]">
                   {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
-                    <ChevronDown className="h-4 w-4 text-slate-500" />
+                    <ChevronDown className="h-4 w-4 text-[#796d5e]" />
                   ) : (
-                    <ChevronRight className="h-4 w-4 text-slate-500" />
+                    <ChevronRight className="h-4 w-4 text-[#796d5e]" />
                   )}
                   <span>
                     {groupedSections.otherLabel} ({groupedSections.otherItems.length})
                   </span>
                 </span>
-                <span className="text-[11px] text-slate-500">
+                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
                   {showOtherBucket || groupedSections.visibleGroups.length === 0
                     ? "Hide"
                     : "Expand"}
                 </span>
               </button>
               {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
-                <div className="border-t border-[#222938] p-4">
+                <div className="pt-4">
                   {viewMode === "grid" ? (
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                      {groupedSections.otherItems.map((item) => (
-                        <ReleaseCard
-                          key={`other-${item.instance_id}`}
-                          item={item}
-                          onSelect={onSelectRelease}
-                          onPrepareTransition={onPrepareTransition}
-                          hideSeriesBadge={groupBy === "series"}
-                        />
-                      ))}
-                    </div>
+                    <WalnutShelfGrid
+                      items={groupedSections.otherItems}
+                      cols={shelfCols}
+                      onSelect={onSelectRelease}
+                      onPrepareTransition={onPrepareTransition}
+                    />
                   ) : (
-                    <ReleaseTable items={groupedSections.otherItems} onSelect={onSelectRelease} />
+                    <ReleaseTable
+                      items={groupedSections.otherItems}
+                      onSelect={onSelectRelease}
+                    />
                   )}
                 </div>
               )}
@@ -1172,18 +1286,14 @@ export function CollectionPage({
       ) : viewMode === "grid" ? (
         <div
           key={`grid-${groupBy}`}
-          className={`grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 ${
-            hasSwitchedGroup ? "subtab-enter" : ""
-          }`}
+          className={hasSwitchedGroup ? "subtab-enter" : ""}
         >
-          {filtered.map((item) => (
-            <ReleaseCard
-              key={item.instance_id}
-              item={item}
-              onSelect={onSelectRelease}
-              onPrepareTransition={onPrepareTransition}
-            />
-          ))}
+          <WalnutShelfGrid
+            items={filtered}
+            cols={shelfCols}
+            onSelect={onSelectRelease}
+            onPrepareTransition={onPrepareTransition}
+          />
         </div>
       ) : (
         <ReleaseTable items={filtered} onSelect={onSelectRelease} />
