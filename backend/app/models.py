@@ -48,6 +48,18 @@ class CoverApplyInput(BaseModel):
     source_url: str = Field(min_length=8, max_length=2000)
 
 
+class CoverPaletteInfo(BaseModel):
+    primary: str
+    secondary: str
+    accent: str
+    is_monochrome: bool = False
+
+
+class CoverPaletteResponse(BaseModel):
+    release_id: int
+    palette: CoverPaletteInfo | None = None
+
+
 class CoverOverrideResponse(BaseModel):
     release_id: int
     source: CoverSource
@@ -181,6 +193,7 @@ class ReleaseDetail(ReleaseSummary):
     synced_at: str | None = None
     price_history: list[PriceSnapshotPoint] = Field(default_factory=list)
     receipts: list[ReleaseReceiptRecord] = Field(default_factory=list)
+    cover_palette: CoverPaletteInfo | None = None
 
 
 class FolderInfo(BaseModel):

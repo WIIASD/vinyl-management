@@ -16,6 +16,7 @@ import httpx
 
 from app.db import VinylStore
 from app.services.discogs_client import DiscogsClient, DiscogsError
+from app.services.palette import extract_cover_palette
 
 logger = logging.getLogger(__name__)
 
@@ -935,7 +936,7 @@ class CoverService:
         tmp.write_bytes(data)
         tmp.replace(dest)
 
-        return self.store.upsert_cover_override(
+        override = self.store.upsert_cover_override(
             release_id,
             source=source,
             source_url=winning_url,
@@ -944,11 +945,69 @@ class CoverService:
             width=width,
             height=height,
         )
+        try:
+            cover_url, _src = effective_cover_url(release_id, None, override)
+            palette = extract_cover_palette(data)
+            if palette and cover_url:
+                self.store.upsert_cover_palette(
+                    release_id,
+                    source_key=cover_url,
+                    **palette,
+                )
+            else:
+                self.store.delete_cover_palette(release_id)
+        except Exception:
+            logger.debug("Palette extraction failed for release %s", release_id, exc_info=True)
+            self.store.delete_cover_palette(release_id)
+        return override
 
     def reset_cover(self, release_id: int) -> bool:
         deleted = self.store.delete_cover_override(release_id)
         self._remove_cached_files(release_id)
+        self.store.delete_cover_palette(release_id)
         return deleted is not None
+
+    async def get_or_extract_palette(self, release: dict[str, Any]) -> dict[str, Any] | None:
+        release_id = int(release["release_id"])
+        override = self.store.get_cover_override(release_id)
+        discogs_cover = release.get("cover_image") or release.get("thumb") or None
+        cover_url, _src = effective_cover_url(release_id, discogs_cover, override)
+        if not cover_url:
+            return None
+
+        cached = self.store.get_cover_palette(release_id)
+        if cached and cached["source_key"] == cover_url:
+            return {
+                "primary": cached["primary"],
+                "secondary": cached["secondary"],
+                "accent": cached["accent"],
+                "is_monochrome": cached["is_monochrome"],
+            }
+
+        cached_path = self.get_cached_image_path(release_id)
+        data: bytes | None = None
+        if cached_path is not None:
+            path, _ct = cached_path
+            try:
+                data = path.read_bytes()
+            except OSError:
+                data = None
+        else:
+            try:
+                data, _ext, _ct, _w, _h = await self._download_and_inspect(cover_url)
+            except (CoverError, CoverFetchError) as exc:
+                logger.info("Palette image fetch failed for release %s: %s", release_id, exc)
+                return None
+
+        if not data:
+            return None
+
+        palette = extract_cover_palette(data)
+        if palette is None:
+            return None
+
+        self.store.upsert_cover_palette(release_id, source_key=cover_url, **palette)
+        return palette
 
     def get_cached_image_path(self, release_id: int) -> tuple[Path, str] | None:
         override = self.store.get_cover_override(release_id)

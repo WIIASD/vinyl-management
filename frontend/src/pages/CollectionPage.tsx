@@ -20,10 +20,33 @@ import { mediaTypeLabel, SeriesManagerModal } from "../components/SeriesManagerM
 import { extractCleanArtists, extractFormatTags, formatPct, formatUsd } from "../lib/format";
 import type {
   CollectionFacets,
+  CollectionGroupMode,
+  CollectionPurchaseFilter,
+  CollectionSortKey,
+  CollectionViewState,
   PortfolioStats,
   ReleaseSummary,
   SeriesMediaType,
 } from "../types";
+
+export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
+  query: "",
+  styleFilter: "ALL",
+  genreFilter: "ALL",
+  retailerFilter: "ALL",
+  formatFilter: "ALL",
+  seriesFilter: "ALL",
+  artistFilter: "ALL",
+  mediaTypeFilter: "ALL",
+  groupBy: "none",
+  onlyMultiGroups: true,
+  showOtherBucket: false,
+  purchaseFilter: "ALL",
+  minRating: 0,
+  sortBy: "date_added",
+  sortDir: "desc",
+  viewMode: "grid",
+};
 
 interface CollectionPageProps {
   items: ReleaseSummary[];
@@ -31,24 +54,17 @@ interface CollectionPageProps {
   stats: PortfolioStats | null;
   inboxCount: number;
   loading: boolean;
+  viewState?: CollectionViewState;
+  onViewStateChange?: (updater: (prev: CollectionViewState) => CollectionViewState) => void;
+  onVisibleOrderChange?: (releaseIds: number[]) => void;
   externalFilter?: { kind: "series" | "artist"; value: string; seq: number } | null;
   onSelectRelease: (releaseId: number) => void;
   onOpenInbox: () => void;
   onRefresh?: () => void;
 }
 
-type SortKey =
-  | "date_added"
-  | "title"
-  | "artist"
-  | "year"
-  | "paid"
-  | "value"
-  | "gain_usd"
-  | "gain_pct"
-  | "rating";
-
-type GroupMode = "none" | "series" | "artist";
+type SortKey = CollectionSortKey;
+type GroupMode = CollectionGroupMode;
 
 interface GroupedSection {
   key: string;
@@ -76,29 +92,79 @@ export function CollectionPage({
   stats,
   inboxCount,
   loading,
+  viewState: controlledViewState,
+  onViewStateChange,
+  onVisibleOrderChange,
   externalFilter = null,
   onSelectRelease,
   onOpenInbox,
   onRefresh,
 }: CollectionPageProps) {
-  const [query, setQuery] = useState("");
-  const [styleFilter, setStyleFilter] = useState("ALL");
-  const [genreFilter, setGenreFilter] = useState("ALL");
-  const [retailerFilter, setRetailerFilter] = useState("ALL");
-  const [formatFilter, setFormatFilter] = useState("ALL");
-  const [seriesFilter, setSeriesFilter] = useState("ALL");
-  const [artistFilter, setArtistFilter] = useState("ALL");
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
-  const [groupBy, setGroupBy] = useState<GroupMode>("none");
-  const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
-  const [showOtherBucket, setShowOtherBucket] = useState(false);
-  const [purchaseFilter, setPurchaseFilter] = useState<
-    "ALL" | "PRICED" | "MISSING" | "HAS_RECEIPT" | "MISSING_RECEIPT" | "NO_RECEIPT" | "MISSING_DATE"
-  >("ALL");
-  const [minRating, setMinRating] = useState(0);
-  const [sortBy, setSortBy] = useState<SortKey>("date_added");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [localViewState, setLocalViewState] = useState<CollectionViewState>(
+    DEFAULT_COLLECTION_VIEW_STATE,
+  );
+  const viewState = controlledViewState ?? localViewState;
+  const updateViewState = onViewStateChange ?? setLocalViewState;
+
+  const {
+    query,
+    styleFilter,
+    genreFilter,
+    retailerFilter,
+    formatFilter,
+    seriesFilter,
+    artistFilter,
+    mediaTypeFilter,
+    groupBy,
+    onlyMultiGroups,
+    showOtherBucket,
+    purchaseFilter,
+    minRating,
+    sortBy,
+    sortDir,
+    viewMode,
+  } = viewState;
+
+  const setQuery = (value: string) => updateViewState((s) => ({ ...s, query: value }));
+  const setStyleFilter = (value: string | ((cur: string) => string)) =>
+    updateViewState((s) => ({
+      ...s,
+      styleFilter: typeof value === "function" ? value(s.styleFilter) : value,
+    }));
+  const setGenreFilter = (value: string) => updateViewState((s) => ({ ...s, genreFilter: value }));
+  const setRetailerFilter = (value: string) =>
+    updateViewState((s) => ({ ...s, retailerFilter: value }));
+  const setFormatFilter = (value: string) =>
+    updateViewState((s) => ({ ...s, formatFilter: value }));
+  const setSeriesFilter = (value: string) =>
+    updateViewState((s) => ({ ...s, seriesFilter: value }));
+  const setArtistFilter = (value: string) =>
+    updateViewState((s) => ({ ...s, artistFilter: value }));
+  const setMediaTypeFilter = (value: "ALL" | SeriesMediaType) =>
+    updateViewState((s) => ({ ...s, mediaTypeFilter: value }));
+  const setGroupBy = (value: GroupMode) => updateViewState((s) => ({ ...s, groupBy: value }));
+  const setOnlyMultiGroups = (value: boolean | ((cur: boolean) => boolean)) =>
+    updateViewState((s) => ({
+      ...s,
+      onlyMultiGroups: typeof value === "function" ? value(s.onlyMultiGroups) : value,
+    }));
+  const setShowOtherBucket = (value: boolean | ((cur: boolean) => boolean)) =>
+    updateViewState((s) => ({
+      ...s,
+      showOtherBucket: typeof value === "function" ? value(s.showOtherBucket) : value,
+    }));
+  const setPurchaseFilter = (value: CollectionPurchaseFilter) =>
+    updateViewState((s) => ({ ...s, purchaseFilter: value }));
+  const setMinRating = (value: number) => updateViewState((s) => ({ ...s, minRating: value }));
+  const setSortBy = (value: SortKey) => updateViewState((s) => ({ ...s, sortBy: value }));
+  const setSortDir = (value: "asc" | "desc" | ((cur: "asc" | "desc") => "asc" | "desc")) =>
+    updateViewState((s) => ({
+      ...s,
+      sortDir: typeof value === "function" ? value(s.sortDir) : value,
+    }));
+  const setViewMode = (value: "grid" | "table") =>
+    updateViewState((s) => ({ ...s, viewMode: value }));
+
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
@@ -142,15 +208,13 @@ export function CollectionPage({
 
   useEffect(() => {
     if (!externalFilter) return;
-    if (externalFilter.kind === "series") {
-      setSeriesFilter(externalFilter.value);
-      setArtistFilter("ALL");
-    } else {
-      setArtistFilter(externalFilter.value);
-      setSeriesFilter("ALL");
-    }
-    setMediaTypeFilter("ALL");
-    setGroupBy("none");
+    updateViewState((s) => ({
+      ...s,
+      seriesFilter: externalFilter.kind === "series" ? externalFilter.value : "ALL",
+      artistFilter: externalFilter.kind === "artist" ? externalFilter.value : "ALL",
+      mediaTypeFilter: "ALL",
+      groupBy: "none",
+    }));
   }, [externalFilter?.seq]);
 
   useEffect(() => {
@@ -426,17 +490,28 @@ export function CollectionPage({
     minRating > 0;
 
   const clearFilters = () => {
-    setQuery("");
-    setStyleFilter("ALL");
-    setGenreFilter("ALL");
-    setRetailerFilter("ALL");
-    setFormatFilter("ALL");
-    setSeriesFilter("ALL");
-    setArtistFilter("ALL");
-    setMediaTypeFilter("ALL");
-    setPurchaseFilter("ALL");
-    setMinRating(0);
+    updateViewState((s) => ({
+      ...DEFAULT_COLLECTION_VIEW_STATE,
+      groupBy: s.groupBy,
+      onlyMultiGroups: s.onlyMultiGroups,
+      showOtherBucket: s.showOtherBucket,
+      sortBy: s.sortBy,
+      sortDir: s.sortDir,
+      viewMode: s.viewMode,
+    }));
   };
+
+  useEffect(() => {
+    if (!onVisibleOrderChange) return;
+    const seen = new Set<number>();
+    const ids: number[] = [];
+    for (const item of filtered) {
+      if (seen.has(item.release_id)) continue;
+      seen.add(item.release_id);
+      ids.push(item.release_id);
+    }
+    onVisibleOrderChange(ids);
+  }, [filtered, onVisibleOrderChange]);
 
   return (
     <div className="space-y-5">

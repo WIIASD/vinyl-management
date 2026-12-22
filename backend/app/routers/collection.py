@@ -6,6 +6,7 @@ from app.models import (
     CollectionFacets,
     CollectionResponse,
     CoverAuditInfo,
+    CoverPaletteInfo,
     DiscogsUpdateInput,
     PurchaseInput,
     PurchaseRecord,
@@ -221,6 +222,20 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         for s in store.list_price_snapshots(release_id=release_id)
     ]
 
+    cached_palette = store.get_cover_palette(release_id)
+    cover_palette = (
+        CoverPaletteInfo(
+            primary=cached_palette["primary"],
+            secondary=cached_palette["secondary"],
+            accent=cached_palette["accent"],
+            is_monochrome=cached_palette["is_monochrome"],
+        )
+        if cached_palette
+        and summary.cover_image
+        and cached_palette["source_key"] == summary.cover_image
+        else None
+    )
+
     return ReleaseDetail(
         **summary.model_dump(),
         tracklist=rel.get("tracklist") or [],
@@ -231,6 +246,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         synced_at=rel.get("synced_at"),
         price_history=history,
         receipts=receipts,
+        cover_palette=cover_palette,
     )
 
 
