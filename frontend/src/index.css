@@ -63,7 +63,7 @@
 }
 
 .vinyl-peek-hero-enter {
-  animation: vinylSlideOut 440ms var(--ease-fluid) var(--vinyl-delay, 260ms) both;
+  animation: vinylSlideOut 440ms var(--ease-fluid) var(--vinyl-delay, 270ms) both;
 }
 
 .drawer-panel {
@@ -92,6 +92,7 @@
 
 .app-scroll {
   -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
 }
 
 @keyframes releaseFadeUp {
@@ -107,8 +108,8 @@
 
 @keyframes pageEnter {
   from {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.994);
+    opacity: 0.25;
+    transform: translate3d(0, 6px, 0) scale(0.996);
   }
   to {
     opacity: 1;
@@ -118,8 +119,30 @@
 
 @keyframes pageSlideX {
   from {
-    opacity: 0;
-    transform: translate3d(var(--page-slide-x, 16px), 0, 0);
+    opacity: 0.25;
+    transform: translate3d(var(--page-slide-x, 12px), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes subtabEnter {
+  from {
+    opacity: 0.2;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes subtabSlideX {
+  from {
+    opacity: 0.2;
+    transform: translate3d(var(--page-slide-x, 10px), 0, 0);
   }
   to {
     opacity: 1;
@@ -208,43 +231,43 @@
 }
 
 .page-enter {
-  animation: pageEnter 280ms var(--ease-fluid) 25ms both;
+  animation: pageEnter 240ms var(--ease-fluid) both;
 }
 
 .page-enter-right {
-  --page-slide-x: 16px;
-  animation: pageSlideX 300ms var(--ease-fluid) 25ms both;
+  --page-slide-x: 12px;
+  animation: pageSlideX 240ms var(--ease-fluid) both;
 }
 
 .page-enter-left {
-  --page-slide-x: -16px;
-  animation: pageSlideX 300ms var(--ease-fluid) 25ms both;
+  --page-slide-x: -12px;
+  animation: pageSlideX 240ms var(--ease-fluid) both;
 }
 
 .subtab-enter {
-  animation: pageEnter 220ms var(--ease-fluid) both;
+  animation: subtabEnter 220ms var(--ease-fluid) both;
 }
 
 .subtab-enter-right {
-  --page-slide-x: 12px;
-  animation: pageSlideX 250ms var(--ease-fluid) both;
+  --page-slide-x: 10px;
+  animation: subtabSlideX 220ms var(--ease-fluid) both;
 }
 
 .subtab-enter-left {
-  --page-slide-x: -12px;
-  animation: pageSlideX 250ms var(--ease-fluid) both;
+  --page-slide-x: -10px;
+  animation: subtabSlideX 220ms var(--ease-fluid) both;
 }
 
-@keyframes baseStageExit {
+@keyframes baseDepthRecede {
   from {
-    opacity: 1;
+    transform: scale(1);
   }
   to {
-    opacity: 0;
+    transform: scale(0.978);
   }
 }
 
-@keyframes baseStageEnter {
+@keyframes badgeReveal {
   from {
     opacity: 0;
   }
@@ -275,12 +298,12 @@
   }
 }
 
-.base-stage-exit {
-  animation: baseStageExit 200ms ease-out both;
+.base-depth-recede {
+  animation: baseDepthRecede 340ms var(--ease-fluid) both;
 }
 
-.base-stage-enter {
-  animation: baseStageEnter 240ms ease-out 50ms both;
+.card-badge-reveal {
+  animation: badgeReveal 120ms ease-out both;
 }
 
 .release-exit-content {
@@ -293,12 +316,12 @@
 
 .release-enter-meta {
   --release-rise: 12px;
-  animation: releaseFadeUp 300ms var(--ease-fluid) 150ms both;
+  animation: releaseFadeUp 320ms var(--ease-fluid) 160ms both;
 }
 
 .release-enter-body {
   --release-rise: 16px;
-  animation: releaseFadeUp 340ms var(--ease-fluid) 210ms both;
+  animation: releaseFadeUp 360ms var(--ease-fluid) 220ms both;
 }
 
 .release-enter-soft {
@@ -340,8 +363,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .base-stage-exit,
-  .base-stage-enter,
+  .base-depth-recede,
+  .card-badge-reveal,
   .release-exit-content,
   .release-exit-page,
   .page-enter,

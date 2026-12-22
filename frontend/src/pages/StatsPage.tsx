@@ -16,6 +16,7 @@ import {
 } from "recharts";
 import { CoverArt } from "../components/CoverArt";
 import { formatPct, formatUsd } from "../lib/format";
+import { useSlidingPill } from "../lib/useSlidingPill";
 import type { PortfolioStats } from "../types";
 
 interface StatsPageProps {
@@ -29,6 +30,11 @@ type RangeKey = "30D" | "90D" | "6M" | "ALL";
 
 export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: StatsPageProps) {
   const [range, setRange] = useState<RangeKey>("ALL");
+  const {
+    containerRef: rangePillRef,
+    setItemRef: setRangeItemRef,
+    pill: rangePill,
+  } = useSlidingPill<RangeKey>(range);
   const [showFallback, setShowFallback] = useState(true);
   const [showRealtime, setShowRealtime] = useState(false);
   const [showCost, setShowCost] = useState(true);
@@ -138,14 +144,36 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-[#2a3347] bg-[#0f131b] p-0.5 text-[11px]">
+            <div
+              ref={rangePillRef}
+              className="relative flex rounded-lg border border-[#2a3347] bg-[#0f131b] p-0.5 text-[11px]"
+            >
+              {rangePill.width > 0 && (
+                <span
+                  aria-hidden="true"
+                  data-testid="stats-range-pill"
+                  className="nav-pill-indicator pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-amber-500"
+                  style={{
+                    width: `${rangePill.width}px`,
+                    transform: `translate3d(${rangePill.left}px, 0, 0)`,
+                    transition: rangePill.ready
+                      ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                      : "none",
+                  }}
+                />
+              )}
               {(["30D", "90D", "6M", "ALL"] as RangeKey[]).map((k) => (
                 <button
                   key={k}
+                  ref={setRangeItemRef(k)}
                   type="button"
                   onClick={() => setRange(k)}
-                  className={`rounded-md px-2.5 py-1 font-medium ${
-                    range === k ? "bg-amber-500 text-slate-950" : "text-slate-400 hover:text-white"
+                  className={`relative z-10 rounded-md px-2.5 py-1 font-medium transition active:scale-[0.96] ${
+                    range === k
+                      ? rangePill.width > 0
+                        ? "text-slate-950"
+                        : "bg-amber-500 text-slate-950"
+                      : "text-slate-400 hover:text-white"
                   }`}
                 >
                   {k}

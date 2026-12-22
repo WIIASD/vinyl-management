@@ -14,6 +14,7 @@ import { OrdersPanel } from "../components/OrdersPanel";
 import { ReceiptScannerPanel, isValidQueueResponse } from "../components/ReceiptScannerPanel";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
+import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
   InboxItem,
   PreorderRecord,
@@ -159,6 +160,16 @@ export function PurchasesPage({
   const pendingMatchesCount = queueState?.matches.length ?? 0;
   const isQueueRunning = Boolean(queueState?.running);
   const coverage = queueState?.coverage;
+  const {
+    containerRef: subTabPillRef,
+    setItemRef: setSubTabItemRef,
+    pill: subTabPill,
+  } = useSlidingPill<PurchasesSubTab>(currentSubTab, [
+    ordersBadgeCount,
+    triageBadgeCount,
+    pendingMatchesCount,
+    isQueueRunning,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -188,18 +199,36 @@ export function PurchasesPage({
       {/* Sub-tab bar + compact summary strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
+          ref={subTabPillRef}
           role="tablist"
           aria-label="Purchases sections"
-          className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1"
+          className="relative flex items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1"
         >
+          {subTabPill.width > 0 && (
+            <span
+              aria-hidden="true"
+              data-testid="purchases-subtab-pill"
+              className="nav-pill-indicator pointer-events-none absolute inset-y-1 left-0 rounded-lg bg-amber-500 shadow-sm"
+              style={{
+                width: `${subTabPill.width}px`,
+                transform: `translate3d(${subTabPill.left}px, 0, 0)`,
+                transition: subTabPill.ready
+                  ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                  : "none",
+              }}
+            />
+          )}
           <button
+            ref={setSubTabItemRef("receipts")}
             type="button"
             role="tab"
             aria-selected={currentSubTab === "receipts"}
             onClick={() => selectSubTab("receipts")}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] ${
               currentSubTab === "receipts"
-                ? "bg-amber-500 text-slate-950 shadow-sm"
+                ? subTabPill.width > 0
+                  ? "text-slate-950"
+                  : "bg-amber-500 text-slate-950 shadow-sm"
                 : "text-slate-300 hover:bg-[#1c2231] hover:text-white"
             }`}
           >
@@ -221,13 +250,16 @@ export function PurchasesPage({
           </button>
 
           <button
+            ref={setSubTabItemRef("orders")}
             type="button"
             role="tab"
             aria-selected={currentSubTab === "orders"}
             onClick={() => selectSubTab("orders")}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] ${
               currentSubTab === "orders"
-                ? "bg-amber-500 text-slate-950 shadow-sm"
+                ? subTabPill.width > 0
+                  ? "text-slate-950"
+                  : "bg-amber-500 text-slate-950 shadow-sm"
                 : "text-slate-300 hover:bg-[#1c2231] hover:text-white"
             }`}
           >
@@ -247,13 +279,16 @@ export function PurchasesPage({
           </button>
 
           <button
+            ref={setSubTabItemRef("triage")}
             type="button"
             role="tab"
             aria-selected={currentSubTab === "triage"}
             onClick={() => selectSubTab("triage")}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] ${
               currentSubTab === "triage"
-                ? "bg-amber-500 text-slate-950 shadow-sm"
+                ? subTabPill.width > 0
+                  ? "text-slate-950"
+                  : "bg-amber-500 text-slate-950 shadow-sm"
                 : "text-slate-300 hover:bg-[#1c2231] hover:text-white"
             }`}
           >

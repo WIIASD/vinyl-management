@@ -622,6 +622,12 @@ describe("ReleaseDetailPage", () => {
     const baseScrollEl = document.createElement("div");
     const sourceCard = document.createElement("button");
     sourceCard.setAttribute("data-release-card", "500");
+    const sourceCover = document.createElement("div");
+    sourceCover.setAttribute("data-transition-cover", "");
+    const sourceMedia = document.createElement("div");
+    sourceMedia.setAttribute("data-transition-cover-media", "");
+    sourceCover.appendChild(sourceMedia);
+    sourceCard.appendChild(sourceCover);
     baseScrollEl.appendChild(sourceCard);
     document.body.appendChild(baseScrollEl);
     const baseScrollRef = createRef<HTMLDivElement>();
@@ -670,7 +676,7 @@ describe("ReleaseDetailPage", () => {
       const title = screen.getByRole("heading", { name: "Aria OST" });
       expect(cover.style.transform).toContain("translate3d(30px, 120px, 0)");
       expect(title.style.transform).toBe("");
-      expect(sourceCard.style.opacity).toBe("0");
+      expect(sourceMedia.style.visibility).toBe("hidden");
 
       // First rAF schedules second rAF so Frame 0 stays painted
       act(() => {
@@ -685,13 +691,13 @@ describe("ReleaseDetailPage", () => {
         for (const cb of batch) cb(32);
       });
       expect(cover.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
-      expect(cover.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
+      expect(cover.style.transition).toContain("420ms cubic-bezier(0.32, 0.72, 0, 1)");
 
       act(() => {
-        vi.advanceTimersByTime(440);
+        vi.advanceTimersByTime(470);
       });
       expect(cover.style.transform).toBe("");
-      expect(sourceCard.style.opacity).toBe("");
+      expect(sourceMedia.style.visibility).toBe("");
       expect(onOpenAnimationEnd).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-100");
     } finally {
@@ -721,12 +727,20 @@ describe("ReleaseDetailPage", () => {
     }));
 
     const baseScrollEl = document.createElement("div");
+    const baseMainEl = document.createElement("main");
     const destCard = document.createElement("button");
     destCard.setAttribute("data-release-card", "500");
     const destCover = document.createElement("div");
     destCover.setAttribute("data-transition-cover", "");
+    const destMedia = document.createElement("div");
+    destMedia.setAttribute("data-transition-cover-media", "");
+    const destBadge = document.createElement("span");
+    destBadge.setAttribute("data-card-badge", "");
+    destCover.appendChild(destMedia);
+    destCover.appendChild(destBadge);
     destCard.appendChild(destCover);
-    baseScrollEl.appendChild(destCard);
+    baseMainEl.appendChild(destCard);
+    baseScrollEl.appendChild(baseMainEl);
     document.body.appendChild(baseScrollEl);
 
     const baseScrollRef = createRef<HTMLDivElement>();
@@ -837,7 +851,9 @@ describe("ReleaseDetailPage", () => {
         />,
       );
 
-      expect(destCard.style.opacity).toBe("0");
+      expect(destMedia.style.visibility).toBe("hidden");
+      expect(destBadge.style.visibility).toBe("hidden");
+      expect(baseMainEl.style.transform).toBe("scale(0.978)");
       expect(vinylDisc.style.transform).toBe("translate3d(0%, 0, 0)");
       expect(vinylDisc.style.opacity).toBe("0");
       expect(screen.getByTestId("release-hero-meta").className).toContain("release-exit-content");
@@ -853,13 +869,22 @@ describe("ReleaseDetailPage", () => {
       });
       const cover = screen.getByTestId("release-hero-cover");
       expect(cover.style.transform).toContain("translate3d(18px, 130px, 0)");
-      expect(cover.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
+      expect(cover.style.transition).toContain("340ms cubic-bezier(0.32, 0.72, 0, 1)");
+      expect(baseMainEl.style.transform).toBe("scale(1)");
 
       act(() => {
-        vi.advanceTimersByTime(340);
+        vi.advanceTimersByTime(370);
       });
-      expect(destCard.style.opacity).toBe("");
+      expect(destMedia.style.visibility).toBe("");
+      expect(destBadge.style.visibility).toBe("");
+      expect(destBadge.className).toContain("card-badge-reveal");
+      expect(baseMainEl.style.transform).toBe("");
       expect(onCloseAnimationEnd).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(destBadge.className).not.toContain("card-badge-reveal");
     } finally {
       rectSpy.mockRestore();
       baseScrollEl.remove();

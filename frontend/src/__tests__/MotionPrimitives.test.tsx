@@ -5,6 +5,7 @@ import { App } from "../App";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Layout } from "../components/Layout";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
+import { useSlidingPill } from "../lib/useSlidingPill";
 
 describe("MotionPrimitives", () => {
   afterEach(() => {
@@ -111,7 +112,7 @@ describe("MotionPrimitives", () => {
   it("Layout renders sliding active nav pill when tab button has non-zero offsetWidth", () => {
     const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
       function (this: HTMLElement) {
-        return this.tagName === "BUTTON" && this.closest("nav") ? 96 : 0;
+        return this.tagName === "BUTTON" && this.closest('[role="navigation"]') ? 96 : 0;
       },
     );
     const leftSpy = vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(
@@ -154,7 +155,44 @@ describe("MotionPrimitives", () => {
       expect(screen.getByTestId("nav-active-pill").style.transform).toBe(
         "translate3d(104px, 0, 0)",
       );
-      expect(screen.getByTestId("nav-active-pill").style.transition).toContain("transform 320ms");
+      expect(screen.getByTestId("nav-active-pill").style.transition).toContain("transform 300ms");
+    } finally {
+      widthSpy.mockRestore();
+      leftSpy.mockRestore();
+    }
+  });
+
+  it("useSlidingPill snaps on initial paint and animates on active key changes", () => {
+    const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(80);
+    const leftSpy = vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.dataset.key === "b" ? 88 : 4;
+      },
+    );
+
+    const Harness = ({ active }: { active: "a" | "b" }) => {
+      const { containerRef, setItemRef, pill } = useSlidingPill(active);
+      return (
+        <div ref={containerRef} data-pill-ready={String(pill.ready)} data-pill-left={pill.left}>
+          <button type="button" data-key="a" ref={setItemRef("a")}>
+            A
+          </button>
+          <button type="button" data-key="b" ref={setItemRef("b")}>
+            B
+          </button>
+        </div>
+      );
+    };
+
+    try {
+      const { rerender } = render(<Harness active="a" />);
+      const box = document.querySelector("[data-pill-ready]") as HTMLElement;
+      expect(box.dataset.pillReady).toBe("false");
+      expect(box.dataset.pillLeft).toBe("4");
+
+      rerender(<Harness active="b" />);
+      expect(box.dataset.pillReady).toBe("true");
+      expect(box.dataset.pillLeft).toBe("88");
     } finally {
       widthSpy.mockRestore();
       leftSpy.mockRestore();
@@ -407,21 +445,23 @@ describe("MotionPrimitives", () => {
       expect(screen.getByTestId("layout-overlay-scroll")).toBeInTheDocument();
       const baseScroll = container.querySelector(".app-scroll:not([data-testid])") as HTMLElement;
       expect(baseScroll.querySelector('[data-release-card="101"]')).not.toBeNull();
+      expect(baseScroll.querySelector("main")?.className).toContain("base-depth-recede");
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
 
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
-      expect(baseScroll.className).toContain("base-stage-enter");
+      expect(baseScroll.className).toContain("opacity-100");
+      expect(baseScroll.className).not.toContain("base-stage-enter");
 
       // Simulate async hashchange emitted after window.location.hash = "#/"
       act(() => {
         window.dispatchEvent(new Event("hashchange"));
       });
       expect(screen.getByTestId("layout-overlay-scroll")).toBeInTheDocument();
-      expect(baseScroll.className).toContain("base-stage-enter");
+      expect(baseScroll.className).toContain("opacity-100");
 
       // Wait for close animation to finish and verify NO page-enter flash on Collection wrapper
       await act(async () => {
-        await new Promise((r) => setTimeout(r, 420));
+        await new Promise((r) => setTimeout(r, 450));
       });
       expect(screen.queryByTestId("layout-overlay-scroll")).toBeNull();
       const collectionWrapper = baseScroll.querySelector("main > div") as HTMLElement;

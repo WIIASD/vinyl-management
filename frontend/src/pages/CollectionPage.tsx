@@ -18,6 +18,7 @@ import { ReleaseCard } from "../components/ReleaseCard";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { mediaTypeLabel, SeriesManagerModal } from "../components/SeriesManagerModal";
 import { extractCleanArtists, extractFormatTags, formatPct, formatUsd } from "../lib/format";
+import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
   CollectionFacets,
   CollectionGroupMode,
@@ -171,7 +172,13 @@ export function CollectionPage({
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
+  const [hasSwitchedGroup, setHasSwitchedGroup] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const {
+    containerRef: groupPillRef,
+    setItemRef: setGroupItemRef,
+    pill: groupPill,
+  } = useSlidingPill<GroupMode>(groupBy);
 
   const flaggedCoversCount = useMemo(
     () => items.filter((item) => item.cover_audit?.status === "flagged").length,
@@ -721,7 +728,24 @@ export function CollectionPage({
 
         {/* Group By + contextual pills */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl border border-[#2a3347] bg-[#0f131b] p-0.5">
+          <div
+            ref={groupPillRef}
+            className="relative flex rounded-xl border border-[#2a3347] bg-[#0f131b] p-0.5"
+          >
+            {groupPill.width > 0 && (
+              <span
+                aria-hidden="true"
+                data-testid="collection-group-pill"
+                className="nav-pill-indicator pointer-events-none absolute inset-y-0.5 left-0 rounded-lg bg-amber-500"
+                style={{
+                  width: `${groupPill.width}px`,
+                  transform: `translate3d(${groupPill.left}px, 0, 0)`,
+                  transition: groupPill.ready
+                    ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                    : "none",
+                }}
+              />
+            )}
             {(
               [
                 { value: "none", label: "All" },
@@ -731,14 +755,18 @@ export function CollectionPage({
             ).map((opt) => (
               <button
                 key={opt.value}
+                ref={setGroupItemRef(opt.value)}
                 type="button"
                 onClick={() => {
+                  if (opt.value !== groupBy) setHasSwitchedGroup(true);
                   setGroupBy(opt.value);
                   setShowOtherBucket(false);
                 }}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`relative z-10 rounded-lg px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.96] ${
                   groupBy === opt.value
-                    ? "bg-amber-500 text-slate-950"
+                    ? groupPill.width > 0
+                      ? "text-slate-950"
+                      : "bg-amber-500 text-slate-950"
                     : "text-slate-400 hover:text-white"
                 }`}
               >
@@ -746,6 +774,13 @@ export function CollectionPage({
               </button>
             ))}
           </div>
+
+          <div
+            key={`pills-${groupBy}`}
+            className={`flex flex-wrap items-center gap-1.5 ${
+              hasSwitchedGroup ? "subtab-enter" : ""
+            }`}
+          >
 
           {groupBy === "none" && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -826,6 +861,7 @@ export function CollectionPage({
                 : "2+ Records Only"}
             </button>
           )}
+          </div>
         </div>
 
         {/* Secondary dropdown filters */}
@@ -987,7 +1023,10 @@ export function CollectionPage({
           </button>
         </div>
       ) : groupBy !== "none" ? (
-        <div className="space-y-5">
+        <div
+          key={`results-${groupBy}`}
+          className={`space-y-5 ${hasSwitchedGroup ? "subtab-enter" : ""}`}
+        >
           {groupedSections.visibleGroups.map((group) => {
             const gain = group.totalValue - group.totalPaid;
             return (
@@ -1131,7 +1170,12 @@ export function CollectionPage({
           )}
         </div>
       ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div
+          key={`grid-${groupBy}`}
+          className={`grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 ${
+            hasSwitchedGroup ? "subtab-enter" : ""
+          }`}
+        >
           {filtered.map((item) => (
             <ReleaseCard
               key={item.instance_id}
