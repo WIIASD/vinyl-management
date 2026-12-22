@@ -9,6 +9,8 @@ from app.models import (
     CoverCandidate,
     CoverCandidatesResponse,
     CoverOverrideResponse,
+    CoverPaletteInfo,
+    CoverPaletteResponse,
 )
 from app.services.cover_service import (
     CoverError,
@@ -31,6 +33,20 @@ async def get_cached_cover_image(release_id: int, request: Request) -> FileRespo
         str(path),
         media_type=content_type,
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@router.get("/{release_id}/palette", response_model=CoverPaletteResponse)
+async def get_cover_palette(release_id: int, request: Request) -> CoverPaletteResponse:
+    store = request.app.state.store
+    service = request.app.state.cover_service
+    rel = store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    palette = await service.get_or_extract_palette(rel)
+    return CoverPaletteResponse(
+        release_id=release_id,
+        palette=CoverPaletteInfo(**palette) if palette else None,
     )
 
 

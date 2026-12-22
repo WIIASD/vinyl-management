@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReleaseDrawer } from "../components/ReleaseDrawer";
+import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { ReleaseDetail } from "../types";
 
 const DETAIL: ReleaseDetail = {
@@ -17,8 +17,8 @@ const DETAIL: ReleaseDetail = {
   styles: ["Anison"],
   labels: [{ name: "FlyingDog", catno: "FD-1" }],
   formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }],
-  cover_image: null,
-  thumb: null,
+  cover_image: "https://example.com/aria.jpg",
+  thumb: "https://example.com/aria.jpg",
   master_id: null,
   media_condition: "Near Mint (NM or M-)",
   sleeve_condition: "Mint (M)",
@@ -56,18 +56,81 @@ const DETAIL: ReleaseDetail = {
     { snapshot_date: "2026-10-01", lowest_price: 50, num_for_sale: 3, source: "discogs" },
     { snapshot_date: "2026-10-02", lowest_price: 55, num_for_sale: 4, source: "discogs" },
   ],
+  cover_palette: null,
 };
 
-describe("ReleaseDrawer", () => {
+describe("ReleaseDetailPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("loads release detail and submits purchase and Discogs updates", async () => {
+  it("loads release detail, fetches dynamic cover palette gradient, and falls back gracefully without backdrop blur", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/collection/500") {
+        return new Response(JSON.stringify(DETAIL), { status: 200 });
+      }
+      if (url === "/api/covers/500/palette") {
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            palette: {
+              primary: "#1e4b6b",
+              secondary: "#192842",
+              accent: "#60b8e6",
+              is_monochrome: false,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    expect(screen.getByText("Undine")).toBeInTheDocument();
+    expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+
+    await waitFor(() => {
+      const heroBg = screen.getByTestId("release-hero-gradient");
+      expect(heroBg.style.backgroundImage).toContain("#1e4b6b");
+      expect(heroBg.style.backgroundImage).toContain("#192842");
+    });
+    expect(fetchMock).toHaveBeenCalledWith("/api/covers/500/palette", expect.anything());
+  });
+
+  it("submits purchase and Discogs updates from the Manage & Ledger tab", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/collection/500" && (!init || !init.method || init.method === "GET")) {
-        return new Response(JSON.stringify(DETAIL), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            ...DETAIL,
+            cover_palette: {
+              primary: "#232b3c",
+              secondary: "#151a25",
+              accent: "#94a3b8",
+              is_monochrome: true,
+            },
+          }),
+          { status: 200 },
+        );
       }
       if (url === "/api/collection/500/purchase" && init?.method === "PUT") {
         return new Response(JSON.stringify(DETAIL.purchase), { status: 200 });
@@ -83,20 +146,22 @@ describe("ReleaseDrawer", () => {
     const user = userEvent.setup();
 
     render(
-      <ReleaseDrawer
+      <ReleaseDetailPage
         releaseId={500}
+        backLabel="Collection"
         folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
         fields={[]}
         retailers={["HMV Japan"]}
         fxRates={{ USD: 1, CNY: 0.1436, JPY: 0.0068 }}
         discogsConfigured
-        onClose={vi.fn()}
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
         onChanged={onChanged}
       />,
     );
 
-    expect(await screen.findByText("Aria OST")).toBeInTheDocument();
-    expect(screen.getByText("Undine")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
 
     await user.click(screen.getByLabelText(/In-person \/ no receipt expected/i));
     await user.click(screen.getByRole("button", { name: /Save Purchase/i }));
@@ -127,6 +192,8 @@ describe("ReleaseDrawer", () => {
   it("displays, edits, and filters by franchise and artist", async () => {
     const detailWithSeries: ReleaseDetail = {
       ...DETAIL,
+      cover_image: null,
+      thumb: null,
       artists: ["Choro Club", "Lisa (68)"],
       series: { name: "Aria", media_type: "anime", source: "ai", confidence: "high" },
     };
@@ -157,21 +224,22 @@ describe("ReleaseDrawer", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const onChanged = vi.fn();
-    const onClose = vi.fn();
     const onFilterSeries = vi.fn();
     const onFilterArtist = vi.fn();
     const user = userEvent.setup();
 
     render(
-      <ReleaseDrawer
+      <ReleaseDetailPage
         releaseId={500}
+        backLabel="Collection"
         folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
         fields={[]}
         retailers={["HMV Japan"]}
         seriesOptions={["Aria", "Demon Slayer"]}
         fxRates={{ USD: 1 }}
         discogsConfigured
-        onClose={onClose}
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
         onChanged={onChanged}
         onFilterSeries={onFilterSeries}
         onFilterArtist={onFilterArtist}
@@ -180,7 +248,6 @@ describe("ReleaseDrawer", () => {
 
     expect(await screen.findByText("Franchise: Aria")).toBeInTheDocument();
 
-    // Edit franchise inline
     await user.click(screen.getByLabelText("Edit franchise"));
     const input = screen.getByLabelText("Franchise name");
     await user.clear(input);
@@ -198,125 +265,59 @@ describe("ReleaseDrawer", () => {
     expect(await screen.findByText("Franchise: Aria The Animation")).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(1);
 
-    // Click franchise chip filters collection
     await user.click(screen.getByRole("button", { name: /Franchise: Aria The Animation/i }));
     expect(onFilterSeries).toHaveBeenCalledWith("Aria The Animation");
-    expect(onClose).toHaveBeenCalledTimes(1);
 
-    // Click cleaned artist button filters collection
     await user.click(screen.getByRole("button", { name: "Lisa" }));
     expect(onFilterArtist).toHaveBeenCalledWith("Lisa");
   });
 
-  it("locks body scroll while open without backdrop blur overlays", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 }));
+  it("supports Back, Prev/Next buttons, and Escape/ArrowRight navigation", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ ...DETAIL, cover_image: null, thumb: null }), { status: 200 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
-    const { container, rerender } = render(
-      <ReleaseDrawer
-        releaseId={500}
-        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
-        fields={[]}
-        retailers={["HMV Japan"]}
-        fxRates={{ USD: 1 }}
-        discogsConfigured
-        onClose={vi.fn()}
-        onChanged={vi.fn()}
-      />,
-    );
-
-    expect(await screen.findByText("Aria OST")).toBeInTheDocument();
-    expect(document.body.style.overflow).toBe("hidden");
-    expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
-
-    rerender(
-      <ReleaseDrawer
-        releaseId={null}
-        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
-        fields={[]}
-        retailers={["HMV Japan"]}
-        fxRates={{ USD: 1 }}
-        discogsConfigured
-        onClose={vi.fn()}
-        onChanged={vi.fn()}
-      />,
-    );
-
-    expect(document.body.style.overflow).toBe("");
-  });
-
-  it("renders archived receipts with order details and unlinks them", async () => {
-    const withReceipt: ReleaseDetail = {
-      ...DETAIL,
-      receipts: [
-        {
-          id: 1,
-          release_id: 500,
-          receipt_id: 7,
-          filename: "hmv-receipt.pdf",
-          content_type: "application/pdf",
-          byte_size: 2048,
-          file_url: "/api/receipts/7/file",
-          purchase_date: "2026-09-20",
-          order_number: "HMV-1234",
-          retailer_detected: "HMV Japan",
-          currency: "USD",
-          item_price: 38,
-          shipping_cost: 7,
-          tax_amount: 0,
-          order_total: 45,
-          confidence: "high",
-          evidence: "Order #HMV-1234",
-          created_at: "2026-12-21T00:00:00Z",
-          updated_at: "2026-12-21T00:00:00Z",
-        },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url === "/api/collection/500" && (!init?.method || init.method === "GET")) {
-        return new Response(JSON.stringify(withReceipt), { status: 200 });
-      }
-      if (url === "/api/collection/500/receipts/7" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
-      }
-      return new Response("Not found", { status: 404 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
+    const onBack = vi.fn();
+    const onSelectRelease = vi.fn();
     const user = userEvent.setup();
+
     render(
-      <ReleaseDrawer
+      <ReleaseDetailPage
         releaseId={500}
+        backLabel="Collection"
+        navReleaseIds={[400, 500, 600]}
         folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
         fields={[]}
         retailers={["HMV Japan"]}
         fxRates={{ USD: 1 }}
         discogsConfigured
-        onClose={vi.fn()}
+        onBack={onBack}
+        onSelectRelease={onSelectRelease}
         onChanged={vi.fn()}
       />,
     );
 
-    expect(await screen.findByText("Archived Receipts & Order Details (1)")).toBeInTheDocument();
-    expect(screen.getByText("Order #HMV-1234")).toBeInTheDocument();
-    expect(screen.getByText("Total $45.00")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "hmv-receipt.pdf" })).toHaveAttribute(
-      "href",
-      "/api/receipts/7/file",
-    );
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    expect(screen.getByText("2 / 3")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Remove receipt hmv-receipt.pdf" }));
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/collection/500/receipts/7",
-        expect.objectContaining({ method: "DELETE" }),
-      );
-      expect(screen.queryByText("Archived Receipts & Order Details (1)")).not.toBeInTheDocument();
-    });
+    await user.click(screen.getByLabelText("Previous release"));
+    expect(onSelectRelease).toHaveBeenCalledWith(400);
+
+    await user.click(screen.getByLabelText("Next release"));
+    expect(onSelectRelease).toHaveBeenCalledWith(600);
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(onSelectRelease).toHaveBeenCalledTimes(3);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    expect(onBack).toHaveBeenCalledTimes(2);
   });
 
-  it("edits archived receipt details inline and updates chips", async () => {
+  it("edits and removes archived receipts inside Manage & Ledger", async () => {
     const receipt = {
       id: 1,
       release_id: 500,
@@ -342,11 +343,17 @@ describe("ReleaseDrawer", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/collection/500" && (!init?.method || init.method === "GET")) {
-        return new Response(JSON.stringify({ ...DETAIL, receipts: [receipt] }), { status: 200 });
+        return new Response(
+          JSON.stringify({ ...DETAIL, cover_image: null, thumb: null, receipts: [receipt] }),
+          { status: 200 },
+        );
       }
       if (url === "/api/collection/500/receipts/7" && init?.method === "PATCH") {
         patchBody = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
         return new Response(JSON.stringify({ ...receipt, ...patchBody }), { status: 200 });
+      }
+      if (url === "/api/collection/500/receipts/7" && init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
       }
       return new Response("Not found", { status: 404 });
     });
@@ -354,19 +361,30 @@ describe("ReleaseDrawer", () => {
 
     const user = userEvent.setup();
     render(
-      <ReleaseDrawer
+      <ReleaseDetailPage
         releaseId={500}
+        backLabel="Collection"
         folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
         fields={[]}
         retailers={["HMV Japan"]}
         fxRates={{ USD: 1 }}
         discogsConfigured
-        onClose={vi.fn()}
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
         onChanged={vi.fn()}
       />,
     );
 
-    expect(await screen.findByText("Order #HMV-1234")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+
+    expect(screen.getByText("Archived Receipts & Order Details (1)")).toBeInTheDocument();
+    expect(screen.getByText("Order #HMV-1234")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "hmv-receipt.pdf" })).toHaveAttribute(
+      "href",
+      "/api/receipts/7/file",
+    );
+
     await user.click(screen.getByRole("button", { name: "Edit receipt hmv-receipt.pdf" }));
     const itemPrice = screen.getByLabelText("Item Price");
     await user.clear(itemPrice);
@@ -389,6 +407,14 @@ describe("ReleaseDrawer", () => {
       });
     });
     expect(await screen.findByText("Order #HMV-9999")).toBeInTheDocument();
-    expect(screen.getByText("Item $32.50")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Remove receipt hmv-receipt.pdf" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/500/receipts/7",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(screen.queryByText("Archived Receipts & Order Details (1)")).not.toBeInTheDocument();
+    });
   });
 });

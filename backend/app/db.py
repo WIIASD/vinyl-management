@@ -240,6 +240,16 @@ CREATE TABLE IF NOT EXISTS cover_overrides (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cover_palettes (
+    release_id INTEGER PRIMARY KEY,
+    source_key TEXT NOT NULL,
+    primary_hex TEXT NOT NULL,
+    secondary_hex TEXT NOT NULL,
+    accent_hex TEXT NOT NULL,
+    is_monochrome INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS collection_fields (
     field_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -1910,6 +1920,71 @@ class VinylStore:
                 return None
             conn.execute("DELETE FROM cover_overrides WHERE release_id = ?", (release_id,))
         return dict(row)
+
+    # ── Cover Color Palettes ─────────────────────────────────────────────────
+    @staticmethod
+    def _row_to_palette(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "release_id": int(row["release_id"]),
+            "source_key": str(row["source_key"]),
+            "primary": str(row["primary_hex"]),
+            "secondary": str(row["secondary_hex"]),
+            "accent": str(row["accent_hex"]),
+            "is_monochrome": bool(row["is_monochrome"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def get_cover_palette(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM cover_palettes WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_palette(row) if row else None
+
+    def upsert_cover_palette(
+        self,
+        release_id: int,
+        *,
+        source_key: str,
+        primary: str,
+        secondary: str,
+        accent: str,
+        is_monochrome: bool = False,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO cover_palettes (
+                    release_id, source_key, primary_hex, secondary_hex,
+                    accent_hex, is_monochrome, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    source_key = excluded.source_key,
+                    primary_hex = excluded.primary_hex,
+                    secondary_hex = excluded.secondary_hex,
+                    accent_hex = excluded.accent_hex,
+                    is_monochrome = excluded.is_monochrome,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    release_id,
+                    source_key,
+                    primary,
+                    secondary,
+                    accent,
+                    1 if is_monochrome else 0,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM cover_palettes WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_palette(row)
+
+    def delete_cover_palette(self, release_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM cover_palettes WHERE release_id = ?", (release_id,))
 
     # ── Purchase Receipt Archive ─────────────────────────────────────────────
     def get_or_create_purchase_receipt(

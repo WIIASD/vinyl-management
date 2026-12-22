@@ -121,6 +121,18 @@ export interface CoverCandidatesResponse {
   candidates: CoverCandidate[];
 }
 
+export interface CoverPaletteInfo {
+  primary: string;
+  secondary: string;
+  accent: string;
+  is_monochrome: boolean;
+}
+
+export interface CoverPaletteResponse {
+  release_id: number;
+  palette: CoverPaletteInfo | null;
+}
+
 export interface CoverOverrideResponse {
   release_id: number;
   source: CoverSource;
@@ -201,6 +213,48 @@ export interface ReleaseDetail extends ReleaseSummary {
   synced_at: string | null;
   price_history: PriceSnapshotPoint[];
   receipts?: ReleaseReceiptRecord[];
+  cover_palette?: CoverPaletteInfo | null;
+}
+
+export type CollectionSortKey =
+  | "date_added"
+  | "title"
+  | "artist"
+  | "year"
+  | "paid"
+  | "value"
+  | "gain_usd"
+  | "gain_pct"
+  | "rating";
+
+export type CollectionGroupMode = "none" | "series" | "artist";
+
+export type CollectionPurchaseFilter =
+  | "ALL"
+  | "PRICED"
+  | "MISSING"
+  | "HAS_RECEIPT"
+  | "MISSING_RECEIPT"
+  | "NO_RECEIPT"
+  | "MISSING_DATE";
+
+export interface CollectionViewState {
+  query: string;
+  styleFilter: string;
+  genreFilter: string;
+  retailerFilter: string;
+  formatFilter: string;
+  seriesFilter: string;
+  artistFilter: string;
+  mediaTypeFilter: "ALL" | SeriesMediaType;
+  groupBy: CollectionGroupMode;
+  onlyMultiGroups: boolean;
+  showOtherBucket: boolean;
+  purchaseFilter: CollectionPurchaseFilter;
+  minRating: number;
+  sortBy: CollectionSortKey;
+  sortDir: "asc" | "desc";
+  viewMode: "grid" | "table";
 }
 
 export interface FolderInfo {

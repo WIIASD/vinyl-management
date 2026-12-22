@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { CollectionPage } from "../pages/CollectionPage";
+import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "../pages/CollectionPage";
 import type { CollectionFacets, ReleaseSummary } from "../types";
 
 const SAMPLE_ITEMS: ReleaseSummary[] = [
@@ -308,5 +308,29 @@ describe("CollectionPage", () => {
     expect(await screen.findByText("Franchise / Series Manager")).toBeInTheDocument();
     expect(await screen.findByText("Auto-Tag Untagged (AI)")).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+
+  it("supports controlled viewState and emits visible release order", async () => {
+    const onVisibleOrderChange = vi.fn();
+    const onViewStateChange = vi.fn();
+
+    render(
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        viewState={{ ...DEFAULT_COLLECTION_VIEW_STATE, query: "City Ruins" }}
+        onViewStateChange={onViewStateChange}
+        onVisibleOrderChange={onVisibleOrderChange}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
+    expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
+    expect(onVisibleOrderChange).toHaveBeenLastCalledWith([202]);
   });
 });

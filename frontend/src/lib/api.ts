@@ -4,6 +4,7 @@ import type {
   CollectionResponse,
   CoverCandidatesResponse,
   CoverOverrideResponse,
+  CoverPaletteResponse,
   DiscogsUpdateInput,
   InboxItem,
   JobType,
@@ -156,6 +157,8 @@ export const api = {
     request<CoverCandidatesResponse>(
       `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,
     ),
+  getCoverPalette: (releaseId: number) =>
+    request<CoverPaletteResponse>(`/api/covers/${releaseId}/palette`),
   applyCover: (
     releaseId: number,
     payload: {

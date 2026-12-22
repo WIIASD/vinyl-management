@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
-import { ReleaseDrawer } from "./components/ReleaseDrawer";
 import { api, setUnauthorizedHandler } from "./lib/api";
-import { CollectionPage } from "./pages/CollectionPage";
+import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
+import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StatsPage } from "./pages/StatsPage";
 import { WantlistPage } from "./pages/WantlistPage";
 import type {
   AuthStatusResponse,
   CollectionFacets,
+  CollectionViewState,
   InboxItem,
   JobType,
   NavTab,
@@ -45,7 +46,11 @@ const DEFAULT_FX_RATES: Record<string, number> = {
   GBP: 1.27,
 };
 
-function parseHashRoute(): { tab: NavTab; purchasesSubTab: PurchasesSubTab } {
+function parseHashRoute(): {
+  tab: NavTab;
+  purchasesSubTab: PurchasesSubTab;
+  releaseId: number | null;
+} {
   const parts = window.location.hash
     .replace(/^#\/?/, "")
     .split("?")[0]
@@ -54,31 +59,37 @@ function parseHashRoute(): { tab: NavTab; purchasesSubTab: PurchasesSubTab } {
   const head = parts[0] || "";
   const sub = parts[1] || "";
 
+  if (head === "release") {
+    const parsed = Number.parseInt(sub, 10);
+    if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === sub) {
+      return { tab: "collection", purchasesSubTab: "receipts", releaseId: parsed };
+    }
+  }
   if (head === "stats" || head === "portfolio") {
-    return { tab: "stats", purchasesSubTab: "receipts" };
+    return { tab: "stats", purchasesSubTab: "receipts", releaseId: null };
   }
   if (head === "wantlist") {
-    return { tab: "wantlist", purchasesSubTab: "receipts" };
+    return { tab: "wantlist", purchasesSubTab: "receipts", releaseId: null };
   }
   if (head === "settings") {
-    return { tab: "settings", purchasesSubTab: "receipts" };
+    return { tab: "settings", purchasesSubTab: "receipts", releaseId: null };
   }
   if (head === "preorders") {
-    return { tab: "purchases", purchasesSubTab: "orders" };
+    return { tab: "purchases", purchasesSubTab: "orders", releaseId: null };
   }
   if (head === "inbox") {
-    return { tab: "purchases", purchasesSubTab: "triage" };
+    return { tab: "purchases", purchasesSubTab: "triage", releaseId: null };
   }
   if (head === "purchases") {
     if (sub === "orders" || sub === "preorders") {
-      return { tab: "purchases", purchasesSubTab: "orders" };
+      return { tab: "purchases", purchasesSubTab: "orders", releaseId: null };
     }
     if (sub === "triage" || sub === "inbox" || sub === "dates") {
-      return { tab: "purchases", purchasesSubTab: "triage" };
+      return { tab: "purchases", purchasesSubTab: "triage", releaseId: null };
     }
-    return { tab: "purchases", purchasesSubTab: "receipts" };
+    return { tab: "purchases", purchasesSubTab: "receipts", releaseId: null };
   }
-  return { tab: "collection", purchasesSubTab: "receipts" };
+  return { tab: "collection", purchasesSubTab: "receipts", releaseId: null };
 }
 
 export function App() {
@@ -103,12 +114,14 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null);
-  const [pendingCollectionFilter, setPendingCollectionFilter] = useState<{
-    kind: "series" | "artist";
-    value: string;
-    seq: number;
-  } | null>(null);
+  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(initialRoute.releaseId);
+  const [returnTab, setReturnTab] = useState<"collection" | "stats" | "purchases">("collection");
+  const [collectionViewState, setCollectionViewState] = useState<CollectionViewState>(
+    DEFAULT_COLLECTION_VIEW_STATE,
+  );
+  const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
+  const savedScrollYRef = useRef<number>(0);
+  const pendingScrollRestoreRef = useRef<number | null>(null);
 
   const authRequired = Boolean(authStatus?.auth_enabled && !authStatus.authenticated);
 
@@ -147,6 +160,11 @@ export function App() {
   useEffect(() => {
     const onHash = () => {
       const next = parseHashRoute();
+      if (next.releaseId !== null) {
+        setSelectedReleaseId(next.releaseId);
+        return;
+      }
+      setSelectedReleaseId(null);
       setActiveTab(next.tab);
       if (next.tab === "purchases") {
         setPurchasesSubTab(next.purchasesSubTab);
@@ -156,9 +174,17 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  useEffect(() => {
+    if (selectedReleaseId !== null || pendingScrollRestoreRef.current === null) return;
+    const y = pendingScrollRestoreRef.current;
+    pendingScrollRestoreRef.current = null;
+    window.requestAnimationFrame(() => window.scrollTo(0, y));
+  }, [selectedReleaseId, activeTab]);
+
   const navigatePurchasesSubTab = useCallback((subTab: PurchasesSubTab) => {
     const path = `#/purchases/${subTab}`;
     if (window.location.hash !== path) window.location.hash = path;
+    setSelectedReleaseId(null);
     setActiveTab("purchases");
     setPurchasesSubTab(subTab);
   }, []);
@@ -171,12 +197,37 @@ export function App() {
       }
       const path = tab === "collection" ? "#/" : `#/${tab}`;
       if (window.location.hash !== path) window.location.hash = path;
+      setSelectedReleaseId(null);
       setActiveTab(tab);
     },
     [navigatePurchasesSubTab],
   );
 
-  const handleCloseDrawer = useCallback(() => setSelectedReleaseId(null), []);
+  const openRelease = useCallback(
+    (releaseId: number, fromTab?: "collection" | "stats" | "purchases") => {
+      if (selectedReleaseId === null) {
+        savedScrollYRef.current = window.scrollY;
+        const resolvedReturn =
+          fromTab ?? (activeTab === "stats" || activeTab === "purchases" ? activeTab : "collection");
+        setReturnTab(resolvedReturn);
+      }
+      const path = `#/release/${releaseId}`;
+      if (window.location.hash !== path) window.location.hash = path;
+      setSelectedReleaseId(releaseId);
+      window.scrollTo(0, 0);
+    },
+    [selectedReleaseId, activeTab],
+  );
+
+  const handleBackFromRelease = useCallback(() => {
+    pendingScrollRestoreRef.current = savedScrollYRef.current;
+    if (returnTab === "purchases") {
+      navigatePurchasesSubTab(purchasesSubTab);
+      return;
+    }
+    navigate(returnTab);
+  }, [returnTab, purchasesSubTab, navigatePurchasesSubTab, navigate]);
+
   const handleOpenInbox = useCallback(
     () => navigatePurchasesSubTab("triage"),
     [navigatePurchasesSubTab],
@@ -187,23 +238,29 @@ export function App() {
   );
   const handleFilterSeries = useCallback(
     (seriesName: string) => {
-      navigate("collection");
-      setPendingCollectionFilter((cur) => ({
-        kind: "series",
-        value: seriesName,
-        seq: (cur?.seq ?? 0) + 1,
+      setCollectionViewState((s) => ({
+        ...s,
+        seriesFilter: seriesName,
+        artistFilter: "ALL",
+        mediaTypeFilter: "ALL",
+        groupBy: "none",
       }));
+      navigate("collection");
+      window.scrollTo(0, 0);
     },
     [navigate],
   );
   const handleFilterArtist = useCallback(
     (artistName: string) => {
-      navigate("collection");
-      setPendingCollectionFilter((cur) => ({
-        kind: "artist",
-        value: artistName,
-        seq: (cur?.seq ?? 0) + 1,
+      setCollectionViewState((s) => ({
+        ...s,
+        artistFilter: artistName,
+        seriesFilter: "ALL",
+        mediaTypeFilter: "ALL",
+        groupBy: "none",
       }));
+      navigate("collection");
+      window.scrollTo(0, 0);
     },
     [navigate],
   );
@@ -353,81 +410,96 @@ export function App() {
         </div>
       )}
 
-      {activeTab === "collection" && (
-        <CollectionPage
-          items={items}
-          facets={facets}
-          stats={stats}
-          inboxCount={inbox.length}
-          loading={loading}
-          externalFilter={pendingCollectionFilter}
-          onSelectRelease={setSelectedReleaseId}
-          onOpenInbox={handleOpenInbox}
-          onRefresh={loadAll}
-        />
-      )}
-
-      {activeTab === "stats" && (
-        <StatsPage
-          stats={stats}
-          loading={loading}
-          onSelectRelease={setSelectedReleaseId}
-          onOpenTriage={handleOpenTriage}
-        />
-      )}
-
-      {activeTab === "purchases" && (
-        <PurchasesPage
-          inbox={inbox}
-          preorders={preorders}
-          unassigned={unassigned}
-          releases={items}
+      {selectedReleaseId !== null ? (
+        <ReleaseDetailPage
+          releaseId={selectedReleaseId}
+          backLabel={
+            returnTab === "stats"
+              ? "Portfolio"
+              : returnTab === "purchases"
+                ? "Purchases"
+                : "Collection"
+          }
+          navReleaseIds={returnTab === "collection" ? collectionNavIds : []}
+          folders={facets.folders}
+          fields={facets.fields}
           retailers={retailers}
-          onRefresh={loadAll}
-          onSelectRelease={setSelectedReleaseId}
-          activeSubTab={purchasesSubTab}
-          onSelectSubTab={navigatePurchasesSubTab}
-        />
-      )}
-
-      {activeTab === "wantlist" && (
-        <WantlistPage
-          items={wantlist}
-          alerts={wantlistAlerts}
-          monitorStatus={wantlistStatus}
+          seriesOptions={facets.series ?? []}
+          fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
           discogsConfigured={syncStatus?.discogs_configured ?? false}
-          onRefresh={loadAll}
-          onRefreshAllPrices={handleRefreshWantlistAll}
+          onBack={handleBackFromRelease}
+          onSelectRelease={(id) => openRelease(id, returnTab)}
+          onChanged={loadAll}
+          onFilterSeries={handleFilterSeries}
+          onFilterArtist={handleFilterArtist}
         />
-      )}
+      ) : (
+        <>
+          {activeTab === "collection" && (
+            <CollectionPage
+              items={items}
+              facets={facets}
+              stats={stats}
+              inboxCount={inbox.length}
+              loading={loading}
+              viewState={collectionViewState}
+              onViewStateChange={setCollectionViewState}
+              onVisibleOrderChange={setCollectionNavIds}
+              onSelectRelease={(id) => openRelease(id, "collection")}
+              onOpenInbox={handleOpenInbox}
+              onRefresh={loadAll}
+            />
+          )}
 
-      {activeTab === "settings" && (
-        <SettingsPage
-          syncStatus={syncStatus}
-          runs={syncRuns}
-          onTriggerSync={handleTriggerSync}
-          onRefreshWantlistBaseline={() =>
-            handleRefreshWantlistAll({ silent: true, only_unpriced: true })
-          }
-          onSettingsSaved={(next) =>
-            setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur))
-          }
-        />
-      )}
+          {activeTab === "stats" && (
+            <StatsPage
+              stats={stats}
+              loading={loading}
+              onSelectRelease={(id) => openRelease(id, "stats")}
+              onOpenTriage={handleOpenTriage}
+            />
+          )}
 
-      <ReleaseDrawer
-        releaseId={selectedReleaseId}
-        folders={facets.folders}
-        fields={facets.fields}
-        retailers={retailers}
-        seriesOptions={facets.series ?? []}
-        fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
-        discogsConfigured={syncStatus?.discogs_configured ?? false}
-        onClose={handleCloseDrawer}
-        onChanged={loadAll}
-        onFilterSeries={handleFilterSeries}
-        onFilterArtist={handleFilterArtist}
-      />
+          {activeTab === "purchases" && (
+            <PurchasesPage
+              inbox={inbox}
+              preorders={preorders}
+              unassigned={unassigned}
+              releases={items}
+              retailers={retailers}
+              onRefresh={loadAll}
+              onSelectRelease={(id) => openRelease(id, "purchases")}
+              activeSubTab={purchasesSubTab}
+              onSelectSubTab={navigatePurchasesSubTab}
+            />
+          )}
+
+          {activeTab === "wantlist" && (
+            <WantlistPage
+              items={wantlist}
+              alerts={wantlistAlerts}
+              monitorStatus={wantlistStatus}
+              discogsConfigured={syncStatus?.discogs_configured ?? false}
+              onRefresh={loadAll}
+              onRefreshAllPrices={handleRefreshWantlistAll}
+            />
+          )}
+
+          {activeTab === "settings" && (
+            <SettingsPage
+              syncStatus={syncStatus}
+              runs={syncRuns}
+              onTriggerSync={handleTriggerSync}
+              onRefreshWantlistBaseline={() =>
+                handleRefreshWantlistAll({ silent: true, only_unpriced: true })
+              }
+              onSettingsSaved={(next) =>
+                setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur))
+              }
+            />
+          )}
+        </>
+      )}
     </Layout>
   );
 }
