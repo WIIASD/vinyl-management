@@ -1,11 +1,14 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Layout } from "../components/Layout";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 
 describe("MotionPrimitives", () => {
   afterEach(() => {
+    window.location.hash = "";
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -151,10 +154,269 @@ describe("MotionPrimitives", () => {
       expect(screen.getByTestId("nav-active-pill").style.transform).toBe(
         "translate3d(104px, 0, 0)",
       );
-      expect(screen.getByTestId("nav-active-pill").style.transition).toContain("transform 260ms");
+      expect(screen.getByTestId("nav-active-pill").style.transition).toContain("transform 320ms");
     } finally {
       widthSpy.mockRestore();
       leftSpy.mockRestore();
+    }
+  });
+
+  it("keeps ReleaseCloseOverlay alive when closing triggers a hashchange event", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const summary = {
+      instance_id: 1,
+      release_id: 101,
+      folder_id: 1,
+      date_added: "2026-10-19T00:00:00Z",
+      rating: 5,
+      title: "The Odyssey OST",
+      artists: ["Ludwig Göransson"],
+      year: 2026,
+      genres: ["Stage & Screen"],
+      styles: ["Soundtrack"],
+      labels: [{ name: "Mutant", catno: "MUT-1" }],
+      formats: [{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP"] }],
+      cover_image: null,
+      thumb: null,
+      master_id: null,
+      media_condition: "Mint (M)",
+      sleeve_condition: "Mint (M)",
+      notes_text: null,
+      lowest_price: 80,
+      num_for_sale: 5,
+      price_updated_at: null,
+      track_titles: ["Opening Theme"],
+      purchase: null,
+      valuation: {
+        fallback_value: 80,
+        value_source: "marketplace",
+        traded_market_value: 80,
+        last_known_price: 80,
+        gain_usd: null,
+        gain_pct: null,
+      },
+    };
+
+    const detail = {
+      ...summary,
+      tracklist: [{ position: "A1", title: "Opening Theme", duration: "3:10", type: "track" }],
+      identifiers: [],
+      community: { have: 10, want: 20, rating: 4.5 },
+      videos: [],
+      details_fetched_at: "2026-10-19T00:00:00Z",
+      synced_at: "2026-10-19T00:00:00Z",
+      price_history: [],
+      cover_palette: {
+        primary: "#1e4b6b",
+        secondary: "#192842",
+        accent: "#60b8e6",
+        is_monochrome: false,
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/auth/status") {
+          return new Response(
+            JSON.stringify({
+              auth_enabled: false,
+              authenticated: true,
+              username: null,
+              auth_method: null,
+              password_login_enabled: false,
+              read_only: false,
+              csrf_token: null,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/api/collection") {
+          return new Response(
+            JSON.stringify({
+              items: [summary],
+              facets: {
+                genres: ["Stage & Screen"],
+                styles: ["Soundtrack"],
+                retailers: [],
+                formats: ["2×LP"],
+                artists: ["Ludwig Göransson"],
+                series: [],
+                folders: [{ folder_id: 1, name: "Uncategorized", count: 1 }],
+                fields: [],
+              },
+              total: 1,
+              price_floor_usd: 0,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/api/collection/101") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        if (url.startsWith("/api/stats")) {
+          return new Response(
+            JSON.stringify({
+              total_records: 1,
+              records_with_purchase: 0,
+              records_missing_purchase: 1,
+              records_missing_purchase_date: 0,
+              total_cost_usd: 0,
+              fallback_value_usd: 80,
+              realtime_listings_usd: 80,
+              traded_cost_usd: 0,
+              traded_market_usd: 0,
+              traded_gain_usd: 0,
+              traded_gain_pct: 0,
+              discogs_min_usd: null,
+              discogs_median_usd: null,
+              discogs_max_usd: null,
+              discogs_value_date: null,
+              avg_cost_usd: 0,
+              avg_value_usd: 80,
+              preorders_count: 0,
+              preorders_spend_usd: 0,
+              unassigned_count: 0,
+              unassigned_spend_usd: 0,
+              price_floor_usd: 0,
+              winners: [],
+              losers: [],
+              series: [],
+              by_style: [],
+              by_genre: [],
+              by_year: [],
+              by_decade: [],
+              by_retailer: [],
+              by_format: [],
+              acquisitions_by_month: [],
+              acquisitions_confirmed_by_month: [],
+              flatline_start: null,
+              flatline_end: null,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/api/sync/status") {
+          return new Response(
+            JSON.stringify({
+              progress: {
+                running: false,
+                job_type: null,
+                phase: null,
+                current: 0,
+                total: 0,
+                started_at: null,
+                message: "",
+              },
+              last_run: null,
+              discogs_configured: false,
+              discogs_username: "demo",
+              scheduler_active: false,
+              timezone: "UTC",
+              settings: {
+                price_floor_usd: 0,
+                fx_rates: { USD: 1 },
+                daily_sync_hour: 4,
+                daily_sync_minute: 0,
+                price_refresh_mode: "rolling",
+                price_refresh_weekday: 0,
+                rolling_batch_size: 20,
+                scheduler_enabled: false,
+                wantlist_monitor_enabled: false,
+                wantlist_high_interval_minutes: 60,
+                wantlist_normal_interval_minutes: 360,
+                wantlist_drop_pct_threshold: 10,
+                wantlist_alert_cooldown_hours: 24,
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/api/wantlist/status") {
+          return new Response(
+            JSON.stringify({
+              progress: {
+                running: false,
+                current: 0,
+                total: 0,
+                silent: false,
+                started_at: null,
+                message: "",
+              },
+              monitor_active: false,
+              discogs_configured: false,
+              unacknowledged_alerts: 0,
+              high_priority_count: 0,
+              normal_priority_count: 0,
+              paused_priority_count: 0,
+              priced_count: 0,
+              total_count: 0,
+              last_checked_at: null,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }),
+    );
+
+    const makeRect = (top: number, left: number, width: number, height: number): DOMRect =>
+      ({
+        top,
+        left,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("app-scroll")) return makeRect(64, 0, 1024, 704);
+        if (this.classList.contains("release-card")) return makeRect(200, 40, 180, 260);
+        if (this.hasAttribute("data-transition-cover")) return makeRect(210, 50, 160, 160);
+        if (this.hasAttribute("data-transition-title")) return makeRect(380, 50, 160, 32);
+        if (this.tagName === "H1") return makeRect(120, 340, 380, 44);
+        if (this.classList.contains("rounded-2xl") && this.classList.contains("overflow-hidden")) {
+          return makeRect(90, 40, 256, 256);
+        }
+        return makeRect(0, 0, 0, 0);
+      });
+
+    const user = userEvent.setup();
+    try {
+      render(<App />);
+      const cardBtn = await screen.findByText("The Odyssey OST");
+      await user.click(cardBtn);
+
+      expect(await screen.findByText("Opening Theme")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+
+      expect(screen.getByTestId("release-close-overlay")).toBeInTheDocument();
+
+      // Simulate the browser's async hashchange emitted after window.location.hash = "#/"
+      act(() => {
+        window.dispatchEvent(new Event("hashchange"));
+      });
+
+      expect(screen.getByTestId("release-close-overlay")).toBeInTheDocument();
+    } finally {
+      rectSpy.mockRestore();
     }
   });
 });

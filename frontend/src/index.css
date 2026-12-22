@@ -19,6 +19,10 @@
   }
 }
 
+:root {
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -29,7 +33,7 @@
   border-radius: 9999px;
   background: radial-gradient(circle at center, #f59e0b 0%, #f59e0b 11%, #1b1f29 12%, #0c0f15 48%, #1e2433 50%, #0a0c10 72%, #181e2c 74%, #090b0f 100%);
   transform: translateX(0%);
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease;
+  transition: transform 320ms var(--ease-fluid), opacity 300ms ease;
   opacity: 0;
   pointer-events: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
@@ -59,7 +63,7 @@
 }
 
 .vinyl-peek-hero-enter {
-  animation: vinylSlideOut 460ms cubic-bezier(0.22, 1, 0.36, 1) var(--vinyl-delay, 320ms) both;
+  animation: vinylSlideOut 500ms var(--ease-fluid) var(--vinyl-delay, 340ms) both;
 }
 
 .drawer-panel {
@@ -104,7 +108,18 @@
 @keyframes pageEnter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 8px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pageSlideX {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--page-slide-x, 16px), 0, 0);
   }
   to {
     opacity: 1;
@@ -193,64 +208,88 @@
 }
 
 .page-enter {
-  animation: pageEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pageEnter 280ms var(--ease-fluid) 25ms both;
+}
+
+.page-enter-right {
+  --page-slide-x: 16px;
+  animation: pageSlideX 300ms var(--ease-fluid) 25ms both;
+}
+
+.page-enter-left {
+  --page-slide-x: -16px;
+  animation: pageSlideX 300ms var(--ease-fluid) 25ms both;
 }
 
 .subtab-enter {
-  animation: pageEnter 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pageEnter 220ms var(--ease-fluid) both;
+}
+
+.subtab-enter-right {
+  --page-slide-x: 12px;
+  animation: pageSlideX 250ms var(--ease-fluid) both;
+}
+
+.subtab-enter-left {
+  --page-slide-x: -12px;
+  animation: pageSlideX 250ms var(--ease-fluid) both;
 }
 
 .release-enter-meta {
   --release-rise: 10px;
-  animation: releaseFadeUp 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  animation: releaseFadeUp 400ms var(--ease-fluid) 120ms both;
 }
 
 .release-enter-body {
   --release-rise: 16px;
-  animation: releaseFadeUp 400ms cubic-bezier(0.22, 1, 0.36, 1) 190ms both;
+  animation: releaseFadeUp 440ms var(--ease-fluid) 190ms both;
 }
 
 .release-enter-soft {
-  animation: releaseZoomIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: releaseZoomIn 300ms var(--ease-fluid) both;
 }
 
 .release-enter-next {
   --release-slide-x: 18px;
-  animation: releaseSlideX 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: releaseSlideX 300ms var(--ease-fluid) both;
 }
 
 .release-enter-prev {
   --release-slide-x: -18px;
-  animation: releaseSlideX 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: releaseSlideX 300ms var(--ease-fluid) both;
 }
 
 .modal-backdrop-enter {
-  animation: backdropIn 160ms ease-out both;
+  animation: backdropIn 200ms ease-out both;
 }
 
 .modal-backdrop-exit {
-  animation: backdropOut 150ms ease-out forwards;
+  animation: backdropOut 160ms ease-out forwards;
 }
 
 .modal-panel-enter {
-  animation: modalIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: modalIn 260ms var(--ease-fluid) both;
 }
 
 .modal-panel-exit {
-  animation: modalOut 150ms ease-out forwards;
+  animation: modalOut 160ms ease-out forwards;
 }
 
 .drawer-panel-enter {
-  animation: drawerIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: drawerIn 320ms var(--ease-fluid) both;
 }
 
 .drawer-panel-exit {
-  animation: drawerOut 210ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: drawerOut 220ms var(--ease-fluid) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .page-enter,
+  .page-enter-right,
+  .page-enter-left,
   .subtab-enter,
+  .subtab-enter-right,
+  .subtab-enter-left,
   .release-enter-meta,
   .release-enter-body,
   .release-enter-soft,

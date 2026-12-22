@@ -134,7 +134,7 @@ export function Layout({
                   width: `${pill.width}px`,
                   transform: `translate3d(${pill.left}px, 0, 0)`,
                   transition: pill.ready
-                    ? "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1)"
+                    ? "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), width 320ms cubic-bezier(0.32, 0.72, 0, 1)"
                     : "none",
                 }}
               />

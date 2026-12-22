@@ -41,6 +41,8 @@ const EMPTY_FACETS: CollectionFacets = {
   fields: [],
 };
 
+const TAB_ORDER: NavTab[] = ["collection", "stats", "purchases", "wantlist", "settings"];
+
 const DEFAULT_FX_RATES: Record<string, number> = {
   USD: 1,
   CNY: 0.1436,
@@ -127,6 +129,13 @@ export function App() {
   const pendingOriginRef = useRef<ReleaseTransitionOrigin | null>(null);
   const [closingTransition, setClosingTransition] = useState<ReleaseCloseSnapshot | null>(null);
   const pendingCloseRef = useRef<ReleaseCloseSnapshot | null>(null);
+  const lastWrittenHashRef = useRef<string | null>(null);
+  const captureCloseSnapshotRef = useRef<(() => ReleaseCloseSnapshot | null) | null>(null);
+  const selectedReleaseIdRef = useRef<number | null>(selectedReleaseId);
+  selectedReleaseIdRef.current = selectedReleaseId;
+  const activeTabRef = useRef<NavTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const [pageDirection, setPageDirection] = useState<"left" | "right" | "none">("none");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const savedScrollYRef = useRef<number>(0);
   const pendingScrollRestoreRef = useRef<number | null>(null);
@@ -165,17 +174,69 @@ export function App() {
     checkAuth();
   }, [checkAuth]);
 
+  const setHashSilently = useCallback((path: string) => {
+    if (window.location.hash === path) return;
+    lastWrittenHashRef.current = path;
+    window.location.hash = path;
+  }, []);
+
+  const updatePeerTabDirection = useCallback((nextTab: NavTab) => {
+    if (selectedReleaseIdRef.current === null && nextTab !== activeTabRef.current) {
+      const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
+      const nextIdx = TAB_ORDER.indexOf(nextTab);
+      setPageDirection(nextIdx > prevIdx ? "right" : "left");
+      pendingScrollRestoreRef.current = 0;
+      return;
+    }
+    setPageDirection("none");
+  }, []);
+
   useEffect(() => {
     const onHash = () => {
+      if (
+        lastWrittenHashRef.current !== null &&
+        window.location.hash === lastWrittenHashRef.current
+      ) {
+        lastWrittenHashRef.current = null;
+        return;
+      }
+      lastWrittenHashRef.current = null;
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
       pendingCloseRef.current = null;
-      setClosingTransition(null);
+
       const next = parseHashRoute();
       if (next.releaseId !== null) {
+        setClosingTransition(null);
         setSelectedReleaseId(next.releaseId);
         return;
       }
+      if (
+        selectedReleaseIdRef.current === null &&
+        next.tab === "collection" &&
+        activeTabRef.current === "collection"
+      ) {
+        return;
+      }
+      if (selectedReleaseIdRef.current !== null && next.tab === "collection") {
+        const snap = captureCloseSnapshotRef.current?.() ?? null;
+        if (snap) {
+          setPageDirection("none");
+          setClosingTransition({ ...snap, restoreScrollY: savedScrollYRef.current });
+          setSelectedReleaseId(null);
+          setActiveTab("collection");
+          return;
+        }
+        pendingScrollRestoreRef.current = savedScrollYRef.current;
+      } else if (selectedReleaseIdRef.current === null && next.tab !== activeTabRef.current) {
+        const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
+        const nextIdx = TAB_ORDER.indexOf(next.tab);
+        setPageDirection(nextIdx > prevIdx ? "right" : "left");
+        pendingScrollRestoreRef.current = 0;
+      } else {
+        setPageDirection("none");
+      }
+      setClosingTransition(null);
       setSelectedReleaseId(null);
       setActiveTab(next.tab);
       if (next.tab === "purchases") {
@@ -201,17 +262,20 @@ export function App() {
     }
   }, [selectedReleaseId, activeTab]);
 
-  const navigatePurchasesSubTab = useCallback((subTab: PurchasesSubTab) => {
-    pendingOriginRef.current = null;
-    setTransitionOrigin(null);
-    pendingCloseRef.current = null;
-    setClosingTransition(null);
-    const path = `#/purchases/${subTab}`;
-    if (window.location.hash !== path) window.location.hash = path;
-    setSelectedReleaseId(null);
-    setActiveTab("purchases");
-    setPurchasesSubTab(subTab);
-  }, []);
+  const navigatePurchasesSubTab = useCallback(
+    (subTab: PurchasesSubTab) => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      pendingCloseRef.current = null;
+      setClosingTransition(null);
+      updatePeerTabDirection("purchases");
+      setHashSilently(`#/purchases/${subTab}`);
+      setSelectedReleaseId(null);
+      setActiveTab("purchases");
+      setPurchasesSubTab(subTab);
+    },
+    [updatePeerTabDirection, setHashSilently],
+  );
 
   const navigate = useCallback(
     (tab: NavTab) => {
@@ -222,13 +286,27 @@ export function App() {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
       pendingCloseRef.current = null;
+      if (tab === "collection" && selectedReleaseIdRef.current !== null) {
+        const snap = captureCloseSnapshotRef.current?.() ?? null;
+        if (snap) {
+          setPageDirection("none");
+          setClosingTransition({ ...snap, restoreScrollY: savedScrollYRef.current });
+          setHashSilently("#/");
+          setSelectedReleaseId(null);
+          setActiveTab("collection");
+          return;
+        }
+        pendingScrollRestoreRef.current = savedScrollYRef.current;
+      } else {
+        updatePeerTabDirection(tab);
+      }
       setClosingTransition(null);
       const path = tab === "collection" ? "#/" : `#/${tab}`;
-      if (window.location.hash !== path) window.location.hash = path;
+      setHashSilently(path);
       setSelectedReleaseId(null);
       setActiveTab(tab);
     },
-    [navigatePurchasesSubTab],
+    [navigatePurchasesSubTab, updatePeerTabDirection, setHashSilently],
   );
 
   const handlePrepareTransition = useCallback((origin: ReleaseTransitionOrigin) => {
@@ -238,6 +316,13 @@ export function App() {
   const handlePrepareCloseTransition = useCallback((snapshot: ReleaseCloseSnapshot) => {
     pendingCloseRef.current = snapshot;
   }, []);
+
+  const handleRegisterCloseSnapshot = useCallback(
+    (fn: (() => ReleaseCloseSnapshot | null) | null) => {
+      captureCloseSnapshotRef.current = fn;
+    },
+    [],
+  );
 
   const openRelease = useCallback(
     (releaseId: number, fromTab?: "collection" | "stats" | "purchases") => {
@@ -252,11 +337,10 @@ export function App() {
           fromTab ?? (activeTab === "stats" || activeTab === "purchases" ? activeTab : "collection");
         setReturnTab(resolvedReturn);
       }
-      const path = `#/release/${releaseId}`;
-      if (window.location.hash !== path) window.location.hash = path;
+      setHashSilently(`#/release/${releaseId}`);
       setSelectedReleaseId(releaseId);
     },
-    [selectedReleaseId, activeTab],
+    [selectedReleaseId, activeTab, setHashSilently],
   );
 
   const selectedSummary = useMemo(
@@ -268,13 +352,18 @@ export function App() {
   );
 
   const handleBackFromRelease = useCallback(() => {
-    const closeSnap = pendingCloseRef.current;
+    const pendingSnap = pendingCloseRef.current;
     pendingCloseRef.current = null;
+    const closeSnap =
+      returnTab === "collection"
+        ? (pendingSnap ?? captureCloseSnapshotRef.current?.() ?? null)
+        : null;
     if (returnTab === "collection" && closeSnap) {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      setPageDirection("none");
       setClosingTransition({ ...closeSnap, restoreScrollY: savedScrollYRef.current });
-      if (window.location.hash !== "#/") window.location.hash = "#/";
+      setHashSilently("#/");
       setSelectedReleaseId(null);
       setActiveTab("collection");
       return;
@@ -285,7 +374,7 @@ export function App() {
       return;
     }
     navigate(returnTab);
-  }, [returnTab, purchasesSubTab, navigatePurchasesSubTab, navigate]);
+  }, [returnTab, purchasesSubTab, navigatePurchasesSubTab, navigate, setHashSilently]);
 
   const handleOpenInbox = useCallback(
     () => navigatePurchasesSubTab("triage"),
@@ -495,13 +584,25 @@ export function App() {
           onPrepareCloseTransition={
             returnTab === "collection" ? handlePrepareCloseTransition : undefined
           }
+          registerCloseSnapshot={handleRegisterCloseSnapshot}
           onSelectRelease={(id) => openRelease(id, returnTab)}
           onChanged={loadAll}
           onFilterSeries={handleFilterSeries}
           onFilterArtist={handleFilterArtist}
         />
       ) : (
-        <div key={activeTab} className={closingTransition ? "" : "page-enter"}>
+        <div
+          key={activeTab}
+          className={
+            closingTransition
+              ? ""
+              : pageDirection === "right"
+                ? "page-enter-right"
+                : pageDirection === "left"
+                  ? "page-enter-left"
+                  : "page-enter"
+          }
+        >
           {activeTab === "collection" && (
             <CollectionPage
               items={items}

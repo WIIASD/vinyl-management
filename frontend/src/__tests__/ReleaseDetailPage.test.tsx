@@ -645,7 +645,12 @@ describe("ReleaseDetailPage", () => {
       expect(title.style.transform).toContain("translate3d(");
 
       act(() => {
-        for (const cb of rafCallbacks) cb(16);
+        let guard = 0;
+        while (rafCallbacks.length > 0 && guard < 10) {
+          guard += 1;
+          const batch = rafCallbacks.splice(0, rafCallbacks.length);
+          for (const cb of batch) cb(guard * 16);
+        }
       });
       expect(veil.style.opacity).toBe("0");
       expect(title.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
