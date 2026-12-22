@@ -476,10 +476,10 @@ export function ReleaseDetailPage({
               />
             )}
 
-            <div className="relative z-10 flex flex-col gap-7 p-6 sm:p-8 lg:flex-row lg:items-center lg:gap-10">
+            <div className="relative z-10 flex flex-col gap-5 p-5 sm:gap-6 sm:p-6 md:flex-row md:items-center md:gap-7 lg:gap-9 lg:p-8">
               {/* Artwork Stage */}
-              <div className="flex shrink-0 flex-col items-center gap-3 lg:items-start">
-                <div className="group relative h-56 w-56 sm:h-64 sm:w-64 lg:h-72 lg:w-72">
+              <div className="flex shrink-0 flex-col items-center gap-3 md:items-start">
+                <div className="group relative h-48 w-48 sm:h-56 sm:w-56 md:h-52 md:w-52 lg:h-64 lg:w-64 xl:h-72 xl:w-72">
                   <div className="vinyl-peek" />
                   <div
                     className="relative h-full w-full overflow-hidden rounded-2xl bg-[#0d1017] ring-1 ring-white/15"
@@ -496,7 +496,7 @@ export function ReleaseDetailPage({
                     />
                   </div>
                 </div>
-                <div className="flex w-56 items-center gap-2 sm:w-64 lg:w-72">
+                <div className="flex w-48 items-center gap-2 sm:w-56 md:w-52 lg:w-64 xl:w-72">
                   <button
                     type="button"
                     onClick={() => setCoverPickerOpen(true)}
@@ -521,7 +521,7 @@ export function ReleaseDetailPage({
               {/* Identity, Tags & KPI Cards */}
               <div className="min-w-0 flex-1 space-y-3.5">
                 <div className="space-y-2">
-                  <h1 className="text-2xl font-bold leading-tight tracking-tight text-white sm:text-3xl lg:text-4xl">
+                  <h1 className="text-xl font-bold leading-tight tracking-tight text-white sm:text-2xl lg:text-3xl xl:text-4xl">
                     {detail.title}
                   </h1>
                   <p className="flex flex-wrap items-center gap-x-1 text-base font-medium text-amber-300">
@@ -705,29 +705,29 @@ export function ReleaseDetailPage({
                 </div>
 
                 {/* KPI Valuation Cards */}
-                <div className="grid max-w-2xl grid-cols-3 gap-3 pt-1">
-                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-3.5">
+                <div className="grid max-w-2xl grid-cols-3 gap-2 pt-1 sm:gap-3">
+                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Paid
                     </div>
-                    <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums sm:text-xl">
+                    <div className="mt-1 font-mono text-base font-bold text-white tabular-nums sm:text-lg lg:text-xl">
                       {detail.purchase ? formatUsd(detail.purchase.price_usd) : "—"}
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-3.5">
+                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Market ({valueSourceLabel(detail.valuation.value_source)})
                     </div>
-                    <div className="mt-1 font-mono text-lg font-bold text-white tabular-nums sm:text-xl">
+                    <div className="mt-1 font-mono text-base font-bold text-white tabular-nums sm:text-lg lg:text-xl">
                       {formatUsd(detail.valuation.fallback_value)}
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-3.5">
+                  <div className="rounded-2xl border border-white/10 bg-[#0d1119]/90 p-2.5 sm:p-3.5">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Gain / Loss
                     </div>
                     <div
-                      className={`mt-1 font-mono text-lg font-bold tabular-nums sm:text-xl ${
+                      className={`mt-1 font-mono text-base font-bold tabular-nums sm:text-lg lg:text-xl ${
                         detail.valuation.gain_usd === null
                           ? "text-slate-500"
                           : detail.valuation.gain_usd >= 0
@@ -823,7 +823,7 @@ export function ReleaseDetailPage({
 
           {/* Overview Tab */}
           {activeTab === "overview" && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6">
               <div className="space-y-6 lg:col-span-7">
                 {/* Tracklist */}
                 <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">
@@ -1038,7 +1038,7 @@ export function ReleaseDetailPage({
 
           {/* Manage & Ledger Tab */}
           {activeTab === "manage" && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:gap-6">
               {/* Left Column: Purchase Ledger + Archived Receipts */}
               <div className="space-y-6">
                 <section className="rounded-2xl border border-[#222938] bg-[#131720] p-5">

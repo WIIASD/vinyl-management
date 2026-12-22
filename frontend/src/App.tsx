@@ -120,6 +120,7 @@ export function App() {
     DEFAULT_COLLECTION_VIEW_STATE,
   );
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const savedScrollYRef = useRef<number>(0);
   const pendingScrollRestoreRef = useRef<number | null>(null);
 
@@ -176,13 +177,19 @@ export function App() {
 
   useEffect(() => {
     if (selectedReleaseId !== null) {
-      window.scrollTo(0, 0);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
       return;
     }
     if (pendingScrollRestoreRef.current === null) return;
     const y = pendingScrollRestoreRef.current;
     pendingScrollRestoreRef.current = null;
-    window.requestAnimationFrame(() => window.scrollTo(0, y));
+    window.requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = y;
+      }
+    });
   }, [selectedReleaseId, activeTab]);
 
   const navigatePurchasesSubTab = useCallback((subTab: PurchasesSubTab) => {
@@ -210,7 +217,7 @@ export function App() {
   const openRelease = useCallback(
     (releaseId: number, fromTab?: "collection" | "stats" | "purchases") => {
       if (selectedReleaseId === null) {
-        savedScrollYRef.current = window.scrollY;
+        savedScrollYRef.current = scrollContainerRef.current?.scrollTop ?? 0;
         const resolvedReturn =
           fromTab ?? (activeTab === "stats" || activeTab === "purchases" ? activeTab : "collection");
         setReturnTab(resolvedReturn);
@@ -402,6 +409,7 @@ export function App() {
       wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
       onQuickSync={() => handleTriggerSync("light")}
+      scrollContainerRef={scrollContainerRef}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}

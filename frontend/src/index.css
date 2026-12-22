@@ -4,10 +4,13 @@
 
 @layer base {
   html,
-  body {
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
     background-color: #0b0d12;
     color: #f1f5f9;
-    overscroll-behavior-y: none;
   }
 
   * {
@@ -59,4 +62,8 @@
 
 .release-card {
   contain: layout style;
+}
+
+.app-scroll {
+  -webkit-overflow-scrolling: touch;
 }

@@ -8,7 +8,7 @@ import {
   Settings,
   ShoppingBag,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { formatRelativeTime } from "../lib/format";
 import type { NavTab, SyncStatus } from "../types";
 
@@ -19,6 +19,7 @@ interface LayoutProps {
   wantlistAlertCount: number;
   syncStatus: SyncStatus | null;
   onQuickSync: () => void;
+  scrollContainerRef?: RefObject<HTMLDivElement>;
   authUsername?: string | null;
   showLogout?: boolean;
   onLogout?: () => void;
@@ -41,6 +42,7 @@ export function Layout({
   wantlistAlertCount,
   syncStatus,
   onQuickSync,
+  scrollContainerRef,
   authUsername,
   showLogout = false,
   onLogout,
@@ -55,9 +57,9 @@ export function Layout({
   const lastFinished = syncStatus?.last_run?.finished_at;
 
   return (
-    <div className="min-h-[100dvh] bg-[#0b0d12] text-slate-100">
-      <header className="fixed inset-x-0 top-0 z-30 h-16 border-b border-[#222938] bg-[#0b0d12]">
-        <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0b0d12] text-slate-100">
+      <header className="relative z-30 shrink-0 border-b border-[#222938] bg-[#0b0d12]">
+        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-6 sm:py-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -76,7 +78,7 @@ export function Layout({
             </button>
           </div>
 
-          <nav className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1">
+          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -175,7 +177,12 @@ export function Layout({
         ) : null}
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-4 pb-6 pt-[88px] sm:px-6">{children}</main>
+      <div
+        ref={scrollContainerRef}
+        className="app-scroll flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+      >
+        <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+      </div>
     </div>
   );
 }

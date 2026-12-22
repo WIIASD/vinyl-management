@@ -33,7 +33,7 @@ export function LoginScreen({ passwordLoginEnabled, onSuccess }: LoginScreenProp
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#0b0d12] px-4 text-slate-100">
+    <div className="flex h-[100dvh] items-center justify-center overflow-y-auto bg-[#0b0d12] px-4 py-6 text-slate-100">
       <div className="w-full max-w-sm rounded-2xl border border-[#222938] bg-[#131720] p-6 shadow-2xl">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 ring-1 ring-amber-500/30">

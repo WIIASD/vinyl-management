@@ -204,7 +204,10 @@ def create_app(
                     raise HTTPException(status_code=404, detail="Not found") from exc
                 if candidate.is_file():
                     return FileResponse(str(candidate))
-            return FileResponse(str(index_file))
+            return FileResponse(
+                str(index_file),
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
 
     return app
 
