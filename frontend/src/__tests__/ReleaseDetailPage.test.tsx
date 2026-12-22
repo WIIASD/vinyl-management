@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
-import type { ReleaseCloseSnapshot, ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
+import type { ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 
 const DETAIL: ReleaseDetail = {
   instance_id: 10,
@@ -616,16 +617,43 @@ describe("ReleaseDetailPage", () => {
       releaseId: 500,
       cardRect: { top: 200, left: 60, width: 180, height: 260 },
       coverRect: { top: 210, left: 70, width: 160, height: 160 },
-      titleRect: { top: 380, left: 70, width: 160, height: 32 },
-      titleFontSize: 13,
     };
 
+    const baseScrollEl = document.createElement("div");
+    const sourceCard = document.createElement("button");
+    sourceCard.setAttribute("data-release-card", "500");
+    baseScrollEl.appendChild(sourceCard);
+    document.body.appendChild(baseScrollEl);
+    const baseScrollRef = createRef<HTMLDivElement>();
+    (baseScrollRef as { current: HTMLDivElement | null }).current = baseScrollEl;
+
+    const origRectImpl = rectSpy.getMockImplementation()!;
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this === sourceCard) {
+        return {
+          top: 200,
+          left: 60,
+          width: 180,
+          height: 260,
+          right: 240,
+          bottom: 460,
+          x: 60,
+          y: 200,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origRectImpl.call(this);
+    });
+
+    const onOpenAnimationEnd = vi.fn();
     try {
       render(
         <ReleaseDetailPage
           releaseId={500}
           initialSummary={summary}
           transitionOrigin={origin}
+          baseScrollRef={baseScrollRef}
+          onOpenAnimationEnd={onOpenAnimationEnd}
           backLabel="Collection"
           folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
           fields={[]}
@@ -638,37 +666,49 @@ describe("ReleaseDetailPage", () => {
         />,
       );
 
-      const veil = screen.getByTestId("release-card-veil");
+      const cover = screen.getByTestId("release-hero-cover");
       const title = screen.getByRole("heading", { name: "Aria OST" });
-      expect(veil.style.display).toBe("block");
-      expect(veil.style.transform).toContain("translate3d(60px, 200px, 0)");
-      expect(title.style.transform).toContain("translate3d(");
-
-      act(() => {
-        let guard = 0;
-        while (rafCallbacks.length > 0 && guard < 10) {
-          guard += 1;
-          const batch = rafCallbacks.splice(0, rafCallbacks.length);
-          for (const cb of batch) cb(guard * 16);
-        }
-      });
-      expect(veil.style.opacity).toBe("0");
-      expect(title.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
-
-      act(() => {
-        vi.advanceTimersByTime(600);
-      });
-      expect(veil.style.display).toBe("none");
-      expect(veil.style.transform).toBe("");
+      expect(cover.style.transform).toContain("translate3d(30px, 120px, 0)");
       expect(title.style.transform).toBe("");
+      expect(sourceCard.style.opacity).toBe("0");
+
+      // First rAF schedules second rAF so Frame 0 stays painted
+      act(() => {
+        const batch = rafCallbacks.splice(0, rafCallbacks.length);
+        for (const cb of batch) cb(16);
+      });
+      expect(cover.style.transform).toContain("translate3d(30px, 120px, 0)");
+
+      // Second rAF starts the fluid cover-only glide
+      act(() => {
+        const batch = rafCallbacks.splice(0, rafCallbacks.length);
+        for (const cb of batch) cb(32);
+      });
+      expect(cover.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
+      expect(cover.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
+
+      act(() => {
+        vi.advanceTimersByTime(440);
+      });
+      expect(cover.style.transform).toBe("");
+      expect(sourceCard.style.opacity).toBe("");
+      expect(onOpenAnimationEnd).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-100");
     } finally {
       rectSpy.mockRestore();
+      baseScrollEl.remove();
       vi.useRealTimers();
     }
   });
 
-  it("captures close transition snapshot on Back and Escape while keeping 0-arg onBack and always-out vinyl disc", async () => {
+  it("plays in-place reverse close FLIP with eager cover art, disc tuck, and content fade", async () => {
+    vi.useFakeTimers();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
     vi.stubGlobal("matchMedia", () => ({
       matches: false,
       media: "(prefers-reduced-motion: reduce)",
@@ -680,116 +720,253 @@ describe("ReleaseDetailPage", () => {
       dispatchEvent: vi.fn(),
     }));
 
+    const baseScrollEl = document.createElement("div");
+    const destCard = document.createElement("button");
+    destCard.setAttribute("data-release-card", "500");
+    const destCover = document.createElement("div");
+    destCover.setAttribute("data-transition-cover", "");
+    destCard.appendChild(destCover);
+    baseScrollEl.appendChild(destCard);
+    document.body.appendChild(baseScrollEl);
+
+    const baseScrollRef = createRef<HTMLDivElement>();
+    (baseScrollRef as { current: HTMLDivElement | null }).current = baseScrollEl;
+
+    const makeRect = (top: number, left: number, width: number, height: number): DOMRect =>
+      ({
+        top,
+        left,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
-        if (this.tagName === "H1") {
-          return {
-            top: 140,
-            left: 360,
-            width: 380,
-            height: 44,
-            right: 740,
-            bottom: 184,
-            x: 360,
-            y: 140,
-            toJSON: () => ({}),
-          } as DOMRect;
+        if (this === baseScrollEl) return makeRect(64, 0, 1024, 704);
+        if (this === destCard) return makeRect(220, 48, 180, 260);
+        if (this === destCover) return makeRect(230, 58, 160, 160);
+        if (this.getAttribute("data-testid") === "release-hero-cover") {
+          return makeRect(100, 40, 256, 256);
         }
-        if (this.classList.contains("rounded-2xl") && this.classList.contains("overflow-hidden")) {
-          return {
-            top: 90,
-            left: 40,
-            width: 256,
-            height: 256,
-            right: 296,
-            bottom: 346,
-            x: 40,
-            y: 90,
-            toJSON: () => ({}),
-          } as DOMRect;
-        }
-        return {
-          top: 0,
-          left: 0,
-          width: 0,
-          height: 0,
-          right: 0,
-          bottom: 0,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        } as DOMRect;
+        return makeRect(0, 0, 0, 0);
       });
 
-    const palette = {
-      primary: "#1e4b6b",
-      secondary: "#192842",
-      accent: "#60b8e6",
-      is_monochrome: false,
-    };
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            ...DETAIL,
-            cover_palette: palette,
-          }),
-          { status: 200 },
-        ),
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 })),
     );
-    vi.stubGlobal("fetch", fetchMock);
 
-    const onBack = vi.fn();
-    const onPrepareCloseTransition = vi.fn();
-    const user = userEvent.setup();
+    const summary: ReleaseSummary = {
+      instance_id: DETAIL.instance_id,
+      release_id: DETAIL.release_id,
+      folder_id: DETAIL.folder_id,
+      date_added: DETAIL.date_added,
+      rating: DETAIL.rating,
+      title: DETAIL.title,
+      artists: DETAIL.artists,
+      year: DETAIL.year,
+      genres: DETAIL.genres,
+      styles: DETAIL.styles,
+      labels: DETAIL.labels,
+      formats: DETAIL.formats,
+      cover_image: DETAIL.cover_image,
+      thumb: DETAIL.thumb,
+      master_id: DETAIL.master_id,
+      media_condition: DETAIL.media_condition,
+      sleeve_condition: DETAIL.sleeve_condition,
+      notes_text: DETAIL.notes_text,
+      lowest_price: DETAIL.lowest_price,
+      num_for_sale: DETAIL.num_for_sale,
+      price_updated_at: DETAIL.price_updated_at,
+      track_titles: DETAIL.track_titles,
+      purchase: DETAIL.purchase,
+      valuation: DETAIL.valuation,
+    };
 
+    const onCloseAnimationEnd = vi.fn();
     try {
-      render(
+      const { rerender } = render(
         <ReleaseDetailPage
           releaseId={500}
+          initialSummary={summary}
+          baseScrollRef={baseScrollRef}
+          isClosing={false}
+          onCloseAnimationEnd={onCloseAnimationEnd}
           backLabel="Collection"
           folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
           fields={[]}
           retailers={["HMV Japan"]}
           fxRates={{ USD: 1 }}
           discogsConfigured
-          onBack={onBack}
-          onPrepareCloseTransition={onPrepareCloseTransition}
+          onBack={vi.fn()}
           onSelectRelease={vi.fn()}
           onChanged={vi.fn()}
         />,
       );
 
-      expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+      const heroImg = screen.getByAltText("Aria OST");
+      expect(heroImg.getAttribute("loading")).toBe("eager");
+      expect(heroImg.getAttribute("decoding")).toBe("sync");
+
       const vinylDisc = screen.getByTestId("release-hero-vinyl-peek");
       expect(vinylDisc.className).toContain("vinyl-peek-hero");
       expect(vinylDisc.parentElement?.className).not.toContain("group");
 
-      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
-      expect(onBack).toHaveBeenCalledTimes(1);
-      expect(onBack.mock.calls[0]).toHaveLength(0);
-      expect(onPrepareCloseTransition).toHaveBeenCalledTimes(1);
-      const snap = onPrepareCloseTransition.mock.calls[0][0] as ReleaseCloseSnapshot;
-      expect(snap).toMatchObject({
-        releaseId: 500,
-        title: "Aria OST",
-        coverSrc: "https://example.com/aria.jpg",
-        palette,
-        fromCoverRect: { top: 90, left: 40, width: 256, height: 256 },
-        fromTitleRect: { top: 140, left: 360, width: 380, height: 44 },
-        fromTitleFontSize: 30,
-        coverVisible: true,
-      });
-      expect(snap.fromViewportRect.width).toBeGreaterThan(0);
-      expect(snap.fromViewportRect.height).toBeGreaterThan(0);
+      rerender(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          baseScrollRef={baseScrollRef}
+          isClosing
+          onCloseAnimationEnd={onCloseAnimationEnd}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
 
-      fireEvent.keyDown(window, { key: "Escape" });
-      expect(onBack).toHaveBeenCalledTimes(2);
-      expect(onBack.mock.calls[1]).toHaveLength(0);
-      expect(onPrepareCloseTransition).toHaveBeenCalledTimes(2);
+      expect(destCard.style.opacity).toBe("0");
+      expect(vinylDisc.style.transform).toBe("translate3d(0%, 0, 0)");
+      expect(vinylDisc.style.opacity).toBe("0");
+      expect(screen.getByTestId("release-hero-meta").className).toContain("release-exit-content");
+      expect(screen.getByTestId("release-hero-gradient").className).toContain("opacity-0");
+
+      act(() => {
+        let guard = 0;
+        while (rafCallbacks.length > 0 && guard < 10) {
+          guard += 1;
+          const batch = rafCallbacks.splice(0, rafCallbacks.length);
+          for (const cb of batch) cb(guard * 16);
+        }
+      });
+      const cover = screen.getByTestId("release-hero-cover");
+      expect(cover.style.transform).toContain("translate3d(18px, 130px, 0)");
+      expect(cover.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
+
+      act(() => {
+        vi.advanceTimersByTime(340);
+      });
+      expect(destCard.style.opacity).toBe("");
+      expect(onCloseAnimationEnd).toHaveBeenCalledTimes(1);
     } finally {
       rectSpy.mockRestore();
+      baseScrollEl.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to fade close when target card is absent and completes immediately on reduced motion", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 })),
+    );
+
+    const summary: ReleaseSummary = {
+      instance_id: DETAIL.instance_id,
+      release_id: DETAIL.release_id,
+      folder_id: DETAIL.folder_id,
+      date_added: DETAIL.date_added,
+      rating: DETAIL.rating,
+      title: DETAIL.title,
+      artists: DETAIL.artists,
+      year: DETAIL.year,
+      genres: DETAIL.genres,
+      styles: DETAIL.styles,
+      labels: DETAIL.labels,
+      formats: DETAIL.formats,
+      cover_image: null,
+      thumb: null,
+      master_id: DETAIL.master_id,
+      media_condition: DETAIL.media_condition,
+      sleeve_condition: DETAIL.sleeve_condition,
+      notes_text: DETAIL.notes_text,
+      lowest_price: DETAIL.lowest_price,
+      num_for_sale: DETAIL.num_for_sale,
+      price_updated_at: DETAIL.price_updated_at,
+      track_titles: DETAIL.track_titles,
+      purchase: DETAIL.purchase,
+      valuation: DETAIL.valuation,
+    };
+
+    const onCloseDone = vi.fn();
+    try {
+      render(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          isClosing
+          onCloseAnimationEnd={onCloseDone}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(220);
+      });
+      expect(onCloseDone).toHaveBeenCalledTimes(1);
+
+      vi.stubGlobal("matchMedia", () => ({
+        matches: true,
+        media: "(prefers-reduced-motion: reduce)",
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+      const onCloseReduced = vi.fn();
+      render(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          isClosing
+          onCloseAnimationEnd={onCloseReduced}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+      expect(onCloseReduced).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

@@ -63,7 +63,7 @@
 }
 
 .vinyl-peek-hero-enter {
-  animation: vinylSlideOut 500ms var(--ease-fluid) var(--vinyl-delay, 340ms) both;
+  animation: vinylSlideOut 440ms var(--ease-fluid) var(--vinyl-delay, 260ms) both;
 }
 
 .drawer-panel {
@@ -235,14 +235,70 @@
   animation: pageSlideX 250ms var(--ease-fluid) both;
 }
 
+@keyframes baseStageExit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes baseStageEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes releaseContentExit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+@keyframes releasePageExit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+}
+
+.base-stage-exit {
+  animation: baseStageExit 200ms ease-out both;
+}
+
+.base-stage-enter {
+  animation: baseStageEnter 240ms ease-out 50ms both;
+}
+
+.release-exit-content {
+  animation: releaseContentExit 130ms ease-out forwards;
+}
+
+.release-exit-page {
+  animation: releasePageExit 200ms ease-out forwards;
+}
+
 .release-enter-meta {
-  --release-rise: 10px;
-  animation: releaseFadeUp 400ms var(--ease-fluid) 120ms both;
+  --release-rise: 12px;
+  animation: releaseFadeUp 300ms var(--ease-fluid) 150ms both;
 }
 
 .release-enter-body {
   --release-rise: 16px;
-  animation: releaseFadeUp 440ms var(--ease-fluid) 190ms both;
+  animation: releaseFadeUp 340ms var(--ease-fluid) 210ms both;
 }
 
 .release-enter-soft {
@@ -284,6 +340,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .base-stage-exit,
+  .base-stage-enter,
+  .release-exit-content,
+  .release-exit-page,
   .page-enter,
   .page-enter-right,
   .page-enter-left,

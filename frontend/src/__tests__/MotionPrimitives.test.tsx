@@ -161,7 +161,7 @@ describe("MotionPrimitives", () => {
     }
   });
 
-  it("keeps ReleaseCloseOverlay alive when closing triggers a hashchange event", async () => {
+  it("keeps Collection mounted under the detail overlay, preserves closing across hashchange, and skips post-close page-enter", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: false,
       media: "(prefers-reduced-motion: reduce)",
@@ -390,9 +390,7 @@ describe("MotionPrimitives", () => {
         if (this.classList.contains("app-scroll")) return makeRect(64, 0, 1024, 704);
         if (this.classList.contains("release-card")) return makeRect(200, 40, 180, 260);
         if (this.hasAttribute("data-transition-cover")) return makeRect(210, 50, 160, 160);
-        if (this.hasAttribute("data-transition-title")) return makeRect(380, 50, 160, 32);
-        if (this.tagName === "H1") return makeRect(120, 340, 380, 44);
-        if (this.classList.contains("rounded-2xl") && this.classList.contains("overflow-hidden")) {
+        if (this.getAttribute("data-testid") === "release-hero-cover") {
           return makeRect(90, 40, 256, 256);
         }
         return makeRect(0, 0, 0, 0);
@@ -400,21 +398,35 @@ describe("MotionPrimitives", () => {
 
     const user = userEvent.setup();
     try {
-      render(<App />);
-      const cardBtn = await screen.findByText("The Odyssey OST");
-      await user.click(cardBtn);
+      const { container } = render(<App />);
+      const cardLabel = await screen.findByText("The Odyssey OST");
+      await user.click(cardLabel);
 
+      // Detail opens in overlay scroll while Collection stays mounted underneath
       expect(await screen.findByText("Opening Theme")).toBeInTheDocument();
+      expect(screen.getByTestId("layout-overlay-scroll")).toBeInTheDocument();
+      const baseScroll = container.querySelector(".app-scroll:not([data-testid])") as HTMLElement;
+      expect(baseScroll.querySelector('[data-release-card="101"]')).not.toBeNull();
+      expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      expect(baseScroll.className).toContain("base-stage-enter");
 
-      expect(screen.getByTestId("release-close-overlay")).toBeInTheDocument();
-
-      // Simulate the browser's async hashchange emitted after window.location.hash = "#/"
+      // Simulate async hashchange emitted after window.location.hash = "#/"
       act(() => {
         window.dispatchEvent(new Event("hashchange"));
       });
+      expect(screen.getByTestId("layout-overlay-scroll")).toBeInTheDocument();
+      expect(baseScroll.className).toContain("base-stage-enter");
 
-      expect(screen.getByTestId("release-close-overlay")).toBeInTheDocument();
+      // Wait for close animation to finish and verify NO page-enter flash on Collection wrapper
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 420));
+      });
+      expect(screen.queryByTestId("layout-overlay-scroll")).toBeNull();
+      const collectionWrapper = baseScroll.querySelector("main > div") as HTMLElement;
+      expect(collectionWrapper.className).not.toContain("page-enter");
+      expect(baseScroll.querySelector('[data-release-card="101"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
     }

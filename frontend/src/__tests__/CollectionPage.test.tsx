@@ -414,8 +414,6 @@ describe("CollectionPage", () => {
         releaseId: 101,
         cardRect: { top: 200, left: 40, width: 180, height: 260 },
         coverRect: { top: 210, left: 50, width: 160, height: 160 },
-        titleRect: { top: 380, left: 50, width: 160, height: 32 },
-        titleFontSize: 13,
       });
       expect(onSelect).toHaveBeenCalledWith(101);
       expect(onSelect.mock.calls[0]).toHaveLength(1);
