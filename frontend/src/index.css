@@ -825,6 +825,17 @@
   }
 }
 
+@keyframes releaseSiblingExit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--release-slide-x, -24px), 0, 0);
+  }
+}
+
 @keyframes releaseContentExit {
   from {
     opacity: 1;
@@ -914,6 +925,14 @@
 .release-exit-content {
   animation: releaseContentExit 130ms ease-out forwards;
 }
+.release-exit-sibling-next {
+  --release-slide-x: -24px;
+  animation: releaseSiblingExit 200ms ease-out forwards;
+}
+.release-exit-sibling-prev {
+  --release-slide-x: 24px;
+  animation: releaseSiblingExit 200ms ease-out forwards;
+}
 .release-exit-page {
   animation: releasePageExit 200ms ease-out forwards;
 }
@@ -929,12 +948,12 @@
   animation: releaseZoomIn 300ms var(--ease-fluid) both;
 }
 .release-enter-next {
-  --release-slide-x: 18px;
-  animation: releaseSlideX 300ms var(--ease-fluid) both;
+  --release-slide-x: 32px;
+  animation: releaseSlideX 340ms var(--ease-disc) 80ms both;
 }
 .release-enter-prev {
-  --release-slide-x: -18px;
-  animation: releaseSlideX 300ms var(--ease-fluid) both;
+  --release-slide-x: -32px;
+  animation: releaseSlideX 340ms var(--ease-disc) 80ms both;
 }
 .modal-backdrop-enter {
   animation: backdropIn 200ms ease-out both;
@@ -959,6 +978,8 @@
   .base-depth-recede,
   .card-badge-reveal,
   .release-exit-content,
+  .release-exit-sibling-next,
+  .release-exit-sibling-prev,
   .release-exit-page,
   .page-enter,
   .page-enter-right,
