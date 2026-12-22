@@ -610,6 +610,7 @@ export function App() {
             stats={stats}
             loading={loading}
             onSelectRelease={(id) => openRelease(id, "stats")}
+            onPrepareTransition={handlePrepareTransition}
             onOpenTriage={handleOpenTriage}
           />
         )}
@@ -623,6 +624,7 @@ export function App() {
             retailers={retailers}
             onRefresh={loadAll}
             onSelectRelease={(id) => openRelease(id, "purchases")}
+            onPrepareTransition={handlePrepareTransition}
             activeSubTab={purchasesSubTab}
             onSelectSubTab={navigatePurchasesSubTab}
           />

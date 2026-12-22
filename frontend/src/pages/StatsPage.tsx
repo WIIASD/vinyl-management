@@ -16,13 +16,15 @@ import {
 } from "recharts";
 import { CoverArt } from "../components/CoverArt";
 import { formatPct, formatUsd } from "../lib/format";
+import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
-import type { PortfolioStats } from "../types";
+import type { PortfolioStats, ReleaseTransitionOrigin } from "../types";
 
 interface StatsPageProps {
   stats: PortfolioStats | null;
   loading: boolean;
   onSelectRelease: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onOpenTriage?: () => void;
 }
 
@@ -36,7 +38,13 @@ const TOOLTIP_STYLE = {
   color: "#f2ece1",
 };
 
-export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: StatsPageProps) {
+export function StatsPage({
+  stats,
+  loading,
+  onSelectRelease,
+  onPrepareTransition,
+  onOpenTriage,
+}: StatsPageProps) {
   const [range, setRange] = useState<RangeKey>("ALL");
   const {
     containerRef: rangePillRef,
@@ -360,14 +368,29 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
               <button
                 key={w.release_id}
                 type="button"
-                onClick={() => onSelectRelease(w.release_id)}
+                data-release-card={w.release_id}
+                onClick={(e) => {
+                  prepareTransitionFromElement(
+                    e.currentTarget,
+                    w.release_id,
+                    onPrepareTransition,
+                  );
+                  onSelectRelease(w.release_id);
+                }}
                 className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
               >
-                <CoverArt
-                  src={w.cover_image}
-                  title={w.title}
-                  className="h-10 w-10 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-                />
+                <div
+                  data-transition-cover
+                  className="h-10 w-10 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+                >
+                  <div data-transition-cover-media className="h-full w-full">
+                    <CoverArt
+                      src={w.cover_image}
+                      title={w.title}
+                      className="h-full w-full"
+                    />
+                  </div>
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-serif text-[14px] text-ink">{w.title}</div>
                   <div className="font-mono text-[10px] text-muted tabular-nums">
@@ -395,14 +418,29 @@ export function StatsPage({ stats, loading, onSelectRelease, onOpenTriage }: Sta
               <button
                 key={l.release_id}
                 type="button"
-                onClick={() => onSelectRelease(l.release_id)}
+                data-release-card={l.release_id}
+                onClick={(e) => {
+                  prepareTransitionFromElement(
+                    e.currentTarget,
+                    l.release_id,
+                    onPrepareTransition,
+                  );
+                  onSelectRelease(l.release_id);
+                }}
                 className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
               >
-                <CoverArt
-                  src={l.cover_image}
-                  title={l.title}
-                  className="h-10 w-10 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-                />
+                <div
+                  data-transition-cover
+                  className="h-10 w-10 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+                >
+                  <div data-transition-cover-media className="h-full w-full">
+                    <CoverArt
+                      src={l.cover_image}
+                      title={l.title}
+                      className="h-full w-full"
+                    />
+                  </div>
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-serif text-[14px] text-ink">{l.title}</div>
                   <div className="font-mono text-[10px] text-muted tabular-nums">

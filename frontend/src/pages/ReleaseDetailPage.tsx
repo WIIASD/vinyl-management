@@ -37,7 +37,10 @@ import {
   formatUsd,
   valueSourceLabel,
 } from "../lib/format";
-import { buildReleaseGradientStyle } from "../lib/releaseGradient";
+import {
+  buildPackagingThemeVars,
+  buildReleaseGradientStyle,
+} from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import {
@@ -262,7 +265,15 @@ export function ReleaseDetailPage({
   const [toast, setToast] = useState<string | null>(null);
   const [enterMode, setEnterMode] = useState<
     "none" | "morph" | "soft" | "slide-next" | "slide-prev"
-  >("none");
+  >(() => {
+    if (prefersReducedMotion()) return "none";
+    return transitionOrigin && transitionOrigin.releaseId === releaseId ? "morph" : "soft";
+  });
+  const [coverFlightActive, setCoverFlightActive] = useState<boolean>(
+    () =>
+      !prefersReducedMotion() &&
+      Boolean(transitionOrigin && transitionOrigin.releaseId === releaseId),
+  );
   const [gradientVisible, setGradientVisible] = useState(false);
   const [closeKind, setCloseKind] = useState<"none" | "morph" | "fade">("none");
 
@@ -385,6 +396,7 @@ export function ReleaseDetailPage({
 
     if (prefersReducedMotion()) {
       clearFlightStyles();
+      setCoverFlightActive(false);
       setEnterMode("none");
       setGradientVisible(true);
       onOpenAnimationEndRef.current?.();
@@ -416,28 +428,35 @@ export function ReleaseDetailPage({
         coverEl.style.zIndex = "30";
 
         void coverEl.offsetWidth;
+        setCoverFlightActive(true);
         setEnterMode("morph");
         setGradientVisible(false);
 
         animateThicknessChildren(coverEl, currentPkg, "open", currentPhys.openMs);
 
         let raf2 = 0;
+        let landTimer = 0;
         const raf1 = window.requestAnimationFrame(() => {
           raf2 = window.requestAnimationFrame(() => {
             coverEl.style.transition = `transform ${currentPhys.openMs}ms ${currentPhys.openEase}, box-shadow ${currentPhys.openMs}ms ease-out`;
             coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
             coverEl.style.boxShadow = "";
+            landTimer = window.setTimeout(() => {
+              setCoverFlightActive(false);
+            }, currentPhys.openMs);
           });
         });
 
         const fallbackTimer = window.setTimeout(() => {
           clearFlightStyles();
+          setCoverFlightActive(false);
           setCardCoverHidden(sourceCard, false);
           onOpenAnimationEndRef.current?.();
         }, currentPhys.openMs + 30);
         return () => {
           window.cancelAnimationFrame(raf1);
           if (raf2) window.cancelAnimationFrame(raf2);
+          if (landTimer) window.clearTimeout(landTimer);
           window.clearTimeout(fallbackTimer);
           clearFlightStyles();
           setCardCoverHidden(sourceCard, false);
@@ -446,6 +465,7 @@ export function ReleaseDetailPage({
     }
 
     if (navDir === "next" || navDir === "prev") {
+      setCoverFlightActive(false);
       const offsetX = navDir === "next" ? 18 : -18;
       if (coverEl) {
         coverEl.style.transition = "none";
@@ -482,6 +502,7 @@ export function ReleaseDetailPage({
     }
 
     clearFlightStyles();
+    setCoverFlightActive(false);
     setEnterMode("soft");
     setGradientVisible(false);
     const softTimer = window.setTimeout(() => {
@@ -731,6 +752,7 @@ export function ReleaseDetailPage({
     "Uncategorized";
 
   const heroGradientStyle = buildReleaseGradientStyle(palette);
+  const packagingThemeVars = buildPackagingThemeVars(palette);
   const accentColor = palette?.accent || "#d6a054";
 
   const handleSavePurchase = async (e: React.FormEvent) => {
@@ -881,6 +903,14 @@ export function ReleaseDetailPage({
             ? "release-enter-soft"
             : "");
 
+  const dividerAnimClass = isClosing
+    ? "gatefold-divider-exit"
+    : enterMode === "morph"
+      ? "gatefold-divider-enter-morph"
+      : enterMode !== "none"
+        ? "gatefold-divider-enter-soft"
+        : "";
+
   const shownDiscIdx = activeDiscIdx === -1 ? 0 : Math.min(activeDiscIdx, pressing.discs.length - 1);
   const shownDisc = pressing.discs[shownDiscIdx];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
@@ -898,7 +928,7 @@ export function ReleaseDetailPage({
     <div
       ref={pageRootRef}
       className="relative min-h-full overflow-x-hidden"
-      style={{ ["--detail-accent" as string]: accentColor }}
+      style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
     >
       {/* Solid dark scrim behind expanding album-world bloom */}
       <div
@@ -1021,8 +1051,9 @@ export function ReleaseDetailPage({
                 activeDiscIdx={activeDiscIdx}
                 onSelectDisc={handleSelectDisc}
                 heroCoverRef={heroCoverRef}
-                enterDelayMs={enterMode === "morph" ? phys.discDelay : 80}
+                enterDelayMs={enterMode === "morph" ? 0 : 80}
                 skipFanEnter={enterMode === "none"}
+                holdForFlight={coverFlightActive}
                 isClosing={isClosing}
                 animateMetaClass={metaAnimClass}
               />
@@ -1051,7 +1082,13 @@ export function ReleaseDetailPage({
             </div>
 
             {/* RIGHT GATEFOLD: Editorial Metadata, Tracklist & Ledger */}
-            <div className="flex flex-col lg:border-l lg:border-[rgba(246,241,232,0.12)] lg:pl-12 lg:pt-6">
+            <div className="relative flex flex-col lg:pl-12 lg:pt-6">
+              <span
+                key={`divider-${releaseId}`}
+                aria-hidden="true"
+                data-testid="gatefold-divider"
+                className={`gatefold-divider pointer-events-none absolute bottom-0 left-0 top-0 hidden w-px bg-[rgba(246,241,232,0.14)] lg:block ${dividerAnimClass}`}
+              />
               <div
                 key={`meta-${releaseId}`}
                 data-testid="release-hero-meta"

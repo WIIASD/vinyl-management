@@ -34,6 +34,7 @@ interface VinylStageProps {
   heroCoverRef: RefObject<HTMLDivElement>;
   enterDelayMs?: number;
   skipFanEnter?: boolean;
+  holdForFlight?: boolean;
   isClosing?: boolean;
   animateMetaClass?: string;
 }
@@ -85,6 +86,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     heroCoverRef,
     enterDelayMs,
     skipFanEnter = false,
+    holdForFlight = false,
     isClosing = false,
     animateMetaClass = "",
   },
@@ -145,7 +147,21 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       el.style.visibility = "";
       el.style.opacity = "";
 
-      if (reduced || skipFanEnter || !canAnimate(el)) {
+      if (reduced || (skipFanEnter && !holdForFlight)) {
+        el.classList.add("is-fanned");
+        el.style.transform = restTransform(i);
+        return;
+      }
+
+      if (holdForFlight) {
+        el.classList.remove("is-fanned");
+        el.style.visibility = "hidden";
+        el.style.opacity = "0";
+        el.style.transform = "translateX(0) rotate(-32deg)";
+        return;
+      }
+
+      if (!canAnimate(el)) {
         el.classList.add("is-fanned");
         el.style.transform = restTransform(i);
         return;
@@ -153,11 +169,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
       const d = delayBase + i * phys.discStagger;
       el.classList.remove("is-fanned");
+      el.style.visibility = "";
       el.style.opacity = "0";
       el.style.transform = "translateX(0) rotate(-32deg)";
       el.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: 90,
-        delay: Math.max(0, d - 10),
+        duration: 60,
+        delay: Math.max(0, d),
         easing: "ease-out",
         fill: "forwards",
       });
@@ -180,7 +197,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       focusSeqRef.current += 1;
       els.forEach(clearElementAnims);
     };
-  }, [releaseId, pressing.discs.length, phys.discDelay, phys.discDur, phys.discStagger, enterDelayMs, skipFanEnter, restTransform]);
+  }, [releaseId, pressing.discs.length, phys.discDelay, phys.discDur, phys.discStagger, enterDelayMs, skipFanEnter, holdForFlight, restTransform]);
 
   // Zero-overlap covered-disc pull-out / put-back / direct-switch choreography
   useEffect(() => {

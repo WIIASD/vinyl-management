@@ -2,13 +2,15 @@ import { CalendarClock, Check, ExternalLink, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
-import type { ReleaseSummary } from "../types";
+import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import type { ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 import { CoverArt } from "./CoverArt";
 
 interface MissingDatesTriageProps {
   releases: ReleaseSummary[];
   onRefresh: () => void;
   onSelectRelease: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onDateSaved?: () => void;
 }
 
@@ -133,6 +135,7 @@ export function MissingDatesTriage({
   releases,
   onRefresh,
   onSelectRelease,
+  onPrepareTransition,
   onDateSaved,
 }: MissingDatesTriageProps) {
   const [query, setQuery] = useState("");
@@ -272,18 +275,33 @@ export function MissingDatesTriage({
     return (
       <div
         key={item.release_id}
+        data-release-card={item.release_id}
         className="flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center"
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <CoverArt
-            src={item.thumb || item.cover_image}
-            title={item.title}
-            className="h-12 w-12 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-          />
+          <div
+            data-transition-cover
+            className="h-12 w-12 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+          >
+            <div data-transition-cover-media className="h-full w-full">
+              <CoverArt
+                src={item.thumb || item.cover_image}
+                title={item.title}
+                className="h-full w-full"
+              />
+            </div>
+          </div>
           <div className="min-w-0 flex-1 space-y-1">
             <button
               type="button"
-              onClick={() => onSelectRelease(item.release_id)}
+              onClick={(e) => {
+                prepareTransitionFromElement(
+                  e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                  item.release_id,
+                  onPrepareTransition,
+                );
+                onSelectRelease(item.release_id);
+              }}
               className="block max-w-full truncate text-left font-serif text-[15px] text-ink transition hover:text-accent"
             >
               {item.title}

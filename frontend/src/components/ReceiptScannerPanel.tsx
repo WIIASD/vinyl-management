@@ -17,8 +17,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
+import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import type {
   ReleaseSummary,
+  ReleaseTransitionOrigin,
   ScreenshotDateMatch,
   TriageConfidence,
   TriageQueueStateResponse,
@@ -34,6 +36,7 @@ interface ReceiptScannerPanelProps {
   onRefreshQueue: () => Promise<void>;
   onRefreshCollection: () => void;
   onSelectRelease?: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
 }
 
 interface LinkTarget {
@@ -199,6 +202,7 @@ export function ReceiptScannerPanel({
   onRefreshQueue,
   onRefreshCollection,
   onSelectRelease,
+  onPrepareTransition,
 }: ReceiptScannerPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevConfidenceRef = useRef<Map<number, TriageConfidence>>(new Map());
@@ -1624,17 +1628,32 @@ export function ReceiptScannerPanel({
                         return (
                           <div
                             key={item.release_id}
+                            data-release-card={item.release_id}
                             className="flex items-center gap-3 py-2.5"
                           >
-                            <CoverArt
-                              src={item.thumb || item.cover_image}
-                              title={item.title}
-                              className="h-9 w-9 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-                            />
+                            <div
+                              data-transition-cover
+                              className="h-9 w-9 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+                            >
+                              <div data-transition-cover-media className="h-full w-full">
+                                <CoverArt
+                                  src={item.thumb || item.cover_image}
+                                  title={item.title}
+                                  className="h-full w-full"
+                                />
+                              </div>
+                            </div>
                             <div className="min-w-0 flex-1">
                               <button
                                 type="button"
-                                onClick={() => onSelectRelease?.(item.release_id)}
+                                onClick={(e) => {
+                                  prepareTransitionFromElement(
+                                    e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                                    item.release_id,
+                                    onPrepareTransition,
+                                  );
+                                  onSelectRelease?.(item.release_id);
+                                }}
                                 className="block max-w-full truncate text-left font-serif text-[14px] text-ink transition hover:text-accent"
                               >
                                 {item.title}

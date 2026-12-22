@@ -10,7 +10,8 @@ export type VinylFinish =
   | "swirl"
   | "split"
   | "metallic"
-  | "galaxy";
+  | "galaxy"
+  | "liquid";
 
 export interface VinylDiscSpec {
   label: string;
@@ -74,7 +75,7 @@ export const PKG_PHYSICS: Record<VinylPackaging, PackagingPhysics> = {
     closeMs: 270,
     closeEase: "cubic-bezier(0.28, 0.82, 0.24, 1)",
     sagY: 0,
-    discDelay: 190,
+    discDelay: 350,
     discDur: 420,
     discStagger: 0,
     bgMs: 620,
@@ -93,7 +94,7 @@ export const PKG_PHYSICS: Record<VinylPackaging, PackagingPhysics> = {
     closeMs: 330,
     closeEase: "cubic-bezier(0.32, 0.72, 0, 1)",
     sagY: 2,
-    discDelay: 250,
+    discDelay: 420,
     discDur: 470,
     discStagger: 48,
     bgMs: 700,
@@ -112,7 +113,7 @@ export const PKG_PHYSICS: Record<VinylPackaging, PackagingPhysics> = {
     closeMs: 395,
     closeEase: "cubic-bezier(0.34, 0.66, 0.08, 1)",
     sagY: 4,
-    discDelay: 320,
+    discDelay: 500,
     discDur: 510,
     discStagger: 54,
     bgMs: 780,
@@ -131,7 +132,7 @@ export const PKG_PHYSICS: Record<VinylPackaging, PackagingPhysics> = {
     closeMs: 475,
     closeEase: "cubic-bezier(0.38, 0.60, 0.08, 1)",
     sagY: 7,
-    discDelay: 410,
+    discDelay: 610,
     discDur: 550,
     discStagger: 56,
     bgMs: 880,
@@ -295,9 +296,12 @@ function cleanColorLabel(raw: string): string {
 
 function detectFinish(text: string, colorCount: number): VinylFinish {
   const l = text.toLowerCase();
+  if (/\b(liquid[\s-]*fill(?:ed)?|liquid|oil\s+effect|water[\s-]*fill(?:ed)?|sand[\s-]*fill(?:ed)?)\b/.test(l)) {
+    return "liquid";
+  }
   if (/\bgalaxy\b/.test(l)) return "galaxy";
   if (/\bsplatter\b/.test(l)) return "splatter";
-  if (/\b(swirl|marble|smoke|striped|liquid|oil\s+effect)\b/.test(l)) return "swirl";
+  if (/\b(swirl|marble|smoke|striped)\b/.test(l)) return "swirl";
   if (/\bsplit\b/.test(l)) return "split";
   if (/\b(metallic|gold\s+metallic|silver\s+nugget|brushed|copper)\b/.test(l)) return "metallic";
   if (/\b(translucent|transparent|transparant|clear)\b/.test(l)) return "translucent";
@@ -310,6 +314,51 @@ function buildDiscFromText(rawText: string, index: number): VinylDiscSpec {
   const colors = extractMatchedColors(rawText);
   const finish = detectFinish(rawText, colors.length);
   const labelColor = LABEL_COLORS[index % LABEL_COLORS.length];
+
+  if (finish === "liquid") {
+    const liquidColors = extractMatchedColors(
+      rawText.replace(/\b(transparent|translucent|transparant)\b/gi, " "),
+    );
+    const hasOil = /\boil\s+effect\b/i.test(rawText);
+    const liquidLabel = label
+      ? hasOil && !/oil\s+effect/i.test(label)
+        ? `${label} (Oil Effect)`
+        : label
+      : hasOil
+        ? "Liquid Fill (Oil Effect)"
+        : "Liquid Filled";
+
+    if (liquidColors.length >= 2) {
+      const isBlackOil = liquidColors[1].base === "#17181c";
+      return {
+        label: liquidLabel,
+        finish: "liquid",
+        base: liquidColors[0].base,
+        secondary: isBlackOil ? "#121418" : liquidColors[1].base,
+        tertiary: isBlackOil ? "#3e4552" : liquidColors[1].secondary,
+        labelColor,
+      };
+    }
+    if (liquidColors.length === 1) {
+      const isBlackOil = liquidColors[0].base === "#17181c";
+      return {
+        label: liquidLabel,
+        finish: "liquid",
+        base: "#c4c9cf",
+        secondary: isBlackOil ? "#121418" : liquidColors[0].base,
+        tertiary: isBlackOil ? "#3e4552" : liquidColors[0].secondary,
+        labelColor,
+      };
+    }
+    return {
+      label: liquidLabel,
+      finish: "liquid",
+      base: "#c4c9cf",
+      secondary: "#2d5f94",
+      tertiary: "#72a8db",
+      labelColor,
+    };
+  }
 
   if (finish === "black" && !label) {
     return { ...CLASSIC_BLACK_DISC, labelColor };
@@ -351,7 +400,7 @@ function splitMultiDiscColorString(rawText: string, qty: number): string[] | nul
   if (qty <= 1) return null;
   const trimmed = rawText.replace(/\([^)]*\)/g, "").trim();
   // Avoid splitting single-disc multi-color descriptions like "Red w/ Yellow Splatter"
-  if (/\b(splatter|swirl|split|smoke|with|w\/)\b/i.test(trimmed)) return null;
+  if (/\b(splatter|swirl|split|smoke|liquid|with|w\/)\b/i.test(trimmed)) return null;
   const parts = trimmed
     .split(/\s*(?:\/|&|\band\b)\s*/i)
     .map((p) => p.trim())

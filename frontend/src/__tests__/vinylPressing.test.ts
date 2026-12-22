@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
   computeDiscLayout,
   parseVinylPressing,
@@ -155,6 +156,85 @@ describe("vinylPressing", () => {
       expect(layout.offsets).toHaveLength(n);
       expect(layout.angles).toHaveLength(n);
       expect(layout.apex).toHaveLength(n);
+    }
+  });
+
+  it("parses liquid-filled vinyl pressings including F1 oil effect, GTA VI 2LP, and single-color fills", () => {
+    const f1 = parseVinylPressing([
+      {
+        name: "Vinyl",
+        qty: "1",
+        text: "Clear With Black Liquid Fill [Oil Effect]",
+        descriptions: ["LP", "Album", "Limited Edition"],
+      },
+    ]);
+    expect(f1.packaging).toBe("1lp");
+    expect(f1.discs[0].finish).toBe("liquid");
+    expect(f1.discs[0].base).toBe("#c4c9cf");
+    expect(f1.discs[0].secondary).toBe("#121418");
+    expect(f1.discs[0].tertiary).toBe("#3e4552");
+    expect(f1.discs[0].label).toContain("Oil Effect");
+
+    const gta = parseVinylPressing([
+      {
+        name: "Vinyl",
+        qty: "2",
+        text: "Magenta Transparent, Blue Liquid Filled",
+        descriptions: ["LP", "Album", "Limited Edition"],
+      },
+    ]);
+    expect(gta.packaging).toBe("2lp");
+    expect(gta.discCount).toBe(2);
+    expect(gta.discs.every((d) => d.finish === "liquid")).toBe(true);
+    expect(gta.discs[0].base).toBe("#a83878");
+    expect(gta.discs[0].secondary).toBe("#2d5f94");
+    expect(gta.discs[1].base).toBe("#a83878");
+    expect(gta.discs[1].secondary).toBe("#2d5f94");
+
+    const single = parseVinylPressing([
+      {
+        name: "Vinyl",
+        qty: "1",
+        text: "Blue Liquid Filled",
+        descriptions: ["LP"],
+      },
+    ]);
+    expect(single.discs[0].finish).toBe("liquid");
+    expect(single.discs[0].base).toBe("#c4c9cf");
+    expect(single.discs[0].secondary).toBe("#2d5f94");
+    expect(single.discs[0].tertiary).toBe("#72a8db");
+  });
+
+  it("derives contrast-safe packaging theme variables from cover palettes", () => {
+    const fallback = buildPackagingThemeVars(null) as Record<string, string>;
+    expect(fallback["--pkg-dark"]).toBe("#1b1612");
+    expect(fallback["--pkg-lit"]).toBe("#6b5946");
+
+    const teal = buildPackagingThemeVars({
+      primary: "#0d2b38",
+      secondary: "#07161e",
+      accent: "#4cc3d9",
+      is_monochrome: false,
+    }) as Record<string, string>;
+    expect(teal["--pkg-dark"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(teal["--pkg-mid"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(teal["--pkg-lit"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(teal["--pkg-rim"]).toMatch(/^rgba\(/);
+    expect(teal["--pkg-lit"]).not.toBe(teal["--pkg-dark"]);
+
+    const mono = buildPackagingThemeVars({
+      primary: "#121212",
+      secondary: "#050505",
+      accent: "#d4d4d4",
+      is_monochrome: true,
+    }) as Record<string, string>;
+    expect(mono["--pkg-mid"]).not.toBe("#121212");
+    expect(mono["--pkg-lit"]).not.toBe(mono["--pkg-dark"]);
+  });
+
+  it("holds disc fan delays until after the sleeve FLIP lands", () => {
+    for (const pkg of ["1lp", "2lp", "3lp", "boxset"] as const) {
+      expect(PKG_PHYSICS[pkg].discDelay).toBeGreaterThanOrEqual(PKG_PHYSICS[pkg].openMs);
     }
   });
 });

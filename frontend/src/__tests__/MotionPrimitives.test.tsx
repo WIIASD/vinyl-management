@@ -6,6 +6,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Layout } from "../components/Layout";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
+import { StatsPage } from "../pages/StatsPage";
 
 describe("MotionPrimitives", () => {
   afterEach(() => {
@@ -467,6 +468,105 @@ describe("MotionPrimitives", () => {
       const collectionWrapper = baseScroll.querySelector("main > div") as HTMLElement;
       expect(collectionWrapper.className).not.toContain("page-enter");
       expect(baseScroll.querySelector('[data-release-card="101"]')).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("StatsPage emits transition origin rects before selecting a Top Winner or Loser", async () => {
+    const makeRect = (top: number, left: number, width: number, height: number): DOMRect =>
+      ({
+        top,
+        left,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("data-release-card") === "701") {
+          return makeRect(300, 80, 420, 60);
+        }
+        if (this.hasAttribute("data-transition-cover")) {
+          return makeRect(310, 88, 40, 40);
+        }
+        return makeRect(0, 0, 0, 0);
+      });
+
+    const onPrepareTransition = vi.fn();
+    const onSelectRelease = vi.fn();
+    const user = userEvent.setup();
+    try {
+      render(
+        <StatsPage
+          loading={false}
+          onSelectRelease={onSelectRelease}
+          onPrepareTransition={onPrepareTransition}
+          stats={{
+            total_records: 1,
+            records_with_purchase: 1,
+            records_missing_purchase: 0,
+            records_missing_purchase_date: 0,
+            total_cost_usd: 40,
+            fallback_value_usd: 80,
+            realtime_listings_usd: 80,
+            traded_cost_usd: 40,
+            traded_market_usd: 80,
+            traded_gain_usd: 40,
+            traded_gain_pct: 100,
+            discogs_min_usd: null,
+            discogs_median_usd: null,
+            discogs_max_usd: null,
+            discogs_value_date: null,
+            avg_cost_usd: 40,
+            avg_value_usd: 80,
+            preorders_count: 0,
+            preorders_spend_usd: 0,
+            unassigned_count: 0,
+            unassigned_spend_usd: 0,
+            price_floor_usd: 0,
+            winners: [
+              {
+                release_id: 701,
+                title: "Liquid Champion",
+                artists: ["Various Artists"],
+                cover_image: null,
+                paid: 40,
+                current: 80,
+                value_source: "marketplace",
+                gain_usd: 40,
+                gain_pct: 100,
+              },
+            ],
+            losers: [],
+            series: [],
+            by_style: [],
+            by_genre: [],
+            by_year: [],
+            by_decade: [],
+            by_retailer: [],
+            by_format: [],
+            acquisitions_by_month: [],
+            acquisitions_confirmed_by_month: [],
+            flatline_start: null,
+            flatline_end: null,
+          }}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: /Liquid Champion/i }));
+      expect(onPrepareTransition).toHaveBeenCalledWith({
+        releaseId: 701,
+        cardRect: { top: 300, left: 80, width: 420, height: 60 },
+        coverRect: { top: 310, left: 88, width: 40, height: 40 },
+      });
+      expect(onSelectRelease).toHaveBeenCalledWith(701);
     } finally {
       rectSpy.mockRestore();
     }

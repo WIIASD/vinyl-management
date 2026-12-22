@@ -14,12 +14,14 @@ import { OrdersPanel } from "../components/OrdersPanel";
 import { ReceiptScannerPanel, isValidQueueResponse } from "../components/ReceiptScannerPanel";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
+import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
   InboxItem,
   PreorderRecord,
   PurchasesSubTab,
   ReleaseSummary,
+  ReleaseTransitionOrigin,
   TriageQueueStateResponse,
   UnassignedRecord,
 } from "../types";
@@ -32,6 +34,7 @@ interface PurchasesPageProps {
   retailers: string[];
   onRefresh: () => void;
   onSelectRelease: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   activeSubTab?: PurchasesSubTab;
   onSelectSubTab?: (tab: PurchasesSubTab) => void;
 }
@@ -47,6 +50,7 @@ export function PurchasesPage({
   retailers,
   onRefresh,
   onSelectRelease,
+  onPrepareTransition,
   activeSubTab,
   onSelectSubTab,
 }: PurchasesPageProps) {
@@ -349,6 +353,7 @@ export function PurchasesPage({
               onRefreshQueue={refreshQueue}
               onRefreshCollection={onRefresh}
               onSelectRelease={onSelectRelease}
+              onPrepareTransition={onPrepareTransition}
             />
           </div>
         )}
@@ -389,13 +394,21 @@ export function PurchasesPage({
                   {inbox.map((item) => (
                     <div
                       key={item.release_id}
+                      data-release-card={item.release_id}
                       className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center"
                     >
-                      <CoverArt
-                        src={item.cover_image}
-                        title={item.title}
-                        className="h-14 w-14 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-                      />
+                      <div
+                        data-transition-cover
+                        className="h-14 w-14 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+                      >
+                        <div data-transition-cover-media className="h-full w-full">
+                          <CoverArt
+                            src={item.cover_image}
+                            title={item.title}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="truncate font-serif text-[15px] text-ink">
                           {item.title}
@@ -425,7 +438,14 @@ export function PurchasesPage({
                       <div className="flex shrink-0 items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => onSelectRelease(item.release_id)}
+                          onClick={(e) => {
+                            prepareTransitionFromElement(
+                              e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                              item.release_id,
+                              onPrepareTransition,
+                            );
+                            onSelectRelease(item.release_id);
+                          }}
                           className="rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-muted transition hover:border-ink/30 hover:text-ink"
                         >
                           Edit
@@ -453,6 +473,7 @@ export function PurchasesPage({
               releases={releases}
               onRefresh={onRefresh}
               onSelectRelease={onSelectRelease}
+              onPrepareTransition={onPrepareTransition}
               onDateSaved={() => {
                 void refreshQueue();
               }}
