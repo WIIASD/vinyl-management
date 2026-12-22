@@ -141,7 +141,7 @@ export function ReleaseCloseOverlay({
         cardVeilEl.style.transition = "none";
         cardVeilEl.style.transformOrigin = "top left";
         cardVeilEl.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
-        cardVeilEl.style.opacity = "0.35";
+        cardVeilEl.style.opacity = "0.45";
         cardVeilEl.style.willChange = "transform, opacity";
       }
 
@@ -181,56 +181,63 @@ export function ReleaseCloseOverlay({
         void backdropEl.offsetWidth;
       }
 
-      const rafId = window.requestAnimationFrame(() => {
-        if (backdropEl) {
-          backdropEl.style.transition = "opacity 280ms ease-out";
-          backdropEl.style.opacity = "0";
-        }
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (backdropEl) {
+            backdropEl.style.transition = "opacity 340ms cubic-bezier(0.32, 0.72, 0, 1)";
+            backdropEl.style.opacity = "0";
+          }
 
-        if (cardVeilEl) {
-          const vx = destCard.left - vpRect.left;
-          const vy = destCard.top - vpRect.top;
-          const vsx = destCard.width / vpRect.width;
-          const vsy = destCard.height / vpRect.height;
-          cardVeilEl.style.transition =
-            "transform 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out";
-          cardVeilEl.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vsx}, ${vsy})`;
-          cardVeilEl.style.opacity = "1";
-        }
+          if (cardVeilEl) {
+            const vx = destCard.left - vpRect.left;
+            const vy = destCard.top - vpRect.top;
+            const vsx = destCard.width / vpRect.width;
+            const vsy = destCard.height / vpRect.height;
+            cardVeilEl.style.transition =
+              "transform 420ms cubic-bezier(0.32, 0.72, 0, 1), opacity 260ms ease-out";
+            cardVeilEl.style.transform = `translate3d(${vx}px, ${vy}px, 0) scale(${vsx}, ${vsy})`;
+            cardVeilEl.style.opacity = "1";
+          }
 
-        if (coverEl && snapshot.coverVisible) {
-          const dx = destCover.left - snapshot.fromCoverRect.left;
-          const dy = destCover.top - snapshot.fromCoverRect.top;
-          const coverScale = destCover.width / snapshot.fromCoverRect.width;
-          coverEl.style.transition = "transform 380ms cubic-bezier(0.22, 1, 0.36, 1)";
-          coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${coverScale})`;
-        }
+          if (coverEl && snapshot.coverVisible) {
+            const dx = destCover.left - snapshot.fromCoverRect.left;
+            const dy = destCover.top - snapshot.fromCoverRect.top;
+            const coverScale = destCover.width / snapshot.fromCoverRect.width;
+            coverEl.style.transition = "transform 420ms cubic-bezier(0.32, 0.72, 0, 1)";
+            coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${coverScale})`;
+          }
 
-        if (discEl && snapshot.coverVisible) {
-          discEl.style.transition =
-            "transform 180ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in";
-          discEl.style.transform = "translate3d(0%, 0, 0)";
-          discEl.style.opacity = "0";
-        }
+          if (discEl && snapshot.coverVisible) {
+            discEl.style.transition =
+              "transform 220ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease-in";
+            discEl.style.transform = "translate3d(0%, 0, 0)";
+            discEl.style.opacity = "0";
+          }
 
-        if (animateTitle && titleEl && snapshot.fromTitleRect && destTitle) {
-          const tx = destTitle.left - snapshot.fromTitleRect.left;
-          const ty = destTitle.top - snapshot.fromTitleRect.top;
-          const tScale = Math.min(0.85, Math.max(0.35, destTitleFontSize / snapshot.fromTitleFontSize));
-          titleEl.style.transition =
-            "transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out 150ms";
-          titleEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${tScale})`;
-          titleEl.style.opacity = "0";
-        }
+          if (animateTitle && titleEl && snapshot.fromTitleRect && destTitle) {
+            const tx = destTitle.left - snapshot.fromTitleRect.left;
+            const ty = destTitle.top - snapshot.fromTitleRect.top;
+            const tScale = Math.min(
+              0.85,
+              Math.max(0.35, destTitleFontSize / snapshot.fromTitleFontSize),
+            );
+            titleEl.style.transition =
+              "transform 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease-out 200ms";
+            titleEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${tScale})`;
+            titleEl.style.opacity = "0";
+          }
+        });
       });
 
       const doneTimer = window.setTimeout(() => {
         cardEl.style.opacity = prevOpacity;
         onDoneRef.current();
-      }, 400);
+      }, 440);
 
       return () => {
-        window.cancelAnimationFrame(rafId);
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
         window.clearTimeout(doneTimer);
         cardEl.style.opacity = prevOpacity;
       };
@@ -263,30 +270,35 @@ export function ReleaseCloseOverlay({
       void backdropEl.offsetWidth;
     }
 
-    const rafId = window.requestAnimationFrame(() => {
-      if (backdropEl) {
-        backdropEl.style.transition = "opacity 220ms ease-out";
-        backdropEl.style.opacity = "0";
-      }
-      if (coverEl && snapshot.coverVisible) {
-        coverEl.style.transition = "transform 220ms ease-out, opacity 220ms ease-out";
-        coverEl.style.transform = "translate3d(0, 0, 0) scale(0.95)";
-        coverEl.style.opacity = "0";
-      }
-      if (discEl && snapshot.coverVisible) {
-        discEl.style.transition =
-          "transform 180ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in";
-        discEl.style.transform = "translate3d(0%, 0, 0)";
-        discEl.style.opacity = "0";
-      }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (backdropEl) {
+          backdropEl.style.transition = "opacity 240ms cubic-bezier(0.32, 0.72, 0, 1)";
+          backdropEl.style.opacity = "0";
+        }
+        if (coverEl && snapshot.coverVisible) {
+          coverEl.style.transition =
+            "transform 240ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease-out";
+          coverEl.style.transform = "translate3d(0, 0, 0) scale(0.95)";
+          coverEl.style.opacity = "0";
+        }
+        if (discEl && snapshot.coverVisible) {
+          discEl.style.transition =
+            "transform 200ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease-in";
+          discEl.style.transform = "translate3d(0%, 0, 0)";
+          discEl.style.opacity = "0";
+        }
+      });
     });
 
     const doneTimer = window.setTimeout(() => {
       onDoneRef.current();
-    }, 240);
+    }, 260);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
       window.clearTimeout(doneTimer);
     };
   }, [snapshot, scrollContainerRef]);

@@ -109,22 +109,37 @@ describe("ReleaseCloseOverlay", () => {
 
       expect(backdrop.style.opacity).toBe("1");
       expect(cardVeil.style.display).toBe("block");
+      expect(cardVeil.style.opacity).toBe("0.45");
       expect(disc.style.transform).toBe("translate3d(22%, 0, 0)");
 
+      // First rAF pass only schedules the second rAF so Frame 0 stays painted
       act(() => {
-        for (const cb of rafCallbacks) cb(16);
+        const firstBatch = rafCallbacks.splice(0, rafCallbacks.length);
+        for (const cb of firstBatch) cb(16);
+      });
+      expect(backdrop.style.opacity).toBe("1");
+      expect(cardVeil.style.opacity).toBe("0.45");
+
+      // Second rAF pass starts the fluid GPU transitions
+      act(() => {
+        const secondBatch = rafCallbacks.splice(0, rafCallbacks.length);
+        for (const cb of secondBatch) cb(32);
       });
 
       expect(backdrop.style.opacity).toBe("0");
+      expect(backdrop.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
       expect(cardVeil.style.opacity).toBe("1");
       expect(cardVeil.style.transform).toContain("translate3d(48px, 156px, 0)");
+      expect(cardVeil.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
       expect(cover.style.transform).toContain("translate3d(18px, 130px, 0)");
+      expect(cover.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
       expect(disc.style.transform).toBe("translate3d(0%, 0, 0)");
       expect(disc.style.opacity).toBe("0");
       expect(title.style.opacity).toBe("0");
+      expect(title.style.transition).toContain("cubic-bezier(0.32, 0.72, 0, 1)");
 
       act(() => {
-        vi.advanceTimersByTime(420);
+        vi.advanceTimersByTime(460);
       });
 
       expect(cardEl.style.opacity).toBe("");
@@ -171,13 +186,18 @@ describe("ReleaseCloseOverlay", () => {
     expect(screen.getByTestId("release-close-title").style.display).toBe("none");
 
     act(() => {
-      for (const cb of rafCallbacks) cb(16);
+      let guard = 0;
+      while (rafCallbacks.length > 0 && guard < 10) {
+        guard += 1;
+        const batch = rafCallbacks.splice(0, rafCallbacks.length);
+        for (const cb of batch) cb(guard * 16);
+      }
     });
     expect(screen.getByTestId("release-close-backdrop").style.opacity).toBe("0");
     expect(screen.getByTestId("release-close-disc").style.transform).toBe("translate3d(0%, 0, 0)");
 
     act(() => {
-      vi.advanceTimersByTime(260);
+      vi.advanceTimersByTime(280);
     });
     expect(onDone).toHaveBeenCalledTimes(1);
   });

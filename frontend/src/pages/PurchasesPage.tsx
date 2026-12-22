@@ -36,6 +36,7 @@ interface PurchasesPageProps {
 }
 
 const POLL_INTERVAL_MS = 1500;
+const SUBTAB_ORDER: PurchasesSubTab[] = ["receipts", "orders", "triage"];
 
 export function PurchasesPage({
   inbox,
@@ -55,6 +56,22 @@ export function PurchasesPage({
   const [busy, setBusy] = useState(false);
 
   const currentSubTab = activeSubTab ?? internalSubTab;
+  const [subTabTrack, setSubTabTrack] = useState<{
+    tab: PurchasesSubTab;
+    dir: "left" | "right" | "none";
+  }>({ tab: currentSubTab, dir: "none" });
+  if (subTabTrack.tab !== currentSubTab) {
+    const prevIdx = SUBTAB_ORDER.indexOf(subTabTrack.tab);
+    const nextIdx = SUBTAB_ORDER.indexOf(currentSubTab);
+    setSubTabTrack({ tab: currentSubTab, dir: nextIdx > prevIdx ? "right" : "left" });
+  }
+  const subTabAnimClass =
+    subTabTrack.dir === "right"
+      ? "subtab-enter-right"
+      : subTabTrack.dir === "left"
+        ? "subtab-enter-left"
+        : "subtab-enter";
+
   const selectSubTab = useCallback(
     (tab: PurchasesSubTab) => {
       if (onSelectSubTab) {
@@ -278,7 +295,7 @@ export function PurchasesPage({
       </div>
 
       {/* Tab panels */}
-      <div key={currentSubTab} className="subtab-enter">
+      <div key={currentSubTab} className={subTabAnimClass}>
       {currentSubTab === "receipts" && (
         <div role="tabpanel" aria-label="Receipt Intake">
           <ReceiptScannerPanel

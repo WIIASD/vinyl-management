@@ -74,6 +74,7 @@ interface ReleaseDetailPageProps {
   discogsConfigured: boolean;
   onBack: () => void;
   onPrepareCloseTransition?: (snapshot: ReleaseCloseSnapshot) => void;
+  registerCloseSnapshot?: (fn: (() => ReleaseCloseSnapshot | null) | null) => void;
   onSelectRelease: (releaseId: number) => void;
   onChanged: () => void;
   onFilterSeries?: (seriesName: string) => void;
@@ -107,6 +108,7 @@ export function ReleaseDetailPage({
   discogsConfigured,
   onBack,
   onPrepareCloseTransition,
+  registerCloseSnapshot,
   onSelectRelease,
   onChanged,
   onFilterSeries,
@@ -115,6 +117,22 @@ export function ReleaseDetailPage({
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [palette, setPalette] = useState<CoverPaletteInfo | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "manage">("overview");
+  const [subTabTrack, setSubTabTrack] = useState<{
+    tab: "overview" | "manage";
+    dir: "left" | "right" | "none";
+  }>({ tab: "overview", dir: "none" });
+  if (subTabTrack.tab !== activeTab) {
+    setSubTabTrack({
+      tab: activeTab,
+      dir: activeTab === "manage" ? "right" : "left",
+    });
+  }
+  const subTabAnimClass =
+    subTabTrack.dir === "right"
+      ? "subtab-enter-right"
+      : subTabTrack.dir === "left"
+        ? "subtab-enter-left"
+        : "";
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -319,28 +337,32 @@ export function ReleaseDetailPage({
         setEnterMode("morph");
         setGradientVisible(false);
 
-        const rafId = window.requestAnimationFrame(() => {
-          coverEl.style.transition = "transform 460ms cubic-bezier(0.22, 1, 0.36, 1)";
-          coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+        let raf2 = 0;
+        const raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            coverEl.style.transition = "transform 480ms cubic-bezier(0.32, 0.72, 0, 1)";
+            coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
 
-          if (animateTitle && titleEl) {
-            titleEl.style.transition =
-              "transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease-out";
-            titleEl.style.transform = "translate3d(0, 0, 0) scale(1)";
-            titleEl.style.opacity = "1";
-          }
+            if (animateTitle && titleEl) {
+              titleEl.style.transition =
+                "transform 460ms cubic-bezier(0.32, 0.72, 0, 1), opacity 360ms ease-out";
+              titleEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+              titleEl.style.opacity = "1";
+            }
 
-          if (veilEl) {
-            veilEl.style.transition =
-              "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 380ms ease-out 60ms";
-            veilEl.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
-            veilEl.style.opacity = "0";
-          }
+            if (veilEl) {
+              veilEl.style.transition =
+                "transform 440ms cubic-bezier(0.32, 0.72, 0, 1), opacity 400ms ease-out 60ms";
+              veilEl.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
+              veilEl.style.opacity = "0";
+            }
+          });
         });
 
-        const fallbackTimer = window.setTimeout(clearFlightStyles, 540);
+        const fallbackTimer = window.setTimeout(clearFlightStyles, 560);
         return () => {
-          window.cancelAnimationFrame(rafId);
+          window.cancelAnimationFrame(raf1);
+          if (raf2) window.cancelAnimationFrame(raf2);
           window.clearTimeout(fallbackTimer);
           clearFlightStyles();
         };
@@ -367,24 +389,28 @@ export function ReleaseDetailPage({
       setEnterMode(navDir === "next" ? "slide-next" : "slide-prev");
       setGradientVisible(false);
 
-      const rafId = window.requestAnimationFrame(() => {
-        if (coverEl) {
-          coverEl.style.transition =
-            "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out";
-          coverEl.style.transform = "translate3d(0, 0, 0)";
-          coverEl.style.opacity = "1";
-        }
-        if (titleEl) {
-          titleEl.style.transition =
-            "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out";
-          titleEl.style.transform = "translate3d(0, 0, 0)";
-          titleEl.style.opacity = "1";
-        }
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (coverEl) {
+            coverEl.style.transition =
+              "transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 240ms ease-out";
+            coverEl.style.transform = "translate3d(0, 0, 0)";
+            coverEl.style.opacity = "1";
+          }
+          if (titleEl) {
+            titleEl.style.transition =
+              "transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 240ms ease-out";
+            titleEl.style.transform = "translate3d(0, 0, 0)";
+            titleEl.style.opacity = "1";
+          }
+        });
       });
 
-      const cleanupTimer = window.setTimeout(clearFlightStyles, 280);
+      const cleanupTimer = window.setTimeout(clearFlightStyles, 340);
       return () => {
-        window.cancelAnimationFrame(rafId);
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
         window.clearTimeout(cleanupTimer);
         clearFlightStyles();
       };
@@ -469,60 +495,73 @@ export function ReleaseDetailPage({
     };
   }, [releaseId]);
 
+  const captureCloseSnapshot = useCallback((): ReleaseCloseSnapshot | null => {
+    if (!heroItem || !heroCoverRef.current || prefersReducedMotion()) return null;
+    const rawCover = heroCoverRef.current.getBoundingClientRect();
+    const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+    const rawVp = scrollEl?.getBoundingClientRect();
+    const fromViewportRect: RectSnapshot =
+      rawVp && rawVp.width > 0 && rawVp.height > 0
+        ? { top: rawVp.top, left: rawVp.left, width: rawVp.width, height: rawVp.height }
+        : {
+            top: 0,
+            left: 0,
+            width: window.innerWidth || 1,
+            height: window.innerHeight || 1,
+          };
+    if (
+      rawCover.width <= 0 ||
+      rawCover.height <= 0 ||
+      fromViewportRect.width <= 0 ||
+      fromViewportRect.height <= 0
+    ) {
+      return null;
+    }
+    const fromCoverRect: RectSnapshot = {
+      top: rawCover.top,
+      left: rawCover.left,
+      width: rawCover.width,
+      height: rawCover.height,
+    };
+    const coverVisible =
+      fromCoverRect.top + fromCoverRect.height > fromViewportRect.top &&
+      fromCoverRect.top < fromViewportRect.top + fromViewportRect.height;
+    const titleEl = heroTitleRef.current;
+    const rawTitle = titleEl?.getBoundingClientRect();
+    const fromTitleRect: RectSnapshot | null =
+      rawTitle && rawTitle.width > 0 && rawTitle.height > 0
+        ? { top: rawTitle.top, left: rawTitle.left, width: rawTitle.width, height: rawTitle.height }
+        : null;
+    const rawFontSize = titleEl ? window.getComputedStyle(titleEl).fontSize : "";
+    const fromTitleFontSize = rawFontSize.endsWith("px")
+      ? Number.parseFloat(rawFontSize) || 30
+      : 30;
+    return {
+      releaseId: heroItem.release_id,
+      title: heroItem.title,
+      coverSrc: heroItem.cover_image || heroItem.thumb,
+      palette,
+      fromViewportRect,
+      fromCoverRect,
+      fromTitleRect,
+      fromTitleFontSize,
+      coverVisible,
+    };
+  }, [heroItem, palette]);
+
+  useEffect(() => {
+    if (!registerCloseSnapshot) return undefined;
+    registerCloseSnapshot(captureCloseSnapshot);
+    return () => registerCloseSnapshot(null);
+  }, [registerCloseSnapshot, captureCloseSnapshot]);
+
   const handleBackClick = useCallback(() => {
-    if (onPrepareCloseTransition && heroItem && heroCoverRef.current && !prefersReducedMotion()) {
-      const rawCover = heroCoverRef.current.getBoundingClientRect();
-      const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
-      const rawVp = scrollEl?.getBoundingClientRect();
-      const fromViewportRect: RectSnapshot =
-        rawVp && rawVp.width > 0 && rawVp.height > 0
-          ? { top: rawVp.top, left: rawVp.left, width: rawVp.width, height: rawVp.height }
-          : {
-              top: 0,
-              left: 0,
-              width: window.innerWidth || 1,
-              height: window.innerHeight || 1,
-            };
-      if (
-        rawCover.width > 0 &&
-        rawCover.height > 0 &&
-        fromViewportRect.width > 0 &&
-        fromViewportRect.height > 0
-      ) {
-        const fromCoverRect: RectSnapshot = {
-          top: rawCover.top,
-          left: rawCover.left,
-          width: rawCover.width,
-          height: rawCover.height,
-        };
-        const coverVisible =
-          fromCoverRect.top + fromCoverRect.height > fromViewportRect.top &&
-          fromCoverRect.top < fromViewportRect.top + fromViewportRect.height;
-        const titleEl = heroTitleRef.current;
-        const rawTitle = titleEl?.getBoundingClientRect();
-        const fromTitleRect: RectSnapshot | null =
-          rawTitle && rawTitle.width > 0 && rawTitle.height > 0
-            ? { top: rawTitle.top, left: rawTitle.left, width: rawTitle.width, height: rawTitle.height }
-            : null;
-        const rawFontSize = titleEl ? window.getComputedStyle(titleEl).fontSize : "";
-        const fromTitleFontSize = rawFontSize.endsWith("px")
-          ? Number.parseFloat(rawFontSize) || 30
-          : 30;
-        onPrepareCloseTransition({
-          releaseId: heroItem.release_id,
-          title: heroItem.title,
-          coverSrc: heroItem.cover_image || heroItem.thumb,
-          palette,
-          fromViewportRect,
-          fromCoverRect,
-          fromTitleRect,
-          fromTitleFontSize,
-          coverVisible,
-        });
-      }
+    if (onPrepareCloseTransition) {
+      const snap = captureCloseSnapshot();
+      if (snap) onPrepareCloseTransition(snap);
     }
     onBack();
-  }, [onPrepareCloseTransition, heroItem, palette, onBack]);
+  }, [onPrepareCloseTransition, captureCloseSnapshot, onBack]);
 
   const navigateSibling = useCallback(
     (id: number, dir: "prev" | "next") => {
@@ -1201,7 +1240,10 @@ export function ReleaseDetailPage({
 
           {/* Overview Tab (Unified Open Canvas with Hairline Dividers) */}
           {activeDetail && activeTab === "overview" && (
-            <div key="overview" className="subtab-enter grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0">
+            <div
+              key="overview"
+              className={`${subTabAnimClass} grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-0`}
+            >
               <div className="space-y-7 lg:col-span-7 lg:border-r lg:border-white/10 lg:pr-8">
                 {/* Tracklist */}
                 <section>
@@ -1424,7 +1466,10 @@ export function ReleaseDetailPage({
 
           {/* Manage & Ledger Tab (Unified Open Canvas with Center Divider) */}
           {activeDetail && activeTab === "manage" && (
-            <div key="manage" className="subtab-enter grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0">
+            <div
+              key="manage"
+              className={`${subTabAnimClass} grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-0`}
+            >
               {/* Left Column: Purchase Ledger + Archived Receipts */}
               <div className="space-y-7 md:border-r md:border-white/10 md:pr-8">
                 <section>
