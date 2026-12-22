@@ -54,7 +54,7 @@ export const ReleaseCard = memo(function ReleaseCard({
       type="button"
       data-release-card={item.release_id}
       onClick={handleClick}
-      className="release-card group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29] active:scale-[0.985]"
+      className="release-card group flex flex-col rounded-2xl border border-[#222938] bg-[#131720] p-2.5 text-left transition-[transform,border-color,background-color] duration-100 ease-out hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-[#181d29] active:scale-[0.96]"
     >
       <div className="relative mb-2.5 aspect-square w-full">
         <div className="vinyl-peek" />
@@ -62,14 +62,20 @@ export const ReleaseCard = memo(function ReleaseCard({
           data-transition-cover
           className="relative h-full w-full overflow-hidden rounded-xl bg-[#0d1017] shadow-lg ring-1 ring-white/5"
         >
-          <CoverArt src={item.cover_image || item.thumb} title={item.title} className="h-full w-full" />
+          <div data-transition-cover-media className="h-full w-full">
+            <CoverArt src={item.cover_image || item.thumb} title={item.title} className="h-full w-full" />
+          </div>
           {!item.purchase && (
-            <span className="absolute left-2 top-2 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow">
+            <span
+              data-card-badge
+              className="absolute left-2 top-2 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow"
+            >
               No Cost
             </span>
           )}
           {hasGain && (
             <span
+              data-card-badge
               className={`absolute right-2 top-2 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums shadow ${
                 isUp ? "bg-emerald-500 text-slate-950" : "bg-rose-500 text-white"
               }`}

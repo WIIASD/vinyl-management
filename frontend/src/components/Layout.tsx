@@ -8,15 +8,9 @@ import {
   Settings,
   ShoppingBag,
 } from "lucide-react";
-import {
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import type { ReactNode, RefObject } from "react";
 import { formatRelativeTime } from "../lib/format";
+import { useSlidingPill } from "../lib/useSlidingPill";
 import type { NavTab, SyncStatus } from "../types";
 
 interface LayoutProps {
@@ -68,40 +62,10 @@ export function Layout({
       ? Math.round((syncStatus.progress.current / syncStatus.progress.total) * 100)
       : 0;
   const lastFinished = syncStatus?.last_run?.finished_at;
-  const navRef = useRef<HTMLElement>(null);
-  const tabRefs = useRef<Partial<Record<NavTab, HTMLButtonElement | null>>>({});
-  const [pill, setPill] = useState<{ left: number; width: number; ready: boolean }>({
-    left: 0,
-    width: 0,
-    ready: false,
-  });
-
-  const measurePill = useCallback(() => {
-    const activeBtn = tabRefs.current[activeTab];
-    if (!activeBtn) return;
-    const width = activeBtn.offsetWidth;
-    const left = activeBtn.offsetLeft;
-    if (width <= 0) return;
-    setPill((cur) => {
-      if (cur.left === left && cur.width === width && cur.ready) return cur;
-      return { left, width, ready: cur.width > 0 };
-    });
-  }, [activeTab]);
-
-  useLayoutEffect(() => {
-    measurePill();
-    const navEl = navRef.current;
-    let observer: ResizeObserver | null = null;
-    if (navEl && typeof ResizeObserver === "function") {
-      observer = new ResizeObserver(() => measurePill());
-      observer.observe(navEl);
-    }
-    window.addEventListener("resize", measurePill);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measurePill);
-    };
-  }, [measurePill, inboxCount, wantlistAlertCount]);
+  const { containerRef: navRef, setItemRef: setNavItemRef, pill } = useSlidingPill(activeTab, [
+    inboxCount,
+    wantlistAlertCount,
+  ]);
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0b0d12] text-slate-100">
@@ -125,8 +89,9 @@ export function Layout({
             </button>
           </div>
 
-          <nav
+          <div
             ref={navRef}
+            role="navigation"
             className="relative flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-[#222938] bg-[#131720] p-1"
           >
             {pill.width > 0 && (
@@ -138,7 +103,7 @@ export function Layout({
                   width: `${pill.width}px`,
                   transform: `translate3d(${pill.left}px, 0, 0)`,
                   transition: pill.ready
-                    ? "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), width 320ms cubic-bezier(0.32, 0.72, 0, 1)"
+                    ? "transform 300ms cubic-bezier(0.32, 0.72, 0, 1), width 300ms cubic-bezier(0.32, 0.72, 0, 1)"
                     : "none",
                 }}
               />
@@ -149,9 +114,7 @@ export function Layout({
               return (
                 <button
                   key={item.id}
-                  ref={(el) => {
-                    tabRefs.current[item.id] = el;
-                  }}
+                  ref={setNavItemRef(item.id)}
                   type="button"
                   onClick={() => onNavigate(item.id)}
                   className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] ${
@@ -185,7 +148,7 @@ export function Layout({
                 </button>
               );
             })}
-          </nav>
+          </div>
 
           <div className="flex items-center gap-2.5">
             {running ? (
@@ -252,15 +215,21 @@ export function Layout({
           aria-hidden={overlayState !== "closed" || undefined}
           className={`app-scroll h-full overflow-y-auto overflow-x-hidden overscroll-y-contain ${
             overlayState === "opening"
-              ? "pointer-events-none base-stage-exit"
+              ? "pointer-events-none opacity-100"
               : overlayState === "open"
                 ? "invisible pointer-events-none opacity-0"
                 : overlayState === "closing"
-                  ? "pointer-events-none base-stage-enter"
+                  ? "pointer-events-none opacity-100"
                   : "opacity-100"
           }`}
         >
-          <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+          <main
+            className={`mx-auto max-w-[1600px] px-4 py-5 sm:px-6 sm:py-6 ${
+              overlayState === "opening" ? "base-depth-recede" : ""
+            }`}
+          >
+            {children}
+          </main>
         </div>
         {overlay && (
           <div

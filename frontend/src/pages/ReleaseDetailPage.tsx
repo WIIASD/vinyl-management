@@ -41,6 +41,7 @@ import {
 } from "../lib/format";
 import { buildReleaseGradientStyle } from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
   CoverPaletteInfo,
   FieldInfo,
@@ -52,7 +53,39 @@ import type {
 } from "../types";
 
 const LIFTED_COVER_SHADOW =
-  "0 28px 60px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.14)";
+  "0 24px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.14)";
+
+function setCardCoverHidden(
+  cardEl: HTMLElement | null,
+  hidden: boolean,
+  fadeBadgesOnRestore = false,
+): void {
+  if (!cardEl) return;
+  const mediaEls = cardEl.querySelectorAll<HTMLElement>("[data-transition-cover-media]");
+  const badgeEls = cardEl.querySelectorAll<HTMLElement>("[data-card-badge]");
+  if (mediaEls.length > 0) {
+    mediaEls.forEach((el) => {
+      el.style.visibility = hidden ? "hidden" : "";
+    });
+    badgeEls.forEach((el) => {
+      if (hidden) {
+        el.classList.remove("card-badge-reveal");
+        el.style.visibility = "hidden";
+      } else {
+        el.style.visibility = "";
+        if (fadeBadgesOnRestore) {
+          el.classList.add("card-badge-reveal");
+          window.setTimeout(() => el.classList.remove("card-badge-reveal"), 140);
+        }
+      }
+    });
+    return;
+  }
+  const coverWrapper = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
+  if (coverWrapper) {
+    coverWrapper.style.visibility = hidden ? "hidden" : "";
+  }
+}
 
 function findReleaseCard(
   baseScrollEl: HTMLElement | null | undefined,
@@ -292,10 +325,7 @@ export function ReleaseDetailPage({
         origin.coverRect.height > 0
       ) {
         const sourceCard = findReleaseCard(baseScrollRef?.current, releaseId, false);
-        const prevCardOpacity = sourceCard ? sourceCard.style.opacity : "";
-        if (sourceCard) {
-          sourceCard.style.opacity = "0";
-        }
+        setCardCoverHidden(sourceCard, true);
 
         const dx = origin.coverRect.left - destCover.left;
         const dy = origin.coverRect.top - destCover.top;
@@ -315,7 +345,7 @@ export function ReleaseDetailPage({
         const raf1 = window.requestAnimationFrame(() => {
           raf2 = window.requestAnimationFrame(() => {
             coverEl.style.transition =
-              "transform 380ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 380ms ease-out";
+              "transform 420ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 420ms ease-out";
             coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
             coverEl.style.boxShadow = "";
           });
@@ -323,15 +353,15 @@ export function ReleaseDetailPage({
 
         const fallbackTimer = window.setTimeout(() => {
           clearFlightStyles();
-          if (sourceCard) sourceCard.style.opacity = prevCardOpacity;
+          setCardCoverHidden(sourceCard, false);
           onOpenAnimationEndRef.current?.();
-        }, 410);
+        }, 450);
         return () => {
           window.cancelAnimationFrame(raf1);
           if (raf2) window.cancelAnimationFrame(raf2);
           window.clearTimeout(fallbackTimer);
           clearFlightStyles();
-          if (sourceCard) sourceCard.style.opacity = prevCardOpacity;
+          setCardCoverHidden(sourceCard, false);
         };
       }
     }
@@ -422,13 +452,26 @@ export function ReleaseDetailPage({
       coverVisible
     ) {
       setCloseKind("morph");
-      const prevCardOpacity = destCard.style.opacity;
-      destCard.style.opacity = "0";
+      const baseMain = baseScrollRef?.current?.querySelector<HTMLElement>("main") ?? null;
+      const clearBaseMain = () => {
+        if (!baseMain) return;
+        baseMain.style.transition = "";
+        baseMain.style.transform = "";
+        baseMain.style.willChange = "";
+      };
+
+      setCardCoverHidden(destCard, true);
+
+      if (baseMain) {
+        baseMain.style.transition = "none";
+        baseMain.style.transform = "scale(0.978)";
+        baseMain.style.willChange = "transform";
+      }
 
       if (discEl) {
         discEl.style.animation = "none";
         discEl.style.transition =
-          "transform 160ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease-in";
+          "transform 170ms cubic-bezier(0.32, 0.72, 0, 1), opacity 140ms ease-in";
         discEl.style.transform = "translate3d(0%, 0, 0)";
         discEl.style.opacity = "0";
       }
@@ -449,21 +492,27 @@ export function ReleaseDetailPage({
       const raf1 = window.requestAnimationFrame(() => {
         raf2 = window.requestAnimationFrame(() => {
           coverEl.style.transition =
-            "transform 300ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 280ms ease-out";
+            "transform 340ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 320ms ease-out";
           coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+          if (baseMain) {
+            baseMain.style.transition = "transform 340ms cubic-bezier(0.32, 0.72, 0, 1)";
+            baseMain.style.transform = "scale(1)";
+          }
         });
       });
 
       const doneTimer = window.setTimeout(() => {
-        destCard.style.opacity = prevCardOpacity;
+        clearBaseMain();
+        setCardCoverHidden(destCard, false, true);
         onCloseAnimationEndRef.current?.();
-      }, 315);
+      }, 360);
 
       return () => {
         window.cancelAnimationFrame(raf1);
         if (raf2) window.cancelAnimationFrame(raf2);
         window.clearTimeout(doneTimer);
-        destCard.style.opacity = prevCardOpacity;
+        clearBaseMain();
+        setCardCoverHidden(destCard, false);
       };
     }
 
@@ -481,7 +530,7 @@ export function ReleaseDetailPage({
       setGradientVisible(true);
       return undefined;
     }
-    const delayMs = palette !== null ? (enterMode === "morph" ? 40 : 16) : !loading ? 120 : 180;
+    const delayMs = palette !== null ? 16 : 60;
     const timer = window.setTimeout(() => {
       setGradientVisible(true);
     }, delayMs);
@@ -713,6 +762,11 @@ export function ReleaseDetailPage({
   const receiptsCount = activeDetail
     ? (activeDetail.receipts ?? []).length
     : (heroItem?.receipt_count ?? 0);
+  const {
+    containerRef: detailTabPillRef,
+    setItemRef: setDetailTabItemRef,
+    pill: detailTabPill,
+  } = useSlidingPill<"overview" | "manage">(activeTab, [receiptsCount, Boolean(heroItem?.purchase)]);
   const contentExitClass = isClosing && closeKind === "morph" ? "release-exit-content" : "";
   const pageExitClass = isClosing && closeKind === "fade" ? "release-exit-page" : "";
   const metaAnimClass =
@@ -745,10 +799,10 @@ export function ReleaseDetailPage({
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 z-[1] bg-[#0b0d12] transition-opacity ${
           isClosing
-            ? "duration-[240ms] ease-out opacity-0"
+            ? "duration-[260ms] ease-out opacity-0"
             : gradientVisible
-              ? "duration-[420ms] ease-out opacity-100"
-              : "duration-[240ms] ease-out opacity-0"
+              ? "duration-[280ms] ease-out opacity-100"
+              : "duration-[220ms] ease-out opacity-0"
         }`}
         style={heroGradientStyle}
       />
@@ -757,10 +811,10 @@ export function ReleaseDetailPage({
           aria-hidden="true"
           className={`pointer-events-none absolute inset-x-0 top-0 z-[1] h-px transition-opacity ${
             isClosing
-              ? "duration-[240ms] ease-out opacity-0"
+              ? "duration-[260ms] ease-out opacity-0"
               : gradientVisible
-                ? "duration-[420ms] ease-out opacity-80"
-                : "duration-[240ms] ease-out opacity-0"
+                ? "duration-[280ms] ease-out opacity-80"
+                : "duration-[220ms] ease-out opacity-0"
           }`}
           style={{
             background: `linear-gradient(90deg, transparent 0%, ${palette.accent} 50%, transparent 100%)`,
@@ -863,7 +917,7 @@ export function ReleaseDetailPage({
                     aria-hidden="true"
                     style={
                       {
-                        "--vinyl-delay": enterMode === "morph" ? "260ms" : "80ms",
+                        "--vinyl-delay": enterMode === "morph" ? "270ms" : "80ms",
                       } as CSSProperties
                     }
                     className={`vinyl-peek vinyl-peek-hero ${
@@ -1188,47 +1242,72 @@ export function ReleaseDetailPage({
 
           <div key={`body-${releaseId}`} className={`space-y-6 ${bodyAnimClass}`}>
           {/* View Sub-Tabs */}
-          <div className="flex items-center gap-2 border-b border-white/10 pb-3">
-            <button
-              type="button"
-              onClick={() => setActiveTab("overview")}
-              className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                activeTab === "overview"
-                  ? "bg-amber-500 text-slate-950"
-                  : "border border-white/10 bg-[#0b0d12]/50 text-slate-300 hover:border-amber-500/40 hover:text-white"
-              }`}
+          <div className="border-b border-white/10 pb-3">
+            <div
+              ref={detailTabPillRef}
+              className="relative inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0d12]/55 p-1"
             >
-              Overview
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("manage")}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                activeTab === "manage"
-                  ? "bg-amber-500 text-slate-950"
-                  : "border border-white/10 bg-[#0b0d12]/50 text-slate-300 hover:border-amber-500/40 hover:text-white"
-              }`}
-            >
-              <span>Manage & Ledger</span>
-              {receiptsCount > 0 ? (
+              {detailTabPill.width > 0 && (
                 <span
-                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
-                    activeTab === "manage"
-                      ? "bg-slate-950 text-amber-400"
-                      : "bg-white/10 text-slate-200"
-                  }`}
-                >
-                  {receiptsCount}
-                </span>
-              ) : !heroItem.purchase ? (
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    activeTab === "manage" ? "bg-slate-950" : "bg-amber-400"
-                  }`}
-                  title="Purchase details missing"
+                  aria-hidden="true"
+                  data-testid="detail-subtab-pill"
+                  className="nav-pill-indicator pointer-events-none absolute inset-y-1 left-0 rounded-lg bg-amber-500 shadow-sm"
+                  style={{
+                    width: `${detailTabPill.width}px`,
+                    transform: `translate3d(${detailTabPill.left}px, 0, 0)`,
+                    transition: detailTabPill.ready
+                      ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                      : "none",
+                  }}
                 />
-              ) : null}
-            </button>
+              )}
+              <button
+                ref={setDetailTabItemRef("overview")}
+                type="button"
+                onClick={() => setActiveTab("overview")}
+                className={`relative z-10 rounded-lg px-4 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
+                  activeTab === "overview"
+                    ? detailTabPill.width > 0
+                      ? "text-slate-950"
+                      : "bg-amber-500 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                Overview
+              </button>
+              <button
+                ref={setDetailTabItemRef("manage")}
+                type="button"
+                onClick={() => setActiveTab("manage")}
+                className={`relative z-10 inline-flex items-center gap-2 rounded-lg px-4 py-1.5 text-xs font-semibold transition active:scale-[0.97] ${
+                  activeTab === "manage"
+                    ? detailTabPill.width > 0
+                      ? "text-slate-950"
+                      : "bg-amber-500 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <span>Manage & Ledger</span>
+                {receiptsCount > 0 ? (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                      activeTab === "manage"
+                        ? "bg-slate-950 text-amber-400"
+                        : "bg-white/10 text-slate-200"
+                    }`}
+                  >
+                    {receiptsCount}
+                  </span>
+                ) : !heroItem.purchase ? (
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      activeTab === "manage" ? "bg-slate-950" : "bg-amber-400"
+                    }`}
+                    title="Purchase details missing"
+                  />
+                ) : null}
+              </button>
+            </div>
           </div>
 
           {!activeDetail && loading && (
