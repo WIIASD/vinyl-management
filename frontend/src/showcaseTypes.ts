@@ -45,6 +45,7 @@ export interface ShowcaseFacets {
 
 export interface ShowcaseCollectionData {
   title: string;
+  github_url?: string | null;
   generated_at: string;
   total_records: number;
   total_discs: number;

@@ -217,6 +217,7 @@ def test_showcase_exporter_syncs_and_prunes_stale_files(tmp_path: Path) -> None:
         dist_dir=dist_dir,
         export_dir=export_dir,
         title="Vinyl Archive",
+        github_url="https://github.com/example/vinyl-management",
     )
     status = exporter.export_now()
     assert status["enabled"] is True
@@ -234,6 +235,15 @@ def test_showcase_exporter_syncs_and_prunes_stale_files(tmp_path: Path) -> None:
     json_text = (export_dir / "data" / "collection.json").read_text("utf-8")
     assert "CANARY_" not in json_text
     assert "987.65" not in json_text
+    exported = json.loads(json_text)
+    assert exported["github_url"] == "https://github.com/example/vinyl-management"
+
+    bad_payload, _ = build_showcase_payload(
+        store,
+        covers_dir=covers_dir,
+        github_url="javascript:alert(1)",
+    )
+    assert bad_payload["github_url"] is None
 
 
 def test_showcase_api_endpoints(tmp_path: Path) -> None:

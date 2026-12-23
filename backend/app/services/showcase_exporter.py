@@ -194,11 +194,19 @@ def _sanitize_pressing_override(
     }
 
 
+def _sanitize_public_url(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    return cleaned if cleaned.startswith(("https://", "http://")) else None
+
+
 def build_showcase_payload(
     store: VinylStore,
     *,
     covers_dir: Path,
     title: str = "Vinyl Archive",
+    github_url: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     """Build a strict allowlist public showcase JSON payload and cover file mapping."""
     releases = store.list_releases()
@@ -323,6 +331,7 @@ def build_showcase_payload(
     items.sort(key=lambda r: (r["title"].casefold(), r["release_id"]))
     payload = {
         "title": title.strip() or "Vinyl Archive",
+        "github_url": _sanitize_public_url(github_url),
         "generated_at": utc_now_iso(),
         "total_records": len(items),
         "total_discs": sum(i["disc_count"] for i in items),
@@ -349,12 +358,14 @@ class ShowcaseExporter:
         dist_dir: Path,
         export_dir: Path | None,
         title: str = "Vinyl Archive",
+        github_url: str | None = None,
     ) -> None:
         self.store = store
         self.covers_dir = covers_dir
         self.dist_dir = dist_dir
         self.export_dir = export_dir
         self.title = title.strip() or "Vinyl Archive"
+        self.github_url = _sanitize_public_url(github_url)
         self._lock = threading.Lock()
         self._debounce_task: asyncio.Task[None] | None = None
         self._last_exported_at: str | None = None
@@ -439,6 +450,7 @@ class ShowcaseExporter:
                     self.store,
                     covers_dir=self.covers_dir,
                     title=self.title,
+                    github_url=self.github_url,
                 )
                 cover_count = self._sync_covers(target_dir, covers_to_sync)
                 encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(

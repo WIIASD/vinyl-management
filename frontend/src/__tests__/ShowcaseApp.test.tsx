@@ -6,6 +6,7 @@ import type { ShowcaseCollectionData } from "../showcaseTypes";
 
 const MOCK_DATA: ShowcaseCollectionData = {
   title: "Friends Vinyl Shelf",
+  github_url: "https://github.com/example/vinyl-management",
   generated_at: "2026-12-23T09:00:00Z",
   total_records: 2,
   total_discs: 4,
@@ -96,6 +97,9 @@ describe("ShowcaseApp", () => {
       const { container } = render(<ShowcaseApp />);
       expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
       expect(screen.getByText("2 Records · 4 LPs")).toBeInTheDocument();
+      const githubHeaderLink = screen.getByRole("link", { name: /View source on GitHub/i });
+      expect(githubHeaderLink).toHaveAttribute("href", "https://github.com/example/vinyl-management");
+      expect(githubHeaderLink).toHaveAttribute("rel", "noopener noreferrer");
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(fetchSpy).toHaveBeenCalledWith("./data/collection.json", { cache: "no-cache" });
 

@@ -69,6 +69,15 @@ def _clean_secret(raw: str | None) -> str | None:
     return cleaned or None
 
 
+def _sanitize_http_url(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if cleaned.startswith(("https://", "http://")):
+        return cleaned
+    return None
+
+
 def _parse_origins(raw: str | None) -> tuple[str, ...]:
     if not raw:
         return ()
@@ -131,6 +140,7 @@ class Settings:
     showcase_dist_dir: Path = Path("./showcase-dist")
     showcase_export_dir: Path | None = None
     showcase_title: str = "Vinyl Archive"
+    showcase_github_url: str | None = None
 
     @property
     def llm_configured(self) -> bool:
@@ -237,6 +247,7 @@ def load_settings() -> Settings:
     showcase_export_raw = os.environ.get("SHOWCASE_EXPORT_DIR", "").strip()
     showcase_export_dir = Path(showcase_export_raw) if showcase_export_raw else None
     showcase_title = os.environ.get("SHOWCASE_TITLE", "").strip() or "Vinyl Archive"
+    showcase_github_url = _sanitize_http_url(os.environ.get("SHOWCASE_GITHUB_URL"))
 
     return Settings(
         data_dir=data_dir,
@@ -268,4 +279,5 @@ def load_settings() -> Settings:
         showcase_dist_dir=showcase_dist_dir,
         showcase_export_dir=showcase_export_dir,
         showcase_title=showcase_title,
+        showcase_github_url=showcase_github_url,
     )
