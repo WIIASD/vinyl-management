@@ -48,10 +48,56 @@ _NOISE_KEYWORDS = (
 )
 _BACKOFF_DELAYS = (12.0, 25.0, 45.0)
 _ALBUM_TRACK_THRESHOLD = 0.62
+_MANUAL_SMART_THRESHOLD = 0.55
 _SONG_FALLBACK_THRESHOLD = 0.75
 _MAX_ALBUM_CANDIDATES = 3
 _MAX_FALLBACK_TRACKS = 15
 _FALLBACK_MAX_PLAYABLE = 25
+_VALID_STOREFRONTS = ("us", "jp", "hk", "tw", "gb")
+_APPLE_URL_RE = re.compile(
+    r"https?://(?:music|itunes)\.apple\.com/(?:([a-z]{2})/)?album/(?:[^/?#]+/)?(?:id)?(\d{6,13})",
+    re.I,
+)
+_BARE_COLLECTION_ID_RE = re.compile(r"^(?:id)?(\d{6,13})$", re.I)
+_STATUS_RANK = {"unmatched": 0, "partial": 1, "unchecked": 2, "matched": 3}
+
+
+def _normalize_storefront(storefront: str | None) -> str:
+    sf = str(storefront or "us").strip().lower()
+    return sf if sf in _VALID_STOREFRONTS else "us"
+
+
+def _is_https_url(url: str | None) -> bool:
+    if not url or not isinstance(url, str):
+        return False
+    return url.strip().startswith("https://")
+
+
+def _extract_itunes_collection_id(raw: str) -> tuple[int | None, str | None]:
+    text = (raw or "").strip()
+    if not text:
+        return None, None
+    bare = _BARE_COLLECTION_ID_RE.match(text)
+    if bare:
+        return int(bare.group(1)), None
+    url_match = _APPLE_URL_RE.search(text)
+    if url_match:
+        sf_raw = (url_match.group(1) or "").lower()
+        sf = sf_raw if sf_raw in _VALID_STOREFRONTS else None
+        return int(url_match.group(2)), sf
+    return None, None
+
+
+def _sort_itunes_tracks(itunes_tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    valid = [t for t in itunes_tracks if is_valid_preview_url(t.get("previewUrl"))]
+    if all(t.get("trackNumber") is not None for t in valid):
+        valid.sort(
+            key=lambda t: (
+                int(t.get("discNumber") or 1),
+                int(t.get("trackNumber") or 0),
+            )
+        )
+    return valid
 
 
 def is_valid_preview_url(url: str | None) -> bool:
@@ -305,6 +351,112 @@ def match_tracks_to_itunes(
                     "match_score": round(min(1.0, max(0.0, best_score)), 3),
                 }
             )
+    return matches
+
+
+def match_tracks_by_order(
+    rel: dict[str, Any],
+    itunes_tracks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    playable = _playable_tracks(rel)
+    candidates = _sort_itunes_tracks(itunes_tracks)
+    if not playable or not candidates:
+        return []
+    matches: list[dict[str, Any]] = []
+    for (track_index, tr), cand in zip(playable, candidates):
+        tid_raw = cand.get("trackId")
+        matches.append(
+            {
+                "track_index": track_index,
+                "position": str(tr.get("position") or "").strip(),
+                "track_title": str(tr.get("title") or "").strip(),
+                "preview_url": str(cand["previewUrl"]).strip(),
+                "itunes_track_id": int(tid_raw) if tid_raw is not None else None,
+                "matched_title": str(cand.get("trackName") or "").strip() or None,
+                "match_score": 0.85,
+            }
+        )
+    return matches
+
+
+def match_tracks_smart_manual(
+    rel: dict[str, Any],
+    itunes_tracks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    sorted_tracks = _sort_itunes_tracks(itunes_tracks)
+    if not sorted_tracks:
+        return []
+
+    matches = match_tracks_to_itunes(rel, sorted_tracks, threshold=_MANUAL_SMART_THRESHOLD)
+    matched_indices = {int(m["track_index"]) for m in matches}
+    used_track_ids = {
+        int(m["itunes_track_id"]) for m in matches if m.get("itunes_track_id") is not None
+    }
+    used_cand_positions = {
+        idx
+        for idx, cand in enumerate(sorted_tracks)
+        if cand.get("trackId") is not None and int(cand["trackId"]) in used_track_ids
+    }
+
+    playable = _playable_tracks(rel)
+    total_playable = max(1, len(playable))
+    total_cand = max(1, len(sorted_tracks))
+    rel_title_ctx = str(rel.get("title") or "")
+
+    for order_idx, (track_index, tr) in enumerate(playable):
+        if track_index in matched_indices:
+            continue
+        d_dur_ms = _parse_duration_ms(tr.get("duration"))
+        if not d_dur_ms:
+            continue
+        d_title = str(tr.get("title") or "").strip()
+        ref_ctx = f"{rel_title_ctx} {d_title}"
+        rel_pos = order_idx / max(1, total_playable - 1) if total_playable > 1 else 0.0
+
+        best_cand: tuple[int, dict[str, Any]] | None = None
+        best_rank: tuple[float, float] | None = None
+        for cand_idx, cand in enumerate(sorted_tracks):
+            if cand_idx in used_cand_positions:
+                continue
+            tid_raw = cand.get("trackId")
+            if tid_raw is not None and int(tid_raw) in used_track_ids:
+                continue
+            c_title = str(cand.get("trackName") or "").strip()
+            if _has_noise_mismatch(c_title, ref_ctx):
+                continue
+            c_dur_raw = cand.get("trackTimeMillis")
+            if not isinstance(c_dur_raw, (int, float)) or c_dur_raw <= 0:
+                continue
+            dur_diff = abs(d_dur_ms - c_dur_raw)
+            if dur_diff > 5000:
+                continue
+            cand_pos = cand_idx / max(1, total_cand - 1) if total_cand > 1 else 0.0
+            pos_diff = abs(rel_pos - cand_pos)
+            rank = (round(pos_diff, 4), float(dur_diff))
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_cand = (cand_idx, cand)
+
+        if best_cand is not None:
+            cand_idx, cand = best_cand
+            used_cand_positions.add(cand_idx)
+            tid_raw = cand.get("trackId")
+            if tid_raw is not None:
+                used_track_ids.add(int(tid_raw))
+            matches.append(
+                {
+                    "track_index": track_index,
+                    "position": str(tr.get("position") or "").strip(),
+                    "track_title": d_title,
+                    "preview_url": str(cand["previewUrl"]).strip(),
+                    "itunes_track_id": int(tid_raw) if tid_raw is not None else None,
+                    "matched_title": str(cand.get("trackName") or "").strip() or None,
+                    "match_score": 0.72,
+                }
+            )
+            matched_indices.add(track_index)
+
+    matches.sort(key=lambda m: int(m["track_index"]))
     return matches
 
 
@@ -604,9 +756,17 @@ class PreviewService:
             "storefront": best_meta[1] if best_meta else (storefronts[0] if storefronts else "us"),
             "matched_tracks": matched_count,
             "total_tracks": total_tracks,
+            "manual": False,
             "checked_at": now,
         }
         return meta, best_matches
+
+    def _preview_status_for_counts(self, matched_count: int, total_tracks: int) -> str:
+        if matched_count == 0:
+            return "unmatched"
+        if matched_count >= max(1, int(total_tracks * 0.8)):
+            return "matched"
+        return "partial"
 
     async def resolve_release(self, release_id: int) -> dict[str, Any]:
         rel = self.store.get_release_by_id(release_id)
@@ -618,6 +778,7 @@ class PreviewService:
             headers={"User-Agent": "VinylManagement/1.0"},
         ) as client:
             meta, matches = await self._find_best_previews(client, rel)
+        meta["manual"] = False
         self.store.replace_release_track_previews(release_id, meta, matches)
         self._notify_changed()
         previews = self.store.get_release_track_previews(release_id)
@@ -625,6 +786,208 @@ class PreviewService:
             "release_id": release_id,
             "meta": meta,
             "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+        }
+
+    async def search_albums(
+        self,
+        query: str,
+        storefront: str = "us",
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        clean_query = (query or "").strip()
+        sf = _normalize_storefront(storefront)
+        safe_limit = max(1, min(15, int(limit)))
+        if not clean_query:
+            return {"query": "", "storefront": sf, "candidates": []}
+
+        cid, url_sf = _extract_itunes_collection_id(clean_query)
+        effective_sf = url_sf or sf
+
+        async with httpx.AsyncClient(
+            transport=self._transport,
+            timeout=self._timeout,
+            headers={"User-Agent": "VinylManagement/1.0"},
+        ) as client:
+            if cid is not None:
+                data = await self._itunes_get_json(
+                    client,
+                    ITUNES_LOOKUP_URL,
+                    {"id": cid, "entity": "album", "country": effective_sf},
+                )
+            else:
+                data = await self._itunes_get_json(
+                    client,
+                    ITUNES_SEARCH_URL,
+                    {
+                        "term": clean_query,
+                        "media": "music",
+                        "entity": "album",
+                        "country": effective_sf,
+                        "limit": safe_limit,
+                    },
+                )
+
+        seen: set[int] = set()
+        candidates: list[dict[str, Any]] = []
+        for row in data.get("results") or []:
+            if not isinstance(row, dict):
+                continue
+            wrapper = str(row.get("wrapperType") or "")
+            if wrapper and wrapper != "collection":
+                continue
+            cid_raw = row.get("collectionId")
+            name = str(row.get("collectionName") or "").strip()
+            if cid_raw is None or not name:
+                continue
+            row_cid = int(cid_raw)
+            if row_cid in seen:
+                continue
+            seen.add(row_cid)
+            art = str(row.get("artworkUrl100") or row.get("artworkUrl60") or "").strip()
+            view_url = str(row.get("collectionViewUrl") or "").strip()
+            candidates.append(
+                {
+                    "collection_id": row_cid,
+                    "collection_name": name,
+                    "artist_name": str(row.get("artistName") or "").strip(),
+                    "track_count": int(row.get("trackCount") or 0),
+                    "artwork_url": art if _is_https_url(art) else None,
+                    "release_date": str(row.get("releaseDate") or "").strip() or None,
+                    "storefront": effective_sf,
+                    "collection_view_url": view_url if _is_https_url(view_url) else None,
+                }
+            )
+            if len(candidates) >= safe_limit:
+                break
+
+        return {
+            "query": clean_query,
+            "storefront": effective_sf,
+            "candidates": candidates,
+        }
+
+    async def apply_album(
+        self,
+        release_id: int,
+        itunes_collection_id: int,
+        storefront: str = "us",
+        match_mode: str = "smart",
+    ) -> dict[str, Any]:
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+        sf = _normalize_storefront(storefront)
+        mode = "order" if match_mode == "order" else "smart"
+
+        async with httpx.AsyncClient(
+            transport=self._transport,
+            timeout=self._timeout,
+            headers={"User-Agent": "VinylManagement/1.0"},
+        ) as client:
+            data = await self._itunes_get_json(
+                client,
+                ITUNES_LOOKUP_URL,
+                {
+                    "id": int(itunes_collection_id),
+                    "entity": "song",
+                    "country": sf,
+                    "limit": 200,
+                },
+            )
+
+        results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
+        album_row = next(
+            (r for r in results if r.get("wrapperType") == "collection"),
+            None,
+        )
+        tracks = [
+            r
+            for r in results
+            if r.get("wrapperType") == "track" or r.get("kind") == "song"
+        ]
+        if album_row is None and not tracks:
+            raise ValueError(
+                f"iTunes album {itunes_collection_id} not found in storefront '{sf}'"
+            )
+
+        matches = (
+            match_tracks_by_order(rel, tracks)
+            if mode == "order"
+            else match_tracks_smart_manual(rel, tracks)
+        )
+        total_tracks = len(_playable_tracks(rel))
+        matched_count = len(matches)
+        status = self._preview_status_for_counts(matched_count, total_tracks)
+        coll_name = str((album_row or {}).get("collectionName") or "").strip() or None
+        meta = {
+            "release_id": int(release_id),
+            "status": status,
+            "provider": "itunes",
+            "itunes_collection_id": int(itunes_collection_id),
+            "itunes_collection_name": coll_name,
+            "storefront": sf,
+            "matched_tracks": matched_count,
+            "total_tracks": total_tracks,
+            "manual": True,
+            "checked_at": utc_now_iso(),
+        }
+        self.store.replace_release_track_previews(release_id, meta, matches)
+        self._notify_changed()
+        previews = self.store.get_release_track_previews(release_id)
+        return {
+            "release_id": release_id,
+            "meta": meta,
+            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+        }
+
+    def get_release_tracks(self, release_id: int) -> dict[str, Any]:
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+        meta = self.store.get_release_preview_meta(release_id)
+        if meta is None:
+            meta = {
+                "release_id": int(release_id),
+                "status": "unchecked",
+                "provider": "itunes",
+                "itunes_collection_id": None,
+                "itunes_collection_name": None,
+                "storefront": None,
+                "matched_tracks": 0,
+                "total_tracks": len(_playable_tracks(rel)),
+                "manual": False,
+                "checked_at": utc_now_iso(),
+            }
+        previews = self.store.get_release_track_previews(release_id)
+        return {
+            "release_id": int(release_id),
+            "meta": meta,
+            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+        }
+
+    def clear_release_previews(self, release_id: int) -> dict[str, Any]:
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+        total_tracks = len(_playable_tracks(rel))
+        meta = {
+            "release_id": int(release_id),
+            "status": "unmatched",
+            "provider": "itunes",
+            "itunes_collection_id": None,
+            "itunes_collection_name": None,
+            "storefront": None,
+            "matched_tracks": 0,
+            "total_tracks": total_tracks,
+            "manual": True,
+            "checked_at": utc_now_iso(),
+        }
+        self.store.replace_release_track_previews(release_id, meta, [])
+        self._notify_changed()
+        return {
+            "release_id": int(release_id),
+            "meta": meta,
+            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], {}),
         }
 
     def get_status(self) -> dict[str, Any]:
@@ -638,6 +1001,7 @@ class PreviewService:
         total_tracks = 0
         matched_tracks = 0
         unmatched_list: list[dict[str, Any]] = []
+        releases_list: list[dict[str, Any]] = []
 
         for rel in releases:
             rid = int(rel["release_id"])
@@ -653,18 +1017,36 @@ class PreviewService:
                 for v in videos
                 if isinstance(v, dict)
             )
+            title = str(rel.get("title") or "")
+            artists = [str(a) for a in (rel.get("artists") or [])]
 
             if meta is None:
                 unchecked_rel += 1
                 unmatched_list.append(
                     {
                         "release_id": rid,
-                        "title": str(rel.get("title") or ""),
-                        "artists": [str(a) for a in (rel.get("artists") or [])],
+                        "title": title,
+                        "artists": artists,
                         "track_count": t_cnt,
                         "matched_tracks": 0,
                         "status": "unchecked",
                         "has_youtube_videos": has_yt,
+                    }
+                )
+                releases_list.append(
+                    {
+                        "release_id": rid,
+                        "title": title,
+                        "artists": artists,
+                        "track_count": t_cnt,
+                        "matched_tracks": 0,
+                        "status": "unchecked",
+                        "itunes_collection_id": None,
+                        "itunes_collection_name": None,
+                        "storefront": None,
+                        "manual": False,
+                        "has_youtube_videos": has_yt,
+                        "checked_at": None,
                     }
                 )
                 continue
@@ -681,16 +1063,39 @@ class PreviewService:
                 unmatched_list.append(
                     {
                         "release_id": rid,
-                        "title": str(rel.get("title") or ""),
-                        "artists": [str(a) for a in (rel.get("artists") or [])],
+                        "title": title,
+                        "artists": artists,
                         "track_count": t_cnt,
                         "matched_tracks": m_cnt,
                         "status": "unmatched",
                         "has_youtube_videos": has_yt,
                     }
                 )
+            releases_list.append(
+                {
+                    "release_id": rid,
+                    "title": title,
+                    "artists": artists,
+                    "track_count": t_cnt,
+                    "matched_tracks": m_cnt,
+                    "status": status,
+                    "itunes_collection_id": meta.get("itunes_collection_id"),
+                    "itunes_collection_name": meta.get("itunes_collection_name"),
+                    "storefront": meta.get("storefront"),
+                    "manual": bool(meta.get("manual")),
+                    "has_youtube_videos": has_yt,
+                    "checked_at": meta.get("checked_at"),
+                }
+            )
 
         unmatched_list.sort(key=lambda r: (r["status"] != "unmatched", r["title"].casefold()))
+        releases_list.sort(
+            key=lambda r: (
+                _STATUS_RANK.get(r["status"], 9),
+                (r["matched_tracks"] / r["track_count"]) if r["track_count"] > 0 else 0.0,
+                r["title"].casefold(),
+            )
+        )
         return {
             "total_releases": len(seen),
             "matched_releases": matched_rel,
@@ -701,6 +1106,7 @@ class PreviewService:
             "matched_tracks": matched_tracks,
             "progress": self.progress.to_dict(),
             "unmatched": unmatched_list,
+            "releases": releases_list,
         }
 
     async def _run_backfill(self, *, force: bool = False) -> None:
@@ -713,7 +1119,10 @@ class PreviewService:
             if rid in seen:
                 continue
             seen.add(rid)
-            if not force and rid in meta_map:
+            existing = meta_map.get(rid)
+            if existing and existing.get("manual"):
+                continue
+            if not force and existing is not None:
                 continue
             targets.append(rel)
 

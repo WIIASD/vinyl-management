@@ -397,6 +397,7 @@ CREATE TABLE IF NOT EXISTS release_preview_meta (
     storefront TEXT,
     matched_tracks INTEGER NOT NULL DEFAULT 0,
     total_tracks INTEGER NOT NULL DEFAULT 0,
+    manual INTEGER NOT NULL DEFAULT 0,
     checked_at TEXT NOT NULL
 );
 
@@ -596,6 +597,15 @@ class VinylStore:
             ):
                 if col_name not in tm_cols:
                     conn.execute(f"ALTER TABLE triage_matches ADD COLUMN {col_name} {col_def}")
+            # Idempotent migration for pre-existing release_preview_meta tables
+            rpm_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(release_preview_meta)").fetchall()
+            }
+            if "manual" not in rpm_cols:
+                conn.execute(
+                    "ALTER TABLE release_preview_meta ADD COLUMN manual INTEGER NOT NULL DEFAULT 0"
+                )
             field_count = conn.execute("SELECT COUNT(*) FROM collection_fields").fetchone()[0]
             if field_count == 0:
                 conn.executemany(
@@ -3116,13 +3126,17 @@ class VinylStore:
                 """
                 SELECT release_id, status, provider, itunes_collection_id,
                        itunes_collection_name, storefront, matched_tracks,
-                       total_tracks, checked_at
+                       total_tracks, manual, checked_at
                 FROM release_preview_meta
                 WHERE release_id = ?
                 """,
                 (int(release_id),),
             ).fetchone()
-        return dict(row) if row is not None else None
+        if row is None:
+            return None
+        item = dict(row)
+        item["manual"] = bool(item.get("manual"))
+        return item
 
     def list_release_preview_meta(self) -> dict[int, dict[str, Any]]:
         with self.connect() as conn:
@@ -3130,11 +3144,16 @@ class VinylStore:
                 """
                 SELECT release_id, status, provider, itunes_collection_id,
                        itunes_collection_name, storefront, matched_tracks,
-                       total_tracks, checked_at
+                       total_tracks, manual, checked_at
                 FROM release_preview_meta
                 """
             ).fetchall()
-        return {int(row["release_id"]): dict(row) for row in rows}
+        out: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            item = dict(row)
+            item["manual"] = bool(item.get("manual"))
+            out[int(row["release_id"])] = item
+        return out
 
     def replace_release_track_previews(
         self,
@@ -3175,8 +3194,8 @@ class VinylStore:
                 INSERT INTO release_preview_meta (
                     release_id, status, provider, itunes_collection_id,
                     itunes_collection_name, storefront, matched_tracks,
-                    total_tracks, checked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    total_tracks, manual, checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(release_id) DO UPDATE SET
                     status = excluded.status,
                     provider = excluded.provider,
@@ -3185,6 +3204,7 @@ class VinylStore:
                     storefront = excluded.storefront,
                     matched_tracks = excluded.matched_tracks,
                     total_tracks = excluded.total_tracks,
+                    manual = excluded.manual,
                     checked_at = excluded.checked_at
                 """,
                 (
@@ -3200,6 +3220,7 @@ class VinylStore:
                     str(meta["storefront"]) if meta.get("storefront") is not None else None,
                     int(meta.get("matched_tracks") or len(tracks)),
                     int(meta.get("total_tracks") or 0),
+                    1 if meta.get("manual") else 0,
                     now,
                 ),
             )

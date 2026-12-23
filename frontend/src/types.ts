@@ -794,6 +794,8 @@ export interface SeriesRenameResponse {
 }
 
 export type PreviewStatus = "matched" | "partial" | "unmatched" | "unchecked";
+export type PreviewStorefront = "us" | "jp" | "hk" | "tw" | "gb";
+export type PreviewMatchMode = "smart" | "order";
 
 export interface ReleasePreviewMeta {
   release_id: number;
@@ -804,6 +806,7 @@ export interface ReleasePreviewMeta {
   storefront: string | null;
   matched_tracks: number;
   total_tracks: number;
+  manual?: boolean;
   checked_at: string;
 }
 
@@ -815,6 +818,44 @@ export interface UnmatchedPreviewRelease {
   matched_tracks: number;
   status: "unmatched" | "unchecked";
   has_youtube_videos: boolean;
+}
+
+export interface PreviewReleaseOverview {
+  release_id: number;
+  title: string;
+  artists: string[];
+  track_count: number;
+  matched_tracks: number;
+  status: PreviewStatus;
+  itunes_collection_id: number | null;
+  itunes_collection_name: string | null;
+  storefront: string | null;
+  manual: boolean;
+  has_youtube_videos: boolean;
+  checked_at: string | null;
+}
+
+export interface ItunesAlbumCandidate {
+  collection_id: number;
+  collection_name: string;
+  artist_name: string;
+  track_count: number;
+  artwork_url: string | null;
+  release_date: string | null;
+  storefront: PreviewStorefront;
+  collection_view_url: string | null;
+}
+
+export interface PreviewSearchResponse {
+  query: string;
+  storefront: PreviewStorefront;
+  candidates: ItunesAlbumCandidate[];
+}
+
+export interface ApplyPreviewAlbumInput {
+  itunes_collection_id: number;
+  storefront: PreviewStorefront;
+  match_mode: PreviewMatchMode;
 }
 
 export interface PreviewBackfillProgress {
@@ -840,6 +881,7 @@ export interface PreviewStatusResponse {
   matched_tracks: number;
   progress: PreviewBackfillProgress;
   unmatched: UnmatchedPreviewRelease[];
+  releases?: PreviewReleaseOverview[];
 }
 
 export interface ResolvePreviewResponse {
