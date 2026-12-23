@@ -1,5 +1,6 @@
-import { Check, ChevronDown, ChevronRight, Download, Music2, RefreshCw, Save, Sparkles } from "lucide-react";
+import { Check, Download, Music2, RefreshCw, Save, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
 import { api } from "../lib/api";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
@@ -36,7 +37,6 @@ export function SettingsPage({
   const [exportingShowcase, setExportingShowcase] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
-  const [unmatchedOpen, setUnmatchedOpen] = useState(false);
 
   useEffect(() => {
     if (syncStatus?.settings) setForm(syncStatus.settings);
@@ -613,49 +613,15 @@ export function SettingsPage({
             <p className="mt-2 text-xs text-loss">{previewStatus.progress.last_error}</p>
           )}
 
-          {previewStatus.unmatched.length > 0 && (
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={() => setUnmatchedOpen((cur) => !cur)}
-                className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.07em] text-muted transition hover:text-ink"
-              >
-                {unmatchedOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                Unmatched / Unchecked ({previewStatus.unmatched.length})
-              </button>
-              {unmatchedOpen && (
-                <ul className="mt-2.5 max-h-64 divide-y divide-ink/[0.08] overflow-y-auto rounded-[2px] border border-ink/[0.1] px-3 py-1 text-xs">
-                  {previewStatus.unmatched.map((item) => (
-                    <li
-                      key={item.release_id}
-                      className="flex items-center justify-between gap-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-ink">{item.title}</div>
-                        <div className="truncate font-mono text-[10px] text-dim">
-                          {item.artists.join(", ") || "Unknown"} · {item.track_count} tracks
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.06em]">
-                        {item.has_youtube_videos && (
-                          <span className="rounded-[2px] border border-accent/40 px-1.5 py-0.5 text-accent">
-                            YouTube
-                          </span>
-                        )}
-                        <span className="rounded-[2px] border border-ink/[0.14] px-1.5 py-0.5 text-dim">
-                          {item.status}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
+          <PreviewCurationPanel
+            status={previewStatus}
+            onStatusUpdated={setPreviewStatus}
+            onToast={(msg) => {
+              setToast(msg);
+              setTimeout(() => setToast(null), 3000);
+            }}
+            onError={setError}
+          />
         </section>
       )}
 

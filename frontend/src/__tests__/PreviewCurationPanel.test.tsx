@@ -1,0 +1,235 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
+import { api } from "../lib/api";
+import type { PreviewStatusResponse } from "../types";
+
+class FakeAudio {
+  src = "";
+  preload = "";
+  paused = true;
+  currentTime = 0;
+  duration = 30;
+  volume = 1;
+  listeners: Record<string, Array<() => void>> = {};
+
+  addEventListener(event: string, cb: () => void) {
+    (this.listeners[event] ??= []).push(cb);
+  }
+  emit(event: string) {
+    for (const cb of this.listeners[event] ?? []) cb();
+  }
+  play() {
+    this.paused = false;
+    this.emit("playing");
+    return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+    this.emit("pause");
+  }
+  removeAttribute(name: string) {
+    if (name === "src") this.src = "";
+  }
+  load() {}
+}
+
+const SAMPLE_STATUS: PreviewStatusResponse = {
+  total_releases: 3,
+  matched_releases: 1,
+  partial_releases: 1,
+  unmatched_releases: 1,
+  unchecked_releases: 0,
+  total_tracks: 5,
+  matched_tracks: 3,
+  progress: {
+    running: false,
+    processed: 0,
+    total: 0,
+    matched_releases: 0,
+    partial_releases: 0,
+    unmatched_releases: 0,
+    current_title: null,
+    last_error: null,
+    started_at: null,
+    finished_at: null,
+  },
+  unmatched: [
+    {
+      release_id: 201,
+      title: "結束バンド",
+      artists: ["結束バンド"],
+      track_count: 2,
+      matched_tracks: 0,
+      status: "unmatched",
+      has_youtube_videos: true,
+    },
+  ],
+  releases: [
+    {
+      release_id: 201,
+      title: "結束バンド",
+      artists: ["結束バンド"],
+      track_count: 2,
+      matched_tracks: 0,
+      status: "unmatched",
+      itunes_collection_id: null,
+      itunes_collection_name: null,
+      storefront: "jp",
+      manual: false,
+      has_youtube_videos: true,
+      checked_at: "2026-12-23T00:00:00Z",
+    },
+    {
+      release_id: 202,
+      title: "Partial OST",
+      artists: ["Composer A"],
+      track_count: 2,
+      matched_tracks: 1,
+      status: "partial",
+      itunes_collection_id: 55,
+      itunes_collection_name: "Partial Digital",
+      storefront: "us",
+      manual: false,
+      has_youtube_videos: false,
+      checked_at: "2026-12-23T00:00:00Z",
+    },
+    {
+      release_id: 203,
+      title: "Complete Album",
+      artists: ["Composer B"],
+      track_count: 1,
+      matched_tracks: 1,
+      status: "matched",
+      itunes_collection_id: 66,
+      itunes_collection_name: "Complete Digital",
+      storefront: "us",
+      manual: false,
+      has_youtube_videos: false,
+      checked_at: "2026-12-23T00:00:00Z",
+    },
+  ],
+};
+
+describe("PreviewCurationPanel", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("filters releases, searches iTunes, applies by order, and plays track inline", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const getTracksSpy = vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue({
+      release_id: 201,
+      meta: {
+        release_id: 201,
+        status: "unmatched",
+        provider: "itunes",
+        itunes_collection_id: null,
+        itunes_collection_name: null,
+        storefront: "jp",
+        matched_tracks: 0,
+        total_tracks: 2,
+        manual: false,
+        checked_at: "2026-12-23T00:00:00Z",
+      },
+      tracklist: [
+        { position: "A1", title: "青春コンプレックス", duration: "3:23", type: "track" },
+        { position: "A2", title: "ひとりぼっち東京", duration: "3:52", type: "track" },
+      ],
+    });
+    const searchSpy = vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
+      query: "結束バンド 結束バンド",
+      storefront: "jp",
+      candidates: [
+        {
+          collection_id: 1659029354,
+          collection_name: "Kessoku Band",
+          artist_name: "Kessoku Band",
+          track_count: 14,
+          artwork_url: "https://is1-ssl.mzstatic.com/art/k.jpg",
+          release_date: "2022-12-25T00:00:00Z",
+          storefront: "jp",
+          collection_view_url: "https://music.apple.com/jp/album/1659029354",
+        },
+      ],
+    });
+    const applySpy = vi.spyOn(api, "applyPreviewAlbum").mockResolvedValue({
+      release_id: 201,
+      meta: {
+        release_id: 201,
+        status: "matched",
+        provider: "itunes",
+        itunes_collection_id: 1659029354,
+        itunes_collection_name: "Kessoku Band",
+        storefront: "jp",
+        matched_tracks: 2,
+        total_tracks: 2,
+        manual: true,
+        checked_at: "2026-12-23T00:01:00Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "青春コンプレックス",
+          duration: "3:23",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/k1.m4a",
+        },
+        {
+          position: "A2",
+          title: "ひとりぼっち東京",
+          duration: "3:52",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/k2.m4a",
+        },
+      ],
+    });
+    const statusSpy = vi.spyOn(api, "getPreviewStatus").mockResolvedValue(SAMPLE_STATUS);
+    const onStatusUpdated = vi.fn();
+    const onToast = vi.fn();
+    const onError = vi.fn();
+
+    const user = userEvent.setup();
+    render(
+      <PreviewCurationPanel
+        status={SAMPLE_STATUS}
+        onStatusUpdated={onStatusUpdated}
+        onToast={onToast}
+        onError={onError}
+      />,
+    );
+
+    // Default tab is Needs Attention -> shows unmatched + partial, hides matched
+    await waitFor(() => expect(getTracksSpy).toHaveBeenCalledWith(201));
+    expect(screen.getByText("Partial OST")).toBeInTheDocument();
+    expect(screen.queryByText("Complete Album")).not.toBeInTheDocument();
+
+    // CJK title defaults storefront to JP
+    expect(screen.getByLabelText("iTunes storefront")).toHaveValue("jp");
+
+    // Search iTunes
+    await user.click(screen.getByRole("button", { name: /^Search$/i }));
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Kessoku Band")).toBeInTheDocument();
+
+    // Apply by Order updates inline tracklist and exposes preview play buttons
+    await user.click(screen.getByRole("button", { name: "Apply by Order" }));
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(201, {
+        itunes_collection_id: 1659029354,
+        storefront: "jp",
+        match_mode: "order",
+      }),
+    );
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
+    expect(onStatusUpdated).toHaveBeenCalledWith(SAMPLE_STATUS);
+    expect(screen.getByText("Track Tryout — 2/2 playable")).toBeInTheDocument();
+
+    // Inline tryout play works directly inside Settings curation panel
+    await user.click(screen.getByRole("button", { name: "Preview 青春コンプレックス" }));
+    expect(screen.getByRole("button", { name: "Pause 青春コンプレックス" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Stop/i })).toBeInTheDocument();
+  });
+});

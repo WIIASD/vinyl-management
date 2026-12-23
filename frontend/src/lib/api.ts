@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  ApplyPreviewAlbumInput,
   AuthStatusResponse,
   CollectionResponse,
   CoverCandidatesResponse,
@@ -14,7 +15,9 @@ import type {
   PreorderStatus,
   PressingOverrideInput,
   PressingOverrideResponse,
+  PreviewSearchResponse,
   PreviewStatusResponse,
+  PreviewStorefront,
   PurchaseInput,
   PurchaseRecord,
   ReceiptDetailsUpdateInput,
@@ -404,9 +407,28 @@ export const api = {
     request<ShowcaseStatusResponse>("/api/showcase/export", { method: "POST" }),
 
   getPreviewStatus: () => request<PreviewStatusResponse>("/api/previews/status"),
+  searchPreviewAlbums: (
+    query: string,
+    storefront: PreviewStorefront = "us",
+    limit = 8,
+  ) =>
+    request<PreviewSearchResponse>(
+      `/api/previews/search?q=${encodeURIComponent(query)}&storefront=${encodeURIComponent(storefront)}&limit=${limit}`,
+    ),
+  getReleasePreviewTracks: (releaseId: number) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/tracks`),
   resolveReleasePreviews: (releaseId: number) =>
     request<ResolvePreviewResponse>(`/api/previews/${releaseId}/resolve`, {
       method: "POST",
+    }),
+  applyPreviewAlbum: (releaseId: number, payload: ApplyPreviewAlbumInput) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/apply-album`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  clearReleasePreviews: (releaseId: number) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}`, {
+      method: "DELETE",
     }),
   triggerPreviewBackfill: (force = false) =>
     request<PreviewStatusResponse>(`/api/previews/backfill?force=${force}`, {

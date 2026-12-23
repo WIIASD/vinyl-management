@@ -913,6 +913,8 @@ class SeriesRenameResponse(BaseModel):
 
 
 PreviewStatus = Literal["matched", "partial", "unmatched", "unchecked"]
+PreviewStorefront = Literal["us", "jp", "hk", "tw", "gb"]
+PreviewMatchMode = Literal["smart", "order"]
 
 
 class ReleasePreviewMeta(BaseModel):
@@ -924,6 +926,7 @@ class ReleasePreviewMeta(BaseModel):
     storefront: str | None = None
     matched_tracks: int = 0
     total_tracks: int = 0
+    manual: bool = False
     checked_at: str
 
 
@@ -935,6 +938,44 @@ class UnmatchedPreviewRelease(BaseModel):
     matched_tracks: int = 0
     status: Literal["unmatched", "unchecked"] = "unmatched"
     has_youtube_videos: bool = False
+
+
+class PreviewReleaseOverview(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str] = Field(default_factory=list)
+    track_count: int = 0
+    matched_tracks: int = 0
+    status: PreviewStatus = "unchecked"
+    itunes_collection_id: int | None = None
+    itunes_collection_name: str | None = None
+    storefront: str | None = None
+    manual: bool = False
+    has_youtube_videos: bool = False
+    checked_at: str | None = None
+
+
+class ItunesAlbumCandidate(BaseModel):
+    collection_id: int
+    collection_name: str
+    artist_name: str
+    track_count: int = 0
+    artwork_url: str | None = None
+    release_date: str | None = None
+    storefront: PreviewStorefront = "us"
+    collection_view_url: str | None = None
+
+
+class PreviewSearchResponse(BaseModel):
+    query: str
+    storefront: PreviewStorefront = "us"
+    candidates: list[ItunesAlbumCandidate] = Field(default_factory=list)
+
+
+class ApplyPreviewAlbumInput(BaseModel):
+    itunes_collection_id: int = Field(ge=1)
+    storefront: PreviewStorefront = "us"
+    match_mode: PreviewMatchMode = "smart"
 
 
 class PreviewBackfillProgress(BaseModel):
@@ -960,6 +1001,7 @@ class PreviewStatusResponse(BaseModel):
     matched_tracks: int = 0
     progress: PreviewBackfillProgress = Field(default_factory=PreviewBackfillProgress)
     unmatched: list[UnmatchedPreviewRelease] = Field(default_factory=list)
+    releases: list[PreviewReleaseOverview] = Field(default_factory=list)
 
 
 class ResolvePreviewResponse(BaseModel):

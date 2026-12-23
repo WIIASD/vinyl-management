@@ -57,8 +57,8 @@ export function TracklistView({
               onClick={() => preview.toggleTrack(key, t.preview_url!, t.title)}
               className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.94] ${
                 isActive
-                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)] text-[#15120f]"
-                  : "border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.82)] hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                  ? "border-[var(--detail-accent,var(--accent))] bg-[var(--detail-accent,var(--accent))] text-[#15120f]"
+                  : "border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.82)] hover:border-[var(--detail-accent,var(--accent))] hover:text-[var(--detail-accent,var(--accent))]"
               }`}
             >
               {isLoading ? (
@@ -74,7 +74,11 @@ export function TracklistView({
         <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
           {t.position}
         </span>
-        <span className={`truncate ${isActive ? "font-medium text-[var(--detail-accent)]" : ""}`}>
+        <span
+          className={`truncate ${
+            isActive ? "font-medium text-[var(--detail-accent,var(--accent))]" : ""
+          }`}
+        >
           {t.title}
         </span>
         <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
@@ -91,7 +95,7 @@ export function TracklistView({
             className="pointer-events-none absolute bottom-0 left-0 right-0 h-[1.5px] bg-[rgba(246,241,232,0.12)]"
           >
             <span
-              className="block h-full origin-left bg-[var(--detail-accent)] transition-transform duration-150 ease-linear"
+              className="block h-full origin-left bg-[var(--detail-accent,var(--accent))] transition-transform duration-150 ease-linear"
               style={{ transform: `scaleX(${preview.progress.toFixed(4)})` }}
             />
           </span>
@@ -105,7 +109,7 @@ export function TracklistView({
       <div className="space-y-4">
         {sides.map((group) => (
           <div key={group.side}>
-            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent,var(--accent))]">
               {group.side}
             </div>
             <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
@@ -127,7 +131,7 @@ export function TracklistView({
         t.type === "heading" ? (
           <li
             key={`h-${i}`}
-            className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
+            className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent,var(--accent))]"
           >
             {t.title}
           </li>
