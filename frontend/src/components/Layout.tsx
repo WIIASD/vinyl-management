@@ -17,6 +17,7 @@ interface LayoutProps {
   overlay?: ReactNode;
   overlayScrollRef?: RefObject<HTMLDivElement>;
   overlayState?: "closed" | "opening" | "open" | "closing";
+  hideHeader?: boolean;
   authUsername?: string | null;
   showLogout?: boolean;
   onLogout?: () => void;
@@ -45,6 +46,7 @@ export function Layout({
   overlay = null,
   overlayScrollRef,
   overlayState = "closed",
+  hideHeader = false,
   authUsername,
   showLogout = false,
   onLogout,
@@ -64,7 +66,13 @@ export function Layout({
 
   return (
     <div className="listening-stage flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
-      <header className="relative z-30 shrink-0 px-4 sm:px-9">
+      <div
+        data-testid="layout-header-shell"
+        data-collapsed={hideHeader ? "true" : "false"}
+        className="layout-header-collapse shrink-0"
+      >
+        <div className="collapse-inner">
+          <header aria-hidden={hideHeader || undefined} className="relative z-30 px-4 sm:px-9">
         <div className="mx-auto flex max-w-[1160px] flex-col gap-3 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5">
           <div className="flex min-w-0 items-baseline justify-between gap-4 md:justify-start">
             <button
@@ -218,7 +226,9 @@ export function Layout({
             />
           </div>
         ) : null}
-      </header>
+          </header>
+        </div>
+      </div>
 
       <div className="relative flex-1 overflow-hidden">
         <div

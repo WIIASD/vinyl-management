@@ -1177,10 +1177,62 @@ body.is-vinyl-dragging * {
 .disc-focus-enter {
   animation: discFocusIn 260ms var(--ease-fluid) both;
 }
+.layout-header-collapse,
+.focus-chrome-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 260ms var(--ease-fluid),
+    opacity 190ms ease;
+}
+.layout-header-collapse[data-collapsed="true"],
+.focus-chrome-collapse[data-collapsed="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+.layout-header-collapse > .collapse-inner,
+.focus-chrome-collapse > .collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+  visibility: visible;
+  transition: visibility 0ms linear 0ms;
+}
+.layout-header-collapse[data-collapsed="true"] > .collapse-inner,
+.focus-chrome-collapse[data-collapsed="true"] > .collapse-inner {
+  visibility: hidden;
+  transition: visibility 0ms linear 260ms;
+}
+@media (max-width: 1023px) {
+  .mobile-focus-collapse {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows 260ms var(--ease-fluid),
+      opacity 190ms ease;
+  }
+  .mobile-focus-collapse[data-collapsed="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .mobile-focus-collapse > .collapse-inner {
+    min-height: 0;
+    overflow: hidden;
+    visibility: visible;
+    transition: visibility 0ms linear 0ms;
+  }
+  .mobile-focus-collapse[data-collapsed="true"] > .collapse-inner {
+    visibility: hidden;
+    transition: visibility 0ms linear 260ms;
+  }
+}
 .mobile-disc-sheet {
-  min-height: 200px;
-  max-height: 46vh;
-  max-height: min(46dvh, calc(100dvh - 392px));
+  min-height: 210px;
+  max-height: 64vh;
+  max-height: min(64dvh, calc(100dvh - var(--focused-stage-clear, 248px)));
 }
 .mobile-sheet-enter {
   animation: mobileSheetSlideUp 280ms var(--ease-fluid) both;
@@ -1318,7 +1370,13 @@ body.is-vinyl-dragging * {
     animation: none !important;
   }
 
-  .nav-pill-indicator {
+  .nav-pill-indicator,
+  .layout-header-collapse,
+  .layout-header-collapse > .collapse-inner,
+  .focus-chrome-collapse,
+  .focus-chrome-collapse > .collapse-inner,
+  .mobile-focus-collapse,
+  .mobile-focus-collapse > .collapse-inner {
     transition: none !important;
   }
 

@@ -41,6 +41,8 @@ interface VinylStageProps {
   holdForFlight?: boolean;
   isClosing?: boolean;
   animateMetaClass?: string;
+  focusedMode?: boolean;
+  onPortalFlightChange?: (active: boolean) => void;
 }
 
 interface DragPortalState {
@@ -224,6 +226,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     holdForFlight = false,
     isClosing = false,
     animateMetaClass = "",
+    focusedMode = false,
+    onPortalFlightChange,
   },
   ref,
 ) {
@@ -293,6 +297,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       isMountedRef.current = false;
     };
   }, []);
+
+  const portalActive = dragPortal !== null;
+  useLayoutEffect(() => {
+    onPortalFlightChange?.(portalActive);
+  }, [portalActive, onPortalFlightChange]);
+
+  useEffect(() => () => onPortalFlightChange?.(false), [onPortalFlightChange]);
 
   useEffect(() => {
     const update = () => setStageScale(getStageScale(pressing.packaging));
@@ -1704,7 +1715,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       : `LP ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
-    <div className="flex flex-col items-center gap-6">
+    <div
+      className={
+        focusedMode
+          ? "flex flex-col items-center gap-0 lg:gap-5"
+          : "flex flex-col items-center gap-6"
+      }
+    >
       <div
         className="sleeve-stage-sizer"
         style={
@@ -1772,32 +1789,40 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         </div>
       </div>
 
-      <div className={`flex w-full max-w-[492px] flex-col items-center gap-2 ${animateMetaClass}`}>
-        <div className="flex flex-wrap justify-center gap-1.5">
-          {pressing.discs.map((disc, i) => (
-            <button
-              key={`${releaseId}-swatch-${i}`}
-              type="button"
-              data-swatch-idx={i}
-              aria-label={`Highlight LP ${i + 1}: ${disc.label}`}
-              aria-pressed={activeDiscIdx === i}
-              onClick={() => {
-                if (isClosing) return;
-                onSelectDisc(activeDiscIdx === i ? -1 : i);
-              }}
-              className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
-                activeDiscIdx === i ? "active" : ""
-              }`}
-            >
-              <span className="swatch-mini">
-                <VinylDiscSvg disc={disc} uid={`${releaseId}-${i}`} coverSrc={coverSrc} mini />
-              </span>
-              <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
-            </button>
-          ))}
-        </div>
-        <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
-          {readout}
+      <div
+        data-testid="stage-swatch-controls"
+        data-collapsed={focusedMode ? "true" : "false"}
+        className="mobile-focus-collapse w-full max-w-[492px]"
+      >
+        <div className="collapse-inner">
+          <div className={`flex w-full flex-col items-center gap-2 ${animateMetaClass}`}>
+            <div className="flex flex-wrap justify-center gap-1.5">
+              {pressing.discs.map((disc, i) => (
+                <button
+                  key={`${releaseId}-swatch-${i}`}
+                  type="button"
+                  data-swatch-idx={i}
+                  aria-label={`Highlight LP ${i + 1}: ${disc.label}`}
+                  aria-pressed={activeDiscIdx === i}
+                  onClick={() => {
+                    if (isClosing) return;
+                    onSelectDisc(activeDiscIdx === i ? -1 : i);
+                  }}
+                  className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
+                    activeDiscIdx === i ? "active" : ""
+                  }`}
+                >
+                  <span className="swatch-mini">
+                    <VinylDiscSvg disc={disc} uid={`${releaseId}-${i}`} coverSrc={coverSrc} mini />
+                  </span>
+                  <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
+                </button>
+              ))}
+            </div>
+            <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
+              {readout}
+            </div>
+          </div>
         </div>
       </div>
 

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  type CSSProperties,
   type RefObject,
   useCallback,
   useEffect,
@@ -30,7 +31,7 @@ import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { mediaTypeLabel } from "../components/SeriesManagerModal";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
-import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
+import { getStageScale, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
 import {
   extractCleanArtists,
@@ -199,6 +200,7 @@ interface ReleaseDetailPageProps {
   fxRates: Record<string, number>;
   discogsConfigured: boolean;
   onBack: () => void;
+  onDiscFocusChange?: (focused: boolean) => void;
   isClosing?: boolean;
   baseScrollRef?: RefObject<HTMLDivElement>;
   onOpenAnimationEnd?: () => void;
@@ -235,6 +237,7 @@ export function ReleaseDetailPage({
   fxRates,
   discogsConfigured,
   onBack,
+  onDiscFocusChange,
   isClosing = false,
   baseScrollRef,
   onOpenAnimationEnd,
@@ -864,7 +867,30 @@ export function ReleaseDetailPage({
     [isClosing, siblingExitDir, onSelectRelease],
   );
 
+  const [portalFlightActive, setPortalFlightActive] = useState(false);
+  const [stageScale, setStageScale] = useState<number>(() => getStageScale(pressing.packaging));
+  useEffect(() => {
+    const update = () => setStageScale(getStageScale(pressing.packaging));
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [pressing.packaging]);
+  const focusedStageClearPx = Math.ceil(phys.baseH * stageScale) + 64;
+
   const isDiscFocused = activeDiscIdx !== -1 && activeTab === "overview";
+  const targetChromeCollapsed = isDiscFocused && !isClosing && siblingExitDir === null;
+  const committedChromeCollapsedRef = useRef(false);
+  if (!portalFlightActive) {
+    committedChromeCollapsedRef.current = targetChromeCollapsed;
+  }
+  const chromeCollapsed = portalFlightActive
+    ? committedChromeCollapsedRef.current
+    : targetChromeCollapsed;
+
+  useEffect(() => {
+    onDiscFocusChange?.(chromeCollapsed);
+  }, [chromeCollapsed, onDiscFocusChange]);
+  useEffect(() => () => onDiscFocusChange?.(false), [onDiscFocusChange]);
   const shownDiscIdx =
     activeDiscIdx !== -1
       ? Math.min(activeDiscIdx, pressing.discs.length - 1)
@@ -1320,72 +1346,83 @@ export function ReleaseDetailPage({
       />
 
       <div
-        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col px-4 pt-4 sm:px-8 sm:pt-6 ${
-          isDiscFocused ? "pb-64 lg:pb-14" : "pb-14"
+        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+          chromeCollapsed
+            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-[calc(64dvh+24px)] sm:px-8 sm:pt-4 lg:pb-10"
+            : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
         } ${pageExitClass}`}
       >
-        {/* Editorial Top Action Bar (stays stationary across sibling switches) */}
+        {/* Editorial Top Action Bar (stays stationary across sibling switches, collapses in disc-focus mode) */}
         <div
-          className={`flex flex-wrap items-center justify-between gap-3 pb-4 ${
-            contentExitClass || (enterMode === "morph" ? "release-enter-meta" : "")
-          }`}
+          data-testid="detail-top-bar-shell"
+          data-collapsed={chromeCollapsed ? "true" : "false"}
+          className="focus-chrome-collapse"
         >
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+          <div className="collapse-inner">
+            <div
+              aria-hidden={chromeCollapsed || undefined}
+              className={`flex flex-wrap items-center justify-between gap-3 pb-4 ${
+                contentExitClass || (enterMode === "morph" ? "release-enter-meta" : "")
+              }`}
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to {backLabel}
-            </button>
-            <span className="font-mono text-[10px] tracking-[0.06em] text-[rgba(246,241,232,0.48)]">
-              #{releaseId}
-            </span>
-            {toast && (
-              <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#85c299]/35 bg-[#85c299]/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#85c299]">
-                <Check className="h-3 w-3" />
-                {toast}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {showNav && (
-              <div className="inline-flex items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-[rgba(246,241,232,0.62)] tabular-nums">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  aria-label="Previous release"
-                  disabled={prevReleaseId === null || siblingExitDir !== null || isClosing}
-                  onClick={() => prevReleaseId !== null && navigateSibling(prevReleaseId, "prev")}
-                  className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
+                  onClick={onBack}
+                  className="inline-flex items-center gap-1.5 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to {backLabel}
                 </button>
-                <span>
-                  {navIndex + 1} / {navReleaseIds.length}
+                <span className="font-mono text-[10px] tracking-[0.06em] text-[rgba(246,241,232,0.48)]">
+                  #{releaseId}
                 </span>
-                <button
-                  type="button"
-                  aria-label="Next release"
-                  disabled={nextReleaseId === null || siblingExitDir !== null || isClosing}
-                  onClick={() => nextReleaseId !== null && navigateSibling(nextReleaseId, "next")}
-                  className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
+                {toast && (
+                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#85c299]/35 bg-[#85c299]/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#85c299]">
+                    <Check className="h-3 w-3" />
+                    {toast}
+                  </span>
+                )}
               </div>
-            )}
-            {heroItem && (
-              <a
-                href={`https://www.discogs.com/release/${heroItem.release_id}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-              >
-                Discogs <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                {showNav && (
+                  <div className="inline-flex items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-[rgba(246,241,232,0.62)] tabular-nums">
+                    <button
+                      type="button"
+                      aria-label="Previous release"
+                      disabled={prevReleaseId === null || siblingExitDir !== null || isClosing}
+                      onClick={() => prevReleaseId !== null && navigateSibling(prevReleaseId, "prev")}
+                      className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span>
+                      {navIndex + 1} / {navReleaseIds.length}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Next release"
+                      disabled={nextReleaseId === null || siblingExitDir !== null || isClosing}
+                      onClick={() => nextReleaseId !== null && navigateSibling(nextReleaseId, "next")}
+                      className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+                {heroItem && (
+                  <a
+                    href={`https://www.discogs.com/release/${heroItem.release_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                  >
+                    Discogs <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1404,7 +1441,13 @@ export function ReleaseDetailPage({
         {heroItem && (
           <div className="grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0">
             {/* LEFT GATEFOLD: Multi-LP Spinning Disc Stage + Swatch Chips */}
-            <div className="flex flex-col items-center justify-start gap-5 pt-4 lg:sticky lg:top-8 lg:self-start lg:pr-8 lg:pt-12">
+            <div
+              className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] lg:sticky lg:self-start lg:pr-8 ${
+                chromeCollapsed
+                  ? "gap-0 pt-2 lg:top-5 lg:gap-4 lg:pt-8"
+                  : "gap-5 pt-4 lg:top-8 lg:pt-12"
+              }`}
+            >
               <VinylStage
                 ref={vinylStageRef}
                 releaseId={releaseId}
@@ -1423,33 +1466,50 @@ export function ReleaseDetailPage({
                 holdForFlight={coverFlightActive}
                 isClosing={isClosing || siblingExitDir !== null}
                 animateMetaClass={metaAnimClass}
+                focusedMode={chromeCollapsed}
+                onPortalFlightChange={setPortalFlightActive}
               />
 
-              <div className={`flex items-center gap-2 ${metaAnimClass}`}>
-                <button
-                  type="button"
-                  disabled={!activeDetail}
-                  onClick={() => setCoverPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <ImagePlus className="h-3 w-3" />
-                  Change Cover
-                </button>
-                {heroItem.cover_audit?.status === "flagged" && (
-                  <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
-                    Flag
-                  </span>
-                )}
-                {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
-                  <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
-                    HD
-                  </span>
-                )}
+              <div
+                data-testid="stage-cover-actions"
+                data-collapsed={chromeCollapsed ? "true" : "false"}
+                className="focus-chrome-collapse"
+              >
+                <div className="collapse-inner">
+                  <div
+                    aria-hidden={chromeCollapsed || undefined}
+                    className={`flex items-center gap-2 ${metaAnimClass}`}
+                  >
+                    <button
+                      type="button"
+                      disabled={!activeDetail}
+                      onClick={() => setCoverPickerOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <ImagePlus className="h-3 w-3" />
+                      Change Cover
+                    </button>
+                    {heroItem.cover_audit?.status === "flagged" && (
+                      <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
+                        Flag
+                      </span>
+                    )}
+                    {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
+                      <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
+                        HD
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 
             {/* RIGHT GATEFOLD: Editorial Metadata, Tracklist & Ledger */}
-            <div className="relative flex flex-col lg:pl-12 lg:pt-6">
+            <div
+              className={`relative flex flex-col lg:pl-12 ${
+                chromeCollapsed ? "lg:pt-2" : "lg:pt-6"
+              }`}
+            >
               <span
                 key={`divider-${releaseId}`}
                 aria-hidden="true"
@@ -1459,9 +1519,9 @@ export function ReleaseDetailPage({
               {isDiscFocused && activeDetail && shownDisc && (
                 <div
                   data-testid="disc-focus-panel"
-                  className="disc-focus-enter hidden lg:flex lg:flex-col lg:space-y-4"
+                  className="disc-focus-enter hidden lg:flex lg:flex-col lg:space-y-3.5"
                 >
-                  <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-3">
+                  <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2.5">
                     <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
                       {heroItem.title}
                     </span>
@@ -2665,11 +2725,12 @@ export function ReleaseDetailPage({
       </div>
 
       {/* Mobile / Android bottom tracklist sheet when a disc is focused in the foreground */}
-      {isDiscFocused && activeDetail && shownDisc && !isClosing && siblingExitDir === null && (
+      {chromeCollapsed && activeDetail && shownDisc && (
         <div
           role="region"
           aria-label="Focused disc tracklist"
           data-testid="mobile-disc-tracklist-sheet"
+          style={{ "--focused-stage-clear": `${focusedStageClearPx}px` } as CSSProperties}
           className="mobile-disc-sheet mobile-sheet-enter fixed inset-x-0 bottom-0 z-[60] flex flex-col rounded-t-[4px] border-x border-x-[rgba(246,241,232,0.12)] border-t-2 border-t-[var(--detail-accent)] bg-[#1a1613] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-18px_44px_rgba(0,0,0,0.78)] lg:hidden"
         >
           <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-4 pb-2.5 pt-2.5">
@@ -2684,9 +2745,12 @@ export function ReleaseDetailPage({
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                    <span>LP {shownDiscIdx + 1}</span>
-                    {shownSidesLabel && <span>· Side {shownSidesLabel}</span>}
+                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                    <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                    {shownSidesLabel && <span className="shrink-0">· Side {shownSidesLabel}</span>}
+                    <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
+                      · {heroItem?.title ?? activeDetail.title}
+                    </span>
                   </div>
                   <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
                     {shownDisc.label}

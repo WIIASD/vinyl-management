@@ -138,6 +138,7 @@ export function App() {
   const [overlayState, setOverlayState] = useState<"closed" | "opening" | "open" | "closing">(
     initialRoute.releaseId !== null ? "open" : "closed",
   );
+  const [discFocused, setDiscFocused] = useState(false);
   const overlayStateRef = useRef(overlayState);
   overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
@@ -252,6 +253,7 @@ export function App() {
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
+    setDiscFocused(false);
     setSelectedReleaseId(null);
     setOverlayState("closed");
     setTransitionOrigin(null);
@@ -292,6 +294,7 @@ export function App() {
         if (overlayStateRef.current !== "closing") {
           setPageDirection("none");
           setTransitionOrigin(null);
+          setDiscFocused(false);
           setOverlayState("closed");
           setSelectedReleaseId(null);
         }
@@ -303,6 +306,7 @@ export function App() {
         cancelPageTransition();
         setPageDirection("none");
       }
+      setDiscFocused(false);
       setOverlayState("closed");
       setSelectedReleaseId(null);
       setActiveTab(next.tab);
@@ -633,6 +637,7 @@ export function App() {
         fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
         discogsConfigured={syncStatus?.discogs_configured ?? false}
         onBack={requestCloseRelease}
+        onDiscFocusChange={setDiscFocused}
         onSelectRelease={(id) => openRelease(id, returnTab)}
         onChanged={loadAll}
         onFilterSeries={handleFilterSeries}
@@ -654,6 +659,7 @@ export function App() {
       overlay={releaseOverlay}
       overlayScrollRef={overlayScrollRef}
       overlayState={overlayState}
+      hideHeader={discFocused && selectedReleaseId !== null && overlayState !== "closing"}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}

@@ -1642,6 +1642,7 @@ describe("ReleaseDetailPage", () => {
     const onBack = vi.fn();
     const user = userEvent.setup();
 
+    const onDiscFocusChange = vi.fn();
     const { container } = render(
       <ReleaseDetailPage
         releaseId={777}
@@ -1652,6 +1653,7 @@ describe("ReleaseDetailPage", () => {
         fxRates={{ USD: 1 }}
         discogsConfigured
         onBack={onBack}
+        onDiscFocusChange={onDiscFocusChange}
         onSelectRelease={vi.fn()}
         onChanged={vi.fn()}
       />,
@@ -1661,20 +1663,30 @@ describe("ReleaseDetailPage", () => {
     expect(screen.getByText("Theme Alpha")).toBeInTheDocument();
     expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
     expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
+    expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "false");
+    expect(screen.getByTestId("stage-swatch-controls")).toHaveAttribute("data-collapsed", "false");
 
     // Inline LP switcher in Overview switches tracks without pulling disc forward
     const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
     await user.click(inlineSwitcher.querySelector('[data-tracklist-lp="1"]')!);
     expect(screen.getByText("Theme Gamma")).toBeInTheDocument();
     expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
 
-    // Clicking the LP 2 swatch pulls the disc into focus -> desktop panel + mobile sheet mount
+    // Clicking the LP 2 swatch pulls the disc into focus -> desktop panel + mobile sheet mount and top chrome collapses
     await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]')!);
     const desktopPanel = await screen.findByTestId("disc-focus-panel");
     const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+    expect(onDiscFocusChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "true");
+    expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "true");
+    expect(screen.getByTestId("stage-swatch-controls")).toHaveAttribute("data-collapsed", "true");
+    expect(mobileSheet.style.getPropertyValue("--focused-stage-clear")).toMatch(/^\d+px$/);
     expect(desktopPanel).toHaveTextContent("LP 2 of 2");
     expect(desktopPanel).toHaveTextContent("Clear Purple");
     expect(desktopPanel).toHaveTextContent("Theme Gamma");
+    expect(mobileSheet).toHaveTextContent("Panty & Stocking OST");
     expect(mobileSheet).toHaveTextContent("Clear Purple");
     expect(mobileSheet).toHaveTextContent("Theme Gamma");
 
@@ -1684,10 +1696,14 @@ describe("ReleaseDetailPage", () => {
     expect(desktopPanel).toHaveTextContent("Theme Alpha");
     expect(mobileSheet).toHaveTextContent("Theme Alpha");
 
-    // Escape tucks the focused disc back before navigating away
+    // Escape tucks the focused disc back and restores chrome before navigating away
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
     expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
+    expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
+    expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "false");
+    expect(screen.getByTestId("stage-swatch-controls")).toHaveAttribute("data-collapsed", "false");
     expect(onBack).not.toHaveBeenCalled();
 
     // Second Escape closes the detail page normally
@@ -1697,8 +1713,10 @@ describe("ReleaseDetailPage", () => {
     // Re-open focus and close via mobile sheet close button
     await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
     expect(await screen.findByTestId("mobile-disc-tracklist-sheet")).toBeInTheDocument();
+    expect(onDiscFocusChange).toHaveBeenLastCalledWith(true);
     await user.click(screen.getByRole("button", { name: "Close tracklist sheet" }));
     expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
     expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
   });
 });
