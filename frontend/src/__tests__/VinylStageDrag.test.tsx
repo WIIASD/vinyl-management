@@ -509,25 +509,48 @@ describe("VinylStage drag pull-out", () => {
     expect(disc1.style.zIndex).toBe("13");
   });
 
-  it("supports Android-safe multi-directional vertical touch drag with capture on HTML container and touchmove lock", () => {
+  it("supports Android-safe multi-directional vertical touch drag with capture on .sleeve-stage and immediate touchmove slop lock", () => {
     const onSelect = vi.fn();
     const { container } = render(<Harness onSelectSpy={onSelect} />);
     finishFanOut();
 
+    const stage = container.querySelector<HTMLElement>(".sleeve-stage")!;
     const hit1 = container.querySelector<SVGCircleElement>('[data-disc-idx="1"] .disc-hit')!;
     const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+    const stageCaptureSpy = vi.fn();
+    const stageReleaseSpy = vi.fn();
     const divCaptureSpy = vi.fn();
+    const divReleaseSpy = vi.fn();
     const svgCaptureSpy = vi.fn();
+    stage.setPointerCapture = stageCaptureSpy;
+    stage.releasePointerCapture = stageReleaseSpy;
     disc1.setPointerCapture = divCaptureSpy;
-    disc1.releasePointerCapture = vi.fn();
+    disc1.releasePointerCapture = divReleaseSpy;
     (hit1 as unknown as { setPointerCapture: typeof vi.fn }).setPointerCapture = svgCaptureSpy;
 
     sendPointer(hit1, "pointerdown", { pointerId: 6, pointerType: "touch", button: 0, clientX: 320, clientY: 240 });
-    sendPointer(window, "pointermove", { pointerId: 6, pointerType: "touch", clientX: 323, clientY: 262 });
-    // Vertical touch drag enters Phase A pull instead of aborting on mobile
+
+    // Small <= 3px tap wobble stays cancel-free; > 3px vertical touchmove immediately prevents native scroll even while pending
+    const tinyTouch = new Event("touchmove", { cancelable: true });
+    Object.defineProperty(tinyTouch, "touches", { value: [{ clientX: 320, clientY: 242 }] });
+    act(() => {
+      window.dispatchEvent(tinyTouch);
+    });
+    expect(tinyTouch.defaultPrevented).toBe(false);
+
+    const earlyVerticalTouch = new Event("touchmove", { cancelable: true });
+    Object.defineProperty(earlyVerticalTouch, "touches", { value: [{ clientX: 320, clientY: 246 }] });
+    act(() => {
+      window.dispatchEvent(earlyVerticalTouch);
+    });
+    expect(earlyVerticalTouch.defaultPrevented).toBe(true);
+
+    sendPointer(window, "pointermove", { pointerId: 6, pointerType: "touch", clientX: 320, clientY: 262 });
+    // Pure vertical touch drag enters Phase A pull instead of aborting on mobile
     expect(disc1.classList.contains("is-dragging")).toBe(true);
     expect(document.body.classList.contains("is-vinyl-dragging")).toBe(true);
-    expect(divCaptureSpy).toHaveBeenCalledWith(6);
+    expect(stageCaptureSpy).toHaveBeenCalledWith(6);
+    expect(divCaptureSpy).not.toHaveBeenCalled();
     expect(svgCaptureSpy).not.toHaveBeenCalled();
 
     // Belt-and-suspenders passive:false touchmove listener cancels native scroll during active touch drag
@@ -537,14 +560,17 @@ describe("VinylStage drag pull-out", () => {
     });
     expect(touchMoveEv.defaultPrevented).toBe(true);
 
-    sendPointer(window, "pointermove", { pointerId: 6, pointerType: "touch", clientX: 325, clientY: 330 });
+    sendPointer(window, "pointermove", { pointerId: 6, pointerType: "touch", clientX: 320, clientY: 300 });
     expect(screen.getByTestId("vinyl-drag-portal")).toBeInTheDocument();
 
-    sendPointer(window, "pointerup", { pointerId: 6, pointerType: "touch", clientX: 325, clientY: 330 });
+    sendPointer(window, "pointerup", { pointerId: 6, pointerType: "touch", clientX: 320, clientY: 300 });
+    expect(stageReleaseSpy).toHaveBeenCalledWith(6);
+    expect(divReleaseSpy).not.toHaveBeenCalled();
     expect(onSelect).toHaveBeenCalledWith(1);
 
     // After pointerup, touchmove listener is detached
     const afterEv = new Event("touchmove", { cancelable: true });
+    Object.defineProperty(afterEv, "touches", { value: [{ clientX: 320, clientY: 320 }] });
     act(() => {
       window.dispatchEvent(afterEv);
     });

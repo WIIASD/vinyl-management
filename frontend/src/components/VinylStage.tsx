@@ -58,6 +58,7 @@ interface ActiveDragState {
   idx: number;
   el: HTMLDivElement;
   hitEl: SVGCircleElement;
+  captureEl: HTMLElement | null;
   wasFront: boolean;
   phase: "pending" | "pull" | "portal";
   startClientX: number;
@@ -374,9 +375,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       document.body.classList.remove("is-vinyl-dragging");
 
       if (drag) {
-        if (drag.captured && typeof drag.el.releasePointerCapture === "function") {
+        if (drag.captured && drag.captureEl && typeof drag.captureEl.releasePointerCapture === "function") {
           try {
-            drag.el.releasePointerCapture(drag.pointerId);
+            drag.captureEl.releasePointerCapture(drag.pointerId);
           } catch {
             // Ignore if capture was already released
           }
@@ -894,6 +895,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         return;
       }
 
+      if (e.pointerType === "mouse" && e.cancelable) {
+        e.preventDefault();
+      }
       clearJustDraggedTimer();
       justDraggedRef.current = false;
 
@@ -933,6 +937,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         idx: i,
         el,
         hitEl: e.currentTarget,
+        captureEl: null,
         wasFront,
         phase: "pending",
         startClientX: e.clientX,
@@ -963,8 +968,19 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       let touchMoveAttached = false;
       const onWindowTouchMove = (ev: TouchEvent) => {
         const cur = dragStateRef.current;
-        if (!cur || cur.pointerType !== "touch" || cur.phase === "pending") return;
-        if (ev.cancelable) ev.preventDefault();
+        if (!cur || cur.pointerType !== "touch") return;
+        if (cur.phase !== "pending") {
+          if (ev.cancelable) ev.preventDefault();
+          return;
+        }
+        const t = ev.touches?.[0];
+        if (
+          t &&
+          Math.hypot(t.clientX - cur.startClientX, t.clientY - cur.startClientY) > 3 &&
+          ev.cancelable
+        ) {
+          ev.preventDefault();
+        }
       };
 
       const ensureTouchMoveLock = () => {
@@ -1019,10 +1035,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         if (cur.phase === "pending") {
           if (pullDist <= DRAG_THRESHOLD_PX) return;
 
-          // Capture on HTML container (not SVG circle) for reliable Android Chrome touch dragging
-          if (typeof cur.el.setPointerCapture === "function") {
+          // Capture on always-visible .sleeve-stage so hiding .vinyl-disc during portal handoff never triggers pointercancel
+          const captureTarget = stageRef.current;
+          if (captureTarget && typeof captureTarget.setPointerCapture === "function") {
             try {
-              cur.el.setPointerCapture(cur.pointerId);
+              captureTarget.setPointerCapture(cur.pointerId);
+              cur.captureEl = captureTarget;
               cur.captured = true;
             } catch {
               // Fall back cleanly to window listeners
@@ -1122,9 +1140,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         dragStateRef.current = null;
         document.body.classList.remove("is-vinyl-dragging");
 
-        if (cur.captured && typeof cur.el.releasePointerCapture === "function") {
+        if (cur.captured && cur.captureEl && typeof cur.captureEl.releasePointerCapture === "function") {
           try {
-            cur.el.releasePointerCapture(cur.pointerId);
+            cur.captureEl.releasePointerCapture(cur.pointerId);
           } catch {
             // Ignore already released capture
           }
@@ -1523,6 +1541,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       };
 
       detachWindowListenersRef.current = detach;
+      ensureTouchMoveLock();
       window.addEventListener("pointermove", onWindowPointerMove, { passive: false });
       window.addEventListener("pointerup", onWindowPointerUp);
       window.addEventListener("pointercancel", onWindowPointerUp);
