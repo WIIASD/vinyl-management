@@ -1120,3 +1120,163 @@ def test_song_search_and_per_track_set_clear_api_routes(tmp_path: Path) -> None:
         assert del_ok.json()["meta"]["matched_tracks"] == 0
         assert del_ok.json()["meta"]["status"] == "unmatched"
         assert del_ok.json()["tracklist"][1]["preview_url"] is None
+
+
+def test_backfill_targets_missing_and_partial_and_reports_immediate_progress(
+    tmp_path: Path,
+) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    for idx, (rid, title) in enumerate(
+        [
+            (3001, "Unchecked Album"),
+            (3002, "Unmatched Album"),
+            (3003, "Partial Album"),
+            (3004, "Matched Album"),
+            (3005, "Manual Unmatched Album"),
+        ],
+        start=1,
+    ):
+        store.upsert_release(
+            {
+                "instance_id": idx,
+                "release_id": rid,
+                "folder_id": 1,
+                "date_added": f"2026-01-0{idx}T00:00:00Z",
+                "rating": 0,
+                "title": title,
+                "artists": ["Artist"],
+                "year": 2024,
+                "genres": ["Rock"],
+                "styles": ["Indie"],
+                "labels": [{"name": "Label", "catno": f"L-{idx}"}],
+                "formats": [{"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["LP"]}],
+                "cover_image": None,
+                "thumb": None,
+                "tracklist": [
+                    {"position": "A1", "title": f"Track {idx}", "duration": "3:00", "type": "track"}
+                ],
+                "videos": [],
+            }
+        )
+    # Duplicate instance of 3001 to verify release_id deduplication
+    store.upsert_release(
+        {
+            "instance_id": 99,
+            "release_id": 3001,
+            "folder_id": 1,
+            "date_added": "2026-01-09T00:00:00Z",
+            "rating": 0,
+            "title": "Unchecked Album",
+            "artists": ["Artist"],
+            "year": 2024,
+            "genres": ["Rock"],
+            "styles": ["Indie"],
+            "labels": [{"name": "Label", "catno": "L-1"}],
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "Track 1", "duration": "3:00", "type": "track"}
+            ],
+            "videos": [],
+        }
+    )
+
+    def _meta(rid: int, status: str, *, manual: bool = False, matched: int = 0) -> dict:
+        return {
+            "release_id": rid,
+            "status": status,
+            "provider": "itunes",
+            "itunes_collection_id": None,
+            "itunes_collection_name": None,
+            "storefront": "us",
+            "matched_tracks": matched,
+            "total_tracks": 1,
+            "manual": manual,
+            "checked_at": "2026-01-10T00:00:00Z",
+        }
+
+    store.replace_release_track_previews(3002, _meta(3002, "unmatched"), [])
+    store.replace_release_track_previews(3003, _meta(3003, "partial", matched=1), [])
+    store.replace_release_track_previews(3004, _meta(3004, "matched", matched=1), [])
+    store.replace_release_track_previews(3005, _meta(3005, "unmatched", manual=True), [])
+
+    queried_terms: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        term = request.url.params.get("term") or ""
+        queried_terms.append(term)
+        return httpx.Response(200, json={"results": []})
+
+    service = PreviewService(store, transport=httpx.MockTransport(handler), min_interval_seconds=0)
+
+    # force=False targets non-manual unchecked, unmatched, and partial; skips matched and manual
+    target_ids = [int(r["release_id"]) for r in service._collect_backfill_targets(force=False)]
+    assert sorted(target_ids) == [3001, 3002, 3003]
+
+    # force=True includes matched non-manual release while still protecting manual=True
+    force_ids = [int(r["release_id"]) for r in service._collect_backfill_targets(force=True)]
+    assert sorted(force_ids) == [3001, 3002, 3003, 3004]
+
+    async def _run_unit_start() -> dict:
+        started = service.start_backfill(force=False)
+        assert started["progress"]["running"] is True
+        assert started["progress"]["total"] == 3
+        assert started["progress"]["processed"] == 0
+        task = service._backfill_task
+        assert task is not None
+        await task
+        return started
+
+    asyncio.run(_run_unit_start())
+    assert service.progress.running is False
+    assert service.progress.processed == 3
+    assert service.progress.total == 3
+    assert not any("Matched Album" in t for t in queried_terms)
+    assert not any("Manual Unmatched Album" in t for t in queried_terms)
+    assert any("Unchecked Album" in t for t in queried_terms)
+    assert any("Unmatched Album" in t for t in queried_terms)
+    assert any("Partial Album" in t for t in queried_terms)
+
+    # API route returns HTTP 202 with running=True and exact total immediately
+    assert store.get_release_preview_meta(3001)["status"] == "unmatched"
+    store.replace_release_track_previews(3002, _meta(3002, "unmatched"), [])
+    store.replace_release_track_previews(3003, _meta(3003, "partial", matched=1), [])
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    app.state.preview_service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    with TestClient(app) as client:
+        resp = client.post("/api/previews/backfill?force=false")
+        assert resp.status_code == 202
+        body = resp.json()
+        assert body["progress"]["running"] is True
+        assert body["progress"]["total"] == 3
+
+    # When all non-manual releases are matched, return running=False and total=0
+    for rid in (3001, 3002, 3003, 3004):
+        store.replace_release_track_previews(rid, _meta(rid, "matched", matched=1), [])
+    app_done = create_app(settings=settings, store=store)
+    app_done.state.preview_service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    with TestClient(app_done) as client:
+        resp_done = client.post("/api/previews/backfill?force=false")
+        assert resp_done.status_code == 202
+        done_body = resp_done.json()
+        assert done_body["progress"]["running"] is False
+        assert done_body["progress"]["total"] == 0
