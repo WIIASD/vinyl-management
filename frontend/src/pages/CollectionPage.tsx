@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { ReleaseTable } from "../components/ReleaseTable";
@@ -107,11 +108,21 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
   { value: "other", label: "Other" },
 ];
 
+const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
+
 function getShelfCols(): number {
   if (typeof window === "undefined") return 4;
   if (window.innerWidth < 640) return 2;
   if (window.innerWidth < 980) return 3;
   return 4;
+}
+
+function getIsMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia(MOBILE_FILTERS_QUERY).matches;
+  }
+  return window.innerWidth < 640;
 }
 
 function WalnutShelfGrid({
@@ -300,6 +311,7 @@ export function CollectionPage({
     updateViewState((s) => ({ ...s, viewMode: value }));
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
   const [filterOpen, setFilterOpen] = useState(false);
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
@@ -308,6 +320,8 @@ export function CollectionPage({
   const [isShelfTransitioning, setIsShelfTransitioning] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
   const shelfStageRef = useRef<HTMLDivElement>(null);
   const pendingShelfTransitionRef = useRef<ShelfTransitionSnapshot | null>(null);
   const activeShelfTransitionRef = useRef<ShelfTransitionHandle | null>(null);
@@ -377,20 +391,48 @@ export function CollectionPage({
   } = useSlidingPill<GroupMode>(groupBy);
 
   useEffect(() => {
-    const onResize = () => setShelfCols(getShelfCols());
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const syncViewport = () => {
+      setShelfCols(getShelfCols());
+      setIsMobileViewport(getIsMobileViewport());
+    };
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    const mq =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia(MOBILE_FILTERS_QUERY)
+        : null;
+    if (mq?.addEventListener) {
+      mq.addEventListener("change", syncViewport);
+    }
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+      if (mq?.removeEventListener) {
+        mq.removeEventListener("change", syncViewport);
+      }
+    };
+  }, []);
+
+  const closeFilters = useCallback((restoreFocus = false) => {
+    setFilterOpen(false);
+    if (restoreFocus) {
+      filterButtonRef.current?.focus();
+    }
   }, []);
 
   useEffect(() => {
     if (!filterOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (filterAnchorRef.current && !filterAnchorRef.current.contains(e.target as Node)) {
-        setFilterOpen(false);
+      const target = e.target as Node;
+      if (
+        (filterAnchorRef.current && filterAnchorRef.current.contains(target)) ||
+        (filterPanelRef.current && filterPanelRef.current.contains(target))
+      ) {
+        return;
       }
+      setFilterOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFilterOpen(false);
+      if (e.key === "Escape") closeFilters(true);
     };
     document.addEventListener("click", onDocClick);
     window.addEventListener("keydown", onKey);
@@ -398,7 +440,7 @@ export function CollectionPage({
       document.removeEventListener("click", onDocClick);
       window.removeEventListener("keydown", onKey);
     };
-  }, [filterOpen]);
+  }, [filterOpen, closeFilters]);
 
   const flaggedCoversCount = useMemo(
     () => items.filter((item) => item.cover_audit?.status === "flagged").length,
@@ -778,7 +820,262 @@ export function CollectionPage({
   ]);
 
   const selectCls =
-    "w-full rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
+    "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
+
+  const filterDialogNode = (
+    <div
+      ref={filterPanelRef}
+      role="dialog"
+      aria-label="Filter and sort collection"
+      aria-modal={isMobileViewport && filterOpen ? true : undefined}
+      onClick={(e) => e.stopPropagation()}
+      className={`filter-popover ${filterOpen ? "is-open" : ""}`}
+    >
+      <div className="filter-popover-header">
+        <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f2ece1]">
+          Filters &amp; Sort
+        </span>
+        <button
+          type="button"
+          aria-label="Close filters"
+          onClick={() => closeFilters(true)}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(242,236,225,0.13)] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="filter-popover-body">
+        {groupBy === "none" && topStyles.length > 0 && (
+          <div>
+            <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
+              Style
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setStyleFilter("ALL")}
+                className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
+                  styleFilter === "ALL"
+                    ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
+                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                }`}
+              >
+                All Styles
+              </button>
+              {topStyles.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
+                  className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
+                    styleFilter === style
+                      ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
+                      : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                  }`}
+                >
+                  {style}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Franchise
+            </div>
+            <select
+              aria-label="Filter by franchise"
+              value={seriesFilter}
+              onChange={(e) => setSeriesFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Franchises</option>
+              <option value="__UNTAGGED__">Standalone / Untagged</option>
+              {seriesCounts.map(([name, count]) => (
+                <option key={name} value={name}>
+                  {name} ({count})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Artist
+            </div>
+            <select
+              aria-label="Filter by artist"
+              value={artistFilter}
+              onChange={(e) => setArtistFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Artists</option>
+              {artistCounts.map((entry) => (
+                <option key={entry.display} value={entry.display}>
+                  {entry.display} ({entry.count})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Genre
+            </div>
+            <select
+              aria-label="Filter by genre"
+              value={genreFilter}
+              onChange={(e) => setGenreFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Genres</option>
+              {facets.genres.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Format
+            </div>
+            <select
+              aria-label="Filter by format"
+              value={formatFilter}
+              onChange={(e) => setFormatFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Formats</option>
+              {facets.formats.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Retailer
+            </div>
+            <select
+              aria-label="Filter by retailer"
+              value={retailerFilter}
+              onChange={(e) => setRetailerFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Retailers</option>
+              {facets.retailers.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Rating
+            </div>
+            <select
+              aria-label="Filter by rating"
+              value={minRating}
+              onChange={(e) => setMinRating(Number(e.target.value))}
+              className={selectCls}
+            >
+              <option value={0}>Any Rating</option>
+              <option value={5}>5 Stars</option>
+              <option value={4}>4+ Stars</option>
+              <option value={3}>3+ Stars</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="min-w-0">
+          <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+            Purchase Status
+          </div>
+          <select
+            aria-label="Filter by purchase status"
+            value={purchaseFilter}
+            onChange={(e) =>
+              setPurchaseFilter(e.target.value as CollectionPurchaseFilter)
+            }
+            className={selectCls}
+          >
+            <option value="ALL">All Purchase Status</option>
+            <option value="PRICED">Has Purchase Data</option>
+            <option value="MISSING">Missing Purchase Data</option>
+            <option value="MISSING_RECEIPT">Missing Receipt</option>
+            <option value="HAS_RECEIPT">Has Archived Receipt</option>
+            <option value="NO_RECEIPT">No Receipt (In-Person)</option>
+            <option value="MISSING_DATE">Missing Purchase Date</option>
+          </select>
+        </div>
+
+        <div className="min-w-0">
+          <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+            Sort Order
+          </div>
+          <div className="flex min-w-0 items-center gap-2">
+            <select
+              aria-label="Sort by"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className={`${selectCls} flex-1`}
+            >
+              <option value="date_added">Recently Added</option>
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="year">Release Year</option>
+              <option value="paid">Price Paid</option>
+              <option value="value">Market Value</option>
+              <option value="gain_usd">Gain ($)</option>
+              <option value="gain_pct">Gain (%)</option>
+              <option value="rating">Rating</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+              title={`Sort ${sortDir === "asc" ? "ascending" : "descending"}`}
+              aria-label="Toggle sort direction"
+              className="shrink-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
+            >
+              {sortDir === "asc" ? (
+                <ArrowUpNarrowWide className="h-3.5 w-3.5" />
+              ) : (
+                <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="filter-popover-footer font-mono text-[10px] text-[#796d5e] tabular-nums">
+        <span>
+          {filtered.length} / {items.length} shown
+        </span>
+        <div className="flex items-center gap-3">
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
+            >
+              Clear filters
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => closeFilters(true)}
+            className="filter-popover-done rounded-[2px] bg-[#d6a054] px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] hover:bg-[#e1ae64]"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -910,6 +1207,7 @@ export function CollectionPage({
             {/* Collapsible #1d1915 Filters Popover (mounted for keyboard & a11y testability) */}
             <div ref={filterAnchorRef} className="relative">
               <button
+                ref={filterButtonRef}
                 type="button"
                 aria-expanded={filterOpen}
                 onClick={(e) => {
@@ -931,231 +1229,20 @@ export function CollectionPage({
                 )}
               </button>
 
-              <div
-                role="dialog"
-                aria-label="Filter and sort collection"
-                onClick={(e) => e.stopPropagation()}
-                className={`filter-popover space-y-4 ${filterOpen ? "is-open" : ""}`}
-              >
-                {groupBy === "none" && topStyles.length > 0 && (
-                  <div>
-                    <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
-                      Style
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setStyleFilter("ALL")}
-                        className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                          styleFilter === "ALL"
-                            ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                            : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                        }`}
-                      >
-                        All Styles
-                      </button>
-                      {topStyles.map((style) => (
-                        <button
-                          key={style}
-                          type="button"
-                          onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
-                          className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                            styleFilter === style
-                              ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                              : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                          }`}
-                        >
-                          {style}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                      Franchise
-                    </div>
-                    <select
-                      aria-label="Filter by franchise"
-                      value={seriesFilter}
-                      onChange={(e) => setSeriesFilter(e.target.value)}
-                      className={selectCls}
-                    >
-                      <option value="ALL">All Franchises</option>
-                      <option value="__UNTAGGED__">Standalone / Untagged</option>
-                      {seriesCounts.map(([name, count]) => (
-                        <option key={name} value={name}>
-                          {name} ({count})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                      Artist
-                    </div>
-                    <select
-                      aria-label="Filter by artist"
-                      value={artistFilter}
-                      onChange={(e) => setArtistFilter(e.target.value)}
-                      className={selectCls}
-                    >
-                      <option value="ALL">All Artists</option>
-                      {artistCounts.map((entry) => (
-                        <option key={entry.display} value={entry.display}>
-                          {entry.display} ({entry.count})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                      Genre
-                    </div>
-                    <select
-                      aria-label="Filter by genre"
-                      value={genreFilter}
-                      onChange={(e) => setGenreFilter(e.target.value)}
-                      className={selectCls}
-                    >
-                      <option value="ALL">All Genres</option>
-                      {facets.genres.map((g) => (
-                        <option key={g} value={g}>
-                          {g}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                      Format
-                    </div>
-                    <select
-                      aria-label="Filter by format"
-                      value={formatFilter}
-                      onChange={(e) => setFormatFilter(e.target.value)}
-                      className={selectCls}
-                    >
-                      <option value="ALL">All Formats</option>
-                      {facets.formats.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                      Retailer
-                    </div>
-                    <select
-                      aria-label="Filter by retailer"
-                      value={retailerFilter}
-                      onChange={(e) => setRetailerFilter(e.target.value)}
-                      className={selectCls}
-                    >
-                      <option value="ALL">All Retailers</option>
-                      {facets.retailers.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                      Rating
-                    </div>
-                    <select
-                      aria-label="Filter by rating"
-                      value={minRating}
-                      onChange={(e) => setMinRating(Number(e.target.value))}
-                      className={selectCls}
-                    >
-                      <option value={0}>Any Rating</option>
-                      <option value={5}>5 Stars</option>
-                      <option value={4}>4+ Stars</option>
-                      <option value={3}>3+ Stars</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                    Purchase Status
-                  </div>
-                  <select
-                    aria-label="Filter by purchase status"
-                    value={purchaseFilter}
-                    onChange={(e) =>
-                      setPurchaseFilter(e.target.value as CollectionPurchaseFilter)
-                    }
-                    className={selectCls}
-                  >
-                    <option value="ALL">All Purchase Status</option>
-                    <option value="PRICED">Has Purchase Data</option>
-                    <option value="MISSING">Missing Purchase Data</option>
-                    <option value="MISSING_RECEIPT">Missing Receipt</option>
-                    <option value="HAS_RECEIPT">Has Archived Receipt</option>
-                    <option value="NO_RECEIPT">No Receipt (In-Person)</option>
-                    <option value="MISSING_DATE">Missing Purchase Date</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                    Sort Order
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      aria-label="Sort by"
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as SortKey)}
-                      className={selectCls}
-                    >
-                      <option value="date_added">Recently Added</option>
-                      <option value="title">Title</option>
-                      <option value="artist">Artist</option>
-                      <option value="year">Release Year</option>
-                      <option value="paid">Price Paid</option>
-                      <option value="value">Market Value</option>
-                      <option value="gain_usd">Gain ($)</option>
-                      <option value="gain_pct">Gain (%)</option>
-                      <option value="rating">Rating</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-                      title={`Sort ${sortDir === "asc" ? "ascending" : "descending"}`}
-                      aria-label="Toggle sort direction"
-                      className="rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
-                    >
-                      {sortDir === "asc" ? (
-                        <ArrowUpNarrowWide className="h-3.5 w-3.5" />
-                      ) : (
-                        <ArrowDownWideNarrow className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-[rgba(242,236,225,0.08)] pt-3 font-mono text-[10px] text-[#796d5e] tabular-nums">
-                  <span>
-                    {filtered.length} / {items.length} shown
-                  </span>
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      onClick={clearFilters}
-                      className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
-                    >
-                      Clear filters
-                    </button>
-                  )}
-                </div>
-              </div>
+              {isMobileViewport && typeof document !== "undefined"
+                ? createPortal(
+                    <>
+                      <div
+                        aria-hidden="true"
+                        data-testid="filter-popover-backdrop"
+                        onClick={() => closeFilters(false)}
+                        className={`filter-popover-backdrop ${filterOpen ? "is-open" : ""}`}
+                      />
+                      {filterDialogNode}
+                    </>,
+                    document.body,
+                  )
+                : filterDialogNode}
             </div>
           </div>
         </div>

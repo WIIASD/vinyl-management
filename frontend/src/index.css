@@ -256,6 +256,10 @@
 /* =========================================================
    FILTER POPOVER (#1d1915 elevated work zone, zero blur)
    ========================================================= */
+.filter-popover-backdrop {
+  display: none;
+}
+
 .filter-popover {
   position: absolute;
   top: calc(100% + 10px);
@@ -263,6 +267,7 @@
   width: min(352px, calc(100vw - 32px));
   max-height: min(74vh, 560px);
   overflow-y: auto;
+  overflow-x: hidden;
   background: #1d1915;
   border: 1px solid rgba(242, 236, 225, 0.16);
   border-radius: 3px;
@@ -287,6 +292,120 @@
   transform: translateY(0) scale(1);
   pointer-events: auto;
   visibility: visible;
+}
+
+.filter-popover-header {
+  display: none;
+}
+
+.filter-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.filter-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid rgba(242, 236, 225, 0.08);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.filter-popover-done {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .filter-popover-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(12, 10, 8, 0.74);
+    overscroll-behavior: contain;
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transition:
+      opacity 160ms var(--ease-fluid),
+      visibility 160ms ease;
+  }
+
+  .filter-popover-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  .filter-popover {
+    position: fixed;
+    top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
+    left: 16px;
+    right: 16px;
+    bottom: auto;
+    width: auto;
+    max-width: 420px;
+    max-height: min(
+      620px,
+      calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
+    );
+    margin-left: auto;
+    margin-right: auto;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: 60;
+    transform-origin: center center;
+    transform: translate3d(0, calc(-50% + 10px), 0) scale(0.98);
+  }
+
+  .filter-popover.is-open {
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+
+  .filter-popover-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+    padding: 13px 16px;
+    border-bottom: 1px solid rgba(242, 236, 225, 0.08);
+  }
+
+  .filter-popover-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 16px;
+    gap: 14px;
+  }
+
+  .filter-popover-footer {
+    flex-shrink: 0;
+    margin-top: 0;
+    padding: 12px 16px;
+  }
+
+  .filter-popover-done {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-popover,
+  .filter-popover-backdrop {
+    transition: none !important;
+  }
 }
 
 /* =========================================================
