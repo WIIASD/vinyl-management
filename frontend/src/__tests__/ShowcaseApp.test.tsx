@@ -150,4 +150,47 @@ describe("ShowcaseApp", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it("exits right-side content and disc-focus panel immediately on close without re-showing hidden overview", async () => {
+    const originalInnerWidth = window.innerWidth;
+    const originalAnimate = Element.prototype.animate;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    // Simulate a pending WAAPI disc retraction so we inspect DOM state during retraction
+    const animateMock = vi.fn(() => ({
+      onfinish: null,
+      finished: new Promise(() => {}),
+      cancel: vi.fn(),
+    }));
+    Element.prototype.animate = animateMock as unknown as typeof Element.prototype.animate;
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+
+      // Focus LP 1, then immediately click Back to Collection
+      await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      expect(focusPanel).toHaveClass("disc-focus-enter");
+
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+
+      // During disc retraction, disc-focus-panel exits immediately and hidden overview stays hidden
+      expect(screen.getByTestId("disc-focus-panel")).toHaveClass("release-exit-content");
+      expect(screen.getByTestId("disc-focus-panel")).not.toHaveClass("disc-focus-enter");
+      expect(screen.getByTestId("release-hero-meta")).toHaveClass("release-exit-content");
+      expect(screen.getByTestId("release-hero-meta").parentElement).toHaveClass("hidden");
+    } finally {
+      Element.prototype.animate = originalAnimate;
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
 });
