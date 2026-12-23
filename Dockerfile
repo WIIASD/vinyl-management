@@ -6,7 +6,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 COPY frontend/ ./
-RUN npm run typecheck && npm test && npm run build
+RUN npm run typecheck && npm test && npm run build && npm run build:showcase
 
 # Stage 2: Run backend unit tests at image build time
 FROM python:3.12-slim AS backend-test
@@ -25,13 +25,15 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
-    STATIC_DIR=/app/static
+    STATIC_DIR=/app/static \
+    SHOWCASE_DIST_DIR=/app/showcase-dist
 
 COPY backend/pyproject.toml ./pyproject.toml
 RUN pip install --no-cache-dir .
 
 COPY backend/app ./app
 COPY --from=frontend-build /frontend/dist ./static
+COPY --from=frontend-build /frontend/dist-showcase ./showcase-dist
 COPY --from=backend-test /tmp/.backend-tests-passed /tmp/.backend-tests-passed
 RUN rm -f /tmp/.backend-tests-passed && mkdir -p /data
 

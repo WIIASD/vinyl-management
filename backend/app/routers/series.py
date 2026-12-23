@@ -75,6 +75,7 @@ async def trigger_series_auto_tag(
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    request.app.state.showcase_exporter.schedule_export()
     return SeriesAutoTagResponse(**result)
 
 
@@ -106,6 +107,7 @@ async def set_release_series(
         if name
         else None
     )
+    request.app.state.showcase_exporter.schedule_export()
     return ReleaseSeriesResponse(release_id=release_id, series=tag)
 
 
@@ -126,6 +128,7 @@ async def rename_series(
     )
     if updated == 0:
         raise HTTPException(status_code=404, detail=f"Series {old_name!r} not found")
+    request.app.state.showcase_exporter.schedule_export()
     return SeriesRenameResponse(
         old_name=old_name,
         new_name=new_name or None,

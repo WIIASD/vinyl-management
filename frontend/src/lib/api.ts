@@ -37,6 +37,7 @@ import type {
   WantlistMonitorStatus,
   WantlistWatchUpdate,
 } from "../types";
+import type { ShowcaseStatusResponse } from "../showcaseTypes";
 
 const CSRF_COOKIE_NAME = "vinyl_csrf";
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -395,4 +396,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  getShowcaseStatus: () => request<ShowcaseStatusResponse>("/api/showcase/status"),
+  triggerShowcaseExport: () =>
+    request<ShowcaseStatusResponse>("/api/showcase/export", { method: "POST" }),
 };

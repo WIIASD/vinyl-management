@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from app.db import VinylStore, parse_notes_fields, utc_now_iso
@@ -30,12 +30,14 @@ class SyncService:
         username: str | None = None,
         timezone_name: str = "UTC",
         enable_scheduler: bool = True,
+        on_collection_changed: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
         self.client = discogs_client
         self.username = username
         self.timezone_name = timezone_name
         self.enable_scheduler = enable_scheduler
+        self.on_collection_changed = on_collection_changed
         self.wantlist_monitor: Any = None
         self._lock = asyncio.Lock()
         self._active_task: asyncio.Task[Any] | None = None
@@ -431,6 +433,11 @@ class SyncService:
                     new_releases=new_releases,
                     error_message=error_msg,
                 )
+                if self.on_collection_changed is not None and job_type in ("light", "full"):
+                    try:
+                        self.on_collection_changed()
+                    except Exception:
+                        logger.exception("on_collection_changed callback failed")
                 self._set_progress(running=False, message="Sync complete")
                 return run
             except Exception as exc:

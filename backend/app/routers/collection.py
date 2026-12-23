@@ -376,6 +376,7 @@ async def delete_release(
     store.delete_release_by_instance(int(rel["instance_id"]))
     if delete_purchase:
         store.delete_purchase(release_id)
+    request.app.state.showcase_exporter.schedule_export()
     return Response(status_code=204)
 
 
@@ -435,6 +436,7 @@ async def upsert_pressing_override(
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
     discs = [{**d.model_dump(), "label": d.label.strip()} for d in payload.discs]
     saved = store.upsert_pressing_override(release_id, payload.packaging, discs)
+    request.app.state.showcase_exporter.schedule_export()
     return PressingOverrideResponse(
         release_id=release_id,
         override=PressingOverrideRecord(**saved),
@@ -450,6 +452,7 @@ async def delete_pressing_override(
     if not store.get_release_by_id(release_id):
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
     store.delete_pressing_override(release_id)
+    request.app.state.showcase_exporter.schedule_export()
     return PressingOverrideResponse(release_id=release_id, override=None)
 
 

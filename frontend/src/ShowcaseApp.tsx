@@ -1,0 +1,1238 @@
+import {
+  ArrowDownWideNarrow,
+  ArrowUp,
+  ArrowUpNarrowWide,
+  ChevronDown,
+  ChevronRight,
+  Grid3x3,
+  List,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ReleaseTable } from "./components/ReleaseTable";
+import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
+import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
+import { extractCleanArtists, extractFormatTags } from "./lib/format";
+import { mediaTypeLabel } from "./lib/mediaType";
+import {
+  captureShelfSnapshot,
+  getGroupDirection,
+  runShelfTransition,
+  type ShelfTransitionHandle,
+  type ShelfTransitionSnapshot,
+} from "./lib/shelfTransition";
+import { prefersReducedMotion } from "./lib/useAnimatedMount";
+import { useSlidingPill } from "./lib/useSlidingPill";
+import { warmSharedVinylOverlays } from "./lib/vinylTexture";
+import type {
+  ShowcaseCollectionData,
+  ShowcaseRelease,
+  ShowcaseSortKey,
+} from "./showcaseTypes";
+import type { CollectionGroupMode, ReleaseTransitionOrigin, SeriesMediaType } from "./types";
+
+const VARIOUS_ARTIST_NAMES = new Set(["various", "various artists"]);
+const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }> = [
+  { value: "ALL", label: "All Types" },
+  { value: "anime", label: "Anime" },
+  { value: "game", label: "Game" },
+  { value: "movie", label: "Movie" },
+  { value: "tv", label: "TV" },
+  { value: "other", label: "Other" },
+];
+const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
+
+interface GroupedSection {
+  key: string;
+  title: string;
+  mediaType?: SeriesMediaType;
+  items: ShowcaseRelease[];
+}
+
+function getShelfCols(): number {
+  if (typeof window === "undefined") return 4;
+  if (window.innerWidth < 640) return 2;
+  if (window.innerWidth < 980) return 3;
+  return 4;
+}
+
+function getIsMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia(MOBILE_FILTERS_QUERY).matches;
+  }
+  return window.innerWidth < 640;
+}
+
+function parseReleaseHash(): number | null {
+  const parts = window.location.hash
+    .replace(/^#\/?/, "")
+    .split("?")[0]
+    .toLowerCase()
+    .split("/");
+  if (parts[0] === "release" && parts[1]) {
+    const parsed = Number.parseInt(parts[1], 10);
+    if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === parts[1]) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+export function ShowcaseApp() {
+  const [data, setData] = useState<ShowcaseCollectionData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [query, setQuery] = useState("");
+  const [styleFilter, setStyleFilter] = useState("ALL");
+  const [genreFilter, setGenreFilter] = useState("ALL");
+  const [formatFilter, setFormatFilter] = useState("ALL");
+  const [seriesFilter, setSeriesFilter] = useState("ALL");
+  const [artistFilter, setArtistFilter] = useState("ALL");
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
+  const [groupBy, setGroupBy] = useState<CollectionGroupMode>("none");
+  const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
+  const [showOtherBucket, setShowOtherBucket] = useState(false);
+  const [sortBy, setSortBy] = useState<ShowcaseSortKey>("title");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+
+  const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [isShelfTransitioning, setIsShelfTransitioning] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(() =>
+    parseReleaseHash(),
+  );
+  const [overlayState, setOverlayState] = useState<"closed" | "opening" | "open" | "closing">(
+    () => (parseReleaseHash() !== null ? "open" : "closed"),
+  );
+  const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
+  const [discFocused, setDiscFocused] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const overlayScrollRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const filterAnchorRef = useRef<HTMLDivElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const shelfStageRef = useRef<HTMLDivElement>(null);
+  const pendingShelfTransitionRef = useRef<ShelfTransitionSnapshot | null>(null);
+  const activeShelfTransitionRef = useRef<ShelfTransitionHandle | null>(null);
+  const pendingOriginRef = useRef<ReleaseTransitionOrigin | null>(null);
+  const lastWrittenHashRef = useRef<string | null>(null);
+  const selectedReleaseIdRef = useRef<number | null>(selectedReleaseId);
+  selectedReleaseIdRef.current = selectedReleaseId;
+  const overlayStateRef = useRef(overlayState);
+  overlayStateRef.current = overlayState;
+  const transitionSeqRef = useRef(0);
+  const isShelfTransitioningRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetch("./data/collection.json", { cache: "no-cache" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Could not load collection (${res.status})`);
+        return (await res.json()) as ShowcaseCollectionData;
+      })
+      .then((payload) => {
+        if (cancelled) return;
+        setData(payload);
+        if (payload.title) document.title = payload.title;
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Failed to load collection");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const items = data?.items ?? [];
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+      const id = (
+        window as Window & {
+          requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+          cancelIdleCallback: (id: number) => void;
+        }
+      ).requestIdleCallback(() => warmSharedVinylOverlays(), { timeout: 1000 });
+      return () => {
+        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
+      };
+    }
+    const timer = globalThis.setTimeout(() => warmSharedVinylOverlays(), 400);
+    return () => globalThis.clearTimeout(timer);
+  }, [items.length]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setShelfCols(getShelfCols());
+      setIsMobileViewport(getIsMobileViewport());
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    setShowBackToTop(false);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const next = el.scrollTop > 320;
+      setShowBackToTop((cur) => (cur === next ? cur : next));
+    };
+    onScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [overlayState]);
+
+  const setHashSilently = useCallback((path: string) => {
+    if (window.location.hash === path) return;
+    lastWrittenHashRef.current = path;
+    window.location.hash = path;
+  }, []);
+
+  const openRelease = useCallback(
+    (releaseId: number) => {
+      const origin = pendingOriginRef.current;
+      pendingOriginRef.current = null;
+      const isAlreadyOpen = selectedReleaseIdRef.current !== null;
+      setTransitionOrigin(
+        !isAlreadyOpen && origin && origin.releaseId === releaseId ? origin : null,
+      );
+      setHashSilently(`#/release/${releaseId}`);
+      setOverlayState(isAlreadyOpen ? "open" : "opening");
+      setSelectedReleaseId(releaseId);
+    },
+    [setHashSilently],
+  );
+
+  const requestCloseRelease = useCallback(() => {
+    if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
+    setOverlayState("closing");
+    setHashSilently("#/");
+  }, [setHashSilently]);
+
+  const finishCloseRelease = useCallback(() => {
+    lastWrittenHashRef.current = null;
+    setDiscFocused(false);
+    setSelectedReleaseId(null);
+    setOverlayState("closed");
+    setTransitionOrigin(null);
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => {
+      if (
+        lastWrittenHashRef.current !== null &&
+        window.location.hash === lastWrittenHashRef.current
+      ) {
+        lastWrittenHashRef.current = null;
+        return;
+      }
+      lastWrittenHashRef.current = null;
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      const nextId = parseReleaseHash();
+      if (nextId !== null) {
+        setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
+        setSelectedReleaseId(nextId);
+        return;
+      }
+      if (overlayStateRef.current !== "closing") {
+        setDiscFocused(false);
+        setOverlayState("closed");
+        setSelectedReleaseId(null);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const cancelActiveShelfTransition = useCallback((unlock = true) => {
+    transitionSeqRef.current += 1;
+    pendingShelfTransitionRef.current = null;
+    if (activeShelfTransitionRef.current) {
+      const handle = activeShelfTransitionRef.current;
+      activeShelfTransitionRef.current = null;
+      handle.cancel();
+    }
+    if (unlock) {
+      isShelfTransitioningRef.current = false;
+      setIsShelfTransitioning(false);
+    }
+  }, []);
+
+  useEffect(() => () => cancelActiveShelfTransition(false), [cancelActiveShelfTransition]);
+
+  useLayoutEffect(() => {
+    const snap = pendingShelfTransitionRef.current;
+    if (!snap || !shelfStageRef.current) return;
+    pendingShelfTransitionRef.current = null;
+    const seq = ++transitionSeqRef.current;
+    const handle = runShelfTransition(shelfStageRef.current, snap, () => {
+      if (transitionSeqRef.current !== seq) return;
+      activeShelfTransitionRef.current = null;
+      isShelfTransitioningRef.current = false;
+      setIsShelfTransitioning(false);
+    });
+    activeShelfTransitionRef.current = handle;
+  }, [groupBy, viewMode]);
+
+  const handleGroupSwitch = (nextGroup: CollectionGroupMode) => {
+    if (nextGroup === groupBy) return;
+    if (viewMode === "grid" && shelfStageRef.current && !prefersReducedMotion()) {
+      const dir = getGroupDirection(groupBy, nextGroup);
+      const snap = captureShelfSnapshot(shelfStageRef.current, dir);
+      cancelActiveShelfTransition(false);
+      if (snap) {
+        pendingShelfTransitionRef.current = snap;
+        isShelfTransitioningRef.current = true;
+        setIsShelfTransitioning(true);
+      }
+    } else {
+      cancelActiveShelfTransition();
+    }
+    setGroupBy(nextGroup);
+  };
+
+  const handleSearchChange = (value: string) => {
+    setQuery(value);
+    const scrollEl = scrollContainerRef.current;
+    if (scrollEl && scrollEl.scrollTop > 80) {
+      if (typeof scrollEl.scrollTo === "function") {
+        scrollEl.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      } else {
+        scrollEl.scrollTop = 0;
+      }
+    }
+  };
+
+  const closeFilters = useCallback((restoreFocus = false) => {
+    setFilterOpen(false);
+    if (restoreFocus) {
+      window.setTimeout(() => filterButtonRef.current?.focus(), 0);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        (filterAnchorRef.current && filterAnchorRef.current.contains(target)) ||
+        (filterPanelRef.current && filterPanelRef.current.contains(target))
+      ) {
+        return;
+      }
+      setFilterOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeFilters(true);
+    };
+    document.addEventListener("click", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [filterOpen, closeFilters]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (selectedReleaseIdRef.current !== null) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (
+        e.key === "/" &&
+        document.activeElement?.tagName !== "INPUT" &&
+        document.activeElement?.tagName !== "TEXTAREA" &&
+        document.activeElement?.tagName !== "SELECT"
+      ) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const topStyles = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of items) {
+      for (const s of r.styles) counts.set(s, (counts.get(s) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([name]) => name);
+  }, [items]);
+
+  const seriesCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      if (item.series?.name) {
+        map.set(item.series.name, (map.get(item.series.name) ?? 0) + 1);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [items]);
+
+  const artistCounts = useMemo(() => {
+    const map = new Map<string, { display: string; count: number }>();
+    for (const item of items) {
+      for (const artist of extractCleanArtists(item.artists)) {
+        const key = artist.toLowerCase();
+        const existing = map.get(key);
+        if (existing) existing.count += 1;
+        else map.set(key, { display: artist, count: 1 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.display.localeCompare(b.display));
+  }, [items]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = items.filter((item) => {
+      if (styleFilter !== "ALL" && !item.styles.includes(styleFilter)) return false;
+      if (genreFilter !== "ALL" && !item.genres.includes(genreFilter)) return false;
+      if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
+        return false;
+      }
+      if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
+      if (
+        seriesFilter !== "ALL" &&
+        seriesFilter !== "__UNTAGGED__" &&
+        item.series?.name !== seriesFilter
+      ) {
+        return false;
+      }
+      if (
+        artistFilter !== "ALL" &&
+        !extractCleanArtists(item.artists).some(
+          (a) => a.toLowerCase() === artistFilter.toLowerCase(),
+        )
+      ) {
+        return false;
+      }
+      if (
+        groupBy === "series" &&
+        mediaTypeFilter !== "ALL" &&
+        item.series?.media_type !== mediaTypeFilter
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          item.title,
+          ...item.artists,
+          ...extractCleanArtists(item.artists),
+          item.series?.name || "",
+          item.series?.media_type || "",
+          ...item.labels.map((l) => `${l.name} ${l.catno || ""}`),
+          ...item.styles,
+          ...item.genres,
+          ...item.track_titles,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      switch (sortBy) {
+        case "artist":
+          return (a.artists[0] || "").localeCompare(b.artists[0] || "") * dir;
+        case "year":
+          return ((a.year ?? 0) - (b.year ?? 0)) * dir;
+        case "disc_count":
+          return (a.disc_count - b.disc_count) * dir;
+        default:
+          return a.title.localeCompare(b.title) * dir;
+      }
+    });
+    return list;
+  }, [
+    items,
+    query,
+    styleFilter,
+    genreFilter,
+    formatFilter,
+    seriesFilter,
+    artistFilter,
+    groupBy,
+    mediaTypeFilter,
+    sortBy,
+    sortDir,
+  ]);
+
+  const groupedSections = useMemo(() => {
+    if (groupBy === "none") {
+      return {
+        visibleGroups: [] as GroupedSection[],
+        otherItems: [] as ShowcaseRelease[],
+        otherLabel: "",
+      };
+    }
+
+    const bucketMap = new Map<string, GroupedSection>();
+    const otherItems: ShowcaseRelease[] = [];
+
+    for (const item of filtered) {
+      if (groupBy === "series") {
+        const sName = item.series?.name?.trim();
+        if (!sName) {
+          otherItems.push(item);
+          continue;
+        }
+        const key = sName.toLowerCase();
+        const existing = bucketMap.get(key);
+        if (existing) {
+          existing.items.push(item);
+        } else {
+          bucketMap.set(key, {
+            key,
+            title: sName,
+            mediaType: item.series?.media_type ?? "other",
+            items: [item],
+          });
+        }
+      } else {
+        const artists = extractCleanArtists(item.artists).filter(
+          (a) => !VARIOUS_ARTIST_NAMES.has(a.toLowerCase()),
+        );
+        if (artists.length === 0) {
+          otherItems.push(item);
+          continue;
+        }
+        for (const artist of artists) {
+          const key = artist.toLowerCase();
+          const existing = bucketMap.get(key);
+          if (existing) {
+            existing.items.push(item);
+          } else {
+            bucketMap.set(key, { key, title: artist, items: [item] });
+          }
+        }
+      }
+    }
+
+    const allGroups = Array.from(bucketMap.values()).sort(
+      (a, b) => b.items.length - a.items.length || a.title.localeCompare(b.title),
+    );
+    const visibleGroups: GroupedSection[] = [];
+    for (const grp of allGroups) {
+      if (onlyMultiGroups && grp.items.length < 2) {
+        otherItems.push(...grp.items);
+      } else {
+        visibleGroups.push(grp);
+      }
+    }
+    const dedupedOther = Array.from(
+      new Map(otherItems.map((it) => [it.release_id, it])).values(),
+    );
+    return {
+      visibleGroups,
+      otherItems: dedupedOther,
+      otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Single / Various Artists",
+    };
+  }, [filtered, groupBy, onlyMultiGroups]);
+
+  const activeFilterCount =
+    (styleFilter !== "ALL" ? 1 : 0) +
+    (genreFilter !== "ALL" ? 1 : 0) +
+    (formatFilter !== "ALL" ? 1 : 0) +
+    (seriesFilter !== "ALL" ? 1 : 0) +
+    (artistFilter !== "ALL" ? 1 : 0) +
+    (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0) +
+    (sortBy !== "title" || sortDir !== "asc" ? 1 : 0);
+
+  const hasActiveFilters = activeFilterCount > 0 || query.trim().length > 0;
+
+  const clearFilters = () => {
+    setQuery("");
+    setStyleFilter("ALL");
+    setGenreFilter("ALL");
+    setFormatFilter("ALL");
+    setSeriesFilter("ALL");
+    setArtistFilter("ALL");
+    setMediaTypeFilter("ALL");
+    setSortBy("title");
+    setSortDir("asc");
+  };
+
+  const {
+    containerRef: groupPillRef,
+    setItemRef: setGroupItemRef,
+    pill: groupPill,
+  } = useSlidingPill<CollectionGroupMode>(groupBy, [items.length]);
+
+  const selectedRelease = useMemo(
+    () =>
+      selectedReleaseId !== null
+        ? items.find((r) => r.release_id === selectedReleaseId) ?? null
+        : null,
+    [items, selectedReleaseId],
+  );
+
+  const guardedSelectRelease = useCallback(
+    (releaseId: number) => {
+      if (isShelfTransitioningRef.current) return;
+      openRelease(releaseId);
+    },
+    [openRelease],
+  );
+
+  const guardedPrepareTransition = useCallback((origin: ReleaseTransitionOrigin) => {
+    if (isShelfTransitioningRef.current) return;
+    pendingOriginRef.current = origin;
+  }, []);
+
+  const backToTopVisible = showBackToTop && overlayState === "closed";
+  const selectCls =
+    "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
+
+  const filterDialogNode = (
+    <div
+      ref={filterPanelRef}
+      role="dialog"
+      aria-label="Filter and sort collection"
+      aria-modal={isMobileViewport && filterOpen ? true : undefined}
+      onClick={(e) => e.stopPropagation()}
+      className={`filter-popover ${filterOpen ? "is-open" : ""}`}
+    >
+      <div className="filter-popover-header">
+        <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f2ece1]">
+          Filters &amp; Sort
+        </span>
+        <button
+          type="button"
+          aria-label="Close filters"
+          onClick={() => closeFilters(true)}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(242,236,225,0.13)] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="filter-popover-body">
+        {groupBy === "none" && topStyles.length > 0 && (
+          <div>
+            <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
+              Style
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setStyleFilter("ALL")}
+                className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
+                  styleFilter === "ALL"
+                    ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
+                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                }`}
+              >
+                All Styles
+              </button>
+              {topStyles.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
+                  className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
+                    styleFilter === style
+                      ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
+                      : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                  }`}
+                >
+                  {style}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Franchise
+            </div>
+            <select
+              aria-label="Filter by franchise"
+              value={seriesFilter}
+              onChange={(e) => setSeriesFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Franchises</option>
+              <option value="__UNTAGGED__">Standalone / Untagged</option>
+              {seriesCounts.map(([name, count]) => (
+                <option key={name} value={name}>
+                  {name} ({count})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Artist
+            </div>
+            <select
+              aria-label="Filter by artist"
+              value={artistFilter}
+              onChange={(e) => setArtistFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Artists</option>
+              {artistCounts.map((entry) => (
+                <option key={entry.display} value={entry.display}>
+                  {entry.display} ({entry.count})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Genre
+            </div>
+            <select
+              aria-label="Filter by genre"
+              value={genreFilter}
+              onChange={(e) => setGenreFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Genres</option>
+              {(data?.facets.genres ?? []).map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Format
+            </div>
+            <select
+              aria-label="Filter by format"
+              value={formatFilter}
+              onChange={(e) => setFormatFilter(e.target.value)}
+              className={selectCls}
+            >
+              <option value="ALL">All Formats</option>
+              {(data?.facets.formats ?? []).map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="min-w-0">
+          <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+            Sort Order
+          </div>
+          <div className="flex min-w-0 items-center gap-2">
+            <select
+              aria-label="Sort by"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as ShowcaseSortKey)}
+              className={`${selectCls} flex-1`}
+            >
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="year">Release Year</option>
+              <option value="disc_count">Disc Count</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+              aria-label="Toggle sort direction"
+              className="shrink-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
+            >
+              {sortDir === "asc" ? (
+                <ArrowUpNarrowWide className="h-3.5 w-3.5" />
+              ) : (
+                <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="filter-popover-footer font-mono text-[10px] text-[#796d5e] tabular-nums">
+        <span>
+          {filtered.length} / {items.length} shown
+        </span>
+        <div className="flex items-center gap-3">
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="uppercase tracking-[0.07em] text-[#d6a054] hover:text-[#f2ece1]"
+            >
+              Clear filters
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => closeFilters(true)}
+            className="filter-popover-done rounded-[2px] bg-[#d6a054] px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] hover:bg-[#e1ae64]"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const hideHeader = discFocused && selectedRelease !== null && overlayState !== "closing";
+
+  return (
+    <div className="listening-stage flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
+      <div
+        data-testid="layout-header-shell"
+        data-collapsed={hideHeader ? "true" : "false"}
+        className="layout-header-collapse shrink-0"
+      >
+        <div className="collapse-inner">
+          <header aria-hidden={hideHeader || undefined} className="relative z-30 px-4 sm:px-9">
+            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-4 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 md:pb-3.5 md:pt-5">
+              <button
+                type="button"
+                onClick={() => {
+                  clearFilters();
+                  setGroupBy("none");
+                  if (selectedReleaseId !== null) requestCloseRelease();
+                  scrollContainerRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
+                }}
+                className="whitespace-nowrap font-serif text-[23px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] md:text-[25px]"
+              >
+                {data?.title || "Vinyl Archive"}
+              </button>
+              {data && (
+                <div className="truncate font-mono text-[10.5px] tracking-[0.05em] text-[#a39686] tabular-nums">
+                  {data.total_records} Records · {data.total_discs} LPs
+                </div>
+              )}
+            </div>
+          </header>
+        </div>
+      </div>
+
+      <div className="relative flex-1 overflow-hidden">
+        <div
+          ref={scrollContainerRef}
+          aria-hidden={overlayState !== "closed" || undefined}
+          className={`app-scroll h-full overflow-y-auto overflow-x-hidden overscroll-y-contain ${
+            overlayState === "opening"
+              ? "pointer-events-none opacity-100"
+              : overlayState === "open"
+                ? "invisible pointer-events-none opacity-0"
+                : "opacity-100"
+          }`}
+        >
+          <main
+            className={`mx-auto max-w-[1160px] px-4 pb-10 pt-4 sm:px-9 sm:pt-5 ${
+              overlayState === "opening" ? "base-depth-recede" : ""
+            }`}
+          >
+            {error && (
+              <div className="mb-4 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-4 py-3 text-xs text-[#f2ece1]">
+                {error}
+              </div>
+            )}
+
+            <div className="space-y-6">
+              <div
+                data-testid="collection-utility-bar"
+                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2.5 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2.5 pt-3 sm:-mx-9 sm:-mt-5 sm:px-9 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+              >
+                <div className="flex flex-1 items-center gap-2 border-b border-transparent py-0.5 transition focus-within:border-[#d6a054]/55 md:max-w-[340px]">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-[#796d5e]" />
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    placeholder="Search title, artist, label, catalog #, or track... (/ or ⌘K)"
+                    className="w-full bg-transparent text-[13px] text-[#f2ece1] placeholder:text-[#796d5e] focus:outline-none"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => handleSearchChange("")}
+                      aria-label="Clear search"
+                      className="text-[#796d5e] hover:text-[#f2ece1]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end md:gap-5">
+                  <div ref={groupPillRef} className="relative flex items-center gap-4">
+                    {groupPill.width > 0 && (
+                      <span
+                        aria-hidden="true"
+                        data-testid="collection-group-pill"
+                        className="nav-pill-indicator pointer-events-none absolute -bottom-[3px] left-0 h-[1.5px] bg-[#d6a054]"
+                        style={{
+                          width: `${groupPill.width}px`,
+                          transform: `translate3d(${groupPill.left}px, 0, 0)`,
+                          transition: groupPill.ready
+                            ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                            : "none",
+                        }}
+                      />
+                    )}
+                    {(
+                      [
+                        { value: "none", label: "All" },
+                        { value: "series", label: "By Franchise" },
+                        { value: "artist", label: "By Artist" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        ref={setGroupItemRef(opt.value)}
+                        type="button"
+                        onClick={() => handleGroupSwitch(opt.value)}
+                        className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] transition active:scale-[0.97] ${
+                          groupBy === opt.value
+                            ? "text-[#f2ece1]"
+                            : "text-[#796d5e] hover:text-[#d8ccb9]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center rounded-[2px] border border-[rgba(242,236,225,0.13)]">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode("grid")}
+                        aria-label="Grid view"
+                        className={`p-1.5 transition ${
+                          viewMode === "grid"
+                            ? "bg-[#d6a054]/15 text-[#d6a054]"
+                            : "text-[#796d5e] hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        <Grid3x3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode("table")}
+                        aria-label="Table view"
+                        className={`border-l border-[rgba(242,236,225,0.13)] p-1.5 transition ${
+                          viewMode === "table"
+                            ? "bg-[#d6a054]/15 text-[#d6a054]"
+                            : "text-[#796d5e] hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        <List className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div ref={filterAnchorRef} className="relative">
+                      <button
+                        ref={filterButtonRef}
+                        type="button"
+                        aria-expanded={filterOpen}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFilterOpen((cur) => !cur);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition ${
+                          filterOpen
+                            ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#f2ece1]"
+                            : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-3 w-3" />
+                        <span>Filters</span>
+                        {activeFilterCount > 0 && (
+                          <span className="rounded-[2px] bg-[#d6a054] px-1 py-px text-[9px] font-semibold leading-none text-[#161310] tabular-nums">
+                            {activeFilterCount}
+                          </span>
+                        )}
+                      </button>
+
+                      {isMobileViewport && typeof document !== "undefined"
+                        ? createPortal(
+                            <>
+                              <div
+                                aria-hidden="true"
+                                data-testid="filter-popover-backdrop"
+                                onClick={() => closeFilters(false)}
+                                className={`filter-popover-backdrop ${filterOpen ? "is-open" : ""}`}
+                              />
+                              {filterDialogNode}
+                            </>,
+                            document.body,
+                          )
+                        : filterDialogNode}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {groupBy === "series" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(242,236,225,0.08)] pb-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {MEDIA_TYPE_PILLS.map((pill) => (
+                      <button
+                        key={pill.value}
+                        type="button"
+                        onClick={() => setMediaTypeFilter(pill.value)}
+                        className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] transition ${
+                          mediaTypeFilter === pill.value
+                            ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
+                            : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        {pill.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyMultiGroups((cur) => !cur)}
+                    className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] hover:text-[#f2ece1]"
+                  >
+                    {onlyMultiGroups ? "2+ Records Only" : "Showing All Groups"}
+                  </button>
+                </div>
+              )}
+
+              {loading ? (
+                <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
+                  Loading collection…
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className="py-20 text-center">
+                  <p className="font-serif text-lg text-[#f2ece1]">No matching pressings</p>
+                  <p className="mt-1 text-xs text-[#796d5e]">
+                    Try clearing your search or active filter selection.
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="mt-4 rounded-[2px] border border-[#d6a054]/50 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[#d6a054] hover:bg-[#d6a054]/10"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div
+                  ref={shelfStageRef}
+                  data-shelf-transitioning={isShelfTransitioning ? "true" : undefined}
+                  className={isShelfTransitioning ? "shelf-stage-transitioning relative" : "relative"}
+                >
+                  {groupBy !== "none" ? (
+                    <div className="space-y-10">
+                      {groupedSections.visibleGroups.map((group) => (
+                        <section key={group.key} className="space-y-5">
+                          <div className="shelf-group-header flex flex-wrap items-baseline justify-between gap-2 border-b border-[rgba(242,236,225,0.12)] pb-2">
+                            <div className="flex flex-wrap items-baseline gap-2.5">
+                              <h2 className="font-serif text-[22px] font-medium text-[#f2ece1]">
+                                {group.title}
+                              </h2>
+                              {group.mediaType && (
+                                <span className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#d6a054]">
+                                  {mediaTypeLabel(group.mediaType)}
+                                </span>
+                              )}
+                              <span className="font-mono text-[10px] tracking-[0.05em] text-[#796d5e] tabular-nums">
+                                {group.items.length}{" "}
+                                {group.items.length === 1 ? "record" : "records"}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (groupBy === "series") {
+                                  setSeriesFilter(group.title);
+                                  setArtistFilter("ALL");
+                                } else {
+                                  setArtistFilter(group.title);
+                                  setSeriesFilter("ALL");
+                                }
+                                setGroupBy("none");
+                              }}
+                              className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:text-[#d6a054]"
+                            >
+                              Filter
+                            </button>
+                          </div>
+                          {viewMode === "grid" ? (
+                            <WalnutShelfGrid
+                              items={group.items}
+                              cols={shelfCols}
+                              onSelect={guardedSelectRelease}
+                              onPrepareTransition={guardedPrepareTransition}
+                              interactionLocked={isShelfTransitioning}
+                              captionMode="showcase"
+                            />
+                          ) : (
+                            <ReleaseTable items={group.items} onSelect={guardedSelectRelease} showcase />
+                          )}
+                        </section>
+                      ))}
+
+                      {groupedSections.otherItems.length > 0 && (
+                        <section className="shelf-footer-block border-t border-[rgba(242,236,225,0.08)] pt-4">
+                          <button
+                            type="button"
+                            onClick={() => setShowOtherBucket((cur) => !cur)}
+                            className="flex w-full items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
+                          >
+                            <span className="flex items-center gap-2 font-serif text-[17px]">
+                              {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
+                                <ChevronDown className="h-4 w-4 text-[#796d5e]" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 text-[#796d5e]" />
+                              )}
+                              <span>
+                                {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                              </span>
+                            </span>
+                            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
+                              {showOtherBucket || groupedSections.visibleGroups.length === 0
+                                ? "Hide"
+                                : "Expand"}
+                            </span>
+                          </button>
+                          {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
+                            <div className="pt-4">
+                              {viewMode === "grid" ? (
+                                <WalnutShelfGrid
+                                  items={groupedSections.otherItems}
+                                  cols={shelfCols}
+                                  onSelect={guardedSelectRelease}
+                                  onPrepareTransition={guardedPrepareTransition}
+                                  interactionLocked={isShelfTransitioning}
+                                  captionMode="showcase"
+                                />
+                              ) : (
+                                <ReleaseTable
+                                  items={groupedSections.otherItems}
+                                  onSelect={guardedSelectRelease}
+                                  showcase
+                                />
+                              )}
+                            </div>
+                          )}
+                        </section>
+                      )}
+                    </div>
+                  ) : viewMode === "grid" ? (
+                    <WalnutShelfGrid
+                      items={filtered}
+                      cols={shelfCols}
+                      onSelect={guardedSelectRelease}
+                      onPrepareTransition={guardedPrepareTransition}
+                      interactionLocked={isShelfTransitioning}
+                      captionMode="showcase"
+                    />
+                  ) : (
+                    <ReleaseTable items={filtered} onSelect={guardedSelectRelease} showcase />
+                  )}
+                </div>
+              )}
+            </div>
+          </main>
+        </div>
+
+        {selectedRelease && (
+          <div
+            ref={overlayScrollRef}
+            data-testid="layout-overlay-scroll"
+            className={`app-scroll absolute inset-0 z-20 overflow-y-auto overflow-x-hidden overscroll-y-contain ${
+              overlayState === "closing" ? "pointer-events-none" : ""
+            }`}
+          >
+            <main className="min-h-full">
+              <ShowcaseReleaseDetail
+                release={selectedRelease}
+                navReleases={filtered}
+                transitionOrigin={transitionOrigin}
+                isClosing={overlayState === "closing"}
+                baseScrollRef={scrollContainerRef}
+                onOpenAnimationEnd={() =>
+                  setOverlayState((cur) => (cur === "opening" ? "open" : cur))
+                }
+                onCloseAnimationEnd={finishCloseRelease}
+                onBack={requestCloseRelease}
+                onDiscFocusChange={setDiscFocused}
+                onSelectRelease={openRelease}
+                onFilterSeries={(name) => {
+                  requestCloseRelease();
+                  setSeriesFilter(name);
+                  setArtistFilter("ALL");
+                  setGroupBy("none");
+                }}
+                onFilterArtist={(artist) => {
+                  requestCloseRelease();
+                  setArtistFilter(artist);
+                  setSeriesFilter("ALL");
+                  setGroupBy("none");
+                }}
+              />
+            </main>
+          </div>
+        )}
+
+        <button
+          type="button"
+          data-testid="back-to-top-btn"
+          aria-label="Back to top"
+          aria-hidden={!backToTopVisible || undefined}
+          tabIndex={backToTopVisible ? 0 : -1}
+          onClick={() => {
+            const el = scrollContainerRef.current;
+            if (!el) return;
+            if (typeof el.scrollTo === "function") {
+              el.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+            } else {
+              el.scrollTop = 0;
+            }
+          }}
+          className={`back-to-top-btn fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-7 ${
+            backToTopVisible
+              ? "translate-y-0 opacity-100"
+              : "pointer-events-none translate-y-3 opacity-0"
+          }`}
+        >
+          <ArrowUp className="h-3.5 w-3.5" />
+          <span>Top</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default ShowcaseApp;

@@ -25,6 +25,7 @@ from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
+from app.services.showcase_exporter import ShowcaseExporter
 from app.services.sync_service import SyncService
 from app.services.triage_queue import TriageQueueService
 from app.services.wantlist_monitor import WantlistMonitorService
@@ -47,12 +48,20 @@ def create_app(
         base_url=resolved_settings.discogs_api_base,
         user_agent=resolved_settings.discogs_user_agent,
     )
+    resolved_showcase = ShowcaseExporter(
+        resolved_store,
+        covers_dir=resolved_settings.data_dir / "covers",
+        dist_dir=resolved_settings.showcase_dist_dir,
+        export_dir=resolved_settings.showcase_export_dir,
+        title=resolved_settings.showcase_title,
+    )
     resolved_sync = SyncService(
         resolved_store,
         resolved_client,
         username=resolved_settings.discogs_username,
         timezone_name=resolved_settings.timezone_name,
         enable_scheduler=resolved_settings.enable_scheduler,
+        on_collection_changed=resolved_showcase.schedule_export,
     )
     resolved_monitor = WantlistMonitorService(
         resolved_store,
@@ -93,9 +102,15 @@ def create_app(
         resolved_sync.start_scheduler()
         resolved_monitor.start()
         resolved_triage_queue.start()
+        if resolved_showcase.enabled:
+            try:
+                await resolved_showcase.export_async()
+            except Exception:
+                logger.exception("Initial static showcase export failed")
         try:
             yield
         finally:
+            await resolved_showcase.stop()
             await resolved_triage_queue.stop()
             await resolved_monitor.stop()
             await resolved_sync.stop_scheduler()
@@ -117,6 +132,7 @@ def create_app(
     app.state.cover_service = resolved_covers
     app.state.llm_client = resolved_llm
     app.state.triage_queue = resolved_triage_queue
+    app.state.showcase_exporter = resolved_showcase
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 

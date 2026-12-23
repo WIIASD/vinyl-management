@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -88,3 +89,22 @@ async def export_csv(request: Request) -> Response:
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="vinyl-purchases-{stamp}.csv"'},
     )
+
+
+@router.get("/showcase/status")
+async def showcase_status(request: Request) -> dict[str, Any]:
+    return request.app.state.showcase_exporter.status()
+
+
+@router.post("/showcase/export")
+async def showcase_export(request: Request) -> dict[str, Any]:
+    exporter = request.app.state.showcase_exporter
+    if not exporter.enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="Static showcase export is not configured (set SHOWCASE_EXPORT_DIR).",
+        )
+    status = await exporter.export_async()
+    if status.get("last_error"):
+        raise HTTPException(status_code=500, detail=str(status["last_error"]))
+    return status
