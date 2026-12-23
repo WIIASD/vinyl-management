@@ -651,7 +651,36 @@
 }
 .vinyl-disc .disc-hit {
   pointer-events: fill;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.vinyl-disc.is-front .disc-hit,
+.vinyl-disc.is-dragging .disc-hit {
+  touch-action: none;
+}
+.vinyl-disc.is-dragging .disc-hit {
+  cursor: grabbing;
+}
+.vinyl-drag-portal {
+  position: fixed;
+  z-index: 200;
+  pointer-events: none;
+  border-radius: 50%;
+  transform-origin: center center;
+  will-change: transform;
+  filter: drop-shadow(0 28px 44px rgba(0, 0, 0, 0.78));
+}
+.vinyl-drag-portal svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+body.is-vinyl-dragging,
+body.is-vinyl-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 .vinyl-disc.is-retracting {
   transition: filter 200ms ease;

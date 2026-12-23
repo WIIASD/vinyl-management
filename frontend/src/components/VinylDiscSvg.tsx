@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type PointerEvent as ReactPointerEvent, useMemo } from "react";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
 
 interface VinylDiscSvgProps {
@@ -6,7 +6,9 @@ interface VinylDiscSvgProps {
   uid: string;
   mini?: boolean;
   discIdx?: number;
+  patternSeed?: string;
   onHitClick?: () => void;
+  onHitPointerDown?: (e: ReactPointerEvent<SVGCircleElement>) => void;
 }
 
 type Pt = [number, number];
@@ -460,12 +462,15 @@ export function VinylDiscSvg({
   uid,
   mini = false,
   discIdx = 0,
+  patternSeed,
   onHitClick,
+  onHitPointerDown,
 }: VinylDiscSvgProps) {
   const safeId = useMemo(
     () => `vd-${uid.replace(/[^a-zA-Z0-9]/g, "")}-${mini ? "m" : "f"}`,
     [uid, mini],
   );
+  const seed = patternSeed ?? uid;
 
   const c = 132;
   const R = 129;
@@ -480,7 +485,7 @@ export function VinylDiscSvg({
   const isSmokeDarkBase = disc.finish === "smoke" && hexLuminance(disc.base) < 0.28;
 
   const procedural = useMemo<ProceduralData>(() => {
-    const rng = makeRng(uid);
+    const rng = makeRng(seed);
 
     if (disc.finish === "swirl") {
       // Tapered closed marbled streams anchored behind label and flowing off the disc edge (zero blunt caps)
@@ -916,7 +921,7 @@ export function VinylDiscSvg({
     }
 
     return EMPTY_PROC;
-  }, [disc.base, disc.finish, disc.secondary, disc.tertiary, mini, uid]);
+  }, [disc.base, disc.finish, disc.secondary, disc.tertiary, mini, seed]);
 
   const grooveRadii = [122, 116, 110, 104, 98, 92, 86, 80, 74, 68, 62];
   const showCatchArcs =
@@ -1444,6 +1449,7 @@ export function VinylDiscSvg({
           r={R}
           fill="transparent"
           onClick={onHitClick}
+          onPointerDown={onHitPointerDown}
         />
       )}
     </svg>
