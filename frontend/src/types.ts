@@ -72,6 +72,7 @@ export interface TrackItem {
   title: string;
   duration: string;
   type: string;
+  preview_url?: string | null;
 }
 
 export interface IdentifierItem {
@@ -790,4 +791,59 @@ export interface SeriesRenameResponse {
   old_name: string;
   new_name: string | null;
   updated: number;
+}
+
+export type PreviewStatus = "matched" | "partial" | "unmatched" | "unchecked";
+
+export interface ReleasePreviewMeta {
+  release_id: number;
+  status: PreviewStatus;
+  provider: string;
+  itunes_collection_id: number | null;
+  itunes_collection_name: string | null;
+  storefront: string | null;
+  matched_tracks: number;
+  total_tracks: number;
+  checked_at: string;
+}
+
+export interface UnmatchedPreviewRelease {
+  release_id: number;
+  title: string;
+  artists: string[];
+  track_count: number;
+  matched_tracks: number;
+  status: "unmatched" | "unchecked";
+  has_youtube_videos: boolean;
+}
+
+export interface PreviewBackfillProgress {
+  running: boolean;
+  processed: number;
+  total: number;
+  matched_releases: number;
+  partial_releases: number;
+  unmatched_releases: number;
+  current_title: string | null;
+  last_error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface PreviewStatusResponse {
+  total_releases: number;
+  matched_releases: number;
+  partial_releases: number;
+  unmatched_releases: number;
+  unchecked_releases: number;
+  total_tracks: number;
+  matched_tracks: number;
+  progress: PreviewBackfillProgress;
+  unmatched: UnmatchedPreviewRelease[];
+}
+
+export interface ResolvePreviewResponse {
+  release_id: number;
+  meta: ReleasePreviewMeta;
+  tracklist: TrackItem[];
 }

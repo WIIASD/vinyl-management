@@ -20,11 +20,23 @@ from app.auth import (
 )
 from app.config import Settings, load_settings
 from app.db import VinylStore
-from app.routers import auth, collection, covers, health, purchases, series, stats, sync, wantlist
+from app.routers import (
+    auth,
+    collection,
+    covers,
+    health,
+    previews,
+    purchases,
+    series,
+    stats,
+    sync,
+    wantlist,
+)
 from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
+from app.services.preview_service import PreviewService
 from app.services.showcase_exporter import ShowcaseExporter
 from app.services.sync_service import SyncService
 from app.services.triage_queue import TriageQueueService
@@ -55,6 +67,10 @@ def create_app(
         export_dir=resolved_settings.showcase_export_dir,
         title=resolved_settings.showcase_title,
         github_url=resolved_settings.showcase_github_url,
+    )
+    resolved_previews = PreviewService(
+        resolved_store,
+        on_previews_changed=resolved_showcase.schedule_export,
     )
     resolved_sync = SyncService(
         resolved_store,
@@ -111,6 +127,7 @@ def create_app(
         try:
             yield
         finally:
+            await resolved_previews.stop()
             await resolved_showcase.stop()
             await resolved_triage_queue.stop()
             await resolved_monitor.stop()
@@ -134,6 +151,7 @@ def create_app(
     app.state.llm_client = resolved_llm
     app.state.triage_queue = resolved_triage_queue
     app.state.showcase_exporter = resolved_showcase
+    app.state.preview_service = resolved_previews
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 
@@ -192,6 +210,7 @@ def create_app(
     app.include_router(auth.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
+    app.include_router(previews.router, prefix="/api")
     app.include_router(series.router, prefix="/api")
     app.include_router(covers.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")

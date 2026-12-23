@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
+from app.services.preview_service import attach_previews_to_tracklist
 from app.services.purchase_triage import normalize_iso_date
 from app.services.valuation import (
     compute_release_valuation,
@@ -247,9 +248,10 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         else None
     )
 
+    track_previews = store.get_release_track_previews(release_id)
     return ReleaseDetail(
         **summary.model_dump(),
-        tracklist=rel.get("tracklist") or [],
+        tracklist=attach_previews_to_tracklist(rel.get("tracklist") or [], track_previews),
         identifiers=rel.get("identifiers") or [],
         community=rel.get("community") or {},
         videos=rel.get("videos") or [],

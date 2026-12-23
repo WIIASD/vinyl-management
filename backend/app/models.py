@@ -151,6 +151,7 @@ class TrackItem(BaseModel):
     title: str = ""
     duration: str = ""
     type: str = "track"
+    preview_url: str | None = None
 
 
 class IdentifierItem(BaseModel):
@@ -909,3 +910,59 @@ class SeriesRenameResponse(BaseModel):
     old_name: str
     new_name: str | None = None
     updated: int
+
+
+PreviewStatus = Literal["matched", "partial", "unmatched", "unchecked"]
+
+
+class ReleasePreviewMeta(BaseModel):
+    release_id: int
+    status: PreviewStatus
+    provider: str = "itunes"
+    itunes_collection_id: int | None = None
+    itunes_collection_name: str | None = None
+    storefront: str | None = None
+    matched_tracks: int = 0
+    total_tracks: int = 0
+    checked_at: str
+
+
+class UnmatchedPreviewRelease(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str] = Field(default_factory=list)
+    track_count: int = 0
+    matched_tracks: int = 0
+    status: Literal["unmatched", "unchecked"] = "unmatched"
+    has_youtube_videos: bool = False
+
+
+class PreviewBackfillProgress(BaseModel):
+    running: bool = False
+    processed: int = 0
+    total: int = 0
+    matched_releases: int = 0
+    partial_releases: int = 0
+    unmatched_releases: int = 0
+    current_title: str | None = None
+    last_error: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class PreviewStatusResponse(BaseModel):
+    total_releases: int = 0
+    matched_releases: int = 0
+    partial_releases: int = 0
+    unmatched_releases: int = 0
+    unchecked_releases: int = 0
+    total_tracks: int = 0
+    matched_tracks: int = 0
+    progress: PreviewBackfillProgress = Field(default_factory=PreviewBackfillProgress)
+    unmatched: list[UnmatchedPreviewRelease] = Field(default_factory=list)
+
+
+class ResolvePreviewResponse(BaseModel):
+    release_id: int
+    meta: ReleasePreviewMeta
+    tracklist: list[TrackItem] = Field(default_factory=list)

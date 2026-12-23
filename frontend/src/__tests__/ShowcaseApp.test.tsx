@@ -34,7 +34,13 @@ const MOCK_DATA: ShowcaseCollectionData = {
       pressing_override: null,
       track_titles: ["Lumiere", "Canvas"],
       tracklist: [
-        { position: "A1", title: "Lumiere", duration: "3:45", type: "track" },
+        {
+          position: "A1",
+          title: "Lumiere",
+          duration: "3:45",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+        },
         { position: "C1", title: "Canvas", duration: "4:12", type: "track" },
       ],
       videos: [],
@@ -130,8 +136,41 @@ describe("ShowcaseApp", () => {
       expect(screen.queryByText(/Paid/i)).not.toBeInTheDocument();
 
       // Desktop (>= 640px) keeps top chrome visible when disc is focused
+      const playSpy = vi.fn(() => Promise.resolve());
+      const pauseSpy = vi.fn();
+      class MockAudio {
+        src = "";
+        preload = "";
+        paused = true;
+        currentTime = 0;
+        duration = 30;
+        listeners: Record<string, Array<() => void>> = {};
+        addEventListener(evt: string, cb: () => void) {
+          (this.listeners[evt] ??= []).push(cb);
+        }
+        play() {
+          this.paused = false;
+          for (const cb of this.listeners.playing ?? []) cb();
+          return playSpy();
+        }
+        pause() {
+          this.paused = true;
+          for (const cb of this.listeners.pause ?? []) cb();
+          pauseSpy();
+        }
+        removeAttribute(name: string) {
+          if (name === "src") this.src = "";
+        }
+        load() {}
+      }
+      vi.stubGlobal("Audio", MockAudio);
+
       await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
       expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+      const previewBtns = screen.getAllByRole("button", { name: "Preview Lumiere" });
+      await user.click(previewBtns[0]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1); // Zero extra API calls
       expect(screen.getByTestId("layout-header-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
@@ -151,6 +190,7 @@ describe("ShowcaseApp", () => {
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
     } finally {
+      vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });

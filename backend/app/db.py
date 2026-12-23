@@ -387,6 +387,32 @@ CREATE TABLE IF NOT EXISTS release_series (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_release_series_name ON release_series(series_name);
+
+CREATE TABLE IF NOT EXISTS release_preview_meta (
+    release_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'itunes',
+    itunes_collection_id INTEGER,
+    itunes_collection_name TEXT,
+    storefront TEXT,
+    matched_tracks INTEGER NOT NULL DEFAULT 0,
+    total_tracks INTEGER NOT NULL DEFAULT 0,
+    checked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS track_previews (
+    release_id INTEGER NOT NULL,
+    track_index INTEGER NOT NULL,
+    position TEXT NOT NULL DEFAULT '',
+    track_title TEXT NOT NULL,
+    preview_url TEXT NOT NULL,
+    itunes_track_id INTEGER,
+    matched_title TEXT,
+    match_score REAL NOT NULL DEFAULT 0.0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (release_id, track_index)
+);
+CREATE INDEX IF NOT EXISTS idx_track_previews_release ON track_previews(release_id);
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
@@ -3053,3 +3079,133 @@ class VinylStore:
             )
         result.sort(key=lambda item: (-item["count"], item["name"].lower()))
         return result
+
+    def get_release_track_previews(self, release_id: int) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT release_id, track_index, position, track_title, preview_url,
+                       itunes_track_id, matched_title, match_score, updated_at
+                FROM track_previews
+                WHERE release_id = ?
+                ORDER BY track_index ASC
+                """,
+                (int(release_id),),
+            ).fetchall()
+        return {int(row["track_index"]): dict(row) for row in rows}
+
+    def list_all_track_previews(self) -> dict[int, dict[int, dict[str, Any]]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT release_id, track_index, position, track_title, preview_url,
+                       itunes_track_id, matched_title, match_score, updated_at
+                FROM track_previews
+                ORDER BY release_id ASC, track_index ASC
+                """
+            ).fetchall()
+        out: dict[int, dict[int, dict[str, Any]]] = {}
+        for row in rows:
+            rid = int(row["release_id"])
+            out.setdefault(rid, {})[int(row["track_index"])] = dict(row)
+        return out
+
+    def get_release_preview_meta(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT release_id, status, provider, itunes_collection_id,
+                       itunes_collection_name, storefront, matched_tracks,
+                       total_tracks, checked_at
+                FROM release_preview_meta
+                WHERE release_id = ?
+                """,
+                (int(release_id),),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_release_preview_meta(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT release_id, status, provider, itunes_collection_id,
+                       itunes_collection_name, storefront, matched_tracks,
+                       total_tracks, checked_at
+                FROM release_preview_meta
+                """
+            ).fetchall()
+        return {int(row["release_id"]): dict(row) for row in rows}
+
+    def replace_release_track_previews(
+        self,
+        release_id: int,
+        meta: dict[str, Any],
+        tracks: list[dict[str, Any]],
+    ) -> None:
+        rid = int(release_id)
+        now = str(meta.get("checked_at") or utc_now_iso())
+        with self.connect() as conn:
+            conn.execute("DELETE FROM track_previews WHERE release_id = ?", (rid,))
+            for tr in tracks:
+                conn.execute(
+                    """
+                    INSERT INTO track_previews (
+                        release_id, track_index, position, track_title, preview_url,
+                        itunes_track_id, matched_title, match_score, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rid,
+                        int(tr["track_index"]),
+                        str(tr.get("position") or ""),
+                        str(tr.get("track_title") or ""),
+                        str(tr["preview_url"]),
+                        int(tr["itunes_track_id"])
+                        if tr.get("itunes_track_id") is not None
+                        else None,
+                        str(tr["matched_title"])
+                        if tr.get("matched_title") is not None
+                        else None,
+                        float(tr.get("match_score") or 0.0),
+                        str(tr.get("updated_at") or now),
+                    ),
+                )
+            conn.execute(
+                """
+                INSERT INTO release_preview_meta (
+                    release_id, status, provider, itunes_collection_id,
+                    itunes_collection_name, storefront, matched_tracks,
+                    total_tracks, checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    status = excluded.status,
+                    provider = excluded.provider,
+                    itunes_collection_id = excluded.itunes_collection_id,
+                    itunes_collection_name = excluded.itunes_collection_name,
+                    storefront = excluded.storefront,
+                    matched_tracks = excluded.matched_tracks,
+                    total_tracks = excluded.total_tracks,
+                    checked_at = excluded.checked_at
+                """,
+                (
+                    rid,
+                    str(meta["status"]),
+                    str(meta.get("provider") or "itunes"),
+                    int(meta["itunes_collection_id"])
+                    if meta.get("itunes_collection_id") is not None
+                    else None,
+                    str(meta["itunes_collection_name"])
+                    if meta.get("itunes_collection_name") is not None
+                    else None,
+                    str(meta["storefront"]) if meta.get("storefront") is not None else None,
+                    int(meta.get("matched_tracks") or len(tracks)),
+                    int(meta.get("total_tracks") or 0),
+                    now,
+                ),
+            )
+
+    def delete_release_track_previews(self, release_id: int) -> None:
+        rid = int(release_id)
+        with self.connect() as conn:
+            conn.execute("DELETE FROM track_previews WHERE release_id = ?", (rid,))
+            conn.execute("DELETE FROM release_preview_meta WHERE release_id = ?", (rid,))
