@@ -498,6 +498,8 @@ export interface WantlistItem {
   price_delta_pct: number | null;
   is_target_hit: boolean;
   is_all_time_low: boolean;
+  price_event_count?: number;
+  tracking_since?: string | null;
 }
 
 export interface WantlistWatchUpdate {
