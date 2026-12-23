@@ -852,10 +852,34 @@ export interface PreviewSearchResponse {
   candidates: ItunesAlbumCandidate[];
 }
 
+export interface ItunesSongCandidate {
+  track_id: number;
+  track_name: string;
+  artist_name: string;
+  collection_name: string | null;
+  duration_ms: number | null;
+  artwork_url: string | null;
+  preview_url: string;
+  storefront: PreviewStorefront;
+}
+
+export interface PreviewSongSearchResponse {
+  query: string;
+  storefront: PreviewStorefront;
+  candidates: ItunesSongCandidate[];
+}
+
+export interface SetTrackPreviewInput {
+  preview_url: string;
+  itunes_track_id?: number | null;
+  matched_title?: string | null;
+}
+
 export interface ApplyPreviewAlbumInput {
   itunes_collection_id: number;
   storefront: PreviewStorefront;
   match_mode: PreviewMatchMode;
+  merge?: boolean;
 }
 
 export interface PreviewBackfillProgress {

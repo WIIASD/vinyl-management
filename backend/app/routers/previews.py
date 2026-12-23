@@ -6,9 +6,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.models import (
     ApplyPreviewAlbumInput,
     PreviewSearchResponse,
+    PreviewSongSearchResponse,
     PreviewStatusResponse,
     PreviewStorefront,
     ResolvePreviewResponse,
+    SetTrackPreviewInput,
 )
 
 router = APIRouter(prefix="/previews", tags=["previews"])
@@ -35,6 +37,24 @@ async def search_preview_albums(
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"iTunes search failed: {exc}") from exc
     return PreviewSearchResponse(**result)
+
+
+@router.get("/search-songs", response_model=PreviewSongSearchResponse)
+async def search_preview_songs(
+    request: Request,
+    q: str = Query(min_length=1, max_length=240),
+    storefront: PreviewStorefront = Query(default="us"),
+    limit: int = Query(default=8, ge=1, le=15),
+) -> PreviewSongSearchResponse:
+    try:
+        result = await request.app.state.preview_service.search_songs(
+            q,
+            storefront=storefront,
+            limit=limit,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"iTunes search failed: {exc}") from exc
+    return PreviewSongSearchResponse(**result)
 
 
 @router.post("/backfill", response_model=PreviewStatusResponse, status_code=202)
@@ -77,6 +97,7 @@ async def apply_release_preview_album(
             payload.itunes_collection_id,
             storefront=payload.storefront,
             match_mode=payload.match_mode,
+            merge=payload.merge,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
@@ -84,6 +105,41 @@ async def apply_release_preview_album(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"iTunes lookup failed: {exc}") from exc
+    return ResolvePreviewResponse(**result)
+
+
+@router.put("/{release_id}/tracks/{track_index}", response_model=ResolvePreviewResponse)
+async def set_release_track_preview(
+    release_id: int,
+    track_index: int,
+    payload: SetTrackPreviewInput,
+    request: Request,
+) -> ResolvePreviewResponse:
+    try:
+        result = request.app.state.preview_service.set_track_preview(
+            release_id,
+            track_index,
+            payload.preview_url,
+            itunes_track_id=payload.itunes_track_id,
+            matched_title=payload.matched_title,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ResolvePreviewResponse(**result)
+
+
+@router.delete("/{release_id}/tracks/{track_index}", response_model=ResolvePreviewResponse)
+async def clear_release_track_preview(
+    release_id: int,
+    track_index: int,
+    request: Request,
+) -> ResolvePreviewResponse:
+    try:
+        result = request.app.state.preview_service.clear_track_preview(release_id, track_index)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
     return ResolvePreviewResponse(**result)
 
 

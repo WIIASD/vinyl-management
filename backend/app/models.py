@@ -972,10 +972,34 @@ class PreviewSearchResponse(BaseModel):
     candidates: list[ItunesAlbumCandidate] = Field(default_factory=list)
 
 
+class ItunesSongCandidate(BaseModel):
+    track_id: int
+    track_name: str
+    artist_name: str = ""
+    collection_name: str | None = None
+    duration_ms: int | None = None
+    artwork_url: str | None = None
+    preview_url: str
+    storefront: PreviewStorefront = "us"
+
+
+class PreviewSongSearchResponse(BaseModel):
+    query: str
+    storefront: PreviewStorefront = "us"
+    candidates: list[ItunesSongCandidate] = Field(default_factory=list)
+
+
+class SetTrackPreviewInput(BaseModel):
+    preview_url: str = Field(min_length=12, max_length=600)
+    itunes_track_id: int | None = None
+    matched_title: str | None = Field(default=None, max_length=240)
+
+
 class ApplyPreviewAlbumInput(BaseModel):
     itunes_collection_id: int = Field(ge=1)
     storefront: PreviewStorefront = "us"
     match_mode: PreviewMatchMode = "smart"
+    merge: bool = False
 
 
 class PreviewBackfillProgress(BaseModel):

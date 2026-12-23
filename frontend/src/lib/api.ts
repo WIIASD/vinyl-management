@@ -16,6 +16,7 @@ import type {
   PressingOverrideInput,
   PressingOverrideResponse,
   PreviewSearchResponse,
+  PreviewSongSearchResponse,
   PreviewStatusResponse,
   PreviewStorefront,
   PurchaseInput,
@@ -30,6 +31,7 @@ import type {
   SeriesMediaType,
   SeriesRenameResponse,
   SeriesStatusResponse,
+  SetTrackPreviewInput,
   SyncRunRecord,
   SyncStatus,
   TriageQueueStateResponse,
@@ -415,6 +417,14 @@ export const api = {
     request<PreviewSearchResponse>(
       `/api/previews/search?q=${encodeURIComponent(query)}&storefront=${encodeURIComponent(storefront)}&limit=${limit}`,
     ),
+  searchPreviewSongs: (
+    query: string,
+    storefront: PreviewStorefront = "us",
+    limit = 8,
+  ) =>
+    request<PreviewSongSearchResponse>(
+      `/api/previews/search-songs?q=${encodeURIComponent(query)}&storefront=${encodeURIComponent(storefront)}&limit=${limit}`,
+    ),
   getReleasePreviewTracks: (releaseId: number) =>
     request<ResolvePreviewResponse>(`/api/previews/${releaseId}/tracks`),
   resolveReleasePreviews: (releaseId: number) =>
@@ -425,6 +435,19 @@ export const api = {
     request<ResolvePreviewResponse>(`/api/previews/${releaseId}/apply-album`, {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  setTrackPreview: (
+    releaseId: number,
+    trackIndex: number,
+    payload: SetTrackPreviewInput,
+  ) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/tracks/${trackIndex}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  clearTrackPreview: (releaseId: number, trackIndex: number) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/tracks/${trackIndex}`, {
+      method: "DELETE",
     }),
   clearReleasePreviews: (releaseId: number) =>
     request<ResolvePreviewResponse>(`/api/previews/${releaseId}`, {

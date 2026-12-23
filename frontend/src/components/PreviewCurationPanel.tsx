@@ -1,9 +1,10 @@
-import { ExternalLink, Loader2, RefreshCw, Search, Square, Trash2 } from "lucide-react";
+import { ExternalLink, Loader2, Pause, Play, RefreshCw, Search, Square, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
+import { formatPreviewTime, useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
 import type {
   ItunesAlbumCandidate,
+  ItunesSongCandidate,
   PreviewMatchMode,
   PreviewReleaseOverview,
   PreviewStatusResponse,
@@ -14,6 +15,13 @@ import type {
 import { TracklistView } from "./TracklistView";
 
 type FilterTab = "attention" | "unmatched" | "partial" | "matched" | "all";
+type ApplyMode = "merge" | "replace";
+
+interface PickerTrackTarget {
+  trackIndex: number;
+  position: string;
+  title: string;
+}
 
 interface PreviewCurationPanelProps {
   status: PreviewStatusResponse;
@@ -49,6 +57,30 @@ function defaultSearchQueryFor(rel: PreviewReleaseOverview): string {
   return [cleanTitle, cleanArtist].filter(Boolean).join(" ").trim();
 }
 
+function defaultSongQueryFor(rel: PreviewReleaseOverview, trackTitle: string): string {
+  const cleanTitle = trackTitle.split(" = ")[0].trim();
+  const rawArtist = rel.artists[0] ?? "";
+  const cleanArtist = rawArtist.replace(/\s*\(\d+\)\s*$/, "").trim();
+  return [cleanTitle, cleanArtist].filter(Boolean).join(" ").trim();
+}
+
+function defaultSongStorefrontFor(
+  rel: PreviewReleaseOverview,
+  trackTitle: string,
+): PreviewStorefront {
+  const hay = `${trackTitle} ${rel.title} ${rel.artists.join(" ")}`;
+  if (CJK_RE.test(hay)) return "jp";
+  if (isValidStorefront(rel.storefront)) return rel.storefront;
+  return "us";
+}
+
+function defaultApplyModeFor(rel: PreviewReleaseOverview): ApplyMode {
+  if (rel.matched_tracks > 0 && rel.matched_tracks < rel.track_count) {
+    return "merge";
+  }
+  return "replace";
+}
+
 function statusBadgeClass(status: PreviewReleaseOverview["status"]): string {
   if (status === "matched") return "border-gain/40 text-gain";
   if (status === "partial") return "border-accent/45 text-accent";
@@ -74,9 +106,17 @@ export function PreviewCurationPanel({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [storefront, setStorefront] = useState<PreviewStorefront>("us");
+  const [applyMode, setApplyMode] = useState<ApplyMode>("replace");
   const [searching, setSearching] = useState(false);
   const [searchAttempted, setSearchAttempted] = useState(false);
   const [candidates, setCandidates] = useState<ItunesAlbumCandidate[]>([]);
+
+  const [pickerTrack, setPickerTrack] = useState<PickerTrackTarget | null>(null);
+  const [songQuery, setSongQuery] = useState("");
+  const [songStorefront, setSongStorefront] = useState<PreviewStorefront>("us");
+  const [songSearching, setSongSearching] = useState(false);
+  const [songSearchAttempted, setSongSearchAttempted] = useState(false);
+  const [songCandidates, setSongCandidates] = useState<ItunesSongCandidate[]>([]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -123,17 +163,25 @@ export function PreviewCurationPanel({
   const activeReleaseId = selectedRelease?.release_id ?? 0;
   const preview = useTrackPreviewAudio(activeReleaseId, false);
 
-  // Sync default search query & storefront + fetch tracklist when switching selected release
+  // Sync default search query, storefront, apply mode + fetch tracklist when switching release
   useEffect(() => {
     if (!selectedRelease) {
       setSelectedMeta(null);
       setSelectedTracklist([]);
+      setPickerTrack(null);
+      setSongCandidates([]);
+      setSongSearchAttempted(false);
       return;
     }
     setSearchQuery(defaultSearchQueryFor(selectedRelease));
     setStorefront(defaultStorefrontFor(selectedRelease));
+    setApplyMode(defaultApplyModeFor(selectedRelease));
     setCandidates([]);
     setSearchAttempted(false);
+    setPickerTrack(null);
+    setSongQuery("");
+    setSongCandidates([]);
+    setSongSearchAttempted(false);
 
     let active = true;
     setTracksLoading(true);
@@ -187,6 +235,7 @@ export function PreviewCurationPanel({
     matchMode: PreviewMatchMode,
   ) => {
     if (!selectedRelease) return;
+    const isMerge = applyMode === "merge";
     const actionKey = `apply:${candidate.collection_id}:${matchMode}`;
     setBusyAction(actionKey);
     preview.stop();
@@ -195,15 +244,103 @@ export function PreviewCurationPanel({
         itunes_collection_id: candidate.collection_id,
         storefront: candidate.storefront,
         match_mode: matchMode,
+        merge: isMerge,
       });
       setSelectedMeta(res.meta);
       setSelectedTracklist(res.tracklist);
       onToast(
-        `Applied ${candidate.collection_name} (${res.meta.matched_tracks}/${res.meta.total_tracks} tracks)`,
+        `${isMerge ? "Filled missing tracks from" : "Applied"} ${candidate.collection_name} (${res.meta.matched_tracks}/${res.meta.total_tracks} tracks)`,
       );
       await refreshOverview();
     } catch (err) {
       onError(err instanceof Error ? err.message : "Failed to apply iTunes album");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const openTrackPicker = (track: TrackItem, trackIndex: number) => {
+    if (!selectedRelease) return;
+    if (preview.playingKey?.startsWith("song:")) preview.stop();
+    setPickerTrack({
+      trackIndex,
+      position: track.position,
+      title: track.title,
+    });
+    setSongQuery(defaultSongQueryFor(selectedRelease, track.title));
+    setSongStorefront(defaultSongStorefrontFor(selectedRelease, track.title));
+    setSongCandidates([]);
+    setSongSearchAttempted(false);
+  };
+
+  const closeTrackPicker = () => {
+    if (preview.playingKey?.startsWith("song:")) preview.stop();
+    setPickerTrack(null);
+    setSongCandidates([]);
+    setSongSearchAttempted(false);
+  };
+
+  const handleSongSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = songQuery.trim();
+    if (!q) return;
+    setSongSearching(true);
+    setSongSearchAttempted(true);
+    try {
+      const res = await api.searchPreviewSongs(q, songStorefront, 8);
+      setSongStorefront(res.storefront);
+      setSongCandidates(res.candidates);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "iTunes song search failed");
+    } finally {
+      setSongSearching(false);
+    }
+  };
+
+  const handleSetTrackPreview = async (cand: ItunesSongCandidate) => {
+    if (!selectedRelease || !pickerTrack) return;
+    const actionKey = `track-set:${pickerTrack.trackIndex}:${cand.track_id}`;
+    setBusyAction(actionKey);
+    preview.stop();
+    try {
+      const res = await api.setTrackPreview(
+        selectedRelease.release_id,
+        pickerTrack.trackIndex,
+        {
+          preview_url: cand.preview_url,
+          itunes_track_id: cand.track_id,
+          matched_title: cand.track_name,
+        },
+      );
+      setSelectedMeta(res.meta);
+      setSelectedTracklist(res.tracklist);
+      onToast(`Linked preview for ${pickerTrack.title}`);
+      setPickerTrack(null);
+      setSongCandidates([]);
+      setSongSearchAttempted(false);
+      await refreshOverview();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to assign track preview");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClearTrack = async (track: TrackItem, trackIndex: number) => {
+    if (!selectedRelease) return;
+    const actionKey = `track-clear:${trackIndex}`;
+    setBusyAction(actionKey);
+    if (preview.playingKey === `flat:${track.position}:${track.title}:${trackIndex}`) {
+      preview.stop();
+    }
+    try {
+      const res = await api.clearTrackPreview(selectedRelease.release_id, trackIndex);
+      setSelectedMeta(res.meta);
+      setSelectedTracklist(res.tracklist);
+      onToast(`Removed preview for ${track.title}`);
+      await refreshOverview();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to remove track preview");
     } finally {
       setBusyAction(null);
     }
@@ -416,6 +553,45 @@ export function PreviewCurationPanel({
               </div>
             </div>
 
+            {/* Apply mode toggle for multi-album boxsets / compilations */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className="inline-flex overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
+                role="group"
+                aria-label="Apply mode"
+              >
+                <button
+                  type="button"
+                  aria-pressed={applyMode === "merge"}
+                  onClick={() => setApplyMode("merge")}
+                  className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] transition ${
+                    applyMode === "merge"
+                      ? "bg-accent/20 text-accent"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  Fill Missing
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={applyMode === "replace"}
+                  onClick={() => setApplyMode("replace")}
+                  className={`border-l border-ink/[0.12] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] transition ${
+                    applyMode === "replace"
+                      ? "bg-accent/20 text-accent"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  Replace All
+                </button>
+              </div>
+              <span className="font-mono text-[10px] text-dim">
+                {applyMode === "merge"
+                  ? "Keeps matched tracks & fills gaps — ideal for multi-album boxsets."
+                  : "Replaces all track previews from the chosen album."}
+              </span>
+            </div>
+
             {/* Search iTunes / Paste Apple Music URL or ID */}
             <form onSubmit={handleSearch} className="flex flex-wrap gap-2">
               <input
@@ -506,7 +682,11 @@ export function PreviewCurationPanel({
                           onClick={() => handleApplyCandidate(cand, "smart")}
                           className="rounded-[2px] border border-ink/[0.18] px-2 py-1 font-mono text-[10px] text-ink/90 transition hover:border-accent hover:text-accent disabled:opacity-40"
                         >
-                          {smartBusy ? "Applying..." : "Apply Smart"}
+                          {smartBusy
+                            ? "Applying..."
+                            : applyMode === "merge"
+                              ? "Fill Smart"
+                              : "Replace Smart"}
                         </button>
                         <button
                           type="button"
@@ -515,7 +695,11 @@ export function PreviewCurationPanel({
                           onClick={() => handleApplyCandidate(cand, "order")}
                           className="rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/20 disabled:opacity-40"
                         >
-                          {orderBusy ? "Applying..." : "Apply by Order"}
+                          {orderBusy
+                            ? "Applying..."
+                            : applyMode === "merge"
+                              ? "Fill by Order"
+                              : "Replace by Order"}
                         </button>
                       </div>
                     </li>
@@ -552,6 +736,146 @@ export function PreviewCurationPanel({
                 )}
               </div>
 
+              {/* Inline per-track song search panel */}
+              {pickerTrack && (
+                <div className="mb-3 space-y-2.5 rounded-[2px] border border-accent/35 bg-canvas-deep/80 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-mono text-[10.5px] text-accent">
+                      Matching track {pickerTrack.position || `#${pickerTrack.trackIndex + 1}`} ·{" "}
+                      <span className="text-ink">{pickerTrack.title}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={closeTrackPicker}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-ink/[0.28] hover:text-ink"
+                    >
+                      <X className="h-3 w-3" />
+                      Close
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSongSearch} className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      aria-label="Song search query"
+                      value={songQuery}
+                      onChange={(e) => setSongQuery(e.target.value)}
+                      placeholder="Search song title or artist..."
+                      className="min-w-[180px] flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas px-2.5 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                    />
+                    <select
+                      aria-label="Song storefront"
+                      value={songStorefront}
+                      onChange={(e) => setSongStorefront(e.target.value as PreviewStorefront)}
+                      className="rounded-[2px] border border-ink/[0.16] bg-canvas px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                    >
+                      {STOREFRONTS.map((sf) => (
+                        <option key={sf.value} value={sf.value}>
+                          {sf.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={songSearching || !songQuery.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-45"
+                    >
+                      {songSearching ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Search className="h-3 w-3" />
+                      )}
+                      Search Songs
+                    </button>
+                  </form>
+
+                  {songSearching ? (
+                    <p className="py-1 font-mono text-[10.5px] text-dim">
+                      Searching iTunes songs...
+                    </p>
+                  ) : songCandidates.length > 0 ? (
+                    <ul className="max-h-52 divide-y divide-ink/[0.08] overflow-y-auto rounded-[2px] border border-ink/[0.1] bg-canvas/70">
+                      {songCandidates.map((cand) => {
+                        const songKey = `song:${cand.track_id}`;
+                        const isActive = preview.playingKey === songKey;
+                        const isPlaying = isActive && preview.isPlaying;
+                        const isLoading = isActive && preview.isLoading;
+                        const assignBusy =
+                          busyAction === `track-set:${pickerTrack.trackIndex}:${cand.track_id}`;
+                        return (
+                          <li
+                            key={`${cand.storefront}:${cand.track_id}`}
+                            className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <button
+                                type="button"
+                                aria-label={
+                                  isPlaying
+                                    ? `Pause ${cand.track_name}`
+                                    : `Preview ${cand.track_name}`
+                                }
+                                onClick={() =>
+                                  preview.toggleTrack(songKey, cand.preview_url, cand.track_name)
+                                }
+                                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                                  isActive
+                                    ? "border-accent bg-accent text-canvas"
+                                    : "border-ink/[0.2] text-ink/85 hover:border-accent hover:text-accent"
+                                }`}
+                              >
+                                {isLoading ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : isPlaying ? (
+                                  <Pause className="h-3 w-3 fill-current" />
+                                ) : (
+                                  <Play className="ml-0.5 h-3 w-3 fill-current" />
+                                )}
+                              </button>
+                              {cand.artwork_url ? (
+                                <img
+                                  src={cand.artwork_url}
+                                  alt=""
+                                  loading="lazy"
+                                  className="h-8 w-8 shrink-0 rounded-[2px] border border-ink/[0.1] object-cover"
+                                />
+                              ) : null}
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-medium text-ink">
+                                  {cand.track_name}
+                                </div>
+                                <div className="truncate font-mono text-[10px] text-dim tabular-nums">
+                                  {cand.artist_name}
+                                  {cand.collection_name ? ` · ${cand.collection_name}` : ""}
+                                  {cand.duration_ms
+                                    ? ` · ${formatPreviewTime(cand.duration_ms / 1000)}`
+                                    : ""}
+                                  {" · "}
+                                  {cand.storefront.toUpperCase()}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyAction !== null}
+                              onClick={() => handleSetTrackPreview(cand)}
+                              className="shrink-0 rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/20 disabled:opacity-40"
+                            >
+                              {assignBusy ? "Saving..." : "Use"}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : songSearchAttempted ? (
+                    <p className="font-mono text-[10.5px] text-dim">
+                      No songs found in {songStorefront.toUpperCase()}. Try a different query or
+                      storefront.
+                    </p>
+                  ) : null}
+                </div>
+              )}
+
               <div className="max-h-[340px] overflow-y-auto rounded-[2px] border border-ink/[0.08] bg-canvas-deep/55 px-3 py-1">
                 {tracksLoading ? (
                   <p className="py-5 text-center font-mono text-[11px] text-dim">
@@ -563,6 +887,36 @@ export function PreviewCurationPanel({
                     tracklist={selectedTracklist}
                     preview={preview}
                     emptyText="No playable tracks on this release."
+                    renderTrackActions={(track, trackIndex) => (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          aria-label={`Find preview for ${track.title}`}
+                          title="Find song preview on iTunes"
+                          onClick={() => openTrackPicker(track, trackIndex)}
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-[2px] border transition disabled:opacity-40 ${
+                            pickerTrack?.trackIndex === trackIndex
+                              ? "border-accent bg-accent/15 text-accent"
+                              : "border-ink/[0.14] text-dim hover:border-accent/55 hover:text-accent"
+                          }`}
+                        >
+                          <Search className="h-3 w-3" />
+                        </button>
+                        {track.preview_url && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            aria-label={`Remove preview for ${track.title}`}
+                            title="Remove preview from this track"
+                            onClick={() => handleClearTrack(track, trackIndex)}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-ink/[0.12] text-dim transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </>
+                    )}
                   />
                 )}
               </div>

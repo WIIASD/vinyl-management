@@ -12,7 +12,11 @@ from app.db import VinylStore
 from app.main import create_app
 from app.services.preview_service import (
     PreviewService,
+    _build_storefronts,
+    _combine_collection_names,
     _extract_itunes_collection_id,
+    _has_noise_mismatch,
+    _title_forms,
     attach_previews_to_tracklist,
     is_valid_preview_url,
     match_tracks_by_order,
@@ -521,3 +525,598 @@ def test_preview_curation_api_routes(tmp_path: Path) -> None:
             ).status_code
             == 404
         )
+
+
+def test_bilingual_dash_split_noise_keywords_and_storefronts() -> None:
+    forms = _title_forms("夏ノ雪 - Snow in Summer")
+    assert "夏ノ雪" in forms
+    assert "snow in summer" in forms
+
+    nested_forms = _title_forms("遺サレタ場所／斜光 - City Ruins - Rays of Light")
+    assert "遺サレタ場所/斜光" in nested_forms
+    assert "city ruins - rays of light" in nested_forms
+
+    # Pure ASCII hyphen should NOT trigger CJK bilingual split
+    ascii_forms = _title_forms("Track One - Part II")
+    assert ascii_forms == ["track one - part ii"]
+
+    for noisy in (
+        "Snow in Summer (カバー)",
+        "City Ruins (Cover Version)",
+        "NieR Piano Collection",
+        "NieR Piano Collections",
+        "Main Theme (Netflix Series)",
+    ):
+        assert _has_noise_mismatch(noisy, "Snow in Summer")
+
+    # Tracklist Kana puts jp FIRST
+    jp_rel = {
+        "title": "NieR Vinyl Box",
+        "artists": ["Keiichi Okabe"],
+        "styles": ["Soundtrack"],
+        "tracklist": [{"position": "A1", "title": "イニシエノウタ", "type": "track"}],
+    }
+    assert _build_storefronts(jp_rel) == ["jp", "us"]
+
+    # Style keyword + CJK tracklist puts jp FIRST
+    style_cjk_rel = {
+        "title": "OST Box",
+        "artists": ["Composer"],
+        "styles": ["City Pop"],
+        "tracklist": [{"position": "A1", "title": "東京夜曲", "type": "track"}],
+    }
+    assert _build_storefronts(style_cjk_rel) == ["jp", "us"]
+
+    # Han-only puts tw, hk, us
+    han_rel = {
+        "title": "夜曲",
+        "artists": ["周杰倫"],
+        "styles": ["Pop"],
+        "tracklist": [{"position": "A1", "title": "夜曲", "type": "track"}],
+    }
+    assert _build_storefronts(han_rel) == ["tw", "hk", "us"]
+
+    # Default English with anime style puts us, jp
+    en_anime = {
+        "title": "Western OST",
+        "artists": ["Artist"],
+        "styles": ["Anime"],
+        "tracklist": [{"position": "A1", "title": "Opening", "type": "track"}],
+    }
+    assert _build_storefronts(en_anime) == ["us", "jp"]
+
+    # Collection name combiner deduplicates and caps length
+    assert _combine_collection_names("Album A", "Album B") == "Album A + Album B"
+    assert _combine_collection_names("Album A + Album B", "album a") == "Album A + Album B"
+    assert len(_combine_collection_names("A" * 200, "B" * 200) or "") == 240
+
+
+def test_cross_storefront_best_match_and_auto_merge_boxset(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 10,
+            "release_id": 2001,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 5,
+            "title": "NieR Vinyl Box",
+            "artists": ["Keiichi Okabe"],
+            "year": 2017,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Square Enix", "catno": "SQEX-1"}],
+            "formats": [{"name": "Vinyl", "qty": "4", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {
+                    "position": "A1",
+                    "title": "夏ノ雪 - Snow in Summer",
+                    "duration": "4:59",
+                    "type": "track",
+                },
+                {
+                    "position": "A2",
+                    "title": "光ノ風吹ク丘 - Hills of Radiant Winds",
+                    "duration": "2:53",
+                    "type": "track",
+                },
+                {
+                    "position": "A3",
+                    "title": "イニシエノウタ - Song of the Ancients",
+                    "duration": "3:05",
+                    "type": "track",
+                },
+                {
+                    "position": "C1",
+                    "title": "遺サレタ場所 - City Ruins",
+                    "duration": "4:12",
+                    "type": "track",
+                },
+                {
+                    "position": "C2",
+                    "title": "美シキ歌 - A Beautiful Song",
+                    "duration": "4:06",
+                    "type": "track",
+                },
+                {
+                    "position": "C3",
+                    "title": "曖昧ナ希望 - Vague Hope",
+                    "duration": "3:36",
+                    "type": "track",
+                },
+            ],
+            "videos": [],
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search" and request.url.params.get("entity") == "album":
+            sf = request.url.params.get("country")
+            if sf == "us":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "collectionId": 9001,
+                                "collectionName": "NieR Vinyl Box",
+                                "artistName": "Keiichi Okabe",
+                            }
+                        ]
+                    },
+                )
+            if sf == "jp":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "collectionId": 9002,
+                                "collectionName": "NieR Replicant OST",
+                                "artistName": "Keiichi Okabe",
+                            },
+                            {
+                                "collectionId": 9003,
+                                "collectionName": "NieR:Automata OST",
+                                "artistName": "Keiichi Okabe",
+                            },
+                        ]
+                    },
+                )
+        if request.url.path == "/lookup":
+            cid = request.url.params.get("id")
+            if cid == "9001":
+                # Higher album-title score on US, but only 1 matching track
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 1,
+                                "trackName": "Snow in Summer",
+                                "trackTimeMillis": 299000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/us1.m4a",
+                            }
+                        ]
+                    },
+                )
+            if cid == "9002":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 101,
+                                "trackName": "Snow in Summer",
+                                "trackTimeMillis": 299000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/jp1.m4a",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 102,
+                                "trackName": "Hills of Radiant Winds",
+                                "trackTimeMillis": 173000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/jp2.m4a",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 103,
+                                "trackName": "Song of the Ancients",
+                                "trackTimeMillis": 185000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/jp3.m4a",
+                            },
+                        ]
+                    },
+                )
+            if cid == "9003":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 201,
+                                "trackName": "City Ruins",
+                                "trackTimeMillis": 252000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/auto1.m4a",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 202,
+                                "trackName": "A Beautiful Song",
+                                "trackTimeMillis": 246000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/auto2.m4a",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 203,
+                                "trackName": "Vague Hope",
+                                "trackTimeMillis": 216000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/auto3.m4a",
+                            },
+                        ]
+                    },
+                )
+        return httpx.Response(200, json={"results": []})
+
+    service = PreviewService(store, transport=httpx.MockTransport(handler), min_interval_seconds=0)
+    res = asyncio.run(service.resolve_release(2001))
+    assert res["meta"]["status"] == "matched"
+    assert res["meta"]["matched_tracks"] == 6
+    assert res["meta"]["storefront"] == "jp"
+    assert res["meta"]["itunes_collection_name"] == "NieR Replicant OST + NieR:Automata OST"
+    urls = [t["preview_url"] for t in res["tracklist"]]
+    assert all(u is not None for u in urls)
+    assert urls[0].endswith("/jp1.m4a")
+    assert urls[3].endswith("/auto1.m4a")
+
+
+def test_apply_album_merge_smart_and_order_boxset(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 11,
+            "release_id": 2002,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 5,
+            "title": "NieR Gestalt & Automata Boxset",
+            "artists": ["Keiichi Okabe"],
+            "year": 2017,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Square Enix", "catno": "SQEX-2"}],
+            "formats": [{"name": "Vinyl", "qty": "4", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "", "title": "Side A", "duration": "", "type": "heading"},
+                {"position": "A1", "title": "Snow in Summer", "duration": "4:59", "type": "track"},
+                {"position": "A2", "title": "Shadowlord", "duration": "5:25", "type": "track"},
+                {"position": "", "title": "Side C", "duration": "", "type": "heading"},
+                {"position": "C1", "title": "City Ruins", "duration": "4:12", "type": "track"},
+                {
+                    "position": "C2",
+                    "title": "Weight of the World",
+                    "duration": "5:45",
+                    "type": "track",
+                },
+            ],
+            "videos": [],
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        cid = request.url.params.get("id")
+        if cid == "3001":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 3001,
+                            "collectionName": "NieR Replicant OST",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 1,
+                            "trackId": 501,
+                            "trackName": "Snow in Summer",
+                            "trackTimeMillis": 299000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/rep1.m4a",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 2,
+                            "trackId": 502,
+                            "trackName": "Shadowlord",
+                            "trackTimeMillis": 325000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/rep2.m4a",
+                        },
+                    ]
+                },
+            )
+        if cid == "3002":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 3002,
+                            "collectionName": "NieR:Automata OST",
+                        },
+                        # Includes an already-used trackId to verify smart merge skips it
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 1,
+                            "trackId": 501,
+                            "trackName": "City Ruins",
+                            "trackTimeMillis": 252000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/dup.m4a",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 2,
+                            "trackId": 601,
+                            "trackName": "City Ruins (Alt)",
+                            "trackTimeMillis": 252000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/aut1.m4a",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 3,
+                            "trackId": 602,
+                            "trackName": "Weight of the World",
+                            "trackTimeMillis": 345000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/aut2.m4a",
+                        },
+                    ]
+                },
+            )
+        if cid == "3003":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 3003,
+                            "collectionName": "NieR Automata JP",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 1,
+                            "trackId": 701,
+                            "trackName": "遺サレタ場所",
+                            "trackTimeMillis": 252000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/ord1.m4a",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "discNumber": 1,
+                            "trackNumber": 2,
+                            "trackId": 702,
+                            "trackName": "壊レタ世界ノ歌",
+                            "trackTimeMillis": 345000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/ord2.m4a",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    service = PreviewService(store, transport=httpx.MockTransport(handler), min_interval_seconds=0)
+
+    # First apply album 1 (replaces Sides A)
+    first = asyncio.run(
+        service.apply_album(2002, 3001, storefront="jp", match_mode="smart", merge=False)
+    )
+    assert first["meta"]["status"] == "partial"
+    assert first["meta"]["matched_tracks"] == 2
+    assert first["tracklist"][1]["preview_url"].endswith("/rep1.m4a")
+    assert first["tracklist"][2]["preview_url"].endswith("/rep2.m4a")
+    assert first["tracklist"][4]["preview_url"] is None
+
+    # Merge album 2 in smart mode: keeps A1/A2, skips already-used trackId 501, fills C1/C2
+    merged_smart = asyncio.run(
+        service.apply_album(2002, 3002, storefront="jp", match_mode="smart", merge=True)
+    )
+    assert merged_smart["meta"]["status"] == "matched"
+    assert merged_smart["meta"]["manual"] is True
+    assert merged_smart["meta"]["matched_tracks"] == 4
+    assert (
+        merged_smart["meta"]["itunes_collection_name"]
+        == "NieR Replicant OST + NieR:Automata OST"
+    )
+    assert merged_smart["tracklist"][1]["preview_url"].endswith("/rep1.m4a")
+    assert merged_smart["tracklist"][2]["preview_url"].endswith("/rep2.m4a")
+    assert merged_smart["tracklist"][4]["preview_url"].endswith("/aut1.m4a")
+    assert merged_smart["tracklist"][5]["preview_url"].endswith("/aut2.m4a")
+
+    # Now clear just C1/C2 and merge album 3 in ORDER mode -> preserves A1/A2, fills C1/C2
+    service.clear_track_preview(2002, 4)
+    service.clear_track_preview(2002, 5)
+    merged_order = asyncio.run(
+        service.apply_album(2002, 3003, storefront="jp", match_mode="order", merge=True)
+    )
+    assert merged_order["meta"]["status"] == "matched"
+    assert merged_order["meta"]["matched_tracks"] == 4
+    assert merged_order["tracklist"][1]["preview_url"].endswith("/rep1.m4a")
+    assert merged_order["tracklist"][2]["preview_url"].endswith("/rep2.m4a")
+    assert merged_order["tracklist"][4]["preview_url"].endswith("/ord1.m4a")
+    assert merged_order["tracklist"][5]["preview_url"].endswith("/ord2.m4a")
+
+    # Re-merging album 1 name does not duplicate "NieR Replicant OST"
+    remerged = asyncio.run(
+        service.apply_album(2002, 3001, storefront="jp", match_mode="smart", merge=True)
+    )
+    assert remerged["meta"]["itunes_collection_name"].count("NieR Replicant OST") == 1
+
+
+def test_song_search_and_per_track_set_clear_api_routes(tmp_path: Path) -> None:
+    store = _seed_store(tmp_path)
+    store.upsert_release(
+        {
+            "instance_id": 4,
+            "release_id": 1004,
+            "folder_id": 1,
+            "date_added": "2026-01-04T00:00:00Z",
+            "rating": 0,
+            "title": "Three Track EP",
+            "artists": ["Linked Horizon"],
+            "year": 2013,
+            "genres": ["Rock"],
+            "styles": ["Anime"],
+            "labels": [{"name": "Pony Canyon", "catno": "PCXG-2"}],
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["EP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "", "title": "Side A", "duration": "", "type": "heading"},
+                {"position": "A1", "title": "Track One", "duration": "3:00", "type": "track"},
+                {"position": "A2", "title": "Track Two", "duration": "3:00", "type": "track"},
+                {"position": "B1", "title": "Track Three", "duration": "3:00", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "trackId": 910,
+                            "trackName": "Guren no Yumiya",
+                            "artistName": "Linked Horizon",
+                            "collectionName": "Single",
+                            "trackTimeMillis": 315000,
+                            "artworkUrl100": "https://is1-ssl.mzstatic.com/art/ok.jpg",
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/song1.m4a",
+                        },
+                        # Duplicate trackId
+                        {
+                            "trackId": 910,
+                            "trackName": "Guren no Yumiya Dup",
+                            "artistName": "Linked Horizon",
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/song1.m4a",
+                        },
+                        # Invalid previewUrl filtered out
+                        {
+                            "trackId": 911,
+                            "trackName": "Evil Song",
+                            "artistName": "Bad Host",
+                            "previewUrl": "https://evil.example/bad.m4a",
+                        },
+                        # Non-HTTPS artwork dropped to None
+                        {
+                            "trackId": 912,
+                            "trackName": "Guren Live",
+                            "artistName": "Linked Horizon",
+                            "artworkUrl100": "http://insecure.example/art.jpg",
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/song2.m4a",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    app.state.preview_service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    with TestClient(app) as client:
+        sr = client.get("/api/previews/search-songs?q=Guren&storefront=jp&limit=5")
+        assert sr.status_code == 200
+        cands = sr.json()["candidates"]
+        assert [c["track_id"] for c in cands] == [910, 912]
+        assert cands[0]["artwork_url"] == "https://is1-ssl.mzstatic.com/art/ok.jpg"
+        assert cands[1]["artwork_url"] is None
+
+        # Assign valid Apple preview to track index 1 (index 0 is heading; 1/3 -> partial)
+        put_ok = client.put(
+            "/api/previews/1004/tracks/1",
+            json={
+                "preview_url": "https://audio-ssl.itunes.apple.com/manual1.m4a",
+                "itunes_track_id": 910,
+                "matched_title": "Track One",
+            },
+        )
+        assert put_ok.status_code == 200
+        assert put_ok.json()["meta"]["manual"] is True
+        assert put_ok.json()["meta"]["matched_tracks"] == 1
+        assert put_ok.json()["meta"]["status"] == "partial"
+        assert put_ok.json()["tracklist"][1]["preview_url"].endswith("/manual1.m4a")
+
+        # Reject invalid URL with 400
+        put_bad_url = client.put(
+            "/api/previews/1004/tracks/2",
+            json={"preview_url": "https://evil.example/bad.m4a"},
+        )
+        assert put_bad_url.status_code == 400
+
+        # Reject heading index with 400
+        put_heading = client.put(
+            "/api/previews/1004/tracks/0",
+            json={"preview_url": "https://audio-ssl.itunes.apple.com/manual1.m4a"},
+        )
+        assert put_heading.status_code == 400
+
+        # 404 on unknown release
+        assert (
+            client.put(
+                "/api/previews/999999/tracks/1",
+                json={"preview_url": "https://audio-ssl.itunes.apple.com/manual1.m4a"},
+            ).status_code
+            == 404
+        )
+        assert client.delete("/api/previews/999999/tracks/1").status_code == 404
+
+        # Clear single track preview
+        del_ok = client.delete("/api/previews/1004/tracks/1")
+        assert del_ok.status_code == 200
+        assert del_ok.json()["meta"]["manual"] is True
+        assert del_ok.json()["meta"]["matched_tracks"] == 0
+        assert del_ok.json()["meta"]["status"] == "unmatched"
+        assert del_ok.json()["tracklist"][1]["preview_url"] is None
