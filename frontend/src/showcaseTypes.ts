@@ -1,0 +1,62 @@
+import type {
+  CoverPaletteInfo,
+  FormatInfo,
+  LabelInfo,
+  PressingOverrideRecord,
+  SeriesMediaType,
+  TrackItem,
+  VideoItem,
+} from "./types";
+
+export type ShowcaseSortKey = "title" | "artist" | "year" | "disc_count";
+
+export interface ShowcaseSeriesTag {
+  name: string;
+  media_type: SeriesMediaType;
+}
+
+export interface ShowcaseRelease {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  genres: string[];
+  styles: string[];
+  labels: LabelInfo[];
+  formats: FormatInfo[];
+  cover_image: string | null;
+  thumb: string | null;
+  cover_palette: CoverPaletteInfo | null;
+  series: ShowcaseSeriesTag | null;
+  pressing_override: PressingOverrideRecord | null;
+  track_titles: string[];
+  tracklist: TrackItem[];
+  videos: VideoItem[];
+  disc_count: number;
+}
+
+export interface ShowcaseFacets {
+  genres: string[];
+  styles: string[];
+  formats: string[];
+  artists: string[];
+  series: string[];
+}
+
+export interface ShowcaseCollectionData {
+  title: string;
+  generated_at: string;
+  total_records: number;
+  total_discs: number;
+  items: ShowcaseRelease[];
+  facets: ShowcaseFacets;
+}
+
+export interface ShowcaseStatusResponse {
+  enabled: boolean;
+  bundle_synced: boolean;
+  record_count: number;
+  cover_count: number;
+  last_exported_at: string | null;
+  last_error: string | null;
+}

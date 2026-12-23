@@ -105,6 +105,7 @@ async def apply_cover_override(
 
     cover_url, source = effective_cover_url(release_id, rel.get("cover_image"), override)
     audit = audit_release_cover(rel, override)
+    request.app.state.showcase_exporter.schedule_export()
     return CoverOverrideResponse(
         release_id=release_id,
         source=source,
@@ -130,6 +131,7 @@ async def reset_cover_override(
     service.reset_cover(release_id)
     discogs_cover = rel.get("cover_image") or rel.get("thumb") or None
     audit = audit_release_cover(rel, None)
+    request.app.state.showcase_exporter.schedule_export()
     return CoverOverrideResponse(
         release_id=release_id,
         source="discogs",

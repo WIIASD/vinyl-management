@@ -29,7 +29,7 @@ import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
-import { mediaTypeLabel } from "../components/SeriesManagerModal";
+import { mediaTypeLabel } from "../lib/mediaType";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";

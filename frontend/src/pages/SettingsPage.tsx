@@ -1,6 +1,7 @@
 import { Check, Download, RefreshCw, Save, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type { AppSettings, JobType, PriceRefreshMode, SyncRunRecord, SyncStatus } from "../types";
 
 interface SettingsPageProps {
@@ -24,10 +25,42 @@ export function SettingsPage({
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showcaseStatus, setShowcaseStatus] = useState<ShowcaseStatusResponse | null>(null);
+  const [exportingShowcase, setExportingShowcase] = useState(false);
 
   useEffect(() => {
     if (syncStatus?.settings) setForm(syncStatus.settings);
   }, [syncStatus?.settings]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getShowcaseStatus()
+      .then((res) => {
+        if (active) setShowcaseStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleExportShowcase = async () => {
+    setExportingShowcase(true);
+    setError(null);
+    try {
+      const next = await api.triggerShowcaseExport();
+      setShowcaseStatus(next);
+      setToast("Showcase exported");
+      setTimeout(() => setToast(null), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export showcase");
+    } finally {
+      setExportingShowcase(false);
+    }
+  };
 
   const running = syncStatus?.progress.running ?? false;
   const pct =
@@ -433,6 +466,38 @@ export function SettingsPage({
           </a>
         </div>
       </section>
+
+      {showcaseStatus?.enabled && (
+        <section className="border-b border-ink/[0.12] pb-7">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-serif text-xl font-medium text-ink">Static Showcase Export</h2>
+              <p className="mt-1 font-mono text-[11px] text-muted tabular-nums">
+                {showcaseStatus.record_count} records · {showcaseStatus.cover_count} local covers ·{" "}
+                Bundle:{" "}
+                <span className={showcaseStatus.bundle_synced ? "text-gain" : "text-dim"}>
+                  {showcaseStatus.bundle_synced ? "Synced" : "Pending"}
+                </span>
+                {showcaseStatus.last_exported_at && (
+                  <> · Updated {showcaseStatus.last_exported_at.slice(0, 19).replace("T", " ")}</>
+                )}
+              </p>
+              {showcaseStatus.last_error && (
+                <p className="mt-1 text-xs text-loss">{showcaseStatus.last_error}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={exportingShowcase}
+              onClick={handleExportShowcase}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3.5 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${exportingShowcase ? "animate-spin" : ""}`} />
+              {exportingShowcase ? "Exporting..." : "Rebuild Now"}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Sync Run Log */}
       <section>

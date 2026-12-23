@@ -2002,6 +2002,11 @@ class VinylStore:
             ).fetchone()
         return self._row_to_palette(row) if row else None
 
+    def list_cover_palettes(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM cover_palettes").fetchall()
+        return {int(r["release_id"]): self._row_to_palette(r) for r in rows}
+
     def upsert_cover_palette(
         self,
         release_id: int,

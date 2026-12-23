@@ -1,0 +1,1280 @@
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Music2,
+  Video,
+  X,
+} from "lucide-react";
+import {
+  type CSSProperties,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { extractCleanArtists, extractFormatTags } from "../lib/format";
+import { mediaTypeLabel } from "../lib/mediaType";
+import {
+  buildMobileSheetGradientStyle,
+  buildPackagingThemeVars,
+  buildReleaseGradientStyle,
+} from "../lib/releaseGradient";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import {
+  partitionTracksByDisc,
+  PKG_PHYSICS,
+  resolveVinylPressing,
+  type VinylPackaging,
+} from "../lib/vinylPressing";
+import type { ShowcaseRelease } from "../showcaseTypes";
+import type { ReleaseTransitionOrigin } from "../types";
+import { VinylDiscSvg } from "./VinylDiscSvg";
+import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
+
+const LIFTED_COVER_SHADOW =
+  "0 24px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(242, 236, 225, 0.14)";
+
+function getEffectiveElementScale(el: HTMLElement, rect: DOMRect): number {
+  return el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
+}
+
+function setCardCoverHidden(
+  cardEl: HTMLElement | null,
+  hidden: boolean,
+  fadeBadgesOnRestore = false,
+): void {
+  if (!cardEl) return;
+  const coverWrapper = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
+  const mediaEls = cardEl.querySelectorAll<HTMLElement>("[data-transition-cover-media]");
+  const badgeEls = cardEl.querySelectorAll<HTMLElement>("[data-card-badge]");
+  if (coverWrapper) {
+    coverWrapper.style.visibility = hidden ? "hidden" : "";
+  }
+  mediaEls.forEach((el) => {
+    el.style.visibility = hidden ? "hidden" : "";
+  });
+  badgeEls.forEach((el) => {
+    if (hidden) {
+      el.classList.remove("card-badge-reveal");
+      el.style.visibility = "hidden";
+    } else {
+      el.style.visibility = "";
+      if (fadeBadgesOnRestore) {
+        el.classList.add("card-badge-reveal");
+        window.setTimeout(() => el.classList.remove("card-badge-reveal"), 140);
+      }
+    }
+  });
+}
+
+function findReleaseCard(
+  baseScrollEl: HTMLElement | null | undefined,
+  releaseId: number,
+  scrollIntoViewIfHidden: boolean,
+): HTMLElement | null {
+  if (!baseScrollEl) return null;
+  const candidates = Array.from(
+    baseScrollEl.querySelectorAll<HTMLElement>(`[data-release-card="${releaseId}"]`),
+  );
+  if (candidates.length === 0) return null;
+  const scrollRect = baseScrollEl.getBoundingClientRect();
+  const hasViewport = scrollRect.width > 0 && scrollRect.height > 0;
+  for (const el of candidates) {
+    const r = el.getBoundingClientRect();
+    if (
+      r.width > 0 &&
+      r.height > 0 &&
+      (!hasViewport || (r.bottom > scrollRect.top && r.top < scrollRect.bottom))
+    ) {
+      return el;
+    }
+  }
+  if (scrollIntoViewIfHidden) {
+    const first = candidates[0];
+    if (typeof first.scrollIntoView === "function") {
+      first.scrollIntoView({ block: "nearest", behavior: "instant" as ScrollBehavior });
+    }
+    return first;
+  }
+  return candidates[0];
+}
+
+function animateThicknessChildren(
+  coverEl: HTMLElement,
+  packaging: VinylPackaging,
+  direction: "open" | "close",
+  durationMs: number,
+): void {
+  if (typeof Element === "undefined" || typeof Element.prototype.animate !== "function") return;
+  const opts: KeyframeAnimationOptions = { duration: durationMs, easing: "linear", fill: "both" };
+  const animateChild = (selector: string, frames: Keyframe[]) => {
+    const el = coverEl.querySelector<HTMLElement>(selector);
+    if (!el || typeof el.animate !== "function") return;
+    el.getAnimations?.().forEach((a) => a.cancel());
+    el.animate(frames, opts);
+  };
+  if (packaging === "2lp" || packaging === "3lp") {
+    animateChild(
+      ".pkg-edge-right",
+      direction === "open"
+        ? [
+            { transform: "scaleX(0)", opacity: 0, offset: 0 },
+            { transform: "scaleX(0)", opacity: 0, offset: 0.22 },
+            { transform: "scaleX(1)", opacity: 1, offset: 0.94 },
+            { transform: "scaleX(1)", opacity: 1, offset: 1 },
+          ]
+        : [
+            { transform: "scaleX(1)", opacity: 1, offset: 0 },
+            { transform: "scaleX(0)", opacity: 0, offset: 0.72 },
+            { transform: "scaleX(0)", opacity: 0, offset: 1 },
+          ],
+    );
+  } else if (packaging === "boxset") {
+    animateChild(
+      ".pkg-spine",
+      direction === "open"
+        ? [
+            { transform: "scaleX(0)", opacity: 0, offset: 0 },
+            { transform: "scaleX(0)", opacity: 0, offset: 0.2 },
+            { transform: "scaleX(1)", opacity: 1, offset: 0.94 },
+            { transform: "scaleX(1)", opacity: 1, offset: 1 },
+          ]
+        : [
+            { transform: "scaleX(1)", opacity: 1, offset: 0 },
+            { transform: "scaleX(0)", opacity: 0, offset: 0.72 },
+            { transform: "scaleX(0)", opacity: 0, offset: 1 },
+          ],
+    );
+    animateChild(
+      ".pkg-top-lid",
+      direction === "open"
+        ? [
+            { transform: "scaleY(0)", opacity: 0, offset: 0 },
+            { transform: "scaleY(0)", opacity: 0, offset: 0.22 },
+            { transform: "scaleY(1)", opacity: 1, offset: 0.94 },
+            { transform: "scaleY(1)", opacity: 1, offset: 1 },
+          ]
+        : [
+            { transform: "scaleY(1)", opacity: 1, offset: 0 },
+            { transform: "scaleY(0)", opacity: 0, offset: 0.72 },
+            { transform: "scaleY(0)", opacity: 0, offset: 1 },
+          ],
+    );
+  }
+}
+
+interface ShowcaseReleaseDetailProps {
+  release: ShowcaseRelease;
+  navReleases: ShowcaseRelease[];
+  transitionOrigin?: ReleaseTransitionOrigin | null;
+  isClosing?: boolean;
+  baseScrollRef?: RefObject<HTMLDivElement>;
+  onOpenAnimationEnd?: () => void;
+  onCloseAnimationEnd?: () => void;
+  onBack: () => void;
+  onDiscFocusChange?: (focused: boolean) => void;
+  onSelectRelease: (releaseId: number) => void;
+  onFilterSeries?: (seriesName: string) => void;
+  onFilterArtist?: (artistName: string) => void;
+}
+
+export function ShowcaseReleaseDetail({
+  release,
+  navReleases,
+  transitionOrigin = null,
+  isClosing = false,
+  baseScrollRef,
+  onOpenAnimationEnd,
+  onCloseAnimationEnd,
+  onBack,
+  onDiscFocusChange,
+  onSelectRelease,
+  onFilterSeries,
+  onFilterArtist,
+}: ShowcaseReleaseDetailProps) {
+  const releaseId = release.release_id;
+  const [discSelection, setDiscSelection] = useState<{ releaseId: number; idx: number }>({
+    releaseId,
+    idx: -1,
+  });
+  const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
+  const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
+  const [showAllTracks, setShowAllTracks] = useState(false);
+  const [enterMode, setEnterMode] = useState<
+    "none" | "morph" | "soft" | "slide-next" | "slide-prev"
+  >(() => {
+    if (prefersReducedMotion()) return "none";
+    return transitionOrigin && transitionOrigin.releaseId === releaseId ? "morph" : "soft";
+  });
+  const [coverFlightActive, setCoverFlightActive] = useState<boolean>(
+    () =>
+      !prefersReducedMotion() &&
+      Boolean(transitionOrigin && transitionOrigin.releaseId === releaseId),
+  );
+  const [gradientVisible, setGradientVisible] = useState(false);
+  const [closeKind, setCloseKind] = useState<"none" | "morph" | "fade">("none");
+  const [siblingExitDir, setSiblingExitDir] = useState<"prev" | "next" | null>(null);
+  const [portalFlightActive, setPortalFlightActive] = useState(false);
+
+  const pageRootRef = useRef<HTMLDivElement>(null);
+  const heroCoverRef = useRef<HTMLDivElement>(null);
+  const vinylStageRef = useRef<VinylStageHandle>(null);
+  const prevActiveDiscIdxRef = useRef(-1);
+  const navDirectionRef = useRef<"prev" | "next" | null>(null);
+  const siblingNavSeqRef = useRef(0);
+  const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
+  onOpenAnimationEndRef.current = onOpenAnimationEnd;
+  const onCloseAnimationEndRef = useRef(onCloseAnimationEnd);
+  onCloseAnimationEndRef.current = onCloseAnimationEnd;
+
+  const pressing = useMemo(
+    () => resolveVinylPressing(release.formats, release.pressing_override),
+    [release.formats, release.pressing_override],
+  );
+  const phys = PKG_PHYSICS[pressing.packaging];
+  const physRef = useRef(phys);
+  physRef.current = phys;
+  const packagingRef = useRef(pressing.packaging);
+  packagingRef.current = pressing.packaging;
+
+  const discSides = useMemo(
+    () => partitionTracksByDisc(release.tracklist, pressing.discs.length),
+    [release.tracklist, pressing.discs.length],
+  );
+
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
+  const [stageScale, setStageScale] = useState<number>(() => getStageScale(pressing.packaging));
+  useEffect(() => {
+    const update = () => {
+      setViewportWidth(window.innerWidth);
+      setStageScale(getStageScale(pressing.packaging));
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [pressing.packaging]);
+
+  const isMobileViewport = viewportWidth < 640;
+  const isDiscFocused = activeDiscIdx !== -1;
+  const targetSheetOpen = isDiscFocused && !isClosing && siblingExitDir === null;
+  const targetChromeCollapsed = targetSheetOpen && isMobileViewport;
+  const committedSheetOpenRef = useRef(false);
+  const committedChromeCollapsedRef = useRef(false);
+  if (!portalFlightActive) {
+    committedSheetOpenRef.current = targetSheetOpen;
+    committedChromeCollapsedRef.current = targetChromeCollapsed;
+  }
+  const sheetOpen = portalFlightActive ? committedSheetOpenRef.current : targetSheetOpen;
+  const chromeCollapsed = portalFlightActive
+    ? committedChromeCollapsedRef.current
+    : targetChromeCollapsed;
+
+  const focusedStageClearPx = chromeCollapsed
+    ? Math.ceil(phys.baseH * stageScale) + 64
+    : Math.ceil(phys.baseH * stageScale) + (viewportWidth >= 768 ? 196 : 224);
+
+  useEffect(() => {
+    onDiscFocusChange?.(chromeCollapsed);
+  }, [chromeCollapsed, onDiscFocusChange]);
+  useEffect(() => () => onDiscFocusChange?.(false), [onDiscFocusChange]);
+
+  const shownDiscIdx =
+    activeDiscIdx !== -1
+      ? Math.min(activeDiscIdx, pressing.discs.length - 1)
+      : Math.min(previewDiscIdx, pressing.discs.length - 1);
+  const shownDisc = pressing.discs[shownDiscIdx];
+  const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
+  const shownSidesLabel =
+    shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
+
+  const handleSelectDisc = useCallback(
+    (nextIdx: number) => {
+      setDiscSelection({ releaseId, idx: nextIdx });
+      if (nextIdx >= 0) setPreviewDiscIdx(nextIdx);
+      setShowAllTracks(false);
+    },
+    [releaseId],
+  );
+
+  useEffect(() => {
+    const prevIdx = prevActiveDiscIdxRef.current;
+    prevActiveDiscIdxRef.current = activeDiscIdx;
+    if (
+      prevIdx === -1 &&
+      activeDiscIdx >= 0 &&
+      typeof window !== "undefined" &&
+      window.innerWidth < 1024
+    ) {
+      const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+      if (scrollEl) {
+        if (typeof scrollEl.scrollTo === "function") {
+          scrollEl.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          scrollEl.scrollTop = 0;
+        }
+      }
+    }
+  }, [activeDiscIdx]);
+
+  const navIndex = useMemo(
+    () => navReleases.findIndex((r) => r.release_id === releaseId),
+    [navReleases, releaseId],
+  );
+  const showNav = navReleases.length > 1 && navIndex !== -1;
+  const prevReleaseId = showNav && navIndex > 0 ? navReleases[navIndex - 1].release_id : null;
+  const nextReleaseId =
+    showNav && navIndex < navReleases.length - 1 ? navReleases[navIndex + 1].release_id : null;
+
+  useLayoutEffect(() => {
+    setDiscSelection({ releaseId, idx: -1 });
+    setPreviewDiscIdx(0);
+    setShowAllTracks(false);
+    const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+    if (scrollEl) scrollEl.scrollTop = 0;
+
+    const navDir = navDirectionRef.current;
+    navDirectionRef.current = null;
+    const coverEl = heroCoverRef.current;
+    const currentPhys = physRef.current;
+    const currentPkg = packagingRef.current;
+
+    const clearFlightStyles = () => {
+      if (!coverEl) return;
+      coverEl.style.transform = "";
+      coverEl.style.transition = "";
+      coverEl.style.transformOrigin = "";
+      coverEl.style.opacity = "";
+      coverEl.style.boxShadow = "";
+      coverEl.style.willChange = "";
+      coverEl.style.zIndex = "";
+    };
+
+    if (prefersReducedMotion()) {
+      clearFlightStyles();
+      setCoverFlightActive(false);
+      setEnterMode("none");
+      setGradientVisible(true);
+      onOpenAnimationEndRef.current?.();
+      return;
+    }
+
+    const origin =
+      transitionOrigin && transitionOrigin.releaseId === releaseId ? transitionOrigin : null;
+    if (origin && coverEl) {
+      const destCover = coverEl.getBoundingClientRect();
+      if (
+        destCover.width > 0 &&
+        destCover.height > 0 &&
+        origin.coverRect.width > 0 &&
+        origin.coverRect.height > 0
+      ) {
+        const sourceCard = findReleaseCard(baseScrollRef?.current, releaseId, false);
+        setCardCoverHidden(sourceCard, true);
+
+        const effectiveScale = getEffectiveElementScale(coverEl, destCover);
+        const dx = (origin.coverRect.left - destCover.left) / effectiveScale;
+        const dy = (origin.coverRect.top - destCover.top) / effectiveScale;
+        const coverScale = origin.coverRect.width / destCover.width;
+        coverEl.style.transition = "none";
+        coverEl.style.transformOrigin = "top left";
+        coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${coverScale})`;
+        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
+        coverEl.style.willChange = "transform";
+        coverEl.style.zIndex = "30";
+        void coverEl.offsetWidth;
+
+        setCoverFlightActive(true);
+        setEnterMode("morph");
+        setGradientVisible(false);
+        animateThicknessChildren(coverEl, currentPkg, "open", currentPhys.openMs);
+
+        let raf2 = 0;
+        let landTimer = 0;
+        const raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            coverEl.style.transition = `transform ${currentPhys.openMs}ms ${currentPhys.openEase}, box-shadow ${currentPhys.openMs}ms ease-out`;
+            coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+            coverEl.style.boxShadow = "";
+            landTimer = window.setTimeout(() => setCoverFlightActive(false), currentPhys.openMs);
+          });
+        });
+        const fallbackTimer = window.setTimeout(() => {
+          clearFlightStyles();
+          setCoverFlightActive(false);
+          setCardCoverHidden(sourceCard, false);
+          onOpenAnimationEndRef.current?.();
+        }, currentPhys.openMs + 30);
+        return () => {
+          window.cancelAnimationFrame(raf1);
+          if (raf2) window.cancelAnimationFrame(raf2);
+          if (landTimer) window.clearTimeout(landTimer);
+          window.clearTimeout(fallbackTimer);
+          clearFlightStyles();
+          setCardCoverHidden(sourceCard, false);
+        };
+      }
+    }
+
+    if (navDir === "next" || navDir === "prev") {
+      coverEl?.getAnimations?.().forEach((a) => a.cancel());
+      clearFlightStyles();
+      const dirSign = navDir === "next" ? 1 : -1;
+      if (coverEl) {
+        const rect = coverEl.getBoundingClientRect();
+        const effectiveScale = getEffectiveElementScale(coverEl, rect);
+        const slidePx =
+          Math.min(340, Math.round((window.innerWidth || 1024) * 0.44)) / effectiveScale;
+        const liftPx = -10 / effectiveScale;
+        coverEl.style.transition = "none";
+        coverEl.style.transformOrigin = "center center";
+        coverEl.style.transform = `translate3d(${dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`;
+        coverEl.style.opacity = "0";
+        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
+        coverEl.style.willChange = "transform, opacity";
+        coverEl.style.zIndex = "30";
+        void coverEl.offsetWidth;
+      }
+      setCoverFlightActive(true);
+      setEnterMode(navDir === "next" ? "slide-next" : "slide-prev");
+
+      let raf2 = 0;
+      let landTimer = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (coverEl) {
+            coverEl.style.transition =
+              "transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease-out, box-shadow 340ms ease-out";
+            coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+            coverEl.style.opacity = "1";
+            coverEl.style.boxShadow = "";
+          }
+          landTimer = window.setTimeout(() => setCoverFlightActive(false), 310);
+        });
+      });
+      const cleanupTimer = window.setTimeout(() => {
+        clearFlightStyles();
+        setCoverFlightActive(false);
+        onOpenAnimationEndRef.current?.();
+      }, 360);
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+        if (landTimer) window.clearTimeout(landTimer);
+        window.clearTimeout(cleanupTimer);
+        clearFlightStyles();
+      };
+    }
+
+    clearFlightStyles();
+    setCoverFlightActive(false);
+    setEnterMode("soft");
+    setGradientVisible(false);
+    const softTimer = window.setTimeout(() => onOpenAnimationEndRef.current?.(), 300);
+    return () => window.clearTimeout(softTimer);
+  }, [releaseId]);
+
+  useLayoutEffect(() => {
+    if (!isClosing) {
+      setCloseKind("none");
+      return undefined;
+    }
+    if (prefersReducedMotion()) {
+      onCloseAnimationEndRef.current?.();
+      return undefined;
+    }
+
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let doneTimer = 0;
+    const currentPhys = physRef.current;
+    const currentPkg = packagingRef.current;
+    const baseMain = baseScrollRef?.current?.querySelector<HTMLElement>("main") ?? null;
+    const clearBaseMain = () => {
+      if (!baseMain) return;
+      baseMain.style.transition = "";
+      baseMain.style.transform = "";
+      baseMain.style.willChange = "";
+    };
+
+    const runReverseFlip = () => {
+      if (cancelled) return;
+      const coverEl = heroCoverRef.current;
+      const destCard = findReleaseCard(baseScrollRef?.current, releaseId, true);
+      const destCoverEl = destCard?.querySelector<HTMLElement>("[data-transition-cover]") ?? null;
+      const destCoverRect = destCoverEl?.getBoundingClientRect() ?? null;
+      const fromCoverRect = coverEl?.getBoundingClientRect() ?? null;
+      const overlayScrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+      const overlayRect = overlayScrollEl?.getBoundingClientRect() ?? null;
+      const coverVisible = Boolean(
+        fromCoverRect &&
+          fromCoverRect.width > 0 &&
+          fromCoverRect.height > 0 &&
+          (!overlayRect ||
+            overlayRect.height <= 0 ||
+            (fromCoverRect.bottom > overlayRect.top && fromCoverRect.top < overlayRect.bottom)),
+      );
+
+      if (
+        destCard &&
+        coverEl &&
+        fromCoverRect &&
+        destCoverRect &&
+        destCoverRect.width > 0 &&
+        destCoverRect.height > 0 &&
+        coverVisible
+      ) {
+        setCloseKind("morph");
+        setCardCoverHidden(destCard, true);
+        if (baseMain) {
+          baseMain.style.transition = "none";
+          baseMain.style.transform = "scale(0.978)";
+          baseMain.style.willChange = "transform";
+        }
+        coverEl.style.transition = "none";
+        coverEl.style.transformOrigin = "top left";
+        coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
+        coverEl.style.willChange = "transform";
+        coverEl.style.zIndex = "30";
+        void coverEl.offsetWidth;
+        animateThicknessChildren(coverEl, currentPkg, "close", currentPhys.closeMs);
+
+        const effectiveScale = getEffectiveElementScale(coverEl, fromCoverRect);
+        const dx = (destCoverRect.left - fromCoverRect.left) / effectiveScale;
+        const dy = (destCoverRect.top - fromCoverRect.top) / effectiveScale;
+        const scale = destCoverRect.width / fromCoverRect.width;
+
+        raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            coverEl.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}, box-shadow ${currentPhys.closeMs}ms ease-out`;
+            coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+            if (baseMain) {
+              baseMain.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}`;
+              baseMain.style.transform = "scale(1)";
+            }
+          });
+        });
+
+        doneTimer = window.setTimeout(() => {
+          clearBaseMain();
+          setCardCoverHidden(destCard, false, true);
+          onCloseAnimationEndRef.current?.();
+        }, currentPhys.closeMs + 30);
+        return;
+      }
+
+      setCloseKind("fade");
+      doneTimer = window.setTimeout(() => onCloseAnimationEndRef.current?.(), 210);
+    };
+
+    const retractHandle = vinylStageRef.current;
+    if (
+      retractHandle &&
+      typeof document !== "undefined" &&
+      typeof Element.prototype.animate === "function"
+    ) {
+      void retractHandle.retractDiscs().then(runReverseFlip);
+    } else {
+      void retractHandle?.retractDiscs();
+      runReverseFlip();
+    }
+
+    return () => {
+      cancelled = true;
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (doneTimer) window.clearTimeout(doneTimer);
+      clearBaseMain();
+    };
+  }, [isClosing, releaseId, baseScrollRef]);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setGradientVisible(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setGradientVisible(true), release.cover_palette ? 60 : 80);
+    return () => window.clearTimeout(timer);
+  }, [releaseId, release.cover_palette, enterMode]);
+
+  useEffect(() => () => {
+    siblingNavSeqRef.current += 1;
+  }, []);
+
+  const navigateSibling = useCallback(
+    async (id: number, dir: "prev" | "next") => {
+      if (isClosing || siblingExitDir !== null) return;
+      if (
+        prefersReducedMotion() ||
+        typeof Element === "undefined" ||
+        typeof Element.prototype.animate !== "function"
+      ) {
+        navDirectionRef.current = dir;
+        onSelectRelease(id);
+        return;
+      }
+
+      const seq = ++siblingNavSeqRef.current;
+      setSiblingExitDir(dir);
+      await vinylStageRef.current?.retractDiscs();
+      if (siblingNavSeqRef.current !== seq) return;
+
+      const coverEl = heroCoverRef.current;
+      if (coverEl) {
+        coverEl.getAnimations?.().forEach((a) => a.cancel());
+        const rect = coverEl.getBoundingClientRect();
+        const effectiveScale = getEffectiveElementScale(coverEl, rect);
+        const dirSign = dir === "next" ? 1 : -1;
+        const slidePx =
+          Math.min(340, Math.round((window.innerWidth || 1024) * 0.44)) / effectiveScale;
+        const liftPx = -10 / effectiveScale;
+        coverEl.style.transformOrigin = "center center";
+        const anim = coverEl.animate(
+          [
+            {
+              transform: "translate3d(0, 0, 0) scale(1)",
+              opacity: 1,
+              boxShadow: LIFTED_COVER_SHADOW,
+              offset: 0,
+            },
+            {
+              transform: `translate3d(${-dirSign * slidePx * 0.12}px, ${liftPx}px, 0) scale(0.99)`,
+              opacity: 1,
+              boxShadow: LIFTED_COVER_SHADOW,
+              offset: 0.25,
+            },
+            {
+              transform: `translate3d(${-dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`,
+              opacity: 0,
+              boxShadow: LIFTED_COVER_SHADOW,
+              offset: 1,
+            },
+          ],
+          { duration: 240, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "forwards" },
+        );
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 280);
+          anim.finished.then(
+            () => {
+              window.clearTimeout(timer);
+              finish();
+            },
+            () => {
+              window.clearTimeout(timer);
+              finish();
+            },
+          );
+        });
+        if (siblingNavSeqRef.current !== seq) return;
+      }
+
+      navDirectionRef.current = dir;
+      setDiscSelection({ releaseId: id, idx: -1 });
+      setPreviewDiscIdx(0);
+      setShowAllTracks(false);
+      setCoverFlightActive(true);
+      setSiblingExitDir(null);
+      onSelectRelease(id);
+    },
+    [isClosing, siblingExitDir, onSelectRelease],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isClosing) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "Escape") {
+        if (activeDiscIdx !== -1) {
+          handleSelectDisc(-1);
+        } else {
+          onBack();
+        }
+      } else if (e.key === "ArrowLeft" && prevReleaseId !== null) {
+        e.preventDefault();
+        void navigateSibling(prevReleaseId, "prev");
+      } else if (e.key === "ArrowRight" && nextReleaseId !== null) {
+        e.preventDefault();
+        void navigateSibling(nextReleaseId, "next");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isClosing, activeDiscIdx, handleSelectDisc, onBack, prevReleaseId, nextReleaseId, navigateSibling]);
+
+  const palette = release.cover_palette;
+  const heroGradientStyle = buildReleaseGradientStyle(palette);
+  const mobileSheetGradientStyle = buildMobileSheetGradientStyle(palette);
+  const packagingThemeVars = buildPackagingThemeVars(palette);
+  const accentColor = palette?.accent || "#d6a054";
+  const coverSrc = release.cover_image || release.thumb;
+  const cleanArtists = extractCleanArtists(release.artists);
+  const formatTags = extractFormatTags(release.formats);
+
+  const contentExitClass = isClosing && closeKind === "morph" ? "release-exit-content" : "";
+  const pageExitClass = isClosing && closeKind === "fade" ? "release-exit-page" : "";
+  const siblingExitClass =
+    siblingExitDir === "next"
+      ? "release-exit-sibling-next"
+      : siblingExitDir === "prev"
+        ? "release-exit-sibling-prev"
+        : "";
+  const metaAnimClass =
+    contentExitClass ||
+    siblingExitClass ||
+    (enterMode === "morph"
+      ? "release-enter-meta"
+      : enterMode === "slide-next"
+        ? "release-enter-next"
+        : enterMode === "slide-prev"
+          ? "release-enter-prev"
+          : enterMode === "soft"
+            ? "release-enter-soft"
+            : "");
+  const bodyAnimClass =
+    contentExitClass ||
+    siblingExitClass ||
+    (enterMode === "morph"
+      ? "release-enter-body"
+      : enterMode === "slide-next"
+        ? "release-enter-next"
+        : enterMode === "slide-prev"
+          ? "release-enter-prev"
+          : enterMode === "soft"
+            ? "release-enter-soft"
+            : "");
+  const dividerAnimClass =
+    isClosing || siblingExitDir !== null
+      ? "gatefold-divider-exit"
+      : enterMode === "morph"
+        ? "gatefold-divider-enter-morph"
+        : enterMode !== "none"
+          ? "gatefold-divider-enter-soft"
+          : "";
+
+  const renderDiscSwatchDot = (disc: (typeof pressing.discs)[number]) => (
+    <span
+      aria-hidden="true"
+      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/25"
+      style={{
+        background:
+          disc.finish === "split"
+            ? `linear-gradient(135deg, ${disc.base} 50%, ${disc.secondary} 50%)`
+            : disc.finish === "picture"
+              ? `radial-gradient(circle, #181614 26%, var(--detail-accent) 62%, ${disc.base} 100%)`
+              : disc.base,
+      }}
+    />
+  );
+
+  const renderDiscSwitcher = (mode: "inline" | "focused") => {
+    if (pressing.discs.length <= 1) return null;
+    if (mode === "inline" && discSides.length === 0) return null;
+    return (
+      <div
+        role="group"
+        aria-label={mode === "focused" ? "Switch active disc" : "Filter tracklist by disc"}
+        className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+      >
+        {pressing.discs.map((disc, idx) => {
+          const selected = !showAllTracks && shownDiscIdx === idx;
+          return (
+            <button
+              key={`lp-pill-${mode}-${releaseId}-${idx}`}
+              type="button"
+              aria-pressed={selected}
+              data-tracklist-lp={idx}
+              onClick={() => {
+                if (mode === "focused") {
+                  handleSelectDisc(idx);
+                } else {
+                  setPreviewDiscIdx(idx);
+                  setShowAllTracks(false);
+                }
+              }}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border px-2 py-1 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                selected
+                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                  : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+              }`}
+            >
+              {renderDiscSwatchDot(disc)}
+              <span>LP {idx + 1}</span>
+            </button>
+          );
+        })}
+        {discSides.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={showAllTracks}
+            onClick={() => setShowAllTracks(true)}
+            className={`inline-flex shrink-0 items-center rounded-[2px] border px-2 py-1 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+              showAllTracks
+                ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+            }`}
+          >
+            All
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderTracklistBody = () => {
+    if (shownSides.length > 0) {
+      return (
+        <div className="space-y-4">
+          {shownSides.map((group) => (
+            <div key={group.side}>
+              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+                {group.side}
+              </div>
+              <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+                {group.tracks.map((t, i) => (
+                  <div
+                    key={`${group.side}-${i}`}
+                    className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
+                  >
+                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+                      {t.position}
+                    </span>
+                    <span className="truncate">{t.title}</span>
+                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+                      {t.duration}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    return release.tracklist.length > 0 ? (
+      <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+        {release.tracklist.map((t, i) =>
+          t.type === "heading" ? (
+            <div
+              key={i}
+              className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
+            >
+              {t.title}
+            </div>
+          ) : (
+            <div
+              key={i}
+              className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
+            >
+              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+                {t.position}
+              </span>
+              <span className="truncate">{t.title}</span>
+              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+                {t.duration}
+              </span>
+            </div>
+          ),
+        )}
+      </div>
+    ) : (
+      <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">No tracklist metadata available.</p>
+    );
+  };
+
+  return (
+    <div
+      ref={pageRootRef}
+      className="relative min-h-full overflow-x-clip"
+      style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
+    >
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-0 bg-[#15120f] transition-opacity ${
+          isClosing
+            ? "duration-[360ms] ease-out opacity-0"
+            : gradientVisible
+              ? "duration-[320ms] ease-out opacity-100"
+              : "duration-[200ms] ease-out opacity-0"
+        }`}
+      />
+      <div
+        data-testid="release-hero-gradient"
+        aria-hidden="true"
+        className={`detail-ambient z-[1] transition-[opacity,transform] ${
+          isClosing
+            ? "duration-[480ms] [transition-timing-function:cubic-bezier(0.45,0,0.55,1)] opacity-0 scale-[0.84]"
+            : siblingExitDir !== null
+              ? "opacity-45 scale-[0.94] [transition-timing-function:cubic-bezier(0.4,0,0.2,1)]"
+              : gradientVisible
+                ? "opacity-100 scale-100 [transition-timing-function:cubic-bezier(0.37,0,0.2,1)]"
+                : "opacity-0 scale-[0.84]"
+        }`}
+        style={{
+          ...heroGradientStyle,
+          transitionDuration: isClosing
+            ? `${phys.closeMs + 140}ms`
+            : siblingExitDir !== null
+              ? "240ms"
+              : `${phys.bgMs}ms`,
+        }}
+      />
+
+      <div
+        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+          chromeCollapsed
+            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-6 sm:px-8 sm:pt-6 lg:pb-14"
+            : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
+        } ${pageExitClass}`}
+      >
+        <div
+          data-testid="detail-top-bar-shell"
+          data-collapsed={chromeCollapsed ? "true" : "false"}
+          className="focus-chrome-collapse"
+        >
+          <div className="collapse-inner">
+            <div
+              aria-hidden={chromeCollapsed || undefined}
+              className={`flex flex-wrap items-center justify-between gap-3 pb-4 ${
+                contentExitClass || (enterMode === "morph" ? "release-enter-meta" : "")
+              }`}
+            >
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Collection
+              </button>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {showNav && (
+                  <div className="inline-flex items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-[rgba(246,241,232,0.62)] tabular-nums">
+                    <button
+                      type="button"
+                      aria-label="Previous release"
+                      disabled={prevReleaseId === null || siblingExitDir !== null || isClosing}
+                      onClick={() => prevReleaseId !== null && void navigateSibling(prevReleaseId, "prev")}
+                      className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span>
+                      {navIndex + 1} / {navReleases.length}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Next release"
+                      disabled={nextReleaseId === null || siblingExitDir !== null || isClosing}
+                      onClick={() => nextReleaseId !== null && void navigateSibling(nextReleaseId, "next")}
+                      className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+                <a
+                  href={`https://www.discogs.com/release/${release.release_id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                >
+                  Discogs <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0">
+          <div
+            className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] lg:sticky lg:self-start lg:pr-8 ${
+              chromeCollapsed
+                ? "gap-0 pt-2 lg:top-8 lg:gap-5 lg:pt-12"
+                : "gap-5 pt-4 lg:top-8 lg:pt-12"
+            }`}
+          >
+            <VinylStage
+              ref={vinylStageRef}
+              releaseId={releaseId}
+              title={release.title}
+              coverSrc={coverSrc}
+              pressing={pressing}
+              activeDiscIdx={activeDiscIdx}
+              onSelectDisc={handleSelectDisc}
+              heroCoverRef={heroCoverRef}
+              enterDelayMs={
+                enterMode === "morph" || enterMode === "slide-next" || enterMode === "slide-prev"
+                  ? 0
+                  : 80
+              }
+              skipFanEnter={enterMode === "none"}
+              holdForFlight={coverFlightActive}
+              isClosing={isClosing || siblingExitDir !== null}
+              animateMetaClass={metaAnimClass}
+              focusedMode={sheetOpen}
+              onPortalFlightChange={setPortalFlightActive}
+            />
+          </div>
+
+          <div className="relative flex flex-col lg:pl-12 lg:pt-6">
+            <span
+              key={`divider-${releaseId}`}
+              aria-hidden="true"
+              data-testid="gatefold-divider"
+              className={`gatefold-divider pointer-events-none absolute bottom-0 left-0 top-0 hidden w-px bg-[rgba(246,241,232,0.14)] lg:block ${dividerAnimClass}`}
+            />
+
+            {isDiscFocused && shownDisc && (
+              <div
+                data-testid="disc-focus-panel"
+                className="disc-focus-enter hidden lg:flex lg:flex-col lg:space-y-3.5"
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2.5">
+                  <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
+                    {release.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDisc(-1)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                  >
+                    <X className="h-3 w-3" />
+                    Put Disc Back
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3.5">
+                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                    <VinylDiscSvg
+                      disc={shownDisc}
+                      uid={`${releaseId}-${shownDiscIdx}-focus`}
+                      coverSrc={coverSrc}
+                      mini
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+                      <span>
+                        LP {shownDiscIdx + 1} of {pressing.discs.length}
+                      </span>
+                      {shownSidesLabel && (
+                        <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
+                          Side {shownSidesLabel}
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
+                      {shownDisc.label}
+                    </h2>
+                  </div>
+                </div>
+
+                {renderDiscSwitcher("focused")}
+
+                <div className="border-t border-[rgba(246,241,232,0.12)] pt-3">
+                  {renderTracklistBody()}
+                </div>
+
+                <div className="border-t border-[rgba(246,241,232,0.10)] pt-3 font-mono text-[10px] uppercase tracking-[0.07em]">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDisc(-1)}
+                    className="inline-flex items-center gap-1 text-[rgba(246,241,232,0.7)] transition hover:text-[#f6f1e8]"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                    Full Album Details
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={sheetOpen ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
+              <div
+                key={`meta-${releaseId}`}
+                data-testid="release-hero-meta"
+                className={`space-y-3 ${metaAnimClass}`}
+              >
+                <div className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--detail-accent)]">
+                  {pressing.label} · {pressing.discCount}{" "}
+                  {pressing.discCount === 1 ? "Vinyl" : "Vinyls"}
+                </div>
+
+                <h1 className="font-serif text-[30px] font-medium leading-[1.08] tracking-[-0.015em] text-[#f6f1e8] sm:text-[38px]">
+                  {release.title}
+                </h1>
+
+                <p className="flex flex-wrap items-center gap-x-1 font-serif text-[17px] italic text-[rgba(246,241,232,0.74)]">
+                  {cleanArtists.length === 0
+                    ? "Unknown Artist"
+                    : cleanArtists.map((artist, idx) => {
+                        const isVarious =
+                          artist.toLowerCase() === "various" ||
+                          artist.toLowerCase() === "various artists";
+                        return (
+                          <span key={artist} className="inline-flex items-center">
+                            {onFilterArtist && !isVarious ? (
+                              <button
+                                type="button"
+                                onClick={() => onFilterArtist(artist)}
+                                className="hover:text-[#f6f1e8] hover:underline"
+                              >
+                                {artist}
+                              </button>
+                            ) : (
+                              <span>{artist}</span>
+                            )}
+                            {idx < cleanArtists.length - 1 && <span className="opacity-60">,</span>}
+                          </span>
+                        );
+                      })}
+                  {release.year ? <span className="opacity-70"> · {release.year}</span> : null}
+                </p>
+
+                {release.series && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onFilterSeries?.(release.series!.name)}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.3)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                    >
+                      <span>{release.series.name}</span>
+                      <span className="text-[var(--detail-accent)]">
+                        {mediaTypeLabel(release.series.media_type)}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-[rgba(246,241,232,0.12)] py-2.5 font-mono text-[10.5px] tracking-[0.04em] text-[rgba(246,241,232,0.72)]">
+                  {release.labels.slice(0, 2).map((lbl, i) => (
+                    <span key={`${lbl.name}-${i}`}>
+                      {lbl.name}
+                      {lbl.catno ? ` · ${lbl.catno}` : ""}
+                    </span>
+                  ))}
+                  {release.styles.slice(0, 3).map((s) => (
+                    <span key={s} className="text-[var(--detail-accent)]">
+                      {s}
+                    </span>
+                  ))}
+                  {formatTags.slice(0, 4).map((f) => (
+                    <span key={f}>{f}</span>
+                  ))}
+                </div>
+              </div>
+
+              <div className={`mt-6 space-y-6 ${bodyAnimClass}`}>
+                <section>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
+                      <Music2 className="h-3.5 w-3.5 text-[var(--detail-accent)]" />
+                      Tracklist
+                    </h2>
+                    {renderDiscSwitcher("inline")}
+                  </div>
+                  {renderTracklistBody()}
+                </section>
+
+                {release.videos.length > 0 && (
+                  <section className="border-t border-[rgba(246,241,232,0.10)] pt-5">
+                    <h2 className="mb-2.5 flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
+                      <Video className="h-3.5 w-3.5 text-[var(--detail-accent)]" />
+                      Previews
+                    </h2>
+                    <ul className="divide-y divide-[rgba(246,241,232,0.06)] text-xs">
+                      {release.videos.map((v, i) => (
+                        <li key={`${v.url}-${i}`} className="py-1.5">
+                          <a
+                            href={v.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[rgba(246,241,232,0.85)] transition hover:text-[var(--detail-accent)]"
+                          >
+                            <span className="truncate">{v.title}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {sheetOpen && shownDisc && (
+        <div
+          role="region"
+          aria-label="Focused disc tracklist"
+          data-testid="mobile-disc-tracklist-sheet"
+          style={
+            {
+              ...mobileSheetGradientStyle,
+              "--focused-stage-clear": `${focusedStageClearPx}px`,
+            } as CSSProperties
+          }
+          className="mobile-disc-sheet mobile-sheet-enter fixed inset-x-0 bottom-0 z-[60] flex flex-col rounded-t-[4px] border-t-2 border-t-[var(--detail-accent)] bg-[#15120f] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-14px_36px_rgba(0,0,0,0.52)] lg:hidden"
+        >
+          <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-4 pb-2.5 pt-2.5">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                  <VinylDiscSvg
+                    disc={shownDisc}
+                    uid={`${releaseId}-${shownDiscIdx}-sheet`}
+                    coverSrc={coverSrc}
+                    mini
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                    <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                    {shownSidesLabel && <span className="shrink-0">· Side {shownSidesLabel}</span>}
+                    <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
+                      · {release.title}
+                    </span>
+                  </div>
+                  <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
+                    {shownDisc.label}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close tracklist sheet"
+                onClick={() => handleSelectDisc(-1)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.35)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.85)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+              >
+                <X className="h-3 w-3" />
+                Put Back
+              </button>
+            </div>
+            {renderDiscSwitcher("focused")}
+          </div>
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-3">
+            {renderTracklistBody()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

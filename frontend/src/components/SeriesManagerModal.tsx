@@ -10,7 +10,9 @@ import type {
   SeriesMediaType,
   SeriesStatusResponse,
 } from "../types";
+import { mediaTypeLabel } from "../lib/mediaType";
 import { CoverArt } from "./CoverArt";
+export { mediaTypeLabel };
 
 interface SeriesManagerModalProps {
   open: boolean;
@@ -28,21 +30,6 @@ const MEDIA_TYPES: Array<{ value: SeriesMediaType; label: string }> = [
   { value: "tv", label: "TV" },
   { value: "other", label: "Other" },
 ];
-
-export function mediaTypeLabel(mediaType: SeriesMediaType): string {
-  switch (mediaType) {
-    case "anime":
-      return "Anime";
-    case "game":
-      return "Game";
-    case "movie":
-      return "Movie";
-    case "tv":
-      return "TV";
-    default:
-      return "Other";
-  }
-}
 
 export function SeriesManagerModal({
   open,

@@ -1,10 +1,24 @@
 import { memo, type MouseEvent } from "react";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
-import type { RectSnapshot, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
+import type {
+  FormatInfo,
+  PressingOverrideRecord,
+  RectSnapshot,
+  ReleaseTransitionOrigin,
+} from "../types";
 import { CoverArt } from "./CoverArt";
 
+export interface ReleaseCardItem {
+  release_id: number;
+  title: string;
+  cover_image: string | null;
+  thumb: string | null;
+  formats: FormatInfo[];
+  pressing_override?: PressingOverrideRecord | null;
+}
+
 interface ReleaseCardProps {
-  item: ReleaseSummary;
+  item: ReleaseCardItem;
   onSelect: (releaseId: number) => void;
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   hideSeriesBadge?: boolean;

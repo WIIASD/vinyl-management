@@ -128,6 +128,9 @@ class Settings:
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_model: str = "google/gemini-2.5-flash-lite"
     llm_timeout_seconds: float = 45.0
+    showcase_dist_dir: Path = Path("./showcase-dist")
+    showcase_export_dir: Path | None = None
+    showcase_title: str = "Vinyl Archive"
 
     @property
     def llm_configured(self) -> bool:
@@ -230,6 +233,11 @@ def load_settings() -> Settings:
         45.0,
     )
 
+    showcase_dist_dir = Path(os.environ.get("SHOWCASE_DIST_DIR", "./showcase-dist"))
+    showcase_export_raw = os.environ.get("SHOWCASE_EXPORT_DIR", "").strip()
+    showcase_export_dir = Path(showcase_export_raw) if showcase_export_raw else None
+    showcase_title = os.environ.get("SHOWCASE_TITLE", "").strip() or "Vinyl Archive"
+
     return Settings(
         data_dir=data_dir,
         db_path=db_path,
@@ -257,4 +265,7 @@ def load_settings() -> Settings:
         llm_base_url=llm_base_url,
         llm_model=llm_model,
         llm_timeout_seconds=llm_timeout_seconds,
+        showcase_dist_dir=showcase_dist_dir,
+        showcase_export_dir=showcase_export_dir,
+        showcase_title=showcase_title,
     )

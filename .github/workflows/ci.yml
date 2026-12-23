@@ -47,6 +47,13 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+      - name: Static showcase build (verify zero API references)
+        run: |
+          npm run build:showcase
+          if grep -rnE '"/api/|/api/(collection|purchases|wantlist|stats|sync|auth|covers|series|receipts|preorders|unassigned|showcase)' dist-showcase/assets/*.js; then
+            echo "ERROR: Static showcase bundle must not contain /api/ references"
+            exit 1
+          fi
 
   docker-integration:
     runs-on: ubuntu-latest
