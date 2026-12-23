@@ -25,6 +25,7 @@ VinylFinishType = Literal[
     "metallic",
     "galaxy",
     "liquid",
+    "picture",
 ]
 
 

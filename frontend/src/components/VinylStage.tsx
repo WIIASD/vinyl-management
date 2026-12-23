@@ -1738,6 +1738,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                   disc={disc}
                   uid={`${releaseId}-${i}`}
                   discIdx={i}
+                  coverSrc={coverSrc}
                   paused={dragPortal?.idx === i}
                   onHitClick={() => {
                     if (isClosing || isRetractingRef.current) return;
@@ -1789,7 +1790,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               }`}
             >
               <span className="swatch-mini">
-                <VinylDiscSvg disc={disc} uid={`${releaseId}-${i}`} mini />
+                <VinylDiscSvg disc={disc} uid={`${releaseId}-${i}`} coverSrc={coverSrc} mini />
               </span>
               <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
             </button>
@@ -1820,6 +1821,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               disc={dragPortal.disc}
               uid={`${releaseId}-${dragPortal.idx}-drag`}
               patternSeed={`${releaseId}-${dragPortal.idx}`}
+              coverSrc={coverSrc}
               discIdx={dragPortal.idx}
             />
           </div>,

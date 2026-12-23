@@ -1154,6 +1154,38 @@ body.is-vinyl-dragging * {
   }
 }
 
+@keyframes discFocusIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mobileSheetSlideUp {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.disc-focus-enter {
+  animation: discFocusIn 260ms var(--ease-fluid) both;
+}
+.mobile-disc-sheet {
+  min-height: 200px;
+  max-height: 46vh;
+  max-height: min(46dvh, calc(100dvh - 392px));
+}
+.mobile-sheet-enter {
+  animation: mobileSheetSlideUp 280ms var(--ease-fluid) both;
+}
+
 .gatefold-divider {
   transform-origin: center center;
   will-change: transform, opacity;
@@ -1274,7 +1306,9 @@ body.is-vinyl-dragging * {
   .drawer-panel-exit,
   .gatefold-divider-enter-morph,
   .gatefold-divider-enter-soft,
-  .gatefold-divider-exit {
+  .gatefold-divider-exit,
+  .disc-focus-enter,
+  .mobile-sheet-enter {
     animation: none !important;
   }
 

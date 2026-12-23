@@ -1616,4 +1616,89 @@ describe("ReleaseDetailPage", () => {
       vi.useRealTimers();
     }
   });
+
+  it("supports inline LP tracklist switching, desktop disc focus panel, mobile bottom sheet, and Escape-to-tuck", async () => {
+    const multiLpDetail: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 777,
+      title: "Panty & Stocking OST",
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Clear Pink", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "Clear Purple", descriptions: ["LP"] },
+      ],
+      tracklist: [
+        { position: "A1", title: "Theme Alpha", duration: "3:12", type: "track" },
+        { position: "B1", title: "Theme Beta", duration: "2:55", type: "track" },
+        { position: "C1", title: "Theme Gamma", duration: "4:01", type: "track" },
+        { position: "D1", title: "Theme Delta", duration: "3:44", type: "track" },
+      ],
+      price_history: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(multiLpDetail), { status: 200 })),
+    );
+
+    const onBack = vi.fn();
+    const user = userEvent.setup();
+
+    const { container } = render(
+      <ReleaseDetailPage
+        releaseId={777}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={onBack}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Panty & Stocking OST" })).toBeInTheDocument();
+    expect(screen.getByText("Theme Alpha")).toBeInTheDocument();
+    expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+
+    // Inline LP switcher in Overview switches tracks without pulling disc forward
+    const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+    await user.click(inlineSwitcher.querySelector('[data-tracklist-lp="1"]')!);
+    expect(screen.getByText("Theme Gamma")).toBeInTheDocument();
+    expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+
+    // Clicking the LP 2 swatch pulls the disc into focus -> desktop panel + mobile sheet mount
+    await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]')!);
+    const desktopPanel = await screen.findByTestId("disc-focus-panel");
+    const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+    expect(desktopPanel).toHaveTextContent("LP 2 of 2");
+    expect(desktopPanel).toHaveTextContent("Clear Purple");
+    expect(desktopPanel).toHaveTextContent("Theme Gamma");
+    expect(mobileSheet).toHaveTextContent("Clear Purple");
+    expect(mobileSheet).toHaveTextContent("Theme Gamma");
+
+    // Switching back to LP 1 inside the mobile sheet updates both focused views
+    await user.click(mobileSheet.querySelector('[data-tracklist-lp="0"]')!);
+    expect(desktopPanel).toHaveTextContent("Clear Pink");
+    expect(desktopPanel).toHaveTextContent("Theme Alpha");
+    expect(mobileSheet).toHaveTextContent("Theme Alpha");
+
+    // Escape tucks the focused disc back before navigating away
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(onBack).not.toHaveBeenCalled();
+
+    // Second Escape closes the detail page normally
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    // Re-open focus and close via mobile sheet close button
+    await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
+    expect(await screen.findByTestId("mobile-disc-tracklist-sheet")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close tracklist sheet" }));
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+  });
 });

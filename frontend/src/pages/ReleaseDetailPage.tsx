@@ -12,6 +12,7 @@ import {
   Star,
   Trash2,
   Video,
+  X,
 } from "lucide-react";
 import {
   type RefObject,
@@ -28,6 +29,7 @@ import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { mediaTypeLabel } from "../components/SeriesManagerModal";
+import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
 import {
@@ -252,6 +254,7 @@ export function ReleaseDetailPage({
   const [draftPressingOverride, setDraftPressingOverride] =
     useState<PressingOverrideRecord | null>(null);
   const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
+  const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
     tab: "overview" | "manage";
@@ -293,6 +296,7 @@ export function ReleaseDetailPage({
   const vinylStageRef = useRef<VinylStageHandle>(null);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
   const siblingNavSeqRef = useRef(0);
+  const prevActiveDiscIdxRef = useRef(-1);
   const preservePaletteOnSwitchRef = useRef(false);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
@@ -389,6 +393,7 @@ export function ReleaseDetailPage({
   // Open FLIP with gravity/mass physics + thickness extrusion
   useLayoutEffect(() => {
     setDiscSelection({ releaseId, idx: -1 });
+    setPreviewDiscIdx(0);
     setDraftPressingOverride(null);
     setShowAllTracks(false);
 
@@ -849,6 +854,7 @@ export function ReleaseDetailPage({
       preservePaletteOnSwitchRef.current = true;
       navDirectionRef.current = dir;
       setDiscSelection({ releaseId: id, idx: -1 });
+      setPreviewDiscIdx(0);
       setDraftPressingOverride(null);
       setShowAllTracks(false);
       setCoverFlightActive(true);
@@ -858,13 +864,55 @@ export function ReleaseDetailPage({
     [isClosing, siblingExitDir, onSelectRelease],
   );
 
+  const isDiscFocused = activeDiscIdx !== -1 && activeTab === "overview";
+  const shownDiscIdx =
+    activeDiscIdx !== -1
+      ? Math.min(activeDiscIdx, pressing.discs.length - 1)
+      : Math.min(previewDiscIdx, pressing.discs.length - 1);
+  const shownDisc = pressing.discs[shownDiscIdx];
+  const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
+  const shownSidesLabel =
+    shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
+
+  const handleSelectDisc = useCallback(
+    (nextIdx: number) => {
+      setDiscSelection({ releaseId, idx: nextIdx });
+      if (nextIdx >= 0) {
+        setPreviewDiscIdx(nextIdx);
+      }
+      setShowAllTracks(false);
+      setActiveTab("overview");
+    },
+    [releaseId],
+  );
+
+  // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet
+  useEffect(() => {
+    const prevIdx = prevActiveDiscIdxRef.current;
+    prevActiveDiscIdxRef.current = activeDiscIdx;
+    if (prevIdx === -1 && activeDiscIdx >= 0 && typeof window !== "undefined" && window.innerWidth < 1024) {
+      const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+      if (scrollEl) {
+        if (typeof scrollEl.scrollTo === "function") {
+          scrollEl.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          scrollEl.scrollTop = 0;
+        }
+      }
+    }
+  }, [activeDiscIdx]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isClosing || coverPickerOpen || confirmDelete || editingSeries) return;
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
-        onBack();
+        if (activeDiscIdx !== -1) {
+          handleSelectDisc(-1);
+        } else {
+          onBack();
+        }
       } else if (e.key === "ArrowLeft" && prevReleaseId !== null) {
         e.preventDefault();
         navigateSibling(prevReleaseId, "prev");
@@ -880,6 +928,8 @@ export function ReleaseDetailPage({
     coverPickerOpen,
     confirmDelete,
     editingSeries,
+    activeDiscIdx,
+    handleSelectDisc,
     onBack,
     navigateSibling,
     prevReleaseId,
@@ -1064,19 +1114,6 @@ export function ReleaseDetailPage({
           ? "gatefold-divider-enter-soft"
           : "";
 
-  const shownDiscIdx = activeDiscIdx === -1 ? 0 : Math.min(activeDiscIdx, pressing.discs.length - 1);
-  const shownDisc = pressing.discs[shownDiscIdx];
-  const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
-
-  const handleSelectDisc = useCallback(
-    (nextIdx: number) => {
-      setDiscSelection({ releaseId, idx: nextIdx });
-      setShowAllTracks(false);
-      setActiveTab("overview");
-    },
-    [releaseId],
-  );
-
   const handleDraftPressingChange = useCallback(
     (draft: PressingOverrideRecord | null) => {
       setDraftPressingOverride(draft);
@@ -1093,6 +1130,153 @@ export function ReleaseDetailPage({
 
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
+
+  const coverSrc = heroItem ? heroItem.cover_image || heroItem.thumb : null;
+
+  const renderDiscSwatchDot = (disc: (typeof pressing.discs)[number]) => (
+    <span
+      aria-hidden="true"
+      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/25"
+      style={{
+        background:
+          disc.finish === "split"
+            ? `linear-gradient(135deg, ${disc.base} 50%, ${disc.secondary} 50%)`
+            : disc.finish === "picture"
+              ? `radial-gradient(circle, #181614 26%, var(--detail-accent) 62%, ${disc.base} 100%)`
+              : disc.base,
+      }}
+    />
+  );
+
+  const renderDiscSwitcher = (mode: "inline" | "focused") => {
+    if (pressing.discs.length <= 1) return null;
+    if (mode === "inline" && discSides.length === 0) return null;
+    return (
+      <div
+        role="group"
+        aria-label={mode === "focused" ? "Switch active disc" : "Filter tracklist by disc"}
+        className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+      >
+        {pressing.discs.map((disc, idx) => {
+          const selected = !showAllTracks && shownDiscIdx === idx;
+          return (
+            <button
+              key={`lp-pill-${mode}-${releaseId}-${idx}`}
+              type="button"
+              aria-pressed={selected}
+              data-tracklist-lp={idx}
+              onClick={() => {
+                if (mode === "focused") {
+                  handleSelectDisc(idx);
+                } else {
+                  setPreviewDiscIdx(idx);
+                  setShowAllTracks(false);
+                }
+              }}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border px-2 py-1 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                selected
+                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                  : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+              }`}
+            >
+              {renderDiscSwatchDot(disc)}
+              <span>LP {idx + 1}</span>
+            </button>
+          );
+        })}
+        {discSides.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={showAllTracks}
+            onClick={() => setShowAllTracks(true)}
+            className={`inline-flex shrink-0 items-center rounded-[2px] border px-2 py-1 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+              showAllTracks
+                ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+            }`}
+          >
+            All
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderTracklistBody = () => {
+    if (!activeDetail) return null;
+    if (discSides.length > 0 && shownDisc && !showAllTracks) {
+      return shownSides.length > 0 ? (
+        <div className="space-y-4">
+          {shownSides.map((grp) => (
+            <div key={grp.side}>
+              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                {grp.side}
+              </div>
+              <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
+                {grp.tracks.map((t, i) => (
+                  <li
+                    key={`${grp.side}-${i}`}
+                    className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[13.5px] text-[rgba(246,241,232,0.92)]"
+                  >
+                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+                      {t.position}
+                    </span>
+                    <span className="truncate">{t.title}</span>
+                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+                      {t.duration}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
+          No tracks mapped to LP {shownDiscIdx + 1}.{" "}
+          <button
+            type="button"
+            onClick={() => setShowAllTracks(true)}
+            className="text-[var(--detail-accent)] hover:underline"
+          >
+            Show full tracklist
+          </button>
+        </p>
+      );
+    }
+
+    return activeDetail.tracklist.length > 0 ? (
+      <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+        {activeDetail.tracklist.map((t, i) =>
+          t.type === "heading" ? (
+            <div
+              key={i}
+              className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
+            >
+              {t.title}
+            </div>
+          ) : (
+            <div
+              key={i}
+              className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
+            >
+              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+                {t.position}
+              </span>
+              <span className="truncate">{t.title}</span>
+              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+                {t.duration}
+              </span>
+            </div>
+          ),
+        )}
+      </div>
+    ) : (
+      <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">
+        No tracklist metadata synced yet.
+      </p>
+    );
+  };
 
   return (
     <div
@@ -1136,7 +1320,9 @@ export function ReleaseDetailPage({
       />
 
       <div
-        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col px-4 pb-14 pt-4 sm:px-8 sm:pt-6 ${pageExitClass}`}
+        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col px-4 pt-4 sm:px-8 sm:pt-6 ${
+          isDiscFocused ? "pb-64 lg:pb-14" : "pb-14"
+        } ${pageExitClass}`}
       >
         {/* Editorial Top Action Bar (stays stationary across sibling switches) */}
         <div
@@ -1270,6 +1456,78 @@ export function ReleaseDetailPage({
                 data-testid="gatefold-divider"
                 className={`gatefold-divider pointer-events-none absolute bottom-0 left-0 top-0 hidden w-px bg-[rgba(246,241,232,0.14)] lg:block ${dividerAnimClass}`}
               />
+              {isDiscFocused && activeDetail && shownDisc && (
+                <div
+                  data-testid="disc-focus-panel"
+                  className="disc-focus-enter hidden lg:flex lg:flex-col lg:space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-3">
+                    <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
+                      {heroItem.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDisc(-1)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                    >
+                      <X className="h-3 w-3" />
+                      Put Disc Back
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3.5">
+                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                      <VinylDiscSvg
+                        disc={shownDisc}
+                        uid={`${releaseId}-${shownDiscIdx}-focus`}
+                        coverSrc={coverSrc}
+                        mini
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+                        <span>
+                          LP {shownDiscIdx + 1} of {pressing.discs.length}
+                        </span>
+                        {shownSidesLabel && (
+                          <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
+                            Side {shownSidesLabel}
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
+                        {shownDisc.label}
+                      </h2>
+                    </div>
+                  </div>
+
+                  {renderDiscSwitcher("focused")}
+
+                  <div className="border-t border-[rgba(246,241,232,0.12)] pt-3">
+                    {renderTracklistBody()}
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-[rgba(246,241,232,0.10)] pt-3 font-mono text-[10px] uppercase tracking-[0.07em]">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDisc(-1)}
+                      className="inline-flex items-center gap-1 text-[rgba(246,241,232,0.7)] transition hover:text-[#f6f1e8]"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      Full Album Overview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("manage")}
+                      className="text-[var(--detail-accent)] hover:underline"
+                    >
+                      Manage &amp; Ledger →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className={isDiscFocused ? "lg:hidden" : ""}>
               <div
                 key={`meta-${releaseId}`}
                 data-testid="release-hero-meta"
@@ -1551,132 +1809,40 @@ export function ReleaseDetailPage({
                 {activeDetail && activeTab === "overview" && (
                   <div key="overview" className={`mt-5 space-y-6 ${subTabAnimClass}`}>
                     {/* Tracklist (filtered by active LP when lettered sides exist) */}
-                    <section>
-                      {discSides.length > 0 && shownDisc && !showAllTracks ? (
-                        <div>
-                          <div className="mb-3 flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
-                            <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                              <span
-                                className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/25"
-                                style={{
-                                  background:
-                                    shownDisc.finish === "split"
-                                      ? `linear-gradient(135deg, ${shownDisc.base} 50%, ${shownDisc.secondary} 50%)`
-                                      : shownDisc.base,
-                                }}
-                              />
-                              <span className="truncate">
-                                LP {shownDiscIdx + 1} · {shownDisc.label}
-                              </span>
+                    <section className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(246,241,232,0.10)] pb-2">
+                        {discSides.length > 0 && shownDisc && !showAllTracks ? (
+                          <span className="inline-flex min-w-0 items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
+                            {renderDiscSwatchDot(shownDisc)}
+                            <span className="truncate">
+                              LP {shownDiscIdx + 1} · {shownDisc.label}
                             </span>
-                            <div className="flex shrink-0 items-center gap-3">
-                              {shownSides.length > 0 && (
-                                <span className="text-[var(--detail-accent)]">
-                                  {shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")}
-                                </span>
-                              )}
-                              {pressing.discs.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setShowAllTracks(true)}
-                                  className="text-[rgba(246,241,232,0.58)] hover:text-[#f6f1e8]"
-                                >
-                                  All
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {shownSides.length > 0 ? (
-                            <div className="space-y-4">
-                              {shownSides.map((grp) => (
-                                <div key={grp.side}>
-                                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-                                    {grp.side}
-                                  </div>
-                                  <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
-                                    {grp.tracks.map((t, i) => (
-                                      <li
-                                        key={`${grp.side}-${i}`}
-                                        className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[13.5px] text-[rgba(246,241,232,0.92)]"
-                                      >
-                                        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
-                                          {t.position}
-                                        </span>
-                                        <span className="truncate">{t.title}</span>
-                                        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-                                          {t.duration}
-                                        </span>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
-                              No tracks mapped to LP {shownDiscIdx + 1}.{" "}
-                              <button
-                                type="button"
-                                onClick={() => setShowAllTracks(true)}
-                                className="text-[var(--detail-accent)] hover:underline"
-                              >
-                                Show full tracklist
-                              </button>
-                            </p>
-                          )}
-                        </div>
-                      ) : (
-                        <div>
-                          <div className="mb-2.5 flex items-center justify-between">
-                            <h2 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-                              <Music2 className="h-3.5 w-3.5" />
-                              Tracklist (
-                              {activeDetail.tracklist.filter((t) => t.type !== "heading").length})
-                            </h2>
-                            {discSides.length > 0 && showAllTracks && (
-                              <button
-                                type="button"
-                                onClick={() => setShowAllTracks(false)}
-                                className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
-                              >
-                                LP {shownDiscIdx + 1} only
-                              </button>
+                            {shownSidesLabel && (
+                              <span className="shrink-0 text-[var(--detail-accent)]">
+                                {shownSidesLabel}
+                              </span>
                             )}
-                          </div>
-                          {activeDetail.tracklist.length > 0 ? (
-                            <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
-                              {activeDetail.tracklist.map((t, i) =>
-                                t.type === "heading" ? (
-                                  <div
-                                    key={i}
-                                    className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
-                                  >
-                                    {t.title}
-                                  </div>
-                                ) : (
-                                  <div
-                                    key={i}
-                                    className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
-                                  >
-                                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
-                                      {t.position}
-                                    </span>
-                                    <span className="truncate">{t.title}</span>
-                                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-                                      {t.duration}
-                                    </span>
-                                  </div>
-                                ),
-                              )}
-                            </div>
-                          ) : (
-                            <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">
-                              No tracklist metadata synced yet.
-                            </p>
-                          )}
-                        </div>
-                      )}
+                          </span>
+                        ) : (
+                          <h2 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                            <Music2 className="h-3.5 w-3.5" />
+                            Tracklist (
+                            {activeDetail.tracklist.filter((t) => t.type !== "heading").length})
+                          </h2>
+                        )}
+                        {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllTracks(false)}
+                            className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
+                          >
+                            LP {shownDiscIdx + 1} only
+                          </button>
+                        )}
+                      </div>
+
+                      {renderDiscSwitcher("inline")}
+                      {renderTracklistBody()}
                     </section>
 
                     {/* Market Price Trend */}
@@ -2328,6 +2494,7 @@ export function ReleaseDetailPage({
                       key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
                       releaseId={activeDetail.release_id}
                       formats={activeDetail.formats}
+                      coverSrc={coverSrc}
                       savedOverride={activeDetail.pressing_override ?? null}
                       draftOverride={activeDraftPressing}
                       onDraftChange={handleDraftPressingChange}
@@ -2491,10 +2658,58 @@ export function ReleaseDetailPage({
                   </div>
                 )}
               </div>
+              </div>
             </div>
           </div>
         )}
       </div>
+
+      {/* Mobile / Android bottom tracklist sheet when a disc is focused in the foreground */}
+      {isDiscFocused && activeDetail && shownDisc && !isClosing && siblingExitDir === null && (
+        <div
+          role="region"
+          aria-label="Focused disc tracklist"
+          data-testid="mobile-disc-tracklist-sheet"
+          className="mobile-disc-sheet mobile-sheet-enter fixed inset-x-0 bottom-0 z-[60] flex flex-col rounded-t-[4px] border-x border-x-[rgba(246,241,232,0.12)] border-t-2 border-t-[var(--detail-accent)] bg-[#1a1613] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-18px_44px_rgba(0,0,0,0.78)] lg:hidden"
+        >
+          <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-4 pb-2.5 pt-2.5">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                  <VinylDiscSvg
+                    disc={shownDisc}
+                    uid={`${releaseId}-${shownDiscIdx}-sheet`}
+                    coverSrc={coverSrc}
+                    mini
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                    <span>LP {shownDiscIdx + 1}</span>
+                    {shownSidesLabel && <span>· Side {shownSidesLabel}</span>}
+                  </div>
+                  <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
+                    {shownDisc.label}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close tracklist sheet"
+                onClick={() => handleSelectDisc(-1)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.35)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.85)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+              >
+                <X className="h-3 w-3" />
+                Put Back
+              </button>
+            </div>
+            {renderDiscSwitcher("focused")}
+          </div>
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-3">
+            {renderTracklistBody()}
+          </div>
+        </div>
+      )}
 
       <CoverPickerModal
         open={coverPickerOpen}

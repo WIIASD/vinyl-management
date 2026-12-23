@@ -142,7 +142,11 @@ describe("vinylPressing", () => {
       },
     ]);
     expect(frieren.discCount).toBe(2);
+    expect(frieren.discs[0].finish).toBe("translucent");
+    expect(frieren.discs[0].base).toBe("#246e4c");
     expect(frieren.discs[0].label).toContain("Emerald Green");
+    expect(frieren.discs[1].finish).toBe("translucent");
+    expect(frieren.discs[1].base).toBe("#244a8c");
     expect(frieren.discs[1].label).toContain("Cobalt Blue");
 
     const mc = parseVinylPressing([
@@ -424,8 +428,8 @@ describe("vinylPressing", () => {
     expect(stFull.container.querySelectorAll("path").length).toBeGreaterThanOrEqual(10);
   });
 
-  it("exposes all 11 pressing finish options and curated color presets", () => {
-    expect(PRESSING_FINISH_OPTIONS).toHaveLength(11);
+  it("exposes all 12 pressing finish options and curated color presets", () => {
+    expect(PRESSING_FINISH_OPTIONS).toHaveLength(12);
     const values = PRESSING_FINISH_OPTIONS.map((o) => o.value);
     expect(values).toEqual(
       expect.arrayContaining([
@@ -440,6 +444,7 @@ describe("vinylPressing", () => {
         "metallic",
         "galaxy",
         "liquid",
+        "picture",
       ]),
     );
     expect(PRESSING_COLOR_PRESETS.length).toBeGreaterThanOrEqual(12);
@@ -535,5 +540,100 @@ describe("vinylPressing", () => {
     expect(inferred4.packaging).toBe("boxset");
     expect(inferred4.discCount).toBe(4);
     expect(inferred4.shortPkg).toBe("4LP BOX");
+  });
+
+  it("extracts true hue for clear/transparent prefixed translucent pressings and keeps crystal clear colorless", () => {
+    const cases: Array<[string, string]> = [
+      ["Clear Purple", "#5c3480"],
+      ["Clear Green", "#2d6e45"],
+      ["Transparent Red", "#a82d31"],
+      ["Clear Red", "#a82d31"],
+      ["Red transparent", "#a82d31"],
+      ["Translucent red", "#a82d31"],
+      ["Clear Pink", "#c96288"],
+      ["Clear Sky Blue", "#4ea4d6"],
+      ["Clear Deep Blue", "#244a8c"],
+      ["Clear Lime Yellow", "#88a832"],
+      ["Clear Orange", "#cf6c2b"],
+      ["Translucent Green", "#2d6e45"],
+      ["Translucent Purple", "#5c3480"],
+    ];
+
+    for (const [text, expectedHex] of cases) {
+      const spec = parseVinylPressing([
+        { name: "Vinyl", qty: "1", text, descriptions: ["LP"] },
+      ]);
+      expect(spec.discs[0].finish, text).toBe("translucent");
+      expect(spec.discs[0].base, text).toBe(expectedHex);
+    }
+
+    const pureClear = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Clear", descriptions: ["LP"] },
+    ]);
+    expect(pureClear.discs[0].finish).toBe("translucent");
+    expect(pureClear.discs[0].base).toBe("#c4c9cf");
+
+    const coloured = parseVinylPressing([
+      { name: "Vinyl", qty: "3", text: "Coloured Vinyl", descriptions: ["LP", "Limited Edition"] },
+    ]);
+    expect(coloured.discCount).toBe(3);
+    expect(coloured.discs[0].finish).not.toBe("black");
+    expect(coloured.discs[0].label).toBe("Colored Vinyl");
+
+    const transColoured = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Transparant Colored", descriptions: ["LP"] },
+    ]);
+    expect(transColoured.discs[0].finish).toBe("translucent");
+    expect(transColoured.discs[0].label).toBe("Translucent Colored");
+  });
+
+  it("detects Picture Discs from descriptions and text and renders full-bleed artwork with no paper label", () => {
+    const hk = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP", "Album", "Picture Disc"] },
+    ]);
+    expect(hk.packaging).toBe("2lp");
+    expect(hk.discs.every((d) => d.finish === "picture")).toBe(true);
+    expect(hk.discs.every((d) => d.label === "Picture Disc")).toBe(true);
+
+    const gnm = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: null, descriptions: ["LP", "Album", "Picture Disc", "Repress"] },
+    ]);
+    expect(gnm.discs[0].finish).toBe("picture");
+    expect(gnm.discs[0].label).toBe("Picture Disc");
+
+    const ds2 = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Red", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Red/White Split", descriptions: ["LP", "Picture Disc"] },
+      { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
+    ]);
+    expect(ds2.discs[1].finish).toBe("picture");
+    expect(ds2.discs[1].label).toBe("Red/White Split · Picture Disc");
+
+    // Artwork pressed under grooves with bare spindle hole (no opaque center paper label)
+    const picFull = render(
+      createElement(VinylDiscSvg, {
+        disc: hk.discs[0],
+        uid: "11819454-0",
+        coverSrc: "https://example.com/hk.jpg",
+        discIdx: 0,
+      }),
+    );
+    expect(picFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("picture");
+    expect(picFull.container.querySelector('[data-picture-art="true"]')?.getAttribute("href")).toBe(
+      "https://example.com/hk.jpg",
+    );
+    expect(picFull.container.innerHTML).not.toContain("-lbl-paper");
+    expect(picFull.container.innerHTML).not.toMatch(/feGaussianBlur|backdrop-filter|blur\(/i);
+
+    // Fallback without coverSrc still distinguishes picture disc cleanly
+    const picFallback = render(
+      createElement(VinylDiscSvg, {
+        disc: hk.discs[0],
+        uid: "11819454-fallback",
+        discIdx: 0,
+      }),
+    );
+    expect(picFallback.container.querySelector("svg")?.getAttribute("data-finish")).toBe("picture");
+    expect(picFallback.container.innerHTML).not.toContain("-lbl-paper");
   });
 });
