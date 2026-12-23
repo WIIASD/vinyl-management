@@ -1359,4 +1359,261 @@ describe("ReleaseDetailPage", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders multi-LP discs back-to-front in an isolated stage, uses fill:both without opacity-transition flash on retract/fan-out, and prevents stale pulled-forward disc leaks across sibling switches", async () => {
+    vi.useFakeTimers();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const origAnimate = Element.prototype.animate;
+    interface AnimRec {
+      el: Element;
+      keyframes: Keyframe[];
+      options: KeyframeAnimationOptions;
+      cancelled: boolean;
+      cancel: ReturnType<typeof vi.fn>;
+      anim: Animation;
+      resolveFinished: () => void;
+    }
+    const animRecords: AnimRec[] = [];
+    const activeByEl = new WeakMap<Element, AnimRec[]>();
+    const origGetAnimations = Element.prototype.getAnimations;
+    Element.prototype.getAnimations = function (this: Element) {
+      return (activeByEl.get(this) ?? []).filter((r) => !r.cancelled).map((r) => r.anim);
+    };
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+      options?: number | KeyframeAnimationOptions,
+    ): Animation {
+      let resolveFinished!: () => void;
+      const finished = new Promise<Animation>((resolve) => {
+        resolveFinished = () => resolve({} as Animation);
+      });
+      const rec: AnimRec = {
+        el: this,
+        keyframes: Array.isArray(keyframes) ? keyframes : [],
+        options: typeof options === "number" ? { duration: options } : (options ?? {}),
+        cancelled: false,
+        cancel: vi.fn(),
+        anim: {} as Animation,
+        resolveFinished,
+      };
+      rec.cancel.mockImplementation(() => {
+        rec.cancelled = true;
+      });
+      rec.anim = {
+        finished,
+        cancel: rec.cancel,
+        finish: () => resolveFinished(),
+        play: vi.fn(),
+        pause: vi.fn(),
+        onfinish: null,
+        oncancel: null,
+      } as unknown as Animation;
+      animRecords.push(rec);
+      const list = activeByEl.get(this) ?? [];
+      list.push(rec);
+      activeByEl.set(this, list);
+      return rec.anim;
+    });
+
+    const makeBoxSummary = (id: number, qty: number, text: string): ReleaseSummary => ({
+      instance_id: id,
+      release_id: id,
+      folder_id: 1,
+      date_added: "2026-10-01T00:00:00Z",
+      rating: 5,
+      title: `Release ${id}`,
+      artists: ["Various Artists"],
+      year: 2025,
+      genres: ["Stage & Screen"],
+      styles: ["Soundtrack"],
+      labels: [{ name: "Test Label", catno: `TL-${id}` }],
+      formats: [{ name: "Vinyl", qty: String(qty), text, descriptions: qty >= 4 ? ["Box Set", "LP"] : ["LP"] }],
+      cover_image: null,
+      thumb: null,
+      master_id: null,
+      media_condition: null,
+      sleeve_condition: null,
+      notes_text: null,
+      lowest_price: 85,
+      num_for_sale: 3,
+      price_updated_at: null,
+      track_titles: ["Track A1"],
+      purchase: null,
+      valuation: DETAIL.valuation,
+    });
+
+    const summary6 = makeBoxSummary(102, 6, "Gold / Crimson / Cobalt / Emerald / Violet / Silver");
+    const summary3 = makeBoxSummary(103, 3, "Red / White / Blue");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const id = Number(String(input).split("/").pop());
+        const base = id === 102 ? summary6 : summary3;
+        return new Response(
+          JSON.stringify({ ...DETAIL, ...base, release_id: id, tracklist: DETAIL.tracklist, price_history: [] }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const onSelectRelease = vi.fn();
+    try {
+      const { container, rerender } = render(
+        <ReleaseDetailPage
+          releaseId={102}
+          initialSummary={summary6}
+          backLabel="Collection"
+          navReleaseIds={[102, 103]}
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 2 }]}
+          fields={[]}
+          retailers={[]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={onSelectRelease}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      // 1. Back-to-front DOM order + isolated stacking context + strictly decreasing z-index
+      const stage = container.querySelector<HTMLElement>(".sleeve-stage")!;
+      expect(stage.style.isolation).toBe("isolate");
+      const discNodes = Array.from(stage.querySelectorAll<HTMLElement>("[data-disc-idx]"));
+      expect(discNodes.map((n) => Number(n.getAttribute("data-disc-idx")))).toEqual([5, 4, 3, 2, 1, 0]);
+      expect(discNodes.map((n) => Number(n.style.zIndex))).toEqual([9, 10, 11, 12, 13, 14]);
+      expect(stage.lastElementChild?.getAttribute("data-testid")).toBe("release-hero-cover");
+
+      // 2. Fan-out uses fill: "both" and commits resting opacity/class BEFORE cancelling WAAPI
+      const fanTransformAnims = animRecords.filter(
+        (r) => r.el.hasAttribute("data-disc-idx") && r.keyframes.some((k) => "transform" in k),
+      );
+      expect(fanTransformAnims).toHaveLength(6);
+      for (const rec of fanTransformAnims) {
+        expect(rec.options.fill).toBe("both");
+      }
+      const d0Fan = fanTransformAnims.find((r) => r.el.getAttribute("data-disc-idx") === "0")!;
+      let opacityWhenCancelled = "";
+      let isFannedWhenCancelled = false;
+      d0Fan.cancel.mockImplementation(() => {
+        d0Fan.cancelled = true;
+        opacityWhenCancelled = (d0Fan.el as HTMLElement).style.opacity;
+        isFannedWhenCancelled = d0Fan.el.classList.contains("is-fanned");
+      });
+      // Finish all fan-out animations
+      for (const rec of fanTransformAnims) {
+        act(() => {
+          rec.anim.onfinish?.({} as AnimationPlaybackEvent);
+        });
+      }
+      expect(opacityWhenCancelled).toBe("1");
+      expect(isFannedWhenCancelled).toBe(true);
+
+      // Flush rAFs so inline opacity/transition clear cleanly after resting state painted
+      act(() => {
+        while (rafCallbacks.length > 0) {
+          const batch = rafCallbacks.splice(0, rafCallbacks.length);
+          for (const cb of batch) cb(16);
+        }
+      });
+
+      // 3. Pull back disc (LP 6, idx 5) forward, verify it reaches zIndex 30 while others stay 14..10
+      const swatch5 = container.querySelector<HTMLButtonElement>('[data-swatch-idx="5"]')!;
+      fireEvent.click(swatch5);
+      const d5El = stage.querySelector<HTMLElement>('[data-disc-idx="5"]')!;
+      const d5PullAnims = animRecords.filter((r) => r.el === d5El && !r.cancelled);
+      expect(d5PullAnims.length).toBeGreaterThan(0);
+      act(() => {
+        d5PullAnims[d5PullAnims.length - 1].anim.onfinish?.({} as AnimationPlaybackEvent);
+      });
+      expect(d5El.style.zIndex).toBe("30");
+      expect(d5El.classList.contains("is-front")).toBe(true);
+
+      // 4. Click Next >: Beat 1 retract disables opacity transition, uses fill:"both", keeps d0..d4 behind cover and d5 at 30 until apex
+      const retractStartCount = animRecords.length;
+      fireEvent.click(screen.getByLabelText("Next release"));
+      for (let i = 0; i < 5; i++) {
+        const el = stage.querySelector<HTMLElement>(`[data-disc-idx="${i}"]`)!;
+        expect(el.style.zIndex).toBe(String(14 - i));
+        expect(el.style.transition).toBe("filter 200ms ease");
+        expect(Number(el.style.opacity)).toBeGreaterThan(0);
+        const retractRec = animRecords.slice(retractStartCount).find((r) => r.el === el)!;
+        expect(retractRec.options.fill).toBe("both");
+      }
+      expect(d5El.style.zIndex).toBe("30");
+      const d5P1 = animRecords.slice(retractStartCount).find((r) => r.el === d5El)!;
+      expect(d5P1.options.fill).toBe("both");
+      act(() => {
+        d5P1.anim.onfinish?.({} as AnimationPlaybackEvent);
+      });
+      expect(d5El.style.zIndex).toBe("9");
+      expect(d5El.classList.contains("is-front")).toBe(false);
+      const d5RetractAnims = animRecords.slice(retractStartCount).filter((r) => r.el === d5El);
+      const d5P2 = d5RetractAnims[d5RetractAnims.length - 1]!;
+      expect(d5P2.options.fill).toBe("both");
+
+      // Finish Beat 1 and Beat 2
+      await act(async () => {
+        vi.advanceTimersByTime(360);
+        await Promise.resolve();
+      });
+      const exitCoverAnim = animRecords
+        .slice(retractStartCount)
+        .find((r) => r.el.getAttribute("data-testid") === "release-hero-cover")!;
+      await act(async () => {
+        exitCoverAnim.resolveFinished();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onSelectRelease).toHaveBeenCalledWith(103);
+
+      // 5. Switch to 3LP release 103: no stale activeDiscIdx/is-front/is-fanned leak while cover is flying in
+      rerender(
+        <ReleaseDetailPage
+          releaseId={103}
+          initialSummary={summary3}
+          backLabel="Collection"
+          navReleaseIds={[102, 103]}
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 2 }]}
+          fields={[]}
+          retailers={[]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={onSelectRelease}
+          onChanged={vi.fn()}
+        />,
+      );
+      const newDiscs = Array.from(container.querySelectorAll<HTMLElement>("[data-disc-idx]"));
+      expect(newDiscs.map((n) => Number(n.getAttribute("data-disc-idx")))).toEqual([2, 1, 0]);
+      for (const el of newDiscs) {
+        expect(el.classList.contains("is-front")).toBe(false);
+        expect(el.classList.contains("is-fanned")).toBe(false);
+        expect(el.style.visibility).toBe("hidden");
+        expect(el.style.opacity).toBe("0");
+        expect(el.style.zIndex).toBe(String(14 - Number(el.getAttribute("data-disc-idx"))));
+      }
+    } finally {
+      Element.prototype.animate = origAnimate;
+      Element.prototype.getAnimations = origGetAnimations;
+      vi.useRealTimers();
+    }
+  });
 });

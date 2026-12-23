@@ -243,7 +243,11 @@ export function ReleaseDetailPage({
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [palette, setPalette] = useState<CoverPaletteInfo | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "manage">("overview");
-  const [activeDiscIdx, setActiveDiscIdx] = useState<number>(-1);
+  const [discSelection, setDiscSelection] = useState<{ releaseId: number; idx: number }>({
+    releaseId,
+    idx: -1,
+  });
+  const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
     tab: "overview" | "manage";
@@ -371,7 +375,7 @@ export function ReleaseDetailPage({
 
   // Open FLIP with gravity/mass physics + thickness extrusion
   useLayoutEffect(() => {
-    setActiveDiscIdx(-1);
+    setDiscSelection({ releaseId, idx: -1 });
     setShowAllTracks(false);
 
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
@@ -830,6 +834,8 @@ export function ReleaseDetailPage({
 
       preservePaletteOnSwitchRef.current = true;
       navDirectionRef.current = dir;
+      setDiscSelection({ releaseId: id, idx: -1 });
+      setShowAllTracks(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
       onSelectRelease(id);
@@ -1047,11 +1053,14 @@ export function ReleaseDetailPage({
   const shownDisc = pressing.discs[shownDiscIdx];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
 
-  const handleSelectDisc = useCallback((nextIdx: number) => {
-    setActiveDiscIdx(nextIdx);
-    setShowAllTracks(false);
-    setActiveTab("overview");
-  }, []);
+  const handleSelectDisc = useCallback(
+    (nextIdx: number) => {
+      setDiscSelection({ releaseId, idx: nextIdx });
+      setShowAllTracks(false);
+      setActiveTab("overview");
+    },
+    [releaseId],
+  );
 
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
