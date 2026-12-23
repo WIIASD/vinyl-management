@@ -897,6 +897,8 @@ export function ReleaseDetailPage({
   const chromeCollapsed = portalFlightActive
     ? committedChromeCollapsedRef.current
     : targetChromeCollapsed;
+  const hideOverviewForFocus =
+    sheetOpen || (isDiscFocused && (isClosing || siblingExitDir !== null));
 
   const focusedStageClearPx = chromeCollapsed
     ? Math.ceil(phys.baseH * stageScale) + 64
@@ -1114,7 +1116,7 @@ export function ReleaseDetailPage({
     pill: detailTabPill,
   } = useSlidingPill<"overview" | "manage">(activeTab, [receiptsCount, Boolean(heroItem?.purchase)]);
 
-  const contentExitClass = isClosing && closeKind === "morph" ? "release-exit-content" : "";
+  const contentExitClass = isClosing ? "release-exit-content" : "";
   const pageExitClass = isClosing && closeKind === "fade" ? "release-exit-page" : "";
   const siblingExitClass =
     siblingExitDir === "next"
@@ -1488,12 +1490,12 @@ export function ReleaseDetailPage({
 
               <div
                 data-testid="stage-cover-actions"
-                data-collapsed={sheetOpen ? "true" : "false"}
+                data-collapsed={hideOverviewForFocus ? "true" : "false"}
                 className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
                   <div
-                    aria-hidden={sheetOpen || undefined}
+                    aria-hidden={hideOverviewForFocus || undefined}
                     className={`flex items-center gap-2 ${metaAnimClass}`}
                   >
                     <button
@@ -1531,7 +1533,9 @@ export function ReleaseDetailPage({
               {isDiscFocused && activeDetail && shownDisc && (
                 <div
                   data-testid="disc-focus-panel"
-                  className="disc-focus-enter hidden lg:flex lg:flex-col lg:space-y-3.5"
+                  className={`hidden lg:flex lg:flex-col lg:space-y-3.5 ${
+                    contentExitClass || siblingExitClass || "disc-focus-enter"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2.5">
                     <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
@@ -1599,7 +1603,7 @@ export function ReleaseDetailPage({
                 </div>
               )}
 
-              <div className={sheetOpen ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
+              <div className={hideOverviewForFocus ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
               <div
                 key={`meta-${releaseId}`}
                 data-testid="release-hero-meta"

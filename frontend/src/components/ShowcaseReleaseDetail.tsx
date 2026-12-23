@@ -275,6 +275,8 @@ export function ShowcaseReleaseDetail({
   const chromeCollapsed = portalFlightActive
     ? committedChromeCollapsedRef.current
     : targetChromeCollapsed;
+  const hideOverviewForFocus =
+    sheetOpen || (isDiscFocused && (isClosing || siblingExitDir !== null));
 
   const focusedStageClearPx = chromeCollapsed
     ? Math.ceil(phys.baseH * stageScale) + 64
@@ -725,7 +727,7 @@ export function ShowcaseReleaseDetail({
   const cleanArtists = extractCleanArtists(release.artists);
   const formatTags = extractFormatTags(release.formats);
 
-  const contentExitClass = isClosing && closeKind === "morph" ? "release-exit-content" : "";
+  const contentExitClass = isClosing ? "release-exit-content" : "";
   const pageExitClass = isClosing && closeKind === "fade" ? "release-exit-page" : "";
   const siblingExitClass =
     siblingExitDir === "next"
@@ -1044,7 +1046,9 @@ export function ShowcaseReleaseDetail({
             {isDiscFocused && shownDisc && (
               <div
                 data-testid="disc-focus-panel"
-                className="disc-focus-enter hidden lg:flex lg:flex-col lg:space-y-3.5"
+                className={`hidden lg:flex lg:flex-col lg:space-y-3.5 ${
+                  contentExitClass || siblingExitClass || "disc-focus-enter"
+                }`}
               >
                 <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2.5">
                   <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
@@ -1105,7 +1109,7 @@ export function ShowcaseReleaseDetail({
               </div>
             )}
 
-            <div className={sheetOpen ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
+            <div className={hideOverviewForFocus ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
               <div
                 key={`meta-${releaseId}`}
                 data-testid="release-hero-meta"
