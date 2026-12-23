@@ -1,5 +1,9 @@
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import vinylTextureSource from "../lib/vinylTexture.ts?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import vinylTextureCoreSource from "../lib/vinylTextureCore.ts?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import vinylTextureWorkerSource from "../lib/vinylTexture.worker.ts?raw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
 import {
@@ -7,6 +11,8 @@ import {
   getVinylDiscTextureUrl,
   getVinylGroovesOverlayUrl,
   getVinylSheenOverlayUrl,
+  peekVinylDiscTextureUrl,
+  requestVinylDiscTextureUrl,
 } from "../lib/vinylTexture";
 
 interface MockCanvasRecord {
@@ -204,7 +210,7 @@ describe("vinylTexture", () => {
     expect(avgAlphaAt(bRec.pixels, 128, 0.12)).toBe(0);
   });
 
-  it("caches hits and enforces 120-entry LRU eviction", () => {
+  it("caches hits and enforces 240-entry LRU eviction", () => {
     const { created } = installMockCanvas2D();
     const disc = ALL_FINISHES[1];
 
@@ -214,32 +220,32 @@ describe("vinylTexture", () => {
     expect(second).toBe(first);
     expect(created.length).toBe(1);
 
-    // Fill cache to 120 entries (lru-0 is already MRU, lru-1..lru-119)
-    for (let i = 1; i < 120; i++) {
+    // Fill cache to 240 entries (lru-0 is already MRU, lru-1..lru-239)
+    for (let i = 1; i < 240; i++) {
       getVinylDiscTextureUrl({ disc, seed: `lru-${i}`, size: 64 });
     }
-    expect(created.length).toBe(120);
+    expect(created.length).toBe(240);
 
     // Touch lru-0 so it becomes MRU; lru-1 should now be evicted first
     getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
-    expect(created.length).toBe(120);
+    expect(created.length).toBe(240);
 
-    // Insert entry #121 -> evicts lru-1
-    getVinylDiscTextureUrl({ disc, seed: "lru-120", size: 64 });
-    expect(created.length).toBe(121);
+    // Insert entry #241 -> evicts lru-1
+    getVinylDiscTextureUrl({ disc, seed: "lru-240", size: 64 });
+    expect(created.length).toBe(241);
 
     // lru-0 must still hit cache
     getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
-    expect(created.length).toBe(121);
+    expect(created.length).toBe(241);
 
     // lru-1 must re-render
     getVinylDiscTextureUrl({ disc, seed: "lru-1", size: 64 });
-    expect(created.length).toBe(122);
+    expect(created.length).toBe(242);
 
     // clearVinylTextureCache resets everything
     clearVinylTextureCache();
     getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
-    expect(created.length).toBe(123);
+    expect(created.length).toBe(243);
   });
 
   it("renders and caches grooves and dark/light sheen overlays with transparent label centers", () => {
@@ -264,12 +270,37 @@ describe("vinylTexture", () => {
     expect(created.length).toBe(3);
   });
 
-  it("contains zero blur APIs, zero backdrop-filter, and zero private paths/hosts", () => {
-    const src = String(vinylTextureSource);
-    expect(src).not.toMatch(/blur\s*\(/i);
-    expect(src).not.toMatch(/backdrop-filter/i);
-    expect(src).not.toMatch(/ctx\.filter/i);
-    expect(src).not.toMatch(/shadowBlur/i);
-    expect(src).not.toMatch(/192\.168\.|wiiasd|\.secrets|\/home\//i);
+  it("supports zero-cost cache peeks and deduplicates async texture requests", async () => {
+    installMockCanvas2D();
+    const disc = ALL_FINISHES[1];
+    expect(peekVinylDiscTextureUrl({ disc, seed: "async-1", size: 64 })).toBeNull();
+
+    // Without Worker in jsdom, falls back cleanly via setTimeout chunked renderer and deduplicates
+    const [u1, u2] = await Promise.all([
+      requestVinylDiscTextureUrl({ disc, seed: "async-1", size: 64 }, "high"),
+      requestVinylDiscTextureUrl({ disc, seed: "async-1", size: 64 }, "low"),
+    ]);
+    expect(u1).toBeTruthy();
+    expect(u1).toBe(u2);
+    expect(peekVinylDiscTextureUrl({ disc, seed: "async-1", size: 64 })).toBe(u1);
+
+    clearVinylTextureCache();
+    expect(peekVinylDiscTextureUrl({ disc, seed: "async-1", size: 64 })).toBeNull();
+  });
+
+  it("contains zero blur APIs, zero backdrop-filter, and zero private paths/hosts across core and worker", () => {
+    for (const [label, raw] of [
+      ["vinylTexture.ts", vinylTextureSource],
+      ["vinylTextureCore.ts", vinylTextureCoreSource],
+      ["vinylTexture.worker.ts", vinylTextureWorkerSource],
+    ] as const) {
+      const src = String(raw);
+      expect(src, label).not.toMatch(/blur\s*\(/i);
+      expect(src, label).not.toMatch(/backdrop-filter/i);
+      expect(src, label).not.toMatch(/ctx\.filter/i);
+      expect(src, label).not.toMatch(/shadowBlur/i);
+      expect(src, label).not.toMatch(/192\.168\.|wiiasd|\.secrets|\/home\//i);
+    }
+    expect(String(vinylTextureCoreSource)).not.toMatch(/\bdocument\b|\bwindow\b|HTMLCanvasElement/);
   });
 });
