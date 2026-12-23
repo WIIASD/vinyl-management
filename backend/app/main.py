@@ -68,8 +68,15 @@ def create_app(
         title=resolved_settings.showcase_title,
         github_url=resolved_settings.showcase_github_url,
     )
+    resolved_llm = llm_client or LLMClient(
+        resolved_settings.llm_api_key,
+        base_url=resolved_settings.llm_base_url,
+        default_model=resolved_settings.llm_model,
+        timeout_seconds=resolved_settings.llm_timeout_seconds,
+    )
     resolved_previews = PreviewService(
         resolved_store,
+        llm_client=resolved_llm,
         on_previews_changed=resolved_showcase.schedule_export,
     )
     resolved_sync = SyncService(
@@ -92,12 +99,6 @@ def create_app(
         resolved_client,
         covers_dir=resolved_settings.data_dir / "covers",
         user_agent=resolved_settings.discogs_user_agent,
-    )
-    resolved_llm = llm_client or LLMClient(
-        resolved_settings.llm_api_key,
-        base_url=resolved_settings.llm_base_url,
-        default_model=resolved_settings.llm_model,
-        timeout_seconds=resolved_settings.llm_timeout_seconds,
     )
     resolved_triage_queue = triage_queue or TriageQueueService(
         resolved_store,

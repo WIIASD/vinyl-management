@@ -492,4 +492,237 @@ describe("PreviewCurationPanel", () => {
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(2));
     expect(screen.getByText("Track Tryout — 0/2 playable")).toBeInTheDocument();
   });
+
+  it("runs AI Find Missing with live polling log and supports Fill with AI on candidates", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const statusWithLLM: PreviewStatusResponse = {
+      ...SAMPLE_STATUS,
+      llm_configured: true,
+      llm_model: "fake-model",
+      ai_assist: {
+        running: false,
+        release_id: null,
+        release_title: null,
+        phase: "idle",
+        step_message: null,
+        matched_before: 0,
+        matched_now: 0,
+        total_tracks: 0,
+        itunes_calls: 0,
+        max_itunes_calls: 28,
+        llm_calls: 0,
+        cost_usd: 0,
+        discovered_albums: [],
+        logs: [],
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    };
+
+    const getTracksSpy = vi
+      .spyOn(api, "getReleasePreviewTracks")
+      .mockResolvedValue({
+        release_id: 202,
+        meta: {
+          release_id: 202,
+          status: "partial",
+          provider: "itunes",
+          itunes_collection_id: 55,
+          itunes_collection_name: "Partial Digital",
+          storefront: "us",
+          matched_tracks: 1,
+          total_tracks: 2,
+          manual: false,
+          checked_at: "2026-12-23T00:00:00Z",
+        },
+        tracklist: [
+          {
+            position: "A1",
+            title: "Track One",
+            duration: "3:00",
+            type: "track",
+            preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
+          },
+          { position: "B1", title: "Track Two", duration: "4:00", type: "track" },
+        ],
+      });
+
+    const startSpy = vi.spyOn(api, "startPreviewAIAssist").mockResolvedValue({
+      running: true,
+      release_id: 202,
+      release_title: "Partial OST",
+      phase: "planning",
+      step_message: "Planning search strategy...",
+      matched_before: 1,
+      matched_now: 1,
+      total_tracks: 2,
+      itunes_calls: 0,
+      max_itunes_calls: 28,
+      llm_calls: 0,
+      cost_usd: 0,
+      discovered_albums: [],
+      logs: ["Started AI assist for Partial OST (1/2 matched, budget 28)"],
+      last_error: null,
+      started_at: "2026-12-23T00:01:00Z",
+      finished_at: null,
+    });
+
+    const pollSpy = vi.spyOn(api, "getPreviewAIAssistStatus").mockResolvedValue({
+      running: false,
+      release_id: 202,
+      release_title: "Partial OST",
+      phase: "done",
+      step_message: "Done: 2/2 tracks matched",
+      matched_before: 1,
+      matched_now: 2,
+      total_tracks: 2,
+      itunes_calls: 3,
+      max_itunes_calls: 28,
+      llm_calls: 2,
+      cost_usd: 0.0012,
+      discovered_albums: ["Bonus OST"],
+      logs: [
+        "Started AI assist for Partial OST (1/2 matched, budget 28)",
+        "Anchor 'Track Two' -> 'Bonus OST': +1 track(s) (2/2)",
+      ],
+      last_error: null,
+      started_at: "2026-12-23T00:01:00Z",
+      finished_at: "2026-12-23T00:01:05Z",
+    });
+
+    vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
+      query: "Partial OST Composer A",
+      storefront: "us",
+      candidates: [
+        {
+          collection_id: 777,
+          collection_name: "Bonus OST",
+          artist_name: "Composer A",
+          track_count: 2,
+          artwork_url: null,
+          release_date: "2024-01-01T00:00:00Z",
+          storefront: "us",
+          collection_view_url: null,
+        },
+      ],
+    });
+
+    const applySpy = vi.spyOn(api, "applyPreviewAlbum").mockResolvedValue({
+      release_id: 202,
+      meta: {
+        release_id: 202,
+        status: "matched",
+        provider: "itunes",
+        itunes_collection_id: 777,
+        itunes_collection_name: "Partial Digital + Bonus OST",
+        storefront: "us",
+        matched_tracks: 2,
+        total_tracks: 2,
+        manual: true,
+        checked_at: "2026-12-23T00:02:00Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "Track One",
+          duration: "3:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
+        },
+        {
+          position: "B1",
+          title: "Track Two",
+          duration: "4:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2.m4a",
+        },
+      ],
+    });
+
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(statusWithLLM);
+    const onToast = vi.fn();
+
+    const user = userEvent.setup();
+    render(
+      <PreviewCurationPanel
+        status={statusWithLLM}
+        onStatusUpdated={vi.fn()}
+        onToast={onToast}
+        onError={vi.fn()}
+      />,
+    );
+
+    // Select Partial OST -> button says AI Find Missing (merge=true)
+    await user.click(screen.getByText("Partial OST"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "AI Find Missing" })).toBeInTheDocument(),
+    );
+
+    // Click AI Find Missing -> starts job, shows activity panel, polls to done
+    await user.click(screen.getByRole("button", { name: "AI Find Missing" }));
+    await waitFor(() =>
+      expect(startSpy).toHaveBeenCalledWith(202, { merge: true, max_itunes_calls: 28 }),
+    );
+    expect(screen.getByLabelText("AI pipeline activity")).toBeInTheDocument();
+    expect(
+      screen.getByText("Started AI assist for Partial OST (1/2 matched, budget 28)"),
+    ).toBeInTheDocument();
+
+    // Update tracks mock before poll completes to verify tracklist refresh
+    getTracksSpy.mockResolvedValue({
+      release_id: 202,
+      meta: {
+        release_id: 202,
+        status: "matched",
+        provider: "itunes",
+        itunes_collection_id: 777,
+        itunes_collection_name: "Partial Digital + Bonus OST",
+        storefront: "us",
+        matched_tracks: 2,
+        total_tracks: 2,
+        manual: true,
+        checked_at: "2026-12-23T00:01:05Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "Track One",
+          duration: "3:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
+        },
+        {
+          position: "B1",
+          title: "Track Two",
+          duration: "4:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2.m4a",
+        },
+      ],
+    });
+
+    await waitFor(() => expect(pollSpy).toHaveBeenCalled(), { timeout: 3000 });
+    await waitFor(() =>
+      expect(screen.getByText("Track Tryout — 2/2 playable")).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText("Anchor 'Track Two' -> 'Bonus OST': +1 track(s) (2/2)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("$0.0012")).toBeInTheDocument();
+    expect(onToast).toHaveBeenCalledWith("AI assist done: 2/2 tracks matched");
+
+    // Search candidate album -> Fill with AI button is visible and sends match_mode="ai"
+    await user.click(screen.getByRole("button", { name: /^Search$/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Fill with AI" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Fill with AI" }));
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(202, {
+        itunes_collection_id: 777,
+        storefront: "us",
+        match_mode: "ai",
+        merge: true,
+      }),
+    );
+  });
 });

@@ -795,7 +795,7 @@ export interface SeriesRenameResponse {
 
 export type PreviewStatus = "matched" | "partial" | "unmatched" | "unchecked";
 export type PreviewStorefront = "us" | "jp" | "hk" | "tw" | "gb";
-export type PreviewMatchMode = "smart" | "order";
+export type PreviewMatchMode = "smart" | "order" | "ai";
 
 export interface ReleasePreviewMeta {
   release_id: number;
@@ -895,6 +895,31 @@ export interface PreviewBackfillProgress {
   finished_at: string | null;
 }
 
+export interface AIAssistRequest {
+  merge?: boolean;
+  max_itunes_calls?: number;
+}
+
+export interface AIAssistProgress {
+  running: boolean;
+  release_id: number | null;
+  release_title: string | null;
+  phase: string;
+  step_message: string | null;
+  matched_before: number;
+  matched_now: number;
+  total_tracks: number;
+  itunes_calls: number;
+  max_itunes_calls: number;
+  llm_calls: number;
+  cost_usd: number;
+  discovered_albums: string[];
+  logs: string[];
+  last_error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 export interface PreviewStatusResponse {
   total_releases: number;
   matched_releases: number;
@@ -904,6 +929,9 @@ export interface PreviewStatusResponse {
   total_tracks: number;
   matched_tracks: number;
   progress: PreviewBackfillProgress;
+  llm_configured?: boolean;
+  llm_model?: string | null;
+  ai_assist?: AIAssistProgress;
   unmatched: UnmatchedPreviewRelease[];
   releases?: PreviewReleaseOverview[];
 }

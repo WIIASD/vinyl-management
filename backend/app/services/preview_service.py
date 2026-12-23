@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import json
 import logging
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import urlparse
 
@@ -20,6 +21,7 @@ from app.services.cover_service import (
     _tokens,
     clean_artist_name,
 )
+from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,63 @@ _MAX_COLLECTION_NAME_LEN = 240
 _MAX_FALLBACK_TRACKS = 15
 _FALLBACK_MAX_PLAYABLE = 25
 _VALID_STOREFRONTS = ("us", "jp", "hk", "tw", "gb")
+_AI_MAX_PLAN_TRACKS = 80
+_AI_ALIGN_CHUNK_SIZE = 40
+_AI_MAX_SEED_ALBUMS = 3
+_AI_MAX_EXPAND_SEEDS = 2
+_AI_MAX_ANCHOR_CANDIDATES = 6
+_AI_ANCHOR_AUTO_SCORE = 0.78
+_AI_MAX_LOGS = 40
+_AI_CONFIDENCE_SCORES = {"high": 0.92, "medium": 0.80}
+_GENERIC_TRACK_TITLES = frozenset(
+    {
+        "intro",
+        "introduction",
+        "outro",
+        "prologue",
+        "epilogue",
+        "interlude",
+        "overture",
+        "main theme",
+        "opening",
+        "opening theme",
+        "ending",
+        "ending theme",
+        "credits",
+        "end credits",
+        "theme",
+        "title",
+        "title theme",
+        "menu",
+        "finale",
+        "bonus track",
+        "secret track",
+        "hidden track",
+        "untitled",
+        "skit",
+        "prelude",
+        "postlude",
+        "reprise",
+        "instrumental",
+        "プロローグ",
+        "エピローグ",
+        "オープニング",
+        "エンディング",
+        "イントロ",
+        "アウトロ",
+        "メインテーマ",
+        "間奏",
+        "序曲",
+    }
+)
+_GENERIC_TRACK_RE = re.compile(
+    r"^(?:intro|outro|prologue|epilogue|interlude|overture|opening|ending|"
+    r"credits|end credits|main theme|theme|title|title theme|menu|finale|"
+    r"skit|prelude|postlude|reprise|untitled|bonus track|hidden track)"
+    r"(?:\s*(?:i{1,3}|iv|v|vi{0,3}|\d+))?$",
+    re.I,
+)
+_NUMERIC_TITLE_RE = re.compile(r"^(?:\d+|[ivxlcdm]+)$", re.I)
 _APPLE_URL_RE = re.compile(
     r"https?://(?:music|itunes)\.apple\.com/(?:([a-z]{2})/)?album/(?:[^/?#]+/)?(?:id)?(\d{6,13})",
     re.I,
@@ -535,12 +594,57 @@ def match_tracks_smart_manual(
     return matches
 
 
-def _match_single_song_candidate(
+def _is_generic_track_title(title: str) -> bool:
+    norm = _normalize_text(title)
+    if not norm:
+        return True
+    stripped = _strip_variant_suffix(norm)
+    for form in (norm, stripped):
+        if not form:
+            continue
+        if form in _GENERIC_TRACK_TITLES:
+            return True
+        if _GENERIC_TRACK_RE.match(form) or _NUMERIC_TITLE_RE.match(form):
+            return True
+    return False
+
+
+def _spread_bucket_indices(items: list[tuple[int, dict[str, Any]]]) -> list[int]:
+    n = len(items)
+    if n <= 2:
+        return [idx for idx, _ in items]
+    bucket_count = min(4, n)
+    buckets: list[list[int]] = [[] for _ in range(bucket_count)]
+    for pos, (track_index, _tr) in enumerate(items):
+        buckets[(pos * bucket_count) // n].append(track_index)
+    ordered: list[int] = []
+    max_len = max(len(b) for b in buckets)
+    for slot in range(max_len):
+        for bucket in buckets:
+            if slot < len(bucket):
+                ordered.append(bucket[slot])
+    return ordered
+
+
+def _build_spread_anchor_order(playable: list[tuple[int, dict[str, Any]]]) -> list[int]:
+    distinctive: list[tuple[int, dict[str, Any]]] = []
+    generic: list[tuple[int, dict[str, Any]]] = []
+    for item in playable:
+        if _is_generic_track_title(str(item[1].get("title") or "")):
+            generic.append(item)
+        else:
+            distinctive.append(item)
+    return _spread_bucket_indices(distinctive) + _spread_bucket_indices(generic)
+
+
+def _match_single_song_candidate_with_item(
     rel: dict[str, Any],
     track_index: int,
     tr: dict[str, Any],
     candidates: list[dict[str, Any]],
-) -> dict[str, Any] | None:
+    *,
+    min_score: float = _SONG_FALLBACK_THRESHOLD,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
     d_title = str(tr.get("title") or "").strip()
     d_forms = _title_forms(d_title)
     d_dur_ms = _parse_duration_ms(tr.get("duration"))
@@ -575,10 +679,10 @@ def _match_single_song_candidate(
             best_score = score
             best_cand = cand
 
-    if best_cand is None or best_score < _SONG_FALLBACK_THRESHOLD:
+    if best_cand is None or best_score < min_score:
         return None
     tid_raw = best_cand.get("trackId")
-    return {
+    row = {
         "track_index": track_index,
         "position": str(tr.get("position") or "").strip(),
         "track_title": d_title,
@@ -587,6 +691,17 @@ def _match_single_song_candidate(
         "matched_title": str(best_cand.get("trackName") or "").strip() or None,
         "match_score": round(min(1.0, max(0.0, best_score)), 3),
     }
+    return best_cand, row
+
+
+def _match_single_song_candidate(
+    rel: dict[str, Any],
+    track_index: int,
+    tr: dict[str, Any],
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    hit = _match_single_song_candidate_with_item(rel, track_index, tr, candidates)
+    return hit[1] if hit is not None else None
 
 
 @dataclass
@@ -617,6 +732,48 @@ class BackfillProgress:
         }
 
 
+@dataclass
+class AIAssistProgressData:
+    running: bool = False
+    release_id: int | None = None
+    release_title: str | None = None
+    phase: str = "idle"
+    step_message: str | None = None
+    matched_before: int = 0
+    matched_now: int = 0
+    total_tracks: int = 0
+    itunes_calls: int = 0
+    max_itunes_calls: int = 28
+    llm_calls: int = 0
+    cost_usd: float = 0.0
+    discovered_albums: list[str] = field(default_factory=list)
+    logs: list[str] = field(default_factory=list)
+    last_error: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "running": self.running,
+            "release_id": self.release_id,
+            "release_title": self.release_title,
+            "phase": self.phase,
+            "step_message": self.step_message,
+            "matched_before": self.matched_before,
+            "matched_now": self.matched_now,
+            "total_tracks": self.total_tracks,
+            "itunes_calls": self.itunes_calls,
+            "max_itunes_calls": self.max_itunes_calls,
+            "llm_calls": self.llm_calls,
+            "cost_usd": round(self.cost_usd, 6),
+            "discovered_albums": list(self.discovered_albums),
+            "logs": list(self.logs),
+            "last_error": self.last_error,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+        }
+
+
 def attach_previews_to_tracklist(
     tracklist: list[dict[str, Any]],
     previews_by_index: dict[int, dict[str, Any]],
@@ -640,6 +797,7 @@ class PreviewService:
         self,
         store: VinylStore,
         *,
+        llm_client: LLMClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         min_interval_seconds: float = 2.6,
         backoff_delays: tuple[float, ...] = _BACKOFF_DELAYS,
@@ -647,6 +805,7 @@ class PreviewService:
         on_previews_changed: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
+        self.llm_client = llm_client
         self._transport = transport
         self._min_interval = max(0.0, float(min_interval_seconds))
         self._backoff_delays = backoff_delays
@@ -656,6 +815,344 @@ class PreviewService:
         self._last_request_at = 0.0
         self._backfill_task: asyncio.Task[None] | None = None
         self.progress = BackfillProgress()
+        self._ai_assist_task: asyncio.Task[None] | None = None
+        self.ai_assist = AIAssistProgressData()
+
+    @property
+    def _llm_configured(self) -> bool:
+        return bool(self.llm_client is not None and self.llm_client.is_configured)
+
+    def _append_ai_log(self, message: str) -> None:
+        cleaned = str(message or "").strip()[:240]
+        if not cleaned:
+            return
+        self.ai_assist.logs.append(cleaned)
+        if len(self.ai_assist.logs) > _AI_MAX_LOGS:
+            self.ai_assist.logs = self.ai_assist.logs[-_AI_MAX_LOGS:]
+
+    def _record_llm_usage(self, usage: dict[str, Any] | None) -> None:
+        self.ai_assist.llm_calls += 1
+        if not usage:
+            return
+        raw_cost = usage.get("cost_usd")
+        if isinstance(raw_cost, (int, float)) and raw_cost > 0:
+            self.ai_assist.cost_usd = round(self.ai_assist.cost_usd + float(raw_cost), 6)
+
+    async def _llm_plan_release(
+        self,
+        rel: dict[str, Any],
+        remaining: list[tuple[int, dict[str, Any]]],
+    ) -> tuple[list[dict[str, str]], list[int], dict[int, dict[str, Any]]]:
+        if not self._llm_configured or self.llm_client is None or not remaining:
+            return [], [], {}
+
+        headings = [
+            str(tr.get("title") or "").strip()
+            for tr in (rel.get("tracklist") or [])
+            if isinstance(tr, dict)
+            and str(tr.get("type") or "track") == "heading"
+            and str(tr.get("title") or "").strip()
+        ][:16]
+        tracks_payload = [
+            {
+                "i": idx,
+                "p": str(tr.get("position") or "").strip(),
+                "t": str(tr.get("title") or "").strip(),
+                "d": str(tr.get("duration") or "").strip(),
+            }
+            for idx, tr in remaining[:_AI_MAX_PLAN_TRACKS]
+        ]
+        user_payload = {
+            "title": str(rel.get("title") or "").strip(),
+            "artists": [clean_artist_name(str(a)) for a in (rel.get("artists") or []) if str(a)],
+            "year": rel.get("year"),
+            "styles": [str(s) for s in (rel.get("styles") or [])][:10],
+            "headings": headings,
+            "tracks": tracks_payload,
+        }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You plan iTunes/Apple Music catalog searches for a vinyl release. "
+                    "NEVER invent URLs. Return strict JSON with keys:\n"
+                    '- "seed_albums": up to 3 objects {"query": str, '
+                    '"storefront": "us"|"jp"|"hk"|"tw"|"gb"} for the best matching digital '
+                    "album(s) (especially when a vinyl boxset combines multiple OSTs).\n"
+                    '- "anchor_order": array of track indices "i" to search first '
+                    "(pick distinctive non-generic titles spread across sides/discs).\n"
+                    '- "track_queries": array of {"i": int, "query": str, "alt_query": str|null, '
+                    '"storefront": "us"|"jp"|"hk"|"tw"|"gb"} with clean song search terms.'
+                ),
+            },
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ]
+        try:
+            parsed, usage = await self.llm_client.chat_json(
+                messages,
+                max_tokens=2200,
+                temperature=0.0,
+            )
+            self._record_llm_usage(usage)
+        except LLMError as exc:
+            logger.warning("AI release planner failed for %s: %s", rel.get("release_id"), exc)
+            self._append_ai_log(f"Planner skipped: {str(exc)[:100]}")
+            return [], [], {}
+
+        valid_indices = {idx for idx, _ in remaining}
+        seed_albums: list[dict[str, str]] = []
+        for raw_seed in (parsed.get("seed_albums") or [])[:_AI_MAX_SEED_ALBUMS]:
+            if not isinstance(raw_seed, dict):
+                continue
+            query = str(raw_seed.get("query") or "").strip()[:180]
+            if not query:
+                continue
+            seed_albums.append(
+                {
+                    "query": query,
+                    "storefront": _normalize_storefront(raw_seed.get("storefront")),
+                }
+            )
+
+        anchor_order: list[int] = []
+        seen_anchors: set[int] = set()
+        for raw_idx in parsed.get("anchor_order") or []:
+            if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                continue
+            if raw_idx in valid_indices and raw_idx not in seen_anchors:
+                seen_anchors.add(raw_idx)
+                anchor_order.append(raw_idx)
+
+        track_queries: dict[int, dict[str, Any]] = {}
+        for raw_tq in parsed.get("track_queries") or []:
+            if not isinstance(raw_tq, dict):
+                continue
+            raw_idx = raw_tq.get("i")
+            if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                continue
+            if raw_idx not in valid_indices:
+                continue
+            query = str(raw_tq.get("query") or "").strip()[:180]
+            if not query:
+                continue
+            alt_raw = raw_tq.get("alt_query")
+            alt_query = str(alt_raw).strip()[:180] if isinstance(alt_raw, str) else ""
+            track_queries[raw_idx] = {
+                "query": query,
+                "alt_query": alt_query or None,
+                "storefront": _normalize_storefront(raw_tq.get("storefront")),
+            }
+
+        return seed_albums, anchor_order, track_queries
+
+    async def _llm_pick_anchor_song(
+        self,
+        rel: dict[str, Any],
+        track: dict[str, Any],
+        candidates: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        if not self._llm_configured or self.llm_client is None or not candidates:
+            return None
+
+        valid_by_tid: dict[int, dict[str, Any]] = {}
+        compact_cands: list[dict[str, Any]] = []
+        for cand in candidates:
+            tid_raw = cand.get("trackId")
+            if tid_raw is None or isinstance(tid_raw, bool):
+                continue
+            if not is_valid_preview_url(cand.get("previewUrl")):
+                continue
+            tid = int(tid_raw)
+            if tid in valid_by_tid:
+                continue
+            valid_by_tid[tid] = cand
+            compact_cands.append(
+                {
+                    "track_id": tid,
+                    "track_name": str(cand.get("trackName") or "").strip(),
+                    "artist_name": str(cand.get("artistName") or "").strip(),
+                    "collection_name": str(cand.get("collectionName") or "").strip(),
+                    "duration_ms": int(cand.get("trackTimeMillis") or 0),
+                }
+            )
+            if len(compact_cands) >= _AI_MAX_ANCHOR_CANDIDATES:
+                break
+
+        if not compact_cands:
+            return None
+
+        user_payload = {
+            "release_title": str(rel.get("title") or "").strip(),
+            "release_artists": [
+                clean_artist_name(str(a)) for a in (rel.get("artists") or []) if str(a)
+            ],
+            "track": {
+                "position": str(track.get("position") or "").strip(),
+                "title": str(track.get("title") or "").strip(),
+                "duration": str(track.get("duration") or "").strip(),
+            },
+            "candidates": compact_cands,
+        }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Select the real original recording matching the vinyl track. "
+                    "Handle Japanese/English/romaji cross-script titles and duration clues. "
+                    "Reject karaoke, covers, tributes, piano/8-bit/lullaby arrangements. "
+                    "NEVER invent IDs or URLs. Return strict JSON: "
+                    '{"track_id": <int from candidates or null>}.'
+                ),
+            },
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ]
+        try:
+            parsed, usage = await self.llm_client.chat_json(
+                messages,
+                max_tokens=300,
+                temperature=0.0,
+            )
+            self._record_llm_usage(usage)
+        except LLMError as exc:
+            logger.warning("AI anchor pick failed for %s: %s", rel.get("release_id"), exc)
+            return None
+
+        picked_tid = parsed.get("track_id")
+        if isinstance(picked_tid, bool) or not isinstance(picked_tid, int):
+            return None
+        return valid_by_tid.get(picked_tid)
+
+    async def _llm_align_album_tracks(
+        self,
+        rel: dict[str, Any],
+        remaining: list[tuple[int, dict[str, Any]]],
+        itunes_tracks: list[dict[str, Any]],
+        *,
+        excluded_track_ids: set[int] | None = None,
+        raise_on_llm_error: bool = False,
+    ) -> list[dict[str, Any]]:
+        if not self._llm_configured or self.llm_client is None or not remaining:
+            return []
+
+        excluded = set(excluded_track_ids) if excluded_track_ids else set()
+        sorted_cands = _sort_itunes_tracks(itunes_tracks)
+        cand_by_tid: dict[int, dict[str, Any]] = {}
+        for cand in sorted_cands:
+            tid_raw = cand.get("trackId")
+            if tid_raw is None or isinstance(tid_raw, bool):
+                continue
+            tid = int(tid_raw)
+            if tid in excluded or tid in cand_by_tid:
+                continue
+            if not is_valid_preview_url(cand.get("previewUrl")):
+                continue
+            cand_by_tid[tid] = cand
+
+        if not cand_by_tid:
+            return []
+
+        used_indices: set[int] = set()
+        used_tids: set[int] = set(excluded)
+        aligned: list[dict[str, Any]] = []
+        rel_title = str(rel.get("title") or "").strip()
+        rel_artists = [clean_artist_name(str(a)) for a in (rel.get("artists") or []) if str(a)]
+
+        for offset in range(0, len(remaining), _AI_ALIGN_CHUNK_SIZE):
+            chunk = remaining[offset : offset + _AI_ALIGN_CHUNK_SIZE]
+            chunk_map = {idx: tr for idx, tr in chunk}
+            available_itunes = [
+                {
+                    "tid": tid,
+                    "n": int(c.get("trackNumber") or 0),
+                    "t": str(c.get("trackName") or "").strip(),
+                    "a": str(c.get("artistName") or "").strip(),
+                    "d": int(c.get("trackTimeMillis") or 0),
+                }
+                for tid, c in cand_by_tid.items()
+                if tid not in used_tids
+            ]
+            if not available_itunes:
+                break
+            discogs_payload = [
+                {
+                    "i": idx,
+                    "p": str(tr.get("position") or "").strip(),
+                    "t": str(tr.get("title") or "").strip(),
+                    "d": str(tr.get("duration") or "").strip(),
+                }
+                for idx, tr in chunk
+            ]
+            user_payload = {
+                "release_title": rel_title,
+                "artists": rel_artists,
+                "discogs": discogs_payload,
+                "itunes": available_itunes,
+            }
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "Align Discogs vinyl tracks to real iTunes album tracks. "
+                        "Use title meaning (including JP/EN/romaji cross-script), "
+                        "duration (ms vs mm:ss), and track ordering. "
+                        "Only pair genuine matches; skip uncertain or non-album tracks. "
+                        "NEVER invent track IDs or URLs. Return strict JSON: "
+                        '{"matches": [{"i": int, "tid": int, "c": "high"|"medium"|"low"}]}.'
+                    ),
+                },
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ]
+            try:
+                parsed, usage = await self.llm_client.chat_json(
+                    messages,
+                    max_tokens=2400,
+                    temperature=0.0,
+                )
+                self._record_llm_usage(usage)
+            except LLMError as exc:
+                if raise_on_llm_error:
+                    raise
+                logger.warning("AI album alignment failed for %s: %s", rel.get("release_id"), exc)
+                self._append_ai_log(f"AI alignment skipped: {str(exc)[:100]}")
+                continue
+
+            for item in parsed.get("matches") or []:
+                if not isinstance(item, dict):
+                    continue
+                idx = item.get("i")
+                tid = item.get("tid")
+                conf = str(item.get("c") or "").strip().lower()
+                if isinstance(idx, bool) or not isinstance(idx, int):
+                    continue
+                if isinstance(tid, bool) or not isinstance(tid, int):
+                    continue
+                if conf not in _AI_CONFIDENCE_SCORES:
+                    continue
+                if idx not in chunk_map or idx in used_indices:
+                    continue
+                if tid not in cand_by_tid or tid in used_tids:
+                    continue
+                cand = cand_by_tid[tid]
+                preview_url = str(cand.get("previewUrl") or "").strip()
+                if not is_valid_preview_url(preview_url):
+                    continue
+                tr = chunk_map[idx]
+                used_indices.add(idx)
+                used_tids.add(tid)
+                aligned.append(
+                    {
+                        "track_index": idx,
+                        "position": str(tr.get("position") or "").strip(),
+                        "track_title": str(tr.get("title") or "").strip(),
+                        "preview_url": preview_url,
+                        "itunes_track_id": tid,
+                        "matched_title": str(cand.get("trackName") or "").strip() or None,
+                        "match_score": _AI_CONFIDENCE_SCORES[conf],
+                    }
+                )
+
+        aligned.sort(key=lambda m: int(m["track_index"]))
+        return aligned
 
     def _notify_changed(self) -> None:
         if self._on_previews_changed is None:
@@ -1075,7 +1572,11 @@ class PreviewService:
         if not rel:
             raise KeyError(f"Release {release_id} not found")
         sf = _normalize_storefront(storefront)
-        mode = "order" if match_mode == "order" else "smart"
+        mode = match_mode if match_mode in ("smart", "order", "ai") else "smart"
+        if mode == "ai" and not self._llm_configured:
+            raise LLMNotConfiguredError(
+                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
+            )
 
         async with httpx.AsyncClient(
             transport=self._transport,
@@ -1115,22 +1616,56 @@ class PreviewService:
         if merge:
             existing_previews = self.store.get_release_track_previews(release_id)
             existing_meta = self.store.get_release_preview_meta(release_id)
-            unmatched = [(idx, tr) for idx, tr in playable if idx not in existing_previews]
+            target_playable = [(idx, tr) for idx, tr in playable if idx not in existing_previews]
             excluded_track_ids = {
                 int(row["itunes_track_id"])
                 for row in existing_previews.values()
                 if row.get("itunes_track_id") is not None
             }
-            new_matches = (
-                match_tracks_by_order(rel, tracks, target_playable=unmatched)
-                if mode == "order"
-                else match_tracks_smart_manual(
-                    rel,
-                    tracks,
-                    target_playable=unmatched,
-                    excluded_track_ids=excluded_track_ids,
-                )
+        else:
+            existing_previews = {}
+            existing_meta = None
+            target_playable = playable
+            excluded_track_ids = set()
+
+        if mode == "order":
+            new_matches = match_tracks_by_order(rel, tracks, target_playable=target_playable)
+        elif mode == "ai":
+            new_matches = match_tracks_smart_manual(
+                rel,
+                tracks,
+                target_playable=target_playable,
+                excluded_track_ids=excluded_track_ids,
             )
+            matched_new_indices = {int(m["track_index"]) for m in new_matches}
+            used_tids = set(excluded_track_ids)
+            used_tids.update(
+                int(m["itunes_track_id"])
+                for m in new_matches
+                if m.get("itunes_track_id") is not None
+            )
+            still_unmatched = [
+                (idx, tr) for idx, tr in target_playable if idx not in matched_new_indices
+            ]
+            if still_unmatched:
+                ai_matches = await self._llm_align_album_tracks(
+                    rel,
+                    still_unmatched,
+                    tracks,
+                    excluded_track_ids=used_tids,
+                    raise_on_llm_error=True,
+                )
+                new_matches.extend(ai_matches)
+                new_matches.sort(key=lambda m: int(m["track_index"]))
+        else:
+            new_matches = match_tracks_smart_manual(
+                rel,
+                tracks,
+                target_playable=target_playable,
+                excluded_track_ids=excluded_track_ids,
+            )
+
+        if merge:
             merged_by_index = {
                 idx: _normalize_preview_row(row) for idx, row in existing_previews.items()
             }
@@ -1140,11 +1675,7 @@ class PreviewService:
             prev_name = existing_meta.get("itunes_collection_name") if existing_meta else None
             coll_name = _combine_collection_names(prev_name, coll_name)
         else:
-            matches = (
-                match_tracks_by_order(rel, tracks)
-                if mode == "order"
-                else match_tracks_smart_manual(rel, tracks)
-            )
+            matches = new_matches
 
         matched_count = len(matches)
         status = self._preview_status_for_counts(matched_count, total_tracks)
@@ -1440,9 +1971,573 @@ class PreviewService:
             "total_tracks": total_tracks,
             "matched_tracks": matched_tracks,
             "progress": self.progress.to_dict(),
+            "llm_configured": self._llm_configured,
+            "llm_model": self.llm_client.default_model if self.llm_client is not None else None,
+            "ai_assist": self.ai_assist.to_dict(),
             "unmatched": unmatched_list,
             "releases": releases_list,
         }
+
+    def get_ai_assist_status(self) -> dict[str, Any]:
+        return self.ai_assist.to_dict()
+
+    def cancel_ai_assist(self) -> dict[str, Any]:
+        if self._ai_assist_task is not None and not self._ai_assist_task.done():
+            self._ai_assist_task.cancel()
+            self.ai_assist.phase = "cancelled"
+            self.ai_assist.step_message = "Cancelling..."
+            self._append_ai_log("Cancellation requested")
+        return self.ai_assist.to_dict()
+
+    async def _expand_collection(
+        self,
+        client: httpx.AsyncClient,
+        rel: dict[str, Any],
+        collection_id: int,
+        storefront: str,
+        remaining: list[tuple[int, dict[str, Any]]],
+        excluded_track_ids: set[int],
+        *,
+        fallback_name: str | None = None,
+        allow_llm: bool = True,
+    ) -> tuple[str | None, list[dict[str, Any]]]:
+        self.ai_assist.itunes_calls += 1
+        data = await self._itunes_get_json(
+            client,
+            ITUNES_LOOKUP_URL,
+            {
+                "id": int(collection_id),
+                "entity": "song",
+                "country": storefront,
+                "limit": 200,
+            },
+        )
+        results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
+        album_row = next((r for r in results if r.get("wrapperType") == "collection"), None)
+        album_name = (
+            str((album_row or {}).get("collectionName") or "").strip()
+            or (str(fallback_name).strip() if fallback_name else "")
+            or None
+        )
+        tracks = [
+            r for r in results if r.get("wrapperType") == "track" or r.get("kind") == "song"
+        ]
+        if not tracks or not remaining:
+            return album_name, []
+
+        det_matches = match_tracks_to_itunes(
+            rel,
+            tracks,
+            threshold=_ALBUM_TRACK_THRESHOLD,
+            target_playable=remaining,
+            excluded_track_ids=excluded_track_ids,
+        )
+        matched_indices = {int(m["track_index"]) for m in det_matches}
+        used_tids = set(excluded_track_ids)
+        used_tids.update(
+            int(m["itunes_track_id"]) for m in det_matches if m.get("itunes_track_id") is not None
+        )
+        still_remaining = [(idx, tr) for idx, tr in remaining if idx not in matched_indices]
+
+        combined = list(det_matches)
+        if allow_llm and self._llm_configured and still_remaining:
+            ai_matches = await self._llm_align_album_tracks(
+                rel,
+                still_remaining,
+                tracks,
+                excluded_track_ids=used_tids,
+            )
+            combined.extend(ai_matches)
+        combined.sort(key=lambda m: int(m["track_index"]))
+        return album_name, combined
+
+    async def _run_ai_assist(
+        self,
+        release_id: int,
+        rel: dict[str, Any],
+        *,
+        merge: bool,
+        max_itunes_calls: int,
+    ) -> None:
+        playable = _playable_tracks(rel)
+        playable_map = dict(playable)
+        total_tracks = len(playable)
+        existing_previews = self.store.get_release_track_previews(release_id) if merge else {}
+        existing_meta = self.store.get_release_preview_meta(release_id) if merge else None
+        matched_by_index: dict[int, dict[str, Any]] = {
+            idx: _normalize_preview_row(row) for idx, row in existing_previews.items()
+        }
+        base_collection_name = (
+            existing_meta.get("itunes_collection_name") if merge and existing_meta else None
+        )
+        last_collection_id: int | None = (
+            int(existing_meta["itunes_collection_id"])
+            if merge and existing_meta and existing_meta.get("itunes_collection_id") is not None
+            else None
+        )
+        default_sfs = _build_storefronts(rel)
+        last_storefront = (
+            str(existing_meta.get("storefront"))
+            if merge and existing_meta and existing_meta.get("storefront")
+            else (default_sfs[0] if default_sfs else "us")
+        )
+        visited_collections: set[int] = set()
+        discovered_albums: list[str] = []
+        discovered_low: set[str] = set()
+
+        def _remaining() -> list[tuple[int, dict[str, Any]]]:
+            return [(idx, tr) for idx, tr in playable if idx not in matched_by_index]
+
+        def _used_tids() -> set[int]:
+            return {
+                int(row["itunes_track_id"])
+                for row in matched_by_index.values()
+                if row.get("itunes_track_id") is not None
+            }
+
+        def _record_album_name(name: str | None) -> None:
+            if not name:
+                return
+            cleaned = str(name).strip()
+            if not cleaned or cleaned.casefold() in discovered_low:
+                return
+            discovered_low.add(cleaned.casefold())
+            discovered_albums.append(cleaned)
+            self.ai_assist.discovered_albums = list(discovered_albums)
+
+        def _save_snapshot() -> None:
+            rows = [matched_by_index[idx] for idx in sorted(matched_by_index)]
+            combined_name = base_collection_name
+            for name in discovered_albums:
+                combined_name = _combine_collection_names(combined_name, name)
+            meta = {
+                "release_id": int(release_id),
+                "status": self._preview_status_for_counts(len(rows), total_tracks),
+                "provider": "itunes",
+                "itunes_collection_id": last_collection_id,
+                "itunes_collection_name": combined_name,
+                "storefront": last_storefront,
+                "matched_tracks": len(rows),
+                "total_tracks": total_tracks,
+                "manual": True,
+                "checked_at": utc_now_iso(),
+            }
+            self.store.replace_release_track_previews(release_id, meta, rows)
+            self.ai_assist.matched_now = len(rows)
+            self._notify_changed()
+
+        try:
+            remaining = _remaining()
+            if not remaining:
+                self.ai_assist.phase = "done"
+                self.ai_assist.step_message = f"All {total_tracks} tracks already matched"
+                self._append_ai_log("No missing tracks to resolve")
+                return
+
+            # Phase A: planning
+            self.ai_assist.phase = "planning"
+            self.ai_assist.step_message = "Planning search strategy..."
+            if self._llm_configured:
+                seed_albums, planned_anchors, track_queries = await self._llm_plan_release(
+                    rel, remaining
+                )
+                self._append_ai_log(
+                    f"Planned {len(seed_albums)} seed album(s), "
+                    f"{len(planned_anchors)} anchor(s), {len(track_queries)} track query(s)"
+                )
+            else:
+                seed_albums, planned_anchors, track_queries = [], [], {}
+                self._append_ai_log("LLM not configured; using deterministic anchor search")
+
+            artists = [clean_artist_name(str(a)) for a in (rel.get("artists") or [])]
+            first_artist = next((a for a in artists if a), "")
+            rel_title_ctx = str(rel.get("title") or "")
+
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=self._timeout,
+                headers={"User-Agent": "VinylManagement/1.0"},
+            ) as client:
+                # Phase B: seeding
+                if seed_albums and _remaining() and self.ai_assist.itunes_calls < max_itunes_calls:
+                    self.ai_assist.phase = "seeding"
+                    for seed in seed_albums[:_AI_MAX_EXPAND_SEEDS]:
+                        rem = _remaining()
+                        if not rem or self.ai_assist.itunes_calls >= max_itunes_calls:
+                            break
+                        s_query = seed["query"]
+                        s_sf = seed["storefront"]
+                        self.ai_assist.step_message = f"Searching seed album: {s_query}"
+                        self.ai_assist.itunes_calls += 1
+                        try:
+                            data = await self._itunes_get_json(
+                                client,
+                                ITUNES_SEARCH_URL,
+                                {
+                                    "term": s_query,
+                                    "media": "music",
+                                    "entity": "album",
+                                    "country": s_sf,
+                                    "limit": 5,
+                                },
+                            )
+                        except httpx.HTTPError as exc:
+                            self._append_ai_log(f"Seed search failed ({s_query}): {exc}")
+                            continue
+
+                        seed_ref = {"title": s_query, "artists": rel.get("artists") or []}
+                        best_alb: dict[str, Any] | None = None
+                        best_score = 0.0
+                        for alb in data.get("results") or []:
+                            if not isinstance(alb, dict):
+                                continue
+                            cid_raw = alb.get("collectionId")
+                            if cid_raw is None:
+                                continue
+                            cid = int(cid_raw)
+                            if cid in visited_collections:
+                                continue
+                            cand_name = str(alb.get("collectionName") or "")
+                            if _has_noise_mismatch(cand_name, f"{rel_title_ctx} {s_query}"):
+                                continue
+                            score = _score_album_candidate(seed_ref, alb)
+                            if score > best_score:
+                                best_score = score
+                                best_alb = alb
+
+                        if best_alb is None or best_score < 0.45:
+                            self._append_ai_log(f"Seed '{s_query}': no matching album")
+                            continue
+                        if self.ai_assist.itunes_calls >= max_itunes_calls:
+                            break
+
+                        cid = int(best_alb["collectionId"])
+                        visited_collections.add(cid)
+                        self.ai_assist.step_message = (
+                            f"Expanding seed album: {best_alb.get('collectionName') or cid}"
+                        )
+                        try:
+                            album_name, expanded = await self._expand_collection(
+                                client,
+                                rel,
+                                cid,
+                                s_sf,
+                                rem,
+                                _used_tids(),
+                                fallback_name=best_alb.get("collectionName"),
+                                allow_llm=self._llm_configured,
+                            )
+                        except httpx.HTTPError as exc:
+                            self._append_ai_log(f"Seed lookup failed ({cid}): {exc}")
+                            continue
+
+                        added = 0
+                        for row in expanded:
+                            t_idx = int(row["track_index"])
+                            tid = row.get("itunes_track_id")
+                            if t_idx in matched_by_index:
+                                continue
+                            if tid is not None and int(tid) in _used_tids():
+                                continue
+                            matched_by_index[t_idx] = _normalize_preview_row(row)
+                            added += 1
+
+                        if added > 0:
+                            last_collection_id = cid
+                            last_storefront = s_sf
+                            _record_album_name(album_name)
+                            _save_snapshot()
+                        self._append_ai_log(
+                            f"Seed '{album_name or s_query}': +{added} track(s) "
+                            f"({len(matched_by_index)}/{total_tracks})"
+                        )
+
+                # Phase C: anchor-track -> album expansion
+                self.ai_assist.phase = "anchoring"
+                fallback_order = _build_spread_anchor_order(_remaining())
+                anchor_queue: list[int] = []
+                seen_queue: set[int] = set()
+                for idx in [*planned_anchors, *fallback_order]:
+                    if idx in playable_map and idx not in seen_queue:
+                        seen_queue.add(idx)
+                        anchor_queue.append(idx)
+
+                for anchor_idx in anchor_queue:
+                    if anchor_idx in matched_by_index:
+                        continue
+                    rem = _remaining()
+                    if not rem or self.ai_assist.itunes_calls >= max_itunes_calls:
+                        break
+
+                    tr = playable_map[anchor_idx]
+                    d_title = str(tr.get("title") or "").strip()
+                    tq = track_queries.get(anchor_idx)
+                    if tq:
+                        query = tq["query"]
+                        sf = tq["storefront"]
+                        alt_pair: tuple[str, str] | None = (
+                            (tq["alt_query"], sf) if tq.get("alt_query") else None
+                        )
+                    else:
+                        clean_track = _clean_title_for_search(d_title) or d_title
+                        query = f"{clean_track} {first_artist}".strip() if first_artist else (
+                            clean_track
+                        )
+                        sf = default_sfs[0] if default_sfs else "us"
+                        alt_pair = (
+                            (query, default_sfs[1])
+                            if len(default_sfs) > 1 and default_sfs[1] != sf
+                            else None
+                        )
+
+                    self.ai_assist.step_message = f"Searching anchor: {d_title}"
+                    self.ai_assist.itunes_calls += 1
+                    try:
+                        song_data = await self._itunes_get_json(
+                            client,
+                            ITUNES_SEARCH_URL,
+                            {
+                                "term": query,
+                                "media": "music",
+                                "entity": "song",
+                                "country": sf,
+                                "limit": _AI_MAX_ANCHOR_CANDIDATES,
+                            },
+                        )
+                    except httpx.HTTPError as exc:
+                        self._append_ai_log(f"Anchor '{d_title}' search error: {exc}")
+                        continue
+
+                    used_now = _used_tids()
+                    ref_ctx = f"{rel_title_ctx} {d_title}"
+
+                    def _filter_songs(raw_results: list[Any]) -> list[dict[str, Any]]:
+                        filtered: list[dict[str, Any]] = []
+                        for row in raw_results:
+                            if not isinstance(row, dict):
+                                continue
+                            tid_raw = row.get("trackId")
+                            if tid_raw is None or isinstance(tid_raw, bool):
+                                continue
+                            if int(tid_raw) in used_now:
+                                continue
+                            if not is_valid_preview_url(row.get("previewUrl")):
+                                continue
+                            label = f"{row.get('trackName') or ''} {row.get('artistName') or ''}"
+                            if _has_noise_mismatch(label, ref_ctx):
+                                continue
+                            filtered.append(row)
+                        return filtered
+
+                    valid_songs = _filter_songs(song_data.get("results") or [])
+                    if (
+                        not valid_songs
+                        and alt_pair is not None
+                        and self.ai_assist.itunes_calls < max_itunes_calls
+                    ):
+                        alt_q, alt_sf = alt_pair
+                        self.ai_assist.itunes_calls += 1
+                        try:
+                            alt_data = await self._itunes_get_json(
+                                client,
+                                ITUNES_SEARCH_URL,
+                                {
+                                    "term": alt_q,
+                                    "media": "music",
+                                    "entity": "song",
+                                    "country": alt_sf,
+                                    "limit": _AI_MAX_ANCHOR_CANDIDATES,
+                                },
+                            )
+                            valid_songs = _filter_songs(alt_data.get("results") or [])
+                            if valid_songs:
+                                sf = alt_sf
+                        except httpx.HTTPError as exc:
+                            self._append_ai_log(f"Anchor '{d_title}' alt error: {exc}")
+
+                    if not valid_songs:
+                        self._append_ai_log(f"Anchor '{d_title}': no valid songs")
+                        continue
+
+                    chosen_song: dict[str, Any] | None = None
+                    chosen_score = 0.85
+                    det_hit = _match_single_song_candidate_with_item(
+                        rel,
+                        anchor_idx,
+                        tr,
+                        valid_songs,
+                        min_score=_SONG_FALLBACK_THRESHOLD,
+                    )
+                    if det_hit is not None and float(det_hit[1]["match_score"]) >= (
+                        _AI_ANCHOR_AUTO_SCORE
+                    ):
+                        chosen_song = det_hit[0]
+                        chosen_score = float(det_hit[1]["match_score"])
+                    elif self._llm_configured:
+                        chosen_song = await self._llm_pick_anchor_song(
+                            rel, tr, valid_songs[:_AI_MAX_ANCHOR_CANDIDATES]
+                        )
+                    elif det_hit is not None:
+                        chosen_song = det_hit[0]
+                        chosen_score = float(det_hit[1]["match_score"])
+
+                    if chosen_song is None:
+                        self._append_ai_log(f"Anchor '{d_title}': no confident match")
+                        continue
+
+                    chosen_tid_raw = chosen_song.get("trackId")
+                    chosen_tid = int(chosen_tid_raw) if chosen_tid_raw is not None else None
+                    anchor_row = {
+                        "track_index": anchor_idx,
+                        "position": str(tr.get("position") or "").strip(),
+                        "track_title": d_title,
+                        "preview_url": str(chosen_song["previewUrl"]).strip(),
+                        "itunes_track_id": chosen_tid,
+                        "matched_title": str(chosen_song.get("trackName") or "").strip() or None,
+                        "match_score": round(chosen_score, 3),
+                    }
+                    cid_raw = chosen_song.get("collectionId")
+                    cid = int(cid_raw) if cid_raw is not None else None
+
+                    if (
+                        cid is not None
+                        and cid not in visited_collections
+                        and len(_remaining()) > 1
+                        and self.ai_assist.itunes_calls < max_itunes_calls
+                    ):
+                        visited_collections.add(cid)
+                        self.ai_assist.step_message = f"Expanding album from '{d_title}'..."
+                        try:
+                            album_name, expanded = await self._expand_collection(
+                                client,
+                                rel,
+                                cid,
+                                sf,
+                                _remaining(),
+                                _used_tids(),
+                                fallback_name=chosen_song.get("collectionName"),
+                                allow_llm=self._llm_configured,
+                            )
+                        except httpx.HTTPError as exc:
+                            self._append_ai_log(f"Album lookup failed ({cid}): {exc}")
+                            album_name, expanded = None, []
+
+                        added = 0
+                        for row in expanded:
+                            t_idx = int(row["track_index"])
+                            tid = row.get("itunes_track_id")
+                            if t_idx in matched_by_index:
+                                continue
+                            if tid is not None and int(tid) in _used_tids():
+                                continue
+                            matched_by_index[t_idx] = _normalize_preview_row(row)
+                            added += 1
+
+                        if anchor_idx not in matched_by_index and (
+                            chosen_tid is None or chosen_tid not in _used_tids()
+                        ):
+                            matched_by_index[anchor_idx] = _normalize_preview_row(anchor_row)
+                            added += 1
+
+                        if added > 0:
+                            last_collection_id = cid
+                            last_storefront = sf
+                            _record_album_name(
+                                album_name or chosen_song.get("collectionName")
+                            )
+                            _save_snapshot()
+                        self._append_ai_log(
+                            f"Anchor '{d_title}' -> '{album_name or cid}': "
+                            f"+{added} track(s) ({len(matched_by_index)}/{total_tracks})"
+                        )
+                    else:
+                        if chosen_tid is None or chosen_tid not in _used_tids():
+                            matched_by_index[anchor_idx] = _normalize_preview_row(anchor_row)
+                            last_storefront = sf
+                            _save_snapshot()
+                            self._append_ai_log(
+                                f"Anchor '{d_title}' -> single "
+                                f"'{anchor_row['matched_title']}' "
+                                f"({len(matched_by_index)}/{total_tracks})"
+                            )
+
+            final_count = len(matched_by_index)
+            self.ai_assist.matched_now = final_count
+            self.ai_assist.phase = "done"
+            self.ai_assist.step_message = f"Done: {final_count}/{total_tracks} tracks matched"
+            self._append_ai_log(
+                f"Finished: {final_count}/{total_tracks} matched "
+                f"({self.ai_assist.itunes_calls} iTunes, {self.ai_assist.llm_calls} LLM)"
+            )
+        except asyncio.CancelledError:
+            self.ai_assist.phase = "cancelled"
+            self.ai_assist.step_message = (
+                f"Cancelled ({self.ai_assist.matched_now}/{total_tracks} matched)"
+            )
+            self._append_ai_log("Cancelled — kept saved progress")
+            raise
+        except Exception as exc:
+            self.ai_assist.phase = "error"
+            self.ai_assist.last_error = str(exc)[:240]
+            self.ai_assist.step_message = f"Error: {str(exc)[:120]}"
+            self._append_ai_log(f"Error: {str(exc)[:160]}")
+            logger.exception("AI preview assist failed for release %s", release_id)
+        finally:
+            self.ai_assist.running = False
+            self.ai_assist.finished_at = utc_now_iso()
+
+    def start_ai_assist(
+        self,
+        release_id: int,
+        *,
+        merge: bool = True,
+        max_itunes_calls: int = 28,
+    ) -> dict[str, Any]:
+        if self._ai_assist_task is not None and not self._ai_assist_task.done():
+            raise RuntimeError("AI preview assist is already running")
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+
+        safe_budget = max(4, min(50, int(max_itunes_calls)))
+        total_tracks = len(_playable_tracks(rel))
+        existing_previews = self.store.get_release_track_previews(release_id) if merge else {}
+        matched_before = len(existing_previews)
+        title = str(rel.get("title") or "").strip() or f"Release {release_id}"
+
+        self.ai_assist = AIAssistProgressData(
+            running=True,
+            release_id=int(release_id),
+            release_title=title,
+            phase="planning",
+            step_message="Planning search strategy...",
+            matched_before=matched_before,
+            matched_now=matched_before,
+            total_tracks=total_tracks,
+            itunes_calls=0,
+            max_itunes_calls=safe_budget,
+            llm_calls=0,
+            cost_usd=0.0,
+            discovered_albums=[],
+            logs=[],
+            last_error=None,
+            started_at=utc_now_iso(),
+            finished_at=None,
+        )
+        self._append_ai_log(
+            f"Started AI assist for {title} ({matched_before}/{total_tracks} matched, "
+            f"budget {safe_budget})"
+        )
+        loop = asyncio.get_running_loop()
+        self._ai_assist_task = loop.create_task(
+            self._run_ai_assist(
+                int(release_id),
+                rel,
+                merge=merge,
+                max_itunes_calls=safe_budget,
+            )
+        )
+        return self.ai_assist.to_dict()
 
     def _collect_backfill_targets(self, *, force: bool = False) -> list[dict[str, Any]]:
         releases = self.store.list_releases()
@@ -1545,10 +2640,12 @@ class PreviewService:
         return self.get_status()
 
     async def stop(self) -> None:
-        if self._backfill_task is not None and not self._backfill_task.done():
-            self._backfill_task.cancel()
-            try:
-                await self._backfill_task
-            except asyncio.CancelledError:
-                pass
+        for task in (self._backfill_task, self._ai_assist_task):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         self._backfill_task = None
+        self._ai_assist_task = None

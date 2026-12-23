@@ -914,7 +914,7 @@ class SeriesRenameResponse(BaseModel):
 
 PreviewStatus = Literal["matched", "partial", "unmatched", "unchecked"]
 PreviewStorefront = Literal["us", "jp", "hk", "tw", "gb"]
-PreviewMatchMode = Literal["smart", "order"]
+PreviewMatchMode = Literal["smart", "order", "ai"]
 
 
 class ReleasePreviewMeta(BaseModel):
@@ -1015,6 +1015,31 @@ class PreviewBackfillProgress(BaseModel):
     finished_at: str | None = None
 
 
+class AIAssistRequest(BaseModel):
+    merge: bool = True
+    max_itunes_calls: int = Field(default=28, ge=4, le=50)
+
+
+class AIAssistProgress(BaseModel):
+    running: bool = False
+    release_id: int | None = None
+    release_title: str | None = None
+    phase: str = "idle"
+    step_message: str | None = None
+    matched_before: int = 0
+    matched_now: int = 0
+    total_tracks: int = 0
+    itunes_calls: int = 0
+    max_itunes_calls: int = 28
+    llm_calls: int = 0
+    cost_usd: float = 0.0
+    discovered_albums: list[str] = Field(default_factory=list)
+    logs: list[str] = Field(default_factory=list)
+    last_error: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
 class PreviewStatusResponse(BaseModel):
     total_releases: int = 0
     matched_releases: int = 0
@@ -1024,6 +1049,9 @@ class PreviewStatusResponse(BaseModel):
     total_tracks: int = 0
     matched_tracks: int = 0
     progress: PreviewBackfillProgress = Field(default_factory=PreviewBackfillProgress)
+    llm_configured: bool = False
+    llm_model: str | None = None
+    ai_assist: AIAssistProgress = Field(default_factory=AIAssistProgress)
     unmatched: list[UnmatchedPreviewRelease] = Field(default_factory=list)
     releases: list[PreviewReleaseOverview] = Field(default_factory=list)
 
