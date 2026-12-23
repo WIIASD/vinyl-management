@@ -1,4 +1,6 @@
 import type {
+  AIAssistProgress,
+  AIAssistRequest,
   AppSettings,
   ApplyPreviewAlbumInput,
   AuthStatusResponse,
@@ -455,6 +457,17 @@ export const api = {
     }),
   triggerPreviewBackfill: (force = false) =>
     request<PreviewStatusResponse>(`/api/previews/backfill?force=${force}`, {
+      method: "POST",
+    }),
+  startPreviewAIAssist: (releaseId: number, payload: AIAssistRequest = {}) =>
+    request<AIAssistProgress>(`/api/previews/${releaseId}/ai-assist`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getPreviewAIAssistStatus: () =>
+    request<AIAssistProgress>("/api/previews/ai-assist/status"),
+  cancelPreviewAIAssist: () =>
+    request<AIAssistProgress>("/api/previews/ai-assist/cancel", {
       method: "POST",
     }),
 };

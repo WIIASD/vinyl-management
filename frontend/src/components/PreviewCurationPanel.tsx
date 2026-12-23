@@ -1,8 +1,20 @@
-import { ExternalLink, Loader2, Pause, Play, RefreshCw, Search, Square, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  ExternalLink,
+  Loader2,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { formatPreviewTime, useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
 import type {
+  AIAssistProgress,
   ItunesAlbumCandidate,
   ItunesSongCandidate,
   PreviewMatchMode,
@@ -119,6 +131,12 @@ export function PreviewCurationPanel({
   const [songCandidates, setSongCandidates] = useState<ItunesSongCandidate[]>([]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [aiAssist, setAiAssist] = useState<AIAssistProgress | null>(status.ai_assist ?? null);
+  const [aiStarting, setAiStarting] = useState(false);
+  const [aiCancelling, setAiCancelling] = useState(false);
+  const lastAiMatchedRef = useRef<number>(status.ai_assist?.matched_now ?? 0);
+  const lastAiFinishedRef = useRef<string | null>(status.ai_assist?.finished_at ?? null);
+  const wasAiRunningRef = useRef<boolean>(Boolean(status.ai_assist?.running));
 
   const counts = useMemo(() => {
     let attention = 0;
@@ -210,6 +228,109 @@ export function PreviewCurationPanel({
       onStatusUpdated(next);
     } catch {
       // Keep local tracklist state even if overview refresh briefly fails
+    }
+  };
+
+  const refreshSelectedTracks = async (releaseId: number) => {
+    try {
+      const res = await api.getReleasePreviewTracks(releaseId);
+      setSelectedMeta(res.meta);
+      setSelectedTracklist(res.tracklist);
+    } catch {
+      // Ignore transient refresh failure while polling
+    }
+  };
+
+  // Sync external ai_assist snapshot when parent status refreshes
+  useEffect(() => {
+    if (!status.ai_assist) return;
+    if (status.ai_assist.running || aiAssist === null) {
+      setAiAssist(status.ai_assist);
+      lastAiMatchedRef.current = status.ai_assist.matched_now;
+      wasAiRunningRef.current = status.ai_assist.running;
+      if (status.ai_assist.finished_at) {
+        lastAiFinishedRef.current = status.ai_assist.finished_at;
+      }
+    }
+  }, [status.ai_assist]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Poll AI assist status every 1.5s while running
+  useEffect(() => {
+    if (!aiAssist?.running) return;
+    let active = true;
+    const intervalId = window.setInterval(async () => {
+      try {
+        const next = await api.getPreviewAIAssistStatus();
+        if (!active) return;
+        setAiAssist(next);
+        const increased = next.matched_now > lastAiMatchedRef.current;
+        if (increased) {
+          lastAiMatchedRef.current = next.matched_now;
+          if (selectedRelease && next.release_id === selectedRelease.release_id) {
+            void refreshSelectedTracks(next.release_id);
+          }
+          void refreshOverview();
+        }
+        const justFinished = wasAiRunningRef.current && !next.running;
+        if (justFinished) {
+          wasAiRunningRef.current = false;
+          if (next.finished_at && next.finished_at !== lastAiFinishedRef.current) {
+            lastAiFinishedRef.current = next.finished_at;
+            if (selectedRelease && next.release_id === selectedRelease.release_id) {
+              void refreshSelectedTracks(next.release_id);
+            }
+            void refreshOverview();
+            if (next.phase === "done") {
+              onToast(`AI assist done: ${next.matched_now}/${next.total_tracks} tracks matched`);
+            } else if (next.phase === "error" && next.last_error) {
+              onError(next.last_error);
+            }
+          }
+        }
+      } catch {
+        // Keep polling on transient error
+      }
+    }, 1500);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [aiAssist?.running, selectedRelease?.release_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleStartAIAssist = async () => {
+    if (!selectedRelease) return;
+    const isMerge = applyMode === "merge";
+    setAiStarting(true);
+    preview.stop();
+    try {
+      const started = await api.startPreviewAIAssist(selectedRelease.release_id, {
+        merge: isMerge,
+        max_itunes_calls: 28,
+      });
+      setAiAssist(started);
+      lastAiMatchedRef.current = started.matched_now;
+      wasAiRunningRef.current = started.running;
+      lastAiFinishedRef.current = started.finished_at;
+      if (!started.running) {
+        await refreshSelectedTracks(selectedRelease.release_id);
+        await refreshOverview();
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to start AI assist");
+    } finally {
+      setAiStarting(false);
+    }
+  };
+
+  const handleCancelAIAssist = async () => {
+    setAiCancelling(true);
+    try {
+      const next = await api.cancelPreviewAIAssist();
+      setAiAssist(next);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to cancel AI assist");
+    } finally {
+      setAiCancelling(false);
     }
   };
 
@@ -534,7 +655,21 @@ export function PreviewCurationPanel({
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || aiStarting || Boolean(aiAssist?.running)}
+                  onClick={handleStartAIAssist}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 bg-accent/12 px-2.5 py-1.5 font-mono text-[10.5px] text-accent transition hover:bg-accent/22 disabled:opacity-40"
+                >
+                  {aiStarting ||
+                  (aiAssist?.running && aiAssist.release_id === selectedRelease.release_id) ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  {applyMode === "merge" ? "AI Find Missing" : "AI Find All"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null || Boolean(aiAssist?.running)}
                   onClick={handleResolveAuto}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-ink/90 transition hover:border-accent/55 hover:text-accent disabled:opacity-40"
                 >
@@ -543,7 +678,7 @@ export function PreviewCurationPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || Boolean(aiAssist?.running)}
                   onClick={handleClear}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.14] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
                 >
@@ -636,6 +771,7 @@ export function PreviewCurationPanel({
                   const year = cand.release_date ? cand.release_date.slice(0, 4) : null;
                   const smartBusy = busyAction === `apply:${cand.collection_id}:smart`;
                   const orderBusy = busyAction === `apply:${cand.collection_id}:order`;
+                  const aiBusy = busyAction === `apply:${cand.collection_id}:ai`;
                   return (
                     <li
                       key={`${cand.storefront}:${cand.collection_id}`}
@@ -675,7 +811,7 @@ export function PreviewCurationPanel({
                           </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           disabled={busyAction !== null}
@@ -701,6 +837,22 @@ export function PreviewCurationPanel({
                               ? "Fill by Order"
                               : "Replace by Order"}
                         </button>
+                        {status.llm_configured && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            title="Smart match first, then align remaining tracks across scripts with AI"
+                            onClick={() => handleApplyCandidate(cand, "ai")}
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-accent/60 bg-accent/15 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/25 disabled:opacity-40"
+                          >
+                            <Sparkles className="h-2.5 w-2.5" />
+                            {aiBusy
+                              ? "Matching..."
+                              : applyMode === "merge"
+                                ? "Fill with AI"
+                                : "Replace with AI"}
+                          </button>
+                        )}
                       </div>
                     </li>
                   );
@@ -712,6 +864,102 @@ export function PreviewCurationPanel({
                 or pasting an Apple Music album URL.
               </p>
             ) : null}
+
+            {/* AI Pipeline Activity Panel */}
+            {aiAssist &&
+              (aiAssist.running ||
+                (aiAssist.release_id === selectedRelease.release_id &&
+                  aiAssist.phase !== "idle")) && (
+                <div
+                  className="space-y-2 rounded-[2px] border border-accent/35 bg-canvas-deep/80 p-3"
+                  aria-label="AI pipeline activity"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] ${
+                          aiAssist.phase === "error"
+                            ? "border-loss/45 text-loss"
+                            : aiAssist.phase === "done"
+                              ? "border-gain/45 text-gain"
+                              : "border-accent/45 text-accent"
+                        }`}
+                      >
+                        {aiAssist.running && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                        {aiAssist.phase}
+                      </span>
+                      {aiAssist.running &&
+                        aiAssist.release_id !== selectedRelease.release_id &&
+                        aiAssist.release_title && (
+                          <span className="truncate font-mono text-[10px] text-muted">
+                            {aiAssist.release_title}
+                          </span>
+                        )}
+                      {aiAssist.step_message && (
+                        <span className="truncate font-mono text-[10.5px] text-ink/90">
+                          {aiAssist.step_message}
+                        </span>
+                      )}
+                    </div>
+                    {aiAssist.running && (
+                      <button
+                        type="button"
+                        disabled={aiCancelling}
+                        onClick={handleCancelAIAssist}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-dim tabular-nums">
+                    <span>
+                      Matched:{" "}
+                      <span className="text-ink/90">
+                        {aiAssist.matched_now}/{aiAssist.total_tracks}
+                      </span>
+                    </span>
+                    <span>
+                      iTunes calls:{" "}
+                      <span className="text-ink/90">
+                        {aiAssist.itunes_calls}/{aiAssist.max_itunes_calls}
+                      </span>
+                    </span>
+                    <span>
+                      Albums:{" "}
+                      <span className="text-ink/90">{aiAssist.discovered_albums.length}</span>
+                    </span>
+                    {aiAssist.cost_usd > 0 && (
+                      <span>
+                        Cost:{" "}
+                        <span className="text-ink/90">${aiAssist.cost_usd.toFixed(4)}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {aiAssist.discovered_albums.length > 0 && (
+                    <p className="truncate font-mono text-[10px] text-muted">
+                      Discovered: {aiAssist.discovered_albums.join(" · ")}
+                    </p>
+                  )}
+
+                  {aiAssist.last_error && (
+                    <p className="font-mono text-[10px] text-loss">{aiAssist.last_error}</p>
+                  )}
+
+                  {aiAssist.logs.length > 0 && (
+                    <ul className="max-h-32 space-y-0.5 overflow-y-auto rounded-[2px] border border-ink/[0.08] bg-canvas/70 px-2.5 py-1.5 font-mono text-[10px] text-muted">
+                      {aiAssist.logs.map((entry, idx) => (
+                        <li key={idx} className="leading-snug">
+                          {entry}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
             {/* Inline Track Tryout */}
             <div className="border-t border-ink/[0.1] pt-3.5">

@@ -1280,3 +1280,465 @@ def test_backfill_targets_missing_and_partial_and_reports_immediate_progress(
         done_body = resp_done.json()
         assert done_body["progress"]["running"] is False
         assert done_body["progress"]["total"] == 0
+
+
+class _FakeLLMClient:
+    def __init__(self, handler, *, configured: bool = True, model: str = "fake-model") -> None:
+        self._handler = handler
+        self.api_key = "fake-key" if configured else None
+        self.default_model = model
+        self.calls: list[dict] = []
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.api_key)
+
+    async def chat_json(self, messages, *, max_tokens=1200, temperature=0.0, **_kwargs):
+        user_payload = json.loads(messages[-1]["content"])
+        self.calls.append(
+            {
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "system": messages[0]["content"],
+                "user": user_payload,
+            }
+        )
+        return self._handler(messages[0]["content"], user_payload)
+
+
+def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 21,
+            "release_id": 4001,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 5,
+            "title": "Obscure Collector Boxset Vol 1-2",
+            "artists": ["Various Artists"],
+            "year": 2020,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Box Press", "catno": "BP-01"}],
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "", "title": "Disc 1", "duration": "", "type": "heading"},
+                {
+                    "position": "A1",
+                    "title": "Crystal Harbor",
+                    "duration": "3:20",
+                    "type": "track",
+                },
+                {
+                    "position": "A2",
+                    "title": "Crimson Echoes",
+                    "duration": "4:00",
+                    "type": "track",
+                },
+                {"position": "", "title": "Disc 2", "duration": "", "type": "heading"},
+                {
+                    "position": "C1",
+                    "title": "夏ノ雪",
+                    "duration": "4:59",
+                    "type": "track",
+                },
+                {
+                    "position": "C2",
+                    "title": "光ノ風吹ク丘",
+                    "duration": "2:53",
+                    "type": "track",
+                },
+            ],
+            "videos": [],
+        }
+    )
+
+    lookup_counts: dict[str, int] = {}
+    song_search_terms: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            term = request.url.params.get("term") or ""
+            song_search_terms.append(term)
+            if "Crystal Harbor" in term:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "trackId": 101,
+                                "collectionId": 8001,
+                                "collectionName": "Album A",
+                                "trackName": "Crystal Harbor",
+                                "artistName": "Various Artists",
+                                "trackTimeMillis": 200000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/a1.m4a",
+                            }
+                        ]
+                    },
+                )
+            if "Snow in Summer" in term or "夏ノ雪" in term:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "trackId": 201,
+                                "collectionId": 8002,
+                                "collectionName": "Album B",
+                                "trackName": "Snow in Summer",
+                                "artistName": "Keiichi Okabe",
+                                "trackTimeMillis": 299000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/b1.m4a",
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"results": []})
+        if request.url.path == "/lookup":
+            cid = str(request.url.params.get("id") or "")
+            lookup_counts[cid] = lookup_counts.get(cid, 0) + 1
+            if cid == "8001":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "collection",
+                                "collectionId": 8001,
+                                "collectionName": "Album A",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 101,
+                                "trackNumber": 1,
+                                "trackName": "Crystal Harbor",
+                                "trackTimeMillis": 200000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/a1.m4a",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 102,
+                                "trackNumber": 2,
+                                "trackName": "Crimson Echoes",
+                                "trackTimeMillis": 240000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/a2.m4a",
+                            },
+                        ]
+                    },
+                )
+            if cid == "8002":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "collection",
+                                "collectionId": 8002,
+                                "collectionName": "Album B",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 201,
+                                "trackNumber": 1,
+                                "trackName": "Snow in Summer",
+                                "trackTimeMillis": 299000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/b1.m4a",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 202,
+                                "trackNumber": 2,
+                                "trackName": "Hills of Radiant Winds",
+                                "trackTimeMillis": 173000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/b2.m4a",
+                            },
+                        ]
+                    },
+                )
+        return httpx.Response(200, json={"results": []})
+
+    def llm_handler(system_prompt: str, user_payload: dict):
+        if "seed_albums" in system_prompt:
+            return (
+                {
+                    "seed_albums": [],
+                    "anchor_order": [1, 2, 4, 5],
+                    "track_queries": [
+                        {
+                            "i": 1,
+                            "query": "Crystal Harbor",
+                            "alt_query": None,
+                            "storefront": "us",
+                        },
+                        {
+                            "i": 4,
+                            "query": "Snow in Summer",
+                            "alt_query": "夏ノ雪",
+                            "storefront": "jp",
+                        },
+                    ],
+                },
+                {"cost_usd": 0.0004},
+            )
+        if "Select the real original recording" in system_prompt:
+            return {"track_id": 201}, {"cost_usd": 0.0002}
+        if "Align Discogs vinyl tracks" in system_prompt:
+            return (
+                {
+                    "matches": [
+                        {"i": 4, "tid": 201, "c": "high"},
+                        {"i": 5, "tid": 202, "c": "medium"},
+                        # Hallucinated track id must be ignored
+                        {"i": 5, "tid": 999999, "c": "high"},
+                    ]
+                },
+                {"cost_usd": 0.0006},
+            )
+        return {}, {"cost_usd": 0.0}
+
+    fake_llm = _FakeLLMClient(llm_handler)
+    service = PreviewService(
+        store,
+        llm_client=fake_llm,  # type: ignore[arg-type]
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    async def _run() -> dict:
+        started = service.start_ai_assist(4001, merge=True, max_itunes_calls=20)
+        assert started["running"] is True
+        assert started["phase"] == "planning"
+        assert started["total_tracks"] == 4
+        assert service._ai_assist_task is not None
+        await service._ai_assist_task
+        return service.get_ai_assist_status()
+
+    final = asyncio.run(_run())
+    assert final["running"] is False
+    assert final["phase"] == "done"
+    assert final["matched_now"] == 4
+    assert final["total_tracks"] == 4
+    assert final["cost_usd"] == 0.0012
+    assert final["discovered_albums"] == ["Album A", "Album B"]
+    assert len(final["logs"]) >= 4
+    # Track 2 (Crimson Echoes) was swept by Album A expansion and must NOT be searched separately
+    assert not any("Crimson Echoes" in term for term in song_search_terms)
+    assert lookup_counts == {"8001": 1, "8002": 1}
+
+    meta = store.get_release_preview_meta(4001)
+    assert meta is not None
+    assert meta["manual"] is True
+    assert meta["matched_tracks"] == 4
+    assert meta["itunes_collection_name"] == "Album A + Album B"
+    previews = store.get_release_track_previews(4001)
+    assert previews[1]["preview_url"].endswith("/a1.m4a")
+    assert previews[2]["preview_url"].endswith("/a2.m4a")
+    assert previews[4]["preview_url"].endswith("/b1.m4a")
+    assert previews[5]["preview_url"].endswith("/b2.m4a")
+    assert previews[5]["match_score"] == 0.8
+
+
+def test_apply_album_ai_mode_rejects_hallucinated_ids_and_unconfigured_503(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 22,
+            "release_id": 4002,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 5,
+            "title": "Cross Script OST",
+            "artists": ["Composer JP"],
+            "year": 2021,
+            "genres": ["Stage & Screen"],
+            "styles": ["Anime"],
+            "labels": [{"name": "Label", "catno": "L-2"}],
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "夜明け", "duration": "3:10", "type": "track"},
+                {"position": "A2", "title": "風", "duration": "3:12", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/lookup" and request.url.params.get("id") == "9100":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 9100,
+                            "collectionName": "Cross Script Digital",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "trackId": 510,
+                            "trackNumber": 1,
+                            "trackName": "Dawn",
+                            "trackTimeMillis": 250000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/dawn.m4a",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "trackId": 511,
+                            "trackNumber": 2,
+                            "trackName": "Wind",
+                            "trackTimeMillis": 255000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/wind.m4a",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    def llm_handler(_system_prompt: str, _user_payload: dict):
+        return (
+            {
+                "matches": [
+                    {"i": 0, "tid": 510, "c": "high"},
+                    {"i": 1, "tid": 888888, "c": "high"},
+                ]
+            },
+            {"cost_usd": 0.0003},
+        )
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    app.state.preview_service = PreviewService(
+        store,
+        llm_client=_FakeLLMClient(llm_handler),  # type: ignore[arg-type]
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    with TestClient(app) as client:
+        st = client.get("/api/previews/status")
+        assert st.status_code == 200
+        assert st.json()["llm_configured"] is True
+        assert st.json()["llm_model"] == "fake-model"
+
+        resp = client.post(
+            "/api/previews/4002/apply-album",
+            json={"itunes_collection_id": 9100, "storefront": "jp", "match_mode": "ai"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["meta"]["matched_tracks"] == 1
+        assert body["tracklist"][0]["preview_url"].endswith("/dawn.m4a")
+        assert body["tracklist"][1]["preview_url"] is None
+
+    app_unconf = create_app(settings=settings, store=store)
+    app_unconf.state.preview_service = PreviewService(
+        store,
+        llm_client=_FakeLLMClient(llm_handler, configured=False),  # type: ignore[arg-type]
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    with TestClient(app_unconf) as client:
+        resp_503 = client.post(
+            "/api/previews/4002/apply-album",
+            json={"itunes_collection_id": 9100, "storefront": "jp", "match_mode": "ai"},
+        )
+        assert resp_503.status_code == 503
+
+
+def test_ai_assist_routes_compilation_fallback_conflict_and_cancel(tmp_path: Path) -> None:
+    store = _seed_store(tmp_path)
+    hold_requests = False
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if hold_requests:
+            await asyncio.sleep(5.0)
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "trackId": 777,
+                            "collectionId": 9900,
+                            "collectionName": "Single Comp",
+                            "trackName": "Hidden Track",
+                            "artistName": "Obscure Composer",
+                            "trackTimeMillis": 180000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/hidden.m4a",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    app.state.preview_service = service
+
+    # Single-track compilation fallback skips album lookup when len(remaining) == 1
+    async def _run_single() -> dict:
+        service.start_ai_assist(1002, merge=True, max_itunes_calls=10)
+        assert service._ai_assist_task is not None
+        await service._ai_assist_task
+        return service.get_ai_assist_status()
+
+    single_status = asyncio.run(_run_single())
+    assert single_status["phase"] == "done"
+    assert single_status["matched_now"] == 1
+    assert single_status["itunes_calls"] == 1
+    assert store.get_release_track_previews(1002)[0]["preview_url"].endswith("/hidden.m4a")
+
+    hold_requests = True
+    with TestClient(app) as client:
+        assert client.post("/api/previews/999999/ai-assist", json={}).status_code == 404
+
+        started = client.post("/api/previews/1001/ai-assist", json={"merge": True})
+        assert started.status_code == 202
+        assert started.json()["running"] is True
+
+        conflict = client.post("/api/previews/1002/ai-assist", json={"merge": True})
+        assert conflict.status_code == 409
+
+        st = client.get("/api/previews/ai-assist/status")
+        assert st.status_code == 200
+        assert st.json()["release_id"] == 1001
+        assert st.json()["running"] is True
+
+        cancelled = client.post("/api/previews/ai-assist/cancel")
+        assert cancelled.status_code == 200
+        assert cancelled.json()["phase"] == "cancelled"

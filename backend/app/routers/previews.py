@@ -4,6 +4,8 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.models import (
+    AIAssistProgress,
+    AIAssistRequest,
     ApplyPreviewAlbumInput,
     PreviewSearchResponse,
     PreviewSongSearchResponse,
@@ -12,6 +14,7 @@ from app.models import (
     ResolvePreviewResponse,
     SetTrackPreviewInput,
 )
+from app.services.llm_client import LLMError, LLMNotConfiguredError
 
 router = APIRouter(prefix="/previews", tags=["previews"])
 
@@ -65,6 +68,35 @@ async def start_preview_backfill(
     return PreviewStatusResponse(**request.app.state.preview_service.start_backfill(force=force))
 
 
+@router.get("/ai-assist/status", response_model=AIAssistProgress)
+async def get_ai_assist_status(request: Request) -> AIAssistProgress:
+    return AIAssistProgress(**request.app.state.preview_service.get_ai_assist_status())
+
+
+@router.post("/ai-assist/cancel", response_model=AIAssistProgress)
+async def cancel_ai_assist(request: Request) -> AIAssistProgress:
+    return AIAssistProgress(**request.app.state.preview_service.cancel_ai_assist())
+
+
+@router.post("/{release_id}/ai-assist", response_model=AIAssistProgress, status_code=202)
+async def start_release_ai_assist(
+    release_id: int,
+    payload: AIAssistRequest,
+    request: Request,
+) -> AIAssistProgress:
+    try:
+        result = request.app.state.preview_service.start_ai_assist(
+            release_id,
+            merge=payload.merge,
+            max_itunes_calls=payload.max_itunes_calls,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return AIAssistProgress(**result)
+
+
 @router.get("/{release_id}/tracks", response_model=ResolvePreviewResponse)
 async def get_release_preview_tracks(release_id: int, request: Request) -> ResolvePreviewResponse:
     try:
@@ -103,6 +135,10 @@ async def apply_release_preview_album(
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=f"AI matching failed: {exc}") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"iTunes lookup failed: {exc}") from exc
     return ResolvePreviewResponse(**result)
