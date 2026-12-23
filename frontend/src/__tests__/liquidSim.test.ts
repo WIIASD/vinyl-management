@@ -1,0 +1,298 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  __LIQUID_SIM_INTERNALS,
+  acquireLiquidSim,
+  pushLiquidMotion,
+  renderStaticLiquidFrame,
+  resetLiquidSimRegistry,
+} from "../lib/liquidSim";
+import type { VinylDiscSpec } from "../lib/vinylPressing";
+
+const CLEAR_WHITE_DISC: VinylDiscSpec = {
+  label: "Clear With White Liquid Filled",
+  finish: "liquid",
+  base: "#c4c9cf",
+  secondary: "#f5f6f8",
+  tertiary: "#ffffff",
+  labelColor: "#d4b47c",
+};
+
+const MAGENTA_BLUE_DISC: VinylDiscSpec = {
+  label: "Magenta Transparent, Blue Liquid Filled",
+  finish: "liquid",
+  base: "#a83878",
+  secondary: "#2d5f94",
+  tertiary: "#72a8db",
+  labelColor: "#9cb89c",
+};
+
+const F1_OIL_DISC: VinylDiscSpec = {
+  label: "Clear With Black Liquid Fill (Oil Effect)",
+  finish: "liquid",
+  base: "#c4c9cf",
+  secondary: "#121418",
+  tertiary: "#3e4552",
+  labelColor: "#c98e7c",
+};
+
+const DARK_NO_LABEL_OIL_DISC: VinylDiscSpec = {
+  label: "Custom Liquid",
+  finish: "liquid",
+  base: "#c4c9cf",
+  secondary: "#0f1115",
+  labelColor: "#c89648",
+};
+
+function makeMockCanvasCtx() {
+  const createdImageData = {
+    data: new Uint8ClampedArray(192 * 192 * 4),
+    width: 192,
+    height: 192,
+  };
+  const offscreenCtx = {
+    createImageData: vi.fn(() => createdImageData),
+    putImageData: vi.fn(),
+  };
+  const origCreate = document.createElement.bind(document);
+  const createSpy = vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+    const el = origCreate(tag);
+    if (tag.toLowerCase() === "canvas") {
+      vi.spyOn(el as HTMLCanvasElement, "getContext").mockReturnValue(
+        offscreenCtx as unknown as CanvasRenderingContext2D,
+      );
+    }
+    return el;
+  });
+
+  const targetCtx = {
+    clearRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    arc: vi.fn(),
+    clip: vi.fn(),
+    stroke: vi.fn(),
+    drawImage: vi.fn(),
+    createLinearGradient: vi.fn(() => ({
+      addColorStop: vi.fn(),
+    })),
+    imageSmoothingEnabled: false,
+    imageSmoothingQuality: "low",
+    strokeStyle: "",
+    lineWidth: 1,
+  } as unknown as CanvasRenderingContext2D;
+
+  return { targetCtx, offscreenCtx, createdImageData, createSpy };
+}
+
+function centerOfMass(seed: string): { cx: number; cy: number; count: number } {
+  const p = __LIQUID_SIM_INTERNALS.getParticles(seed);
+  if (!p) throw new Error(`missing sim for seed ${seed}`);
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < p.x.length; i++) {
+    sx += p.x[i];
+    sy += p.y[i];
+  }
+  return { cx: sx / p.x.length, cy: sy / p.x.length, count: p.x.length };
+}
+
+describe("liquidSim", () => {
+  beforeEach(() => {
+    resetLiquidSimRegistry();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    resetLiquidSimRegistry();
+  });
+
+  it("keeps all particles strictly contained inside the annular chamber", () => {
+    const handle = acquireLiquidSim("containment-seed", CLEAR_WHITE_DISC);
+    for (let i = 0; i < 240; i++) {
+      handle.step(1 / 60);
+    }
+    const p = __LIQUID_SIM_INTERNALS.getParticles("containment-seed")!;
+    expect(p.x.length).toBe(__LIQUID_SIM_INTERNALS.HALF_FILL_COUNT);
+    for (let i = 0; i < p.x.length; i++) {
+      const r = Math.hypot(p.x[i], p.y[i]);
+      expect(Number.isFinite(p.x[i])).toBe(true);
+      expect(Number.isFinite(p.y[i])).toBe(true);
+      expect(r).toBeGreaterThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MIN - 1e-4);
+      expect(r).toBeLessThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MAX + 1e-4);
+    }
+    handle.release();
+  });
+
+  it("survives extreme drag acceleration impulses and NaN inputs with zero NaN state", () => {
+    const handle = acquireLiquidSim("impulse-seed", MAGENTA_BLUE_DISC);
+    handle.applyMotion({
+      discAccelX: 1e7,
+      discAccelY: -1e7,
+      tiltDeg: 720,
+      kickX: 999,
+      kickY: -999,
+    });
+    handle.step(0.05);
+    handle.applyMotion({
+      discAccelX: Number.NaN,
+      discAccelY: Number.POSITIVE_INFINITY,
+      tiltDeg: Number.NaN,
+      kickX: Number.NaN,
+      kickY: Number.NEGATIVE_INFINITY,
+    });
+    handle.step(1 / 30);
+
+    for (let i = 0; i < 60; i++) {
+      handle.applyMotion({
+        discAccelX: i % 2 === 0 ? 5000 : -5000,
+        discAccelY: i % 3 === 0 ? 5000 : -5000,
+      });
+      handle.step(1 / 60);
+    }
+
+    const p = __LIQUID_SIM_INTERNALS.getParticles("impulse-seed")!;
+    for (let i = 0; i < p.x.length; i++) {
+      expect(Number.isFinite(p.x[i])).toBe(true);
+      expect(Number.isFinite(p.y[i])).toBe(true);
+      const r = Math.hypot(p.x[i], p.y[i]);
+      expect(r).toBeGreaterThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MIN - 1e-4);
+      expect(r).toBeLessThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MAX + 1e-4);
+    }
+    handle.release();
+  });
+
+  it("settles downward under gravity and climbs asymmetrically up the left wall under clockwise spin", () => {
+    const handle = acquireLiquidSim("spin-climb-seed", CLEAR_WHITE_DISC);
+    // Run ~2.5s of turntable spin: gravity pulls into bottom half (cy > 0), clockwise drag lifts left wall (cx < 0).
+    for (let i = 0; i < 150; i++) {
+      handle.step(1 / 60);
+    }
+    const com = centerOfMass("spin-climb-seed");
+    expect(com.cy).toBeGreaterThan(0.15);
+    expect(com.cx).toBeLessThan(-0.08);
+
+    // Confirm high particles climbed above the center horizontal axis on the left side.
+    const p = __LIQUID_SIM_INTERNALS.getParticles("spin-climb-seed")!;
+    let highLeftCount = 0;
+    for (let i = 0; i < p.x.length; i++) {
+      if (p.x[i] < -0.15 && p.y[i] < -0.12) {
+        highLeftCount++;
+      }
+    }
+    expect(highLeftCount).toBeGreaterThan(6);
+    handle.release();
+  });
+
+  it("sloshes opposite to rightward disc acceleration via pushLiquidMotion", () => {
+    const baseSeed = "slosh-base";
+    const pushSeed = "slosh-pushed";
+    const hBase = acquireLiquidSim(baseSeed, MAGENTA_BLUE_DISC);
+    const hPush = acquireLiquidSim(pushSeed, MAGENTA_BLUE_DISC);
+
+    for (let i = 0; i < 40; i++) {
+      hBase.step(1 / 60);
+      hPush.step(1 / 60);
+    }
+    // Strong rightward disc acceleration pushes liquid inertia left (-x).
+    for (let i = 0; i < 12; i++) {
+      pushLiquidMotion(pushSeed, { discAccelX: 22, discAccelY: 0 });
+      hBase.step(1 / 60);
+      hPush.step(1 / 60);
+    }
+
+    const comBase = centerOfMass(baseSeed);
+    const comPush = centerOfMass(pushSeed);
+    expect(comPush.cx).toBeLessThan(comBase.cx - 0.12);
+
+    hBase.release();
+    hPush.release();
+  });
+
+  it("distinguishes oil-effect mode (label and dark-on-clear) from classic half-fill mode", () => {
+    const hHalf = acquireLiquidSim("mode-half", CLEAR_WHITE_DISC);
+    const hOilLabel = acquireLiquidSim("mode-oil-label", F1_OIL_DISC);
+    const hOilDark = acquireLiquidSim("mode-oil-dark", DARK_NO_LABEL_OIL_DISC);
+
+    const pHalf = __LIQUID_SIM_INTERNALS.getParticles("mode-half")!;
+    const pOilLabel = __LIQUID_SIM_INTERNALS.getParticles("mode-oil-label")!;
+    const pOilDark = __LIQUID_SIM_INTERNALS.getParticles("mode-oil-dark")!;
+
+    expect(pHalf.oilMode).toBe(false);
+    expect(pHalf.x.length).toBe(__LIQUID_SIM_INTERNALS.HALF_FILL_COUNT);
+    expect(pOilLabel.oilMode).toBe(true);
+    expect(pOilLabel.x.length).toBe(__LIQUID_SIM_INTERNALS.OIL_EFFECT_COUNT);
+    expect(pOilDark.oilMode).toBe(true);
+    expect(pOilDark.x.length).toBe(__LIQUID_SIM_INTERNALS.OIL_EFFECT_COUNT);
+
+    hHalf.release();
+    hOilLabel.release();
+    hOilDark.release();
+  });
+
+  it("preserves live particle state across release and re-acquire within grace period", () => {
+    vi.useFakeTimers();
+    const seed = "registry-handoff";
+    const h1 = acquireLiquidSim(seed, CLEAR_WHITE_DISC);
+    for (let i = 0; i < 90; i++) {
+      h1.step(1 / 60);
+    }
+    const before = __LIQUID_SIM_INTERNALS.getParticles(seed)!;
+    const xSnap = Array.from(before.x);
+    const ySnap = Array.from(before.y);
+
+    // Double release should be safe and only drop refCount once.
+    h1.release();
+    h1.release();
+
+    // Within 400ms grace period, acquiring again resumes the exact same state.
+    vi.advanceTimersByTime(150);
+    expect(__LIQUID_SIM_INTERNALS.getRegistrySize()).toBe(1);
+    const h2 = acquireLiquidSim(seed, CLEAR_WHITE_DISC);
+    const after = __LIQUID_SIM_INTERNALS.getParticles(seed)!;
+    expect(Array.from(after.x)).toEqual(xSnap);
+    expect(Array.from(after.y)).toEqual(ySnap);
+
+    // Release and let grace period expire -> registry entry cleaned up.
+    h2.release();
+    vi.advanceTimersByTime(__LIQUID_SIM_INTERNALS.GRACE_PERIOD_MS + 10);
+    expect(__LIQUID_SIM_INTERNALS.getRegistrySize()).toBe(0);
+  });
+
+  it("renders static reduced-motion frames deterministically without polluting live registry", () => {
+    const { targetCtx, offscreenCtx, createdImageData } = makeMockCanvasCtx();
+    renderStaticLiquidFrame(targetCtx, 320, "static-seed", F1_OIL_DISC);
+
+    expect(__LIQUID_SIM_INTERNALS.getRegistrySize()).toBe(0);
+    expect(offscreenCtx.putImageData).toHaveBeenCalledTimes(1);
+    expect(targetCtx.drawImage).toHaveBeenCalledTimes(1);
+
+    // Verify annular pixels received non-zero alpha while center label stayed transparent.
+    const centerIdx = (96 * 192 + 96) * 4 + 3;
+    const rimIdx = (172 * 192 + 96) * 4 + 3;
+    expect(createdImageData.data[centerIdx]).toBe(0);
+    expect(createdImageData.data[rimIdx]).toBeGreaterThan(0);
+
+    // Ensure repeated calls produce identical pixel output.
+    const firstSnap = Uint8ClampedArray.from(createdImageData.data);
+    renderStaticLiquidFrame(targetCtx, 320, "static-seed", F1_OIL_DISC);
+    expect(createdImageData.data).toEqual(firstSnap);
+  });
+
+  it("updates tilt gravity direction cleanly", () => {
+    const hLeft = acquireLiquidSim("tilt-left", CLEAR_WHITE_DISC);
+    const hRight = acquireLiquidSim("tilt-right", CLEAR_WHITE_DISC);
+    hLeft.applyMotion({ discAccelX: 0, discAccelY: 0, tiltDeg: -40 });
+    hRight.applyMotion({ discAccelX: 0, discAccelY: 0, tiltDeg: 40 });
+    for (let i = 0; i < 80; i++) {
+      hLeft.step(1 / 60);
+      hRight.step(1 / 60);
+    }
+    const comLeft = centerOfMass("tilt-left");
+    const comRight = centerOfMass("tilt-right");
+    expect(comRight.cx).toBeGreaterThan(comLeft.cx + 0.15);
+    hLeft.release();
+    hRight.release();
+  });
+});
