@@ -54,6 +54,7 @@ def create_app(
         dist_dir=resolved_settings.showcase_dist_dir,
         export_dir=resolved_settings.showcase_export_dir,
         title=resolved_settings.showcase_title,
+        github_url=resolved_settings.showcase_github_url,
     )
     resolved_sync = SyncService(
         resolved_store,

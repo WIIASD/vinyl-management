@@ -1,88 +1,118 @@
-# Vinyl Management
+# Vinyl Archive & Management
 
-A self-contained **Discogs Vinyl Collection Dashboard** built with **FastAPI**, **SQLite**, **React + TypeScript + Tailwind CSS**, and **Recharts**. Packaged as a single Docker container published to GHCR, with zero hardcoded secrets, usernames, or host paths.
+A self-hosted **Discogs Vinyl Collection Dashboard & Public Static Showcase** built with **FastAPI**, **SQLite**, **React + TypeScript + Tailwind CSS**, and **Recharts** — designed around a **Warm Analog Listening Room** aesthetic with physical walnut shelves, procedural multi-LP vinyl rendering, interactive disc inspection, financial bookkeeping, and a zero-API static showcase mode for sharing your collection publicly.
 
-## Features
+Packaged as a single multi-stage Docker container published to GHCR, with zero hardcoded secrets, usernames, or private host paths.
 
-Five focused views synced with the URL hash:
+![Walnut Record Shelf with Proportional 7-inch and 12-inch Sleeves](docs/screenshots/shelf.webp)
 
-- **Collection (`#/`) — Sleeve Grid & Compact Table**
-  - Responsive album-art shelf grid with peeking vinyl effect and compact sortable table toggle.
-  - Instant search (`/` or `⌘K` / `Ctrl+K`) across title, artist, label, catalog #, tracklist, and notes.
-  - Multi-facet filters (Style, Genre, Format/Edition, Retailer, Purchase Status, Rating) and 9 sort modes.
-  - **Slide-over Release Detail Drawer** with:
-    - Local purchase ledger editor (with retailer autocomplete + built-in **FX & proportional multi-item shipping split calculator**).
-    - **Live Discogs editors** (5-star rating, Media & Sleeve Condition dropdowns, Folder move, Notes field, and Remove from Collection with confirmation).
-    - Per-release **Price History** chart with paid price reference line, tracklist, and video links.
-- **Portfolio (`#/stats`) — Valuation & Breakdowns**
-  - Total Cost, 4-Tier Fallback Portfolio Value (ignoring junk listings `<= $2.00`), Real-Time Listings Sum, Discogs Official Min/Median/Max, and Net Gain/Loss.
-  - Interactive **Portfolio Value Over Time** chart (`30D` / `90D` / `6M` / `ALL`) with series toggles and flatline annotation.
-  - Clickable Top Winners & Losers, plus breakdowns by Style, Retailer, Release Year, Format/Edition, Genre, and Monthly Acquisitions.
-- **Purchases (`#/purchases`) — Inbox, Preorders & Unassigned**
-  - **Purchase Inbox** surfaces newly synced Discogs releases missing a purchase entry, with deterministic regex suggestions parsed from Discogs notes (USD, CNY, JPY, EUR, GBP + retailer matching).
-  - **Missing Purchase Dates Triage** groups priced records lacking a `purchase_date` by retailer, with a persistent background AI queue supporting screenshots and PDF receipts (3-file micro-batches via OpenRouter native PDF/vision support), structured order-detail extraction, and permanent local receipt archiving linked in the release drawer.
-  - Full CRUD for **Preorders** (with *Arrived → Link Release*) and **Unassigned Purchases** (with *Match to Release*).
-- **Wantlist (`#/wantlist`)**
-  - Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync only) via Discogs marketplace stats.
-  - In-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, unread nav badge, and direct lowest-first Marketplace shortcuts.
-  - Grid/Table toggle, filters/sorts, 1-click priority cycling, and a slide-over Detail Drawer with watch settings and change-only price-event charts.
-- **Settings (`#/settings`)**
-  - Manual **Light Sync**, **Refresh All Prices**, and **Full Sync + Prices** controls with live progress bar.
-  - Built-in daily scheduler with configurable **Price Refresh Cadence**: `daily` (default), `weekly`, or `rolling` batch.
-  - Editable FX rates (`CNY`, `JPY`, `EUR`, `GBP`), placeholder price floor, sync run history log, and one-click **JSON / CSV backups**.
+---
+
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Gatefold Detail &amp; Multi-LP Box Sets</strong><br />
+      Cover-extracted album-world gradients, cover-matched 3D box thickness, fanned spinning vinyls across 12 pressing finishes, and per-disc tracklist switching.<br /><br />
+      <img src="docs/screenshots/gatefold-detail.webp" alt="Gatefold detail view of a 6LP Galaxy Box Set" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Interactive Disc Inspection (Click or Drag)</strong><br />
+      Pull any LP out to the foreground by clicking or dragging; focus switches directly to that disc's sides and tracks while neighboring discs stay layered behind.<br /><br />
+      <img src="docs/screenshots/disc-focus.webp" alt="Disc-focused inspection of an 8LP splatter box set" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>Mobile Disc-Focused Bottom Sheet</strong><br />
+      Compact mobile chrome collapse with an album-world gradient tracklist sheet and touch-priority disc drag.<br /><br />
+      <img src="docs/screenshots/mobile-focus.webp" alt="Mobile disc-focused tracklist sheet" width="320" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## Highlights & Features
+
+### Collection & Walnut Record Shelves (`#/`)
+- **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), and a compact sortable table toggle.
+- **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
+- **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
+- **High-Resolution Cover Upgrades:** Built-in cover picker with MusicBrainz/Cover Art Archive & custom URL search, local cover caching, automatic aspect/resolution audit, and color palette extraction.
+
+### Interactive Gatefold Album Detail (`#/release/<id>`)
+- **12 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
+  - *Classic Black*, *Solid*, *Translucent / Clear*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
+- **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
+- **Integrated Collector Management (`Manage & Ledger` tab):**
+  - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
+  - Live **Discogs** editing (5-star rating, Media & Sleeve condition, Folder move, Notes, and Remove with confirmation).
+  - Per-release **Price History** chart with paid reference line, archived receipts viewer, tracklist, and video links.
+
+### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
+Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:
+- **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
+- **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
+- **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.
+- **Hard Container Isolation:** Serve the exported folder via a minimal read-only `nginx:alpine` sidecar (or static host) with zero secrets, zero DB mounts, and `/api/` returning `404`. Set `SHOWCASE_GITHUB_URL` to display an optional source link in the showcase header and footer.
+
+### Portfolio, Purchases, Wantlist & Settings
+- **Portfolio (`#/stats`):** Total Cost, 4-tier fallback valuation (ignoring junk placeholder listings), Discogs official Min/Median/Max, Net Gain/Loss, interactive **Portfolio Value Over Time** chart (`30D` / `90D` / `1Y` / `ALL`), Top Winners & Losers, and breakdowns by Style, Retailer, Release Year, Format, Genre, and Monthly Spend.
+- **Purchases (`#/purchases`):**
+  - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDFs (OpenRouter vision/PDF), structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
+  - **Preorders & Unassigned Purchases:** Full CRUD with *Arrived → Link Release* and *Match to Release*.
+- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, and change-only price history charts.
+- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
+
+---
 
 ## Architecture
 
-### Runtime Architecture
+### Runtime Architecture (Private Dashboard + Optional Public Static Showcase)
 
 ```mermaid
 flowchart TB
-    Browser["Browser Client"]
-    Proxy["Reverse Proxy (Optional TLS / Auth)"]
+    Owner["Collector (LAN / VPN)"]
+    Friends["Public Visitors (Optional)"]
+    Proxy["Reverse Proxy (TLS + LAN ACL for Dashboard / Public for Showcase)"]
     Discogs["Discogs REST API v2 (60 req/min sliding window)"]
 
     subgraph Host["Docker Host"]
-        subgraph Container["vinyl-management Container (7577 -> 8000)"]
-            SPA["React + TS + Tailwind + Recharts SPA"]
-            API["FastAPI Routers (/api/collection, /stats, /purchases, /wantlist, /sync, /health)"]
+        subgraph AppContainer["vinyl-dashboard Container (:7577 -> :8000)"]
+            SPA["Main React + TS + Recharts SPA"]
+            API["FastAPI Routers (/api/collection, /stats, /purchases, /wantlist, /covers, /series, /sync, /health)"]
+            Services["SyncService · WantlistMonitor · TriageQueue · ShowcaseExporter"]
+        end
 
-            subgraph Services["Backend Services"]
-                Sync["SyncService (Daily incremental sync + collection prices)"]
-                Monitor["WantlistMonitorService (Tiered poller: High 5m, Normal 30m, Paused daily)"]
-                Domain["Valuation Engine, Note Parser, JSON/CSV Importer & Exporter"]
-                Client["DiscogsClient (Shared async lock + interactive priority + retry/backoff)"]
-            end
+        subgraph ShowcaseContainer["Optional vinyl-showcase Sidecar (nginx:alpine, :7578 -> :80)"]
+            StaticSite["Zero-API Static Showcase (index.html + assets + covers + collection.json)"]
         end
 
         DB[("SQLite WAL: /data/vinyl.db")]
-        Secret[("Read-Only Secret: /run/secrets/discogs.env")]
+        ExportDir[("Allowlisted Static Export: /data/showcase-site")]
+        Secret[("Read-Only Secrets: /run/secrets/*.env")]
     end
 
-    Browser -->|"HTTPS / HTTP"| Proxy
+    Owner -->|"HTTPS (Private)"| Proxy
+    Friends -->|"HTTPS (Public)"| Proxy
     Proxy -->|"HTTP :7577"| SPA
-    Proxy -->|"HTTP /api/*"| API
-    SPA -.->|"Served by FastAPI"| API
+    Proxy -->|"HTTP :7578 (Static Only)"| StaticSite
 
-    API --> Domain
-    API --> Sync
-    API --> Monitor
-    API -->|"Interactive writes (high priority)"| Client
-
-    Sync --> Client
-    Monitor -->|"Background checks (yields to sync & writes)"| Client
-    Client -->|"Authorization: Discogs token"| Discogs
-
-    API --> DB
-    Sync --> DB
-    Monitor --> DB
-    Domain --> DB
-    Secret -.->|"DISCOGS_TOKEN loaded at startup"| Client
+    SPA -.->|"Same-origin /api/*"| API
+    API --> Services
+    Services -->|"Discogs API"| Discogs
+    Services --> DB
+    Services -->|"Atomic allowlisted write"| ExportDir
+    ExportDir -.->|"Mounted :ro (zero DB / zero secrets)"| StaticSite
+    Secret -.->|"Mounted :ro"| AppContainer
 ```
 
 #### SQLite Data Separation
-- **Discogs-synced cache (refreshed on sync):** `releases`, `wantlist` (metadata upserts preserve tracked prices), `collection_folders`, `collection_fields`.
-- **User-owned source of truth (never overwritten by sync):** `purchases` (all-in USD paid incl. shipping and tax), `preorders`, `unassigned_purchases`, `wantlist_watch` (priority tier, target price, notes), `settings`.
-- **Time-series & logs:** `price_snapshots` (collection daily), `portfolio_snapshots` (daily totals + official Discogs min/median/max), `wantlist_price_events` (change-only history), `wantlist_alerts` (in-app deal alerts), `sync_runs`.
+- **Discogs-synced cache (refreshed on sync):** `releases`, `wantlist` (upserts preserve tracked prices), `collection_folders`, `collection_fields`.
+- **User-owned source of truth (never overwritten by sync):** `purchases`, `receipts`, `receipt_links`, `preorders`, `unassigned_purchases`, `cover_overrides`, `cover_palettes`, `pressing_overrides`, `release_series`, `wantlist_watch`, `settings`.
+- **Time-series & logs:** `price_snapshots`, `portfolio_snapshots`, `wantlist_price_events`, `wantlist_alerts`, `sync_runs`.
 
 ### CI/CD & Auto-Deployment
 
@@ -92,8 +122,8 @@ flowchart LR
 
     subgraph Actions["GitHub Actions (.github/workflows/ci.yml)"]
         BE["backend: ruff + pytest"]
-        FE["frontend: tsc + vitest + vite build"]
-        INT["docker-integration: multi-stage build + mock Discogs smoke test"]
+        FE["frontend: tsc + vitest + build + zero-API showcase check"]
+        INT["docker-integration: multi-stage build + mock Discogs + CSRF smoke test"]
         PUB["publish (main & v* tags only)"]
     end
 
@@ -104,31 +134,37 @@ flowchart LR
     INT --> PUB
 
     PUB -->|"Push :latest & :sha-*"| GHCR["GHCR: ghcr.io/wiiasd/vinyl-management"]
-    GHCR -->|"Auto-pull (Watchtower / Compose)"| Live["Running vinyl-management Container"]
+    GHCR -->|"Pull & Redeploy / Watchtower"| Live["Running Container"]
 ```
+
+---
 
 ## Configuration
 
-All secrets and paths are supplied at runtime via environment variables or a mounted `.env` file. See [.env.example](.env.example).
+All secrets and paths are supplied at runtime via environment variables or mounted `.env` files. See [.env.example](.env.example).
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `DISCOGS_TOKEN` | Discogs Personal Access Token | — |
-| `DISCOGS_ENV_FILE` | Path to mounted `.env` file providing `DISCOGS_TOKEN` | — |
+| `DISCOGS_ENV_FILE` | Path to read-only `.env` file providing `DISCOGS_TOKEN` | — |
 | `DISCOGS_USERNAME` | Optional Discogs username (auto-discovered via `/oauth/identity` if omitted) | auto |
 | `DISCOGS_API_BASE` | Optional Discogs API base URL (override for testing) | `https://api.discogs.com` |
-| `DATA_DIR` | Directory holding `vinyl.db` SQLite database | `./data` |
+| `DATA_DIR` | Directory holding `vinyl.db`, cached `covers/`, `receipts/`, and optional showcase export | `./data` |
 | `LEGACY_VINYL_DIR` | Optional read-only path to legacy JSON/JSONL files for one-time auto-import | — |
 | `IMAGE_TAG` | Container image reference | `ghcr.io/wiiasd/vinyl-management:latest` |
 | `PORT` | Host port mapped to container port `8000` | `7577` |
 | `TZ` | Timezone for scheduled syncs | `UTC` |
 | `ENABLE_SCHEDULER` | Enable background daily sync scheduler | `true` |
+| `SHOWCASE_EXPORT_DIR` | Enable automatic zero-API static showcase export to this directory (e.g. `/data/showcase-site`) | disabled |
+| `SHOWCASE_TITLE` | Heading title shown in the static public showcase | `Vinyl Archive` |
+| `SHOWCASE_GITHUB_URL` | Optional `https://` GitHub repository or profile link shown in the static showcase header/footer | — |
+| `SHOWCASE_DIST_DIR` | Built static showcase template directory inside the container | `/app/showcase-dist` |
 | `VINYL_AUTH_ENV_FILE` | Optional `.env` file supplying `VINYL_AUTH_*` values | — |
 | `VINYL_AUTH_USERNAME` | Username for optional session login | `admin` |
 | `VINYL_AUTH_PASSWORD_HASH` | PBKDF2 password hash (`pbkdf2_sha256$600000$<salt>$<digest>`) | — |
 | `VINYL_AUTH_PASSWORD` | Plaintext password fallback (prefer `VINYL_AUTH_PASSWORD_HASH`) | — |
 | `VINYL_AUTH_TOKEN` | Optional Bearer API token for scripts/automation | — |
-| `VINYL_AUTH_TRUSTED_HEADER` | Optional reverse-proxy identity header (e.g., `Remote-User`) | — |
+| `VINYL_AUTH_TRUSTED_HEADER` | Optional reverse-proxy identity header (e.g. `Remote-User`) | — |
 | `VINYL_AUTH_SESSION_SECRET` | Session signing secret (auto-persisted to `DATA_DIR/.session_secret` if unset) | auto |
 | `VINYL_AUTH_SESSION_TTL_SECONDS` | Session cookie lifetime in seconds | `604800` |
 | `VINYL_AUTH_COOKIE_SECURE` | Force cookie `Secure` flag (auto-detected from `X-Forwarded-Proto` if unset) | auto |
@@ -137,37 +173,34 @@ All secrets and paths are supplied at runtime via environment variables or a mou
 | `LLM_ENV_FILE` | Optional `.env` file providing `LLM_API_KEY` or `OPENROUTER_API_KEY` | — |
 | `LLM_API_KEY` | API key for OpenAI-compatible LLM provider (falls back to `OPENROUTER_API_KEY`) | — |
 | `LLM_BASE_URL` | API base URL (falls back to `OPENROUTER_API_URL`) | `https://openrouter.ai/api/v1` |
-| `LLM_MODEL` | Vision-capable model ID used for screenshot date triage | `google/gemini-2.5-flash-lite` |
+| `LLM_MODEL` | Vision-capable model ID for receipt intake & franchise tagging | `google/gemini-2.5-flash-lite` |
 | `LLM_TIMEOUT_SECONDS` | Request timeout in seconds for LLM API calls | `45` |
 
-## Legacy JSON/JSONL Data Import (Optional, Read-Only)
+---
 
-If migrating from flat-file JSON/JSONL exports (`collection.json`, `purchases_db.json`, `price_history.jsonl`, `wantlist.json`, `pending_preorders.json`, `unassigned_purchases.json`):
+## Deployment
 
-```bash
-backend/.venv/bin/python -m app.services.importer \
-  --source /path/to/legacy-vinyl-data \
-  --db ./data/vinyl.db
-```
-
-The importer is strictly read-only on `--source` and idempotent (safe to re-run without duplicating preorders, unassigned purchases, or price snapshots).
-
-## CI/CD & Container Workflow
-
-GitHub Actions (`.github/workflows/ci.yml`) runs on every PR and push to `main`:
-1. **Backend:** `ruff check` + `pytest`
-2. **Frontend:** `tsc --noEmit` + `vitest` + `vite build`
-3. **Docker Integration:** builds the multi-stage image and runs `tests/integration/test_container.py` against a mock Discogs server
-4. **Publish (`main` & `v*` tags):** pushes `ghcr.io/wiiasd/vinyl-management:latest` (plus `sha-<short>` and semver tags) to GHCR
-
-### Docker Compose Deployment
+### Docker Compose
 ```bash
 cp .env.example .env
 # Edit .env with DATA_HOST_DIR, DISCOGS_ENV_PATH, and TZ
 docker compose up -d
 ```
 
-The included Compose file enables Watchtower label opt-in (`com.centurylinklabs.watchtower.enable=true`) so merged images update automatically.
+To publish the zero-API static showcase alongside your private dashboard, set `SHOWCASE_EXPORT_DIR=/data/showcase-site` (and optionally `SHOWCASE_GITHUB_URL`) on `vinyl-dashboard`, and add a minimal read-only `nginx:alpine` sidecar mounting only the exported `showcase-site` directory `:ro`:
+
+```yaml
+  vinyl-showcase:
+    image: nginx:alpine
+    container_name: vinyl-showcase
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      - "7578:80"
+    volumes:
+      - ./data/showcase-site:/usr/share/nginx/html:ro
+```
 
 ### Portainer Deployment
 ```bash
@@ -180,7 +213,7 @@ HOST_PORT=7577 \
 ./scripts/deploy-portainer.sh
 ```
 
-Set `DEPLOY_MODE=build` to build directly from your local working tree on Portainer during development.
+---
 
 ## Local Development
 
@@ -194,18 +227,29 @@ DATA_DIR=./data STATIC_DIR=./frontend/dist DISCOGS_ENV_FILE=/path/to/discogs.env
   backend/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 7577
 ```
 
-### Frontend
+### Frontend (Main App & Static Showcase)
 ```bash
 cd frontend
 npm install
 npm run typecheck
 npm test
 npm run build
+npm run build:showcase
 ```
+
+### Legacy JSON/JSONL Data Import (Optional, Read-Only)
+```bash
+backend/.venv/bin/python -m app.services.importer \
+  --source /path/to/legacy-vinyl-data \
+  --db ./data/vinyl.db
+```
+
+---
 
 ## Security Notes
 
-- `DISCOGS_TOKEN` is loaded strictly server-side from environment variables or a read-only mounted `.env` file and is never returned in API responses or logs.
-- Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) API routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
-- Authentication is **opt-in**: configure `VINYL_AUTH_PASSWORD_HASH` (or `VINYL_AUTH_PASSWORD`), `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER` (or supply them via `VINYL_AUTH_ENV_FILE`) to require sign-in across `/api/*`. Set `VINYL_READ_ONLY=true` to disable writes.
-- Designed for **LAN / VPN-only** access. If exposing externally, enable authentication and place it behind TLS.
+- `DISCOGS_TOKEN` and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never returned in API responses or logs.
+- Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
+- Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.
+- The **private dashboard** is designed for **LAN / VPN** access; use the **zero-API static showcase** (`SHOWCASE_EXPORT_DIR` + `:ro` static server) for public sharing so no database, secrets, or API endpoints are internet-facing.
+- See [DESIGN.md](DESIGN.md) for the Warm Analog Listening Room visual system, motion choreography, and showcase privacy boundary.
