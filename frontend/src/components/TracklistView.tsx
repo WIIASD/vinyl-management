@@ -1,4 +1,5 @@
 import { Loader2, Pause, Play } from "lucide-react";
+import type { ReactNode } from "react";
 import type { DiscSideGroup } from "../lib/vinylPressing";
 import { formatPreviewTime, type TrackPreviewState } from "../lib/useTrackPreviewAudio";
 import type { TrackItem } from "../types";
@@ -9,6 +10,7 @@ interface TracklistViewProps {
   tracklist?: TrackItem[];
   preview?: TrackPreviewState;
   emptyText?: string;
+  renderTrackActions?: (track: TrackItem, trackIndex: number) => ReactNode;
 }
 
 function makeTrackKey(prefix: string, t: TrackItem, idx: number): string {
@@ -21,8 +23,13 @@ export function TracklistView({
   tracklist = [],
   preview,
   emptyText = "No tracklist metadata available.",
+  renderTrackActions,
 }: TracklistViewProps) {
-  const renderRow = (t: TrackItem, key: string) => {
+  const rowGridCols = renderTrackActions
+    ? "grid-cols-[26px_28px_minmax(0,1fr)_auto_auto]"
+    : "grid-cols-[26px_28px_minmax(0,1fr)_auto]";
+
+  const renderRow = (t: TrackItem, key: string, trackIndex: number) => {
     const hasPreview = Boolean(preview && t.preview_url);
     const isActive = Boolean(preview && preview.playingKey === key);
     const isPlaying = isActive && Boolean(preview?.isPlaying);
@@ -34,7 +41,7 @@ export function TracklistView({
         key={key}
         data-track-row={key}
         data-preview-active={isActive ? "true" : undefined}
-        className={`relative grid grid-cols-[26px_28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[13.5px] transition-colors ${
+        className={`relative grid ${rowGridCols} items-center gap-2 py-1.5 text-[13.5px] transition-colors ${
           isActive
             ? "bg-[rgba(246,241,232,0.05)] text-[#f6f1e8]"
             : "text-[rgba(246,241,232,0.92)]"
@@ -88,6 +95,9 @@ export function TracklistView({
               ? "Err"
               : t.duration}
         </span>
+        {renderTrackActions ? (
+          <div className="flex items-center gap-1">{renderTrackActions(t, trackIndex)}</div>
+        ) : null}
         {isActive && preview && (
           <span
             aria-hidden="true"
@@ -113,7 +123,7 @@ export function TracklistView({
               {group.side}
             </div>
             <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
-              {group.tracks.map((t, i) => renderRow(t, makeTrackKey(group.side, t, i)))}
+              {group.tracks.map((t, i) => renderRow(t, makeTrackKey(group.side, t, i), i))}
             </ul>
           </div>
         ))}
@@ -136,7 +146,7 @@ export function TracklistView({
             {t.title}
           </li>
         ) : (
-          renderRow(t, makeTrackKey("flat", t, i))
+          renderRow(t, makeTrackKey("flat", t, i), i)
         ),
       )}
     </ul>
