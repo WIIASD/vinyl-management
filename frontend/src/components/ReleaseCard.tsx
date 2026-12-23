@@ -1,4 +1,5 @@
 import { memo, type MouseEvent } from "react";
+import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
 import type { RectSnapshot, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 import { CoverArt } from "./CoverArt";
 
@@ -53,6 +54,11 @@ export const ReleaseCard = memo(function ReleaseCard({
       aria-label={item.title}
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : undefined}
+      onPointerEnter={() => {
+        if (!disabled) {
+          prefetchReleaseVinylTextures(item.formats, item.pressing_override, item.release_id);
+        }
+      }}
       onClick={handleClick}
       className="release-card sleeve-card group"
     >

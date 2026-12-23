@@ -11,6 +11,7 @@ import {
   runPageTransition,
 } from "./lib/pageTransition";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
+import { warmSharedVinylOverlays } from "./lib/vinylTexture";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
@@ -488,6 +489,22 @@ export function App() {
     if (!authChecked || authRequired) return;
     loadAll();
   }, [authChecked, authRequired, loadAll]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(() => warmSharedVinylOverlays());
+      return () => {
+        win.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(() => warmSharedVinylOverlays(), 400);
+    return () => window.clearTimeout(timer);
+  }, [items.length]);
 
   const handleLogout = useCallback(async () => {
     try {

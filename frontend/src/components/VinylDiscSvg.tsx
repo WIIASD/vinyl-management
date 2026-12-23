@@ -3,6 +3,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import {
   acquireLiquidSim,
@@ -11,10 +12,18 @@ import {
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
 import {
-  getVinylDiscTextureUrl,
-  getVinylGroovesOverlayUrl,
-  getVinylSheenOverlayUrl,
+  buildDiscTextureKey,
+  buildGroovesOverlayKey,
+  buildSheenOverlayKey,
+  canRenderCanvasTextures,
+  peekVinylDiscTextureUrl,
+  peekVinylGroovesOverlayUrl,
+  peekVinylSheenOverlayUrl,
+  requestVinylDiscTextureUrl,
+  requestVinylGroovesOverlayUrl,
+  requestVinylSheenOverlayUrl,
 } from "../lib/vinylTexture";
+import { DEFAULT_MINI_SIZE } from "../lib/vinylTextureCore";
 
 interface VinylDiscSvgProps {
   disc: VinylDiscSpec;
@@ -712,23 +721,87 @@ export function VinylDiscSvg({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
-  // Photorealistic Canvas 2D textures & overlays (returns null in jsdom -> SVG fallback stays intact)
-  const textureUrl = useMemo(() => {
-    if (isLiveLiquid || usePictureCover) return null;
-    return getVinylDiscTextureUrl({ disc, seed, mini });
-  }, [disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, seed, mini, isLiveLiquid, usePictureCover]);
+  // Non-blocking cache-first async Web Worker textures (canvasSupported is false in jsdom -> SVG fallback stays intact)
+  const canvasSupported = canRenderCanvasTextures();
+  const needsDiscTexture = canvasSupported && !isLiveLiquid && !usePictureCover;
+  const needsGroovesOverlay = canvasSupported && (isLiveLiquid || usePictureCover);
+  const groovesSize = mini ? DEFAULT_MINI_SIZE : undefined;
+  const sheenIsDark = mini ? true : !isLiveLiquid;
+  const sheenSize = mini ? DEFAULT_MINI_SIZE : undefined;
 
-  const groovesOverlayUrl = useMemo(() => {
-    if (!isLiveLiquid && !usePictureCover) return null;
-    return getVinylGroovesOverlayUrl(mini ? 128 : undefined);
-  }, [isLiveLiquid, usePictureCover, mini]);
+  const discTexKey = useMemo(
+    () => (needsDiscTexture ? buildDiscTextureKey({ disc, seed, mini }).key : ""),
+    [needsDiscTexture, disc.finish, disc.base, disc.secondary, disc.tertiary, seed, mini],
+  );
+  const groovesTexKey = useMemo(
+    () => (needsGroovesOverlay ? buildGroovesOverlayKey(groovesSize).key : ""),
+    [needsGroovesOverlay, groovesSize],
+  );
+  const sheenTexKey = useMemo(
+    () => (canvasSupported ? buildSheenOverlayKey(sheenIsDark, sheenSize).key : ""),
+    [canvasSupported, sheenIsDark, sheenSize],
+  );
 
-  const sheenOverlayUrl = useMemo(() => {
-    if (mini) return getVinylSheenOverlayUrl(true, 128);
-    return getVinylSheenOverlayUrl(!isLiveLiquid);
-  }, [mini, isLiveLiquid]);
+  const [asyncDiscTex, setAsyncDiscTex] = useState<{ key: string; url: string } | null>(null);
+  const [asyncGroovesTex, setAsyncGroovesTex] = useState<{ key: string; url: string } | null>(null);
+  const [asyncSheenTex, setAsyncSheenTex] = useState<{ key: string; url: string } | null>(null);
 
-  const useLiveLiquidCanvas = isLiveLiquid && groovesOverlayUrl !== null;
+  const cachedTextureUrl = needsDiscTexture ? peekVinylDiscTextureUrl({ disc, seed, mini }) : null;
+  const textureUrl = needsDiscTexture
+    ? cachedTextureUrl ?? (asyncDiscTex?.key === discTexKey ? asyncDiscTex.url : null)
+    : null;
+
+  const cachedGroovesUrl = needsGroovesOverlay ? peekVinylGroovesOverlayUrl(groovesSize) : null;
+  const groovesOverlayUrl = needsGroovesOverlay
+    ? cachedGroovesUrl ?? (asyncGroovesTex?.key === groovesTexKey ? asyncGroovesTex.url : null)
+    : null;
+
+  const cachedSheenUrl = canvasSupported ? peekVinylSheenOverlayUrl(sheenIsDark, sheenSize) : null;
+  const sheenOverlayUrl = canvasSupported
+    ? cachedSheenUrl ?? (asyncSheenTex?.key === sheenTexKey ? asyncSheenTex.url : null)
+    : null;
+
+  useEffect(() => {
+    if (!needsDiscTexture || textureUrl !== null) return;
+    let cancelled = false;
+    void requestVinylDiscTextureUrl({ disc, seed, mini }, "high").then((url) => {
+      if (!cancelled && url !== null) {
+        setAsyncDiscTex({ key: discTexKey, url });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsDiscTexture, textureUrl, discTexKey, disc.finish, disc.base, disc.secondary, disc.tertiary, seed, mini]);
+
+  useEffect(() => {
+    if (!needsGroovesOverlay || groovesOverlayUrl !== null) return;
+    let cancelled = false;
+    void requestVinylGroovesOverlayUrl(groovesSize, "high").then((url) => {
+      if (!cancelled && url !== null) {
+        setAsyncGroovesTex({ key: groovesTexKey, url });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsGroovesOverlay, groovesOverlayUrl, groovesTexKey, groovesSize]);
+
+  useEffect(() => {
+    if (!canvasSupported || sheenOverlayUrl !== null) return;
+    let cancelled = false;
+    void requestVinylSheenOverlayUrl(sheenIsDark, sheenSize, "high").then((url) => {
+      if (!cancelled && url !== null) {
+        setAsyncSheenTex({ key: sheenTexKey, url });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canvasSupported, sheenOverlayUrl, sheenTexKey, sheenIsDark, sheenSize]);
+
+  const useLiveLiquidCanvas = isLiveLiquid && canvasSupported;
+  const waitingForWorkerTexture = canvasSupported && !isLiquid && !usePictureCover && textureUrl === null;
 
   useEffect(() => {
     if (!isLiveLiquid) return;
@@ -797,8 +870,10 @@ export function VinylDiscSvg({
   }, [isLiveLiquid, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
 
   const procedural = useMemo<ProceduralData>(() => {
-    // Skip heavy SVG procedural math when Canvas 2D texture or live liquid canvas is active
-    if (textureUrl !== null || useLiveLiquidCanvas) return EMPTY_PROC;
+    // Skip heavy SVG procedural math when Canvas 2D worker/cache or live liquid canvas handles rendering
+    if (textureUrl !== null || useLiveLiquidCanvas || usePictureCover || (canvasSupported && !isLiquid)) {
+      return EMPTY_PROC;
+    }
     const rng = makeRng(seed);
 
     if (disc.finish === "swirl") {
@@ -1247,7 +1322,7 @@ export function VinylDiscSvg({
     }
 
     return EMPTY_PROC;
-  }, [disc.base, disc.finish, disc.secondary, disc.tertiary, mini, seed, textureUrl, useLiveLiquidCanvas]);
+  }, [disc.base, disc.finish, disc.secondary, disc.tertiary, mini, seed, textureUrl, useLiveLiquidCanvas, usePictureCover, canvasSupported, isLiquid]);
 
   const grooveRadii = [122, 116, 110, 104, 98, 92, 86, 80, 74, 68, 62];
   const showCatchArcs =
@@ -1668,17 +1743,19 @@ export function VinylDiscSvg({
         >
           {useLiveLiquidCanvas ? (
             <>
-              <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                <image
-                  href={groovesOverlayUrl}
-                  x={3}
-                  y={3}
-                  width={258}
-                  height={258}
-                  opacity={0.36}
-                  preserveAspectRatio="xMidYMid meet"
-                />
-              </g>
+              {groovesOverlayUrl !== null && (
+                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+                  <image
+                    href={groovesOverlayUrl}
+                    x={3}
+                    y={3}
+                    width={258}
+                    height={258}
+                    opacity={0.36}
+                    preserveAspectRatio="xMidYMid meet"
+                  />
+                </g>
+              )}
               {/* Subtle sealed double-wall acrylic chamber rims */}
               <circle
                 cx={c}
@@ -2053,6 +2130,8 @@ export function VinylDiscSvg({
                 </>
               )}
             </>
+          ) : waitingForWorkerTexture ? (
+            <circle cx={c} cy={c} r={R} fill={disc.base} opacity={discOpacity} />
           ) : mini ? (
             body
           ) : (
