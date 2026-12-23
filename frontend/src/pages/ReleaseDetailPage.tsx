@@ -26,6 +26,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { mediaTypeLabel } from "../components/SeriesManagerModal";
 import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
@@ -44,15 +45,16 @@ import {
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import {
-  parseVinylPressing,
   partitionTracksByDisc,
   PKG_PHYSICS,
+  resolveVinylPressing,
   type VinylPackaging,
 } from "../lib/vinylPressing";
 import type {
   CoverPaletteInfo,
   FieldInfo,
   FolderInfo,
+  PressingOverrideRecord,
   ReleaseDetail,
   ReleaseSummary,
   ReleaseTransitionOrigin,
@@ -247,6 +249,8 @@ export function ReleaseDetailPage({
     releaseId,
     idx: -1,
   });
+  const [draftPressingOverride, setDraftPressingOverride] =
+    useState<PressingOverrideRecord | null>(null);
   const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
@@ -300,9 +304,18 @@ export function ReleaseDetailPage({
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
 
+  const activeDraftPressing =
+    draftPressingOverride && draftPressingOverride.release_id === releaseId
+      ? draftPressingOverride
+      : null;
+
   const pressing = useMemo(
-    () => parseVinylPressing(heroItem?.formats ?? []),
-    [heroItem?.formats],
+    () =>
+      resolveVinylPressing(
+        heroItem?.formats ?? [],
+        activeDraftPressing ?? heroItem?.pressing_override ?? null,
+      ),
+    [heroItem?.formats, activeDraftPressing, heroItem?.pressing_override],
   );
   const phys = PKG_PHYSICS[pressing.packaging];
   const physRef = useRef(phys);
@@ -376,6 +389,7 @@ export function ReleaseDetailPage({
   // Open FLIP with gravity/mass physics + thickness extrusion
   useLayoutEffect(() => {
     setDiscSelection({ releaseId, idx: -1 });
+    setDraftPressingOverride(null);
     setShowAllTracks(false);
 
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
@@ -835,6 +849,7 @@ export function ReleaseDetailPage({
       preservePaletteOnSwitchRef.current = true;
       navDirectionRef.current = dir;
       setDiscSelection({ releaseId: id, idx: -1 });
+      setDraftPressingOverride(null);
       setShowAllTracks(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
@@ -1062,13 +1077,27 @@ export function ReleaseDetailPage({
     [releaseId],
   );
 
+  const handleDraftPressingChange = useCallback(
+    (draft: PressingOverrideRecord | null) => {
+      setDraftPressingOverride(draft);
+      if (draft) {
+        setDiscSelection((cur) =>
+          cur.releaseId === releaseId && cur.idx >= draft.discs.length
+            ? { releaseId, idx: -1 }
+            : cur,
+        );
+      }
+    },
+    [releaseId],
+  );
+
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
 
   return (
     <div
       ref={pageRootRef}
-      className="relative min-h-full overflow-x-hidden"
+      className="relative min-h-full overflow-x-clip"
       style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
     >
       {/* Solid dark scrim behind expanding album-world bloom */}
@@ -2294,6 +2323,36 @@ export function ReleaseDetailPage({
                         </div>
                       </section>
                     )}
+
+                    <PressingOverrideEditor
+                      key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
+                      releaseId={activeDetail.release_id}
+                      formats={activeDetail.formats}
+                      savedOverride={activeDetail.pressing_override ?? null}
+                      draftOverride={activeDraftPressing}
+                      onDraftChange={handleDraftPressingChange}
+                      onSaved={(record) => {
+                        setDetail((cur) =>
+                          cur && cur.release_id === activeDetail.release_id
+                            ? { ...cur, pressing_override: record }
+                            : cur,
+                        );
+                        setDraftPressingOverride(null);
+                        onChanged();
+                        showToast("Pressing override saved");
+                      }}
+                      onReset={() => {
+                        setDetail((cur) =>
+                          cur && cur.release_id === activeDetail.release_id
+                            ? { ...cur, pressing_override: null }
+                            : cur,
+                        );
+                        setDraftPressingOverride(null);
+                        onChanged();
+                        showToast("Reset to Discogs metadata");
+                      }}
+                      onError={(msg) => setError(msg)}
+                    />
 
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
                       <div className="mb-3 flex items-center justify-between">

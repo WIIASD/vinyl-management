@@ -1,0 +1,459 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createRef, useRef, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
+import type { VinylPressingSpec } from "../lib/vinylPressing";
+
+const PRESSING_3LP: VinylPressingSpec = {
+  packaging: "3lp",
+  shortPkg: "3LP",
+  label: "3LP Trifold",
+  discCount: 3,
+  isBoxSet: false,
+  discs: [
+    {
+      label: "Crimson Smoke",
+      finish: "smoke",
+      base: "#8f242c",
+      secondary: "#121418",
+      tertiary: "#3e4552",
+      labelColor: "#d4b47c",
+    },
+    {
+      label: "Amber Swirl",
+      finish: "swirl",
+      base: "#c97a2c",
+      secondary: "#f0b458",
+      labelColor: "#c98e7c",
+    },
+    {
+      label: "Cobalt Splatter",
+      finish: "splatter",
+      base: "#244a8c",
+      secondary: "#628fd4",
+      tertiary: "#f2ece1",
+      labelColor: "#8eaec9",
+    },
+  ],
+};
+
+interface AnimRec {
+  el: Element;
+  keyframes: Keyframe[];
+  options: KeyframeAnimationOptions;
+  cancelled: boolean;
+  cancel: ReturnType<typeof vi.fn>;
+  anim: Animation;
+}
+
+class MockPointerEvent extends MouseEvent {
+  pointerId: number;
+  pointerType: string;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, {
+      bubbles: init.bubbles ?? true,
+      cancelable: init.cancelable ?? true,
+      clientX: init.clientX ?? 0,
+      clientY: init.clientY ?? 0,
+      button: init.button ?? 0,
+    });
+    this.pointerId = init.pointerId ?? 0;
+    this.pointerType = init.pointerType ?? "mouse";
+  }
+}
+
+function sendPointer(
+  target: EventTarget,
+  type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+  init: PointerEventInit,
+) {
+  act(() => {
+    target.dispatchEvent(new MockPointerEvent(type, init));
+  });
+}
+
+function makeRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+function Harness({
+  initialActive = -1,
+  onSelectSpy,
+  stageHandleRef,
+  releaseId = 31049534,
+}: {
+  initialActive?: number;
+  onSelectSpy?: (idx: number) => void;
+  stageHandleRef?: React.RefObject<VinylStageHandle | null>;
+  releaseId?: number;
+}) {
+  const [active, setActive] = useState(initialActive);
+  const heroCoverRef = useRef<HTMLDivElement>(null);
+  return (
+    <VinylStage
+      ref={stageHandleRef as React.RefObject<VinylStageHandle>}
+      releaseId={releaseId}
+      title="Test 3LP"
+      coverSrc={null}
+      pressing={PRESSING_3LP}
+      activeDiscIdx={active}
+      onSelectDisc={(next) => {
+        onSelectSpy?.(next);
+        setActive(next);
+      }}
+      heroCoverRef={heroCoverRef}
+    />
+  );
+}
+
+describe("VinylStage drag pull-out", () => {
+  let origAnimate: typeof Element.prototype.animate;
+  let origGetAnimations: typeof Element.prototype.getAnimations;
+  let animRecords: AnimRec[];
+  let activeByEl: WeakMap<Element, AnimRec[]>;
+  let rectSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    animRecords = [];
+    activeByEl = new WeakMap();
+    origAnimate = Element.prototype.animate;
+    origGetAnimations = Element.prototype.getAnimations;
+
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("sleeve-stage")) return 452;
+        if (this.classList.contains("vinyl-disc")) return 228;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("sleeve-stage")) return 246;
+        if (this.classList.contains("vinyl-disc")) return 228;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetLeft", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("vinyl-disc")) return 16;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("vinyl-disc")) return 9;
+        return 0;
+      },
+    });
+
+    rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("sleeve-stage")) {
+          return makeRect(100, 120, 452, 246);
+        }
+        if (this.classList.contains("vinyl-disc")) {
+          const idx = Number(this.getAttribute("data-disc-idx") || "0");
+          const isFront = this.classList.contains("is-front") || this.style.zIndex === "30";
+          const xOff = isFront ? 108 : [92, 150, 208][idx] ?? 120;
+          const yOff = isFront ? -8 : 0;
+          const size = isFront ? 228 * 1.09 : 228;
+          const left = 100 + 16 + xOff + (228 - size) / 2;
+          const top = 120 + 9 + yOff + (228 - size) / 2;
+          return makeRect(left, top, size, size);
+        }
+        return makeRect(0, 0, 0, 0);
+      });
+
+    Element.prototype.getAnimations = function (this: Element) {
+      return (activeByEl.get(this) ?? []).filter((r) => !r.cancelled).map((r) => r.anim);
+    };
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+      options?: number | KeyframeAnimationOptions,
+    ): Animation {
+      const rec: AnimRec = {
+        el: this,
+        keyframes: Array.isArray(keyframes) ? keyframes : [],
+        options: typeof options === "number" ? { duration: options } : (options ?? {}),
+        cancelled: false,
+        cancel: vi.fn(),
+        anim: {} as Animation,
+      };
+      rec.cancel.mockImplementation(() => {
+        rec.cancelled = true;
+      });
+      rec.anim = {
+        finished: Promise.resolve({} as Animation),
+        cancel: rec.cancel,
+        finish: vi.fn(),
+        play: vi.fn(),
+        pause: vi.fn(),
+        currentTime: 0,
+        onfinish: null,
+        oncancel: null,
+      } as unknown as Animation;
+      animRecords.push(rec);
+      const list = activeByEl.get(this) ?? [];
+      list.push(rec);
+      activeByEl.set(this, list);
+      return rec.anim;
+    });
+  });
+
+  afterEach(() => {
+    Element.prototype.animate = origAnimate;
+    Element.prototype.getAnimations = origGetAnimations;
+    rectSpy.mockRestore();
+    document.body.classList.remove("is-vinyl-dragging");
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  function finishFanOut() {
+    const fanAnims = animRecords.filter(
+      (r) => r.el.hasAttribute("data-disc-idx") && r.keyframes.some((k) => "transform" in k),
+    );
+    act(() => {
+      fanAnims.forEach((rec) => rec.anim.onfinish?.({} as AnimationPlaybackEvent));
+    });
+  }
+
+  it("shows updated readout inviting click or drag and preserves short click selection", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Harness onSelectSpy={onSelect} />);
+    finishFanOut();
+
+    expect(screen.getByText(/Click or drag any disc out to inspect/i)).toBeInTheDocument();
+
+    const hit0 = container.querySelector('[data-disc-idx="0"] .disc-hit')!;
+    sendPointer(hit0, "pointerdown", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 280, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 1, pointerType: "mouse", clientX: 284, clientY: 242 });
+    sendPointer(window, "pointerup", { pointerId: 1, pointerType: "mouse", clientX: 284, clientY: 242 });
+    fireEvent.click(hit0);
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(0);
+  });
+
+  it("ignores non-primary mouse buttons when starting drag", () => {
+    const { container } = render(<Harness />);
+    finishFanOut();
+
+    const hit1 = container.querySelector('[data-disc-idx="1"] .disc-hit')!;
+    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+    sendPointer(hit1, "pointerdown", { pointerId: 2, pointerType: "mouse", button: 2, clientX: 300, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 2, pointerType: "mouse", clientX: 460, clientY: 240 });
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(disc1.classList.contains("is-dragging")).toBe(false);
+    sendPointer(window, "pointerup", { pointerId: 2, pointerType: "mouse", clientX: 460, clientY: 240 });
+  });
+
+  it("Phase A (< 28px pull) slides in-stage disc behind cover and springs back without selecting", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Harness onSelectSpy={onSelect} />);
+    finishFanOut();
+
+    const hit1 = container.querySelector('[data-disc-idx="1"] .disc-hit')!;
+    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+    const cover = screen.getByTestId("release-hero-cover");
+
+    sendPointer(hit1, "pointerdown", { pointerId: 3, pointerType: "mouse", button: 0, clientX: 320, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 3, pointerType: "mouse", clientX: 340, clientY: 244 });
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(disc1.classList.contains("is-dragging")).toBe(true);
+    expect(disc1.style.zIndex).toBe("13");
+    expect(disc1.style.transform).toContain("translateX(170px)");
+    expect(cover.style.transform).toContain("translateX(-");
+
+    const springStartCount = animRecords.length;
+    sendPointer(window, "pointerup", { pointerId: 3, pointerType: "mouse", clientX: 340, clientY: 244 });
+    // Trailing click after drag must be suppressed
+    fireEvent.click(hit1);
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(disc1.classList.contains("is-dragging")).toBe(false);
+    expect(document.body.classList.contains("is-vinyl-dragging")).toBe(false);
+
+    const springAnims = animRecords.slice(springStartCount);
+    const discSpring = springAnims.find((r) => r.el === disc1);
+    expect(discSpring).toBeDefined();
+    expect(discSpring!.keyframes[1].transform).toBe("translateX(150px) translateY(0px) rotate(0deg) scale(1)");
+  });
+
+  it("Phase B (>= 28px pull) mounts document.body portal with identical pattern seed, follows pointer, and springs to front on release", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Harness onSelectSpy={onSelect} />);
+    finishFanOut();
+
+    const hit2 = container.querySelector('[data-disc-idx="2"] .disc-hit')!;
+    const disc2 = container.querySelector<HTMLElement>('[data-disc-idx="2"]')!;
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+
+    sendPointer(hit2, "pointerdown", { pointerId: 4, pointerType: "mouse", button: 0, clientX: 430, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 4, pointerType: "mouse", clientX: 470, clientY: 240 });
+
+    const portal = screen.getByTestId("vinyl-drag-portal");
+    expect(portal.parentElement).toBe(document.body);
+    expect(portal.style.width).toBe("228px");
+    expect(disc2.style.visibility).toBe("hidden");
+    expect(disc0.classList.contains("is-dimmed")).toBe(true);
+    expect(portal.innerHTML).toContain('id="vd-310495342drag-f-clip"');
+    expect(portal.querySelector("svg")?.getAttribute("data-finish")).toBe("splatter");
+
+    // Drag across screen over tracklist column
+    sendPointer(window, "pointermove", { pointerId: 4, pointerType: "mouse", clientX: 980, clientY: 420 });
+    expect(portal.style.transform).toContain("scale(1.09)");
+    expect(portal.style.transform).toContain("rotate(10.00deg)");
+
+    // Release far away -> calls onSelectDisc(2) once and animates portal to exact front viewport coords
+    const releaseAnimStart = animRecords.length;
+    sendPointer(window, "pointerup", { pointerId: 4, pointerType: "mouse", clientX: 980, clientY: 420 });
+    fireEvent.click(hit2);
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(2);
+
+    const portalLand = animRecords.slice(releaseAnimStart).find((r) => r.el === portal);
+    expect(portalLand).toBeDefined();
+    // Target center: stageLeft(100) + baseLeft(16) + 114 + frontX(108) = 338 -> left = 338 - 114 = 224
+    // Target centerY: stageTop(120) + baseTop(9) + 114 - 8 = 235 -> top = 235 - 114 = 121
+    expect(portalLand!.keyframes[1].transform).toBe("translate3d(224.00px, 121.00px, 0) scale(1.09) rotate(0.00deg)");
+
+    // Disc 2 stays hidden until landing finishes (no blink / no double-disc), and click-arc did NOT re-run on disc 2
+    expect(disc2.style.visibility).toBe("hidden");
+    const disc2ClickArc = animRecords.slice(releaseAnimStart).find((r) => r.el === disc2);
+    expect(disc2ClickArc).toBeUndefined();
+
+    // Commit landing
+    act(() => {
+      portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(disc2.style.visibility).toBe("");
+    expect(disc2.style.zIndex).toBe("30");
+    expect(disc2.classList.contains("is-front")).toBe(true);
+    expect(disc2.classList.contains("is-fanned")).toBe(true);
+    expect(disc2.classList.contains("is-focused")).toBe(true);
+    expect(disc2.style.transform).toBe("translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)");
+    expect(disc0.classList.contains("is-dimmed")).toBe(true);
+  });
+
+  it("dragging an already-front disc skips Phase A, does not re-call onSelectDisc, and springs back to front", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Harness onSelectSpy={onSelect} />);
+    finishFanOut();
+
+    // Click swatch to bring LP 1 to front
+    fireEvent.click(container.querySelector('[data-swatch-idx="0"]')!);
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const pullAnims = animRecords.filter((r) => r.el === disc0 && !r.cancelled);
+    act(() => {
+      pullAnims[pullAnims.length - 1].anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(disc0.classList.contains("is-front")).toBe(true);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    onSelect.mockClear();
+
+    const hit0 = container.querySelector('[data-disc-idx="0"] .disc-hit')!;
+    sendPointer(hit0, "pointerdown", { pointerId: 5, pointerType: "mouse", button: 0, clientX: 330, clientY: 235 });
+    // Just 14px drag (> 8px, < 28px) should immediately enter Phase B portal for an already-front disc!
+    sendPointer(window, "pointermove", { pointerId: 5, pointerType: "mouse", clientX: 344, clientY: 235 });
+
+    const portal = screen.getByTestId("vinyl-drag-portal");
+    expect(portal).toBeInTheDocument();
+    expect(disc0.style.visibility).toBe("hidden");
+
+    const releaseStart = animRecords.length;
+    sendPointer(window, "pointerup", { pointerId: 5, pointerType: "mouse", clientX: 700, clientY: 360 });
+    fireEvent.click(hit0);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    const portalLand = animRecords.slice(releaseStart).find((r) => r.el === portal);
+    expect(portalLand).toBeDefined();
+    act(() => {
+      portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(disc0.style.visibility).toBe("");
+    expect(disc0.style.zIndex).toBe("30");
+    expect(disc0.classList.contains("is-front")).toBe(true);
+  });
+
+  it("yields predominantly vertical touch gesture on a fanned disc to native scroll", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Harness onSelectSpy={onSelect} />);
+    finishFanOut();
+
+    const hit1 = container.querySelector('[data-disc-idx="1"] .disc-hit')!;
+    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+
+    sendPointer(hit1, "pointerdown", { pointerId: 6, pointerType: "touch", button: 0, clientX: 320, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 6, pointerType: "touch", clientX: 323, clientY: 265 });
+    sendPointer(window, "pointermove", { pointerId: 6, pointerType: "touch", clientX: 325, clientY: 330 });
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(disc1.classList.contains("is-dragging")).toBe(false);
+    expect(document.body.classList.contains("is-vinyl-dragging")).toBe(false);
+    sendPointer(window, "pointerup", { pointerId: 6, pointerType: "touch", clientX: 325, clientY: 330 });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("retractDiscs cleanly aborts an active drag portal and restores in-stage disc visibility", async () => {
+    const handleRef = createRef<VinylStageHandle | null>();
+    const { container } = render(<Harness stageHandleRef={handleRef} />);
+    finishFanOut();
+
+    const hit1 = container.querySelector('[data-disc-idx="1"] .disc-hit')!;
+    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+
+    sendPointer(hit1, "pointerdown", { pointerId: 7, pointerType: "mouse", button: 0, clientX: 350, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 7, pointerType: "mouse", clientX: 600, clientY: 320 });
+    expect(screen.getByTestId("vinyl-drag-portal")).toBeInTheDocument();
+    expect(disc1.style.visibility).toBe("hidden");
+
+    await act(async () => {
+      const promise = handleRef.current!.retractDiscs();
+      vi.advanceTimersByTime(400);
+      await promise;
+    });
+
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(document.body.classList.contains("is-vinyl-dragging")).toBe(false);
+    expect(disc1.classList.contains("is-dragging")).toBe(false);
+    expect(disc1.style.visibility).toBe("hidden"); // retracted back into sleeve
+    expect(disc1.style.opacity).toBe("0");
+  });
+});

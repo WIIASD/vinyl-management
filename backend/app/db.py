@@ -250,6 +250,13 @@ CREATE TABLE IF NOT EXISTS cover_palettes (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pressing_overrides (
+    release_id INTEGER PRIMARY KEY,
+    packaging TEXT,
+    discs_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS collection_fields (
     field_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -1920,6 +1927,60 @@ class VinylStore:
                 return None
             conn.execute("DELETE FROM cover_overrides WHERE release_id = ?", (release_id,))
         return dict(row)
+
+    # ── Pressing Overrides ───────────────────────────────────────────────────
+    @staticmethod
+    def _row_to_pressing_override(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "release_id": int(row["release_id"]),
+            "packaging": str(row["packaging"]) if row["packaging"] else None,
+            "discs": _loads(row["discs_json"], []),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def list_pressing_overrides(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM pressing_overrides").fetchall()
+        return {int(r["release_id"]): self._row_to_pressing_override(r) for r in rows}
+
+    def get_pressing_override(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM pressing_overrides WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_pressing_override(row) if row else None
+
+    def upsert_pressing_override(
+        self,
+        release_id: int,
+        packaging: str | None,
+        discs: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO pressing_overrides (
+                    release_id, packaging, discs_json, updated_at
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    packaging = excluded.packaging,
+                    discs_json = excluded.discs_json,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, packaging, _dumps(discs), now),
+            )
+            row = conn.execute(
+                "SELECT * FROM pressing_overrides WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_pressing_override(row)
+
+    def delete_pressing_override(self, release_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM pressing_overrides WHERE release_id = ?", (release_id,)
+            )
+        return cur.rowcount > 0
 
     # ── Cover Color Palettes ─────────────────────────────────────────────────
     @staticmethod

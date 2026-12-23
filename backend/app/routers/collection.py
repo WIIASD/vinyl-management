@@ -8,6 +8,9 @@ from app.models import (
     CoverAuditInfo,
     CoverPaletteInfo,
     DiscogsUpdateInput,
+    PressingOverrideInput,
+    PressingOverrideRecord,
+    PressingOverrideResponse,
     PurchaseInput,
     PurchaseRecord,
     ReleaseDetail,
@@ -50,6 +53,7 @@ def _build_release_summary(
     cover_override: dict | None = None,
     receipt_count: int = 0,
     series_row: dict | None = None,
+    pressing_override: dict | None = None,
 ) -> ReleaseSummary:
     purchase_price = (
         float(purchase["price_usd"]) if purchase and purchase.get("price_usd") is not None else None
@@ -98,6 +102,9 @@ def _build_release_summary(
         purchase=PurchaseRecord(**purchase) if purchase else None,
         receipt_count=receipt_count,
         series=_series_tag_from_row(series_row),
+        pressing_override=(
+            PressingOverrideRecord(**pressing_override) if pressing_override else None
+        ),
         valuation=val.to_dict(),
     )
 
@@ -112,6 +119,7 @@ async def list_collection(request: Request) -> CollectionResponse:
     purchases = store.list_purchases()
     last_known = store.get_last_known_prices(floor=floor)
     cover_overrides = store.list_cover_overrides()
+    pressing_overrides = store.list_pressing_overrides()
     receipt_counts = store.get_receipt_counts()
     series_map = store.list_release_series()
 
@@ -136,6 +144,7 @@ async def list_collection(request: Request) -> CollectionResponse:
                 cover_override=cover_overrides.get(rid),
                 receipt_count=receipt_counts.get(rid, 0),
                 series_row=series_row,
+                pressing_override=pressing_overrides.get(rid),
             )
         )
         genres.update(rel.get("genres") or [])
@@ -179,6 +188,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     purchase = store.get_purchase(release_id)
     last_known = store.get_last_known_prices(floor=floor).get(release_id)
     cover_override = store.get_cover_override(release_id)
+    pressing_override = store.get_pressing_override(release_id)
     receipts = [
         {
             "id": int(r["id"]),
@@ -211,6 +221,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         cover_override=cover_override,
         receipt_count=len(receipts),
         series_row=store.get_release_series(release_id),
+        pressing_override=pressing_override,
     )
     history = [
         {
@@ -399,6 +410,47 @@ async def delete_purchase(release_id: int, request: Request) -> Response:
             status_code=404, detail=f"No purchase entry found for release {release_id}"
         )
     return Response(status_code=204)
+
+
+@router.get("/{release_id}/pressing", response_model=PressingOverrideResponse)
+async def get_pressing_override(release_id: int, request: Request) -> PressingOverrideResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    row = store.get_pressing_override(release_id)
+    return PressingOverrideResponse(
+        release_id=release_id,
+        override=PressingOverrideRecord(**row) if row else None,
+    )
+
+
+@router.put("/{release_id}/pressing", response_model=PressingOverrideResponse)
+async def upsert_pressing_override(
+    release_id: int,
+    payload: PressingOverrideInput,
+    request: Request,
+) -> PressingOverrideResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    discs = [{**d.model_dump(), "label": d.label.strip()} for d in payload.discs]
+    saved = store.upsert_pressing_override(release_id, payload.packaging, discs)
+    return PressingOverrideResponse(
+        release_id=release_id,
+        override=PressingOverrideRecord(**saved),
+    )
+
+
+@router.delete("/{release_id}/pressing", response_model=PressingOverrideResponse)
+async def delete_pressing_override(
+    release_id: int,
+    request: Request,
+) -> PressingOverrideResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    store.delete_pressing_override(release_id)
+    return PressingOverrideResponse(release_id=release_id, override=None)
 
 
 @router.patch("/{release_id}/receipts/{receipt_id}", response_model=ReleaseReceiptRecord)

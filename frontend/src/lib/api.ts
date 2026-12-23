@@ -12,6 +12,8 @@ import type {
   PortfolioStats,
   PreorderRecord,
   PreorderStatus,
+  PressingOverrideInput,
+  PressingOverrideResponse,
   PurchaseInput,
   PurchaseRecord,
   ReceiptDetailsUpdateInput,
@@ -152,6 +154,18 @@ export const api = {
     }),
   deleteReleaseReceipt: (releaseId: number, receiptId: number) =>
     request<void>(`/api/collection/${releaseId}/receipts/${receiptId}`, { method: "DELETE" }),
+
+  getPressingOverride: (releaseId: number) =>
+    request<PressingOverrideResponse>(`/api/collection/${releaseId}/pressing`),
+  upsertPressingOverride: (releaseId: number, payload: PressingOverrideInput) =>
+    request<PressingOverrideResponse>(`/api/collection/${releaseId}/pressing`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePressingOverride: (releaseId: number) =>
+    request<PressingOverrideResponse>(`/api/collection/${releaseId}/pressing`, {
+      method: "DELETE",
+    }),
 
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(

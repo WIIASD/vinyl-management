@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import Field
 
 from app.models import (
     WantlistAlertRecord,
-    WantlistDetail,
     WantlistItem,
     WantlistMonitorStatus,
+    WantlistPriceEvent,
     WantlistRefreshRequest,
     WantlistWatchUpdate,
 )
@@ -15,10 +16,63 @@ from app.services.discogs_client import DiscogsError
 router = APIRouter(prefix="/wantlist", tags=["wantlist"])
 
 
-def _enrich_wantlist_item(raw: dict, floor: float) -> WantlistItem:
+class WantlistItemResponse(WantlistItem):
+    price_event_count: int = 0
+    tracking_since: str | None = None
+
+
+class WantlistDetailResponse(WantlistItemResponse):
+    price_events: list[WantlistPriceEvent] = Field(default_factory=list)
+    alerts: list[WantlistAlertRecord] = Field(default_factory=list)
+
+
+def _get_wantlist_tracking_meta(
+    store,
+    release_ids: list[int],
+    floor: float,
+) -> dict[int, tuple[int, str | None]]:
+    unique_ids = list(dict.fromkeys(int(rid) for rid in release_ids))
+    if not unique_ids:
+        return {}
+
+    meta: dict[int, tuple[int, str | None]] = {}
+    chunk_size = 500
+    with store.connect() as conn:
+        for i in range(0, len(unique_ids), chunk_size):
+            chunk = unique_ids[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT
+                    release_id,
+                    SUM(
+                        CASE WHEN lowest_price IS NOT NULL AND lowest_price > ? THEN 1 ELSE 0 END
+                    ) AS price_event_count,
+                    MIN(observed_at) AS tracking_since
+                FROM wantlist_price_events
+                WHERE release_id IN ({placeholders})
+                GROUP BY release_id
+                """,
+                (floor, *chunk),
+            ).fetchall()
+            for row in rows:
+                meta[int(row["release_id"])] = (
+                    int(row["price_event_count"] or 0),
+                    row["tracking_since"],
+                )
+    return meta
+
+
+def _enrich_wantlist_item(
+    raw: dict,
+    floor: float,
+    price_event_count: int | None = None,
+    tracking_since: str | None = None,
+) -> WantlistItemResponse:
     lp = raw.get("lowest_price")
     prev = raw.get("prev_lowest_price")
     atl = raw.get("all_time_low")
+    ath = raw.get("all_time_high")
     target = raw.get("target_price_usd")
 
     delta_usd: float | None = None
@@ -30,32 +84,65 @@ def _enrich_wantlist_item(raw: dict, floor: float) -> WantlistItem:
     is_target_hit = bool(
         target is not None and lp is not None and lp > floor and float(lp) <= float(target)
     )
-    is_atl = bool(atl is not None and lp is not None and lp > floor and float(lp) <= float(atl))
+    has_meaningful_spread = False
+    if atl is not None and ath is not None and float(ath) > float(atl):
+        spread = round(float(ath) - float(atl), 6)
+        has_meaningful_spread = spread >= 2.0 or (
+            float(ath) > 0 and (spread / float(ath)) >= 0.05
+        )
+    has_min_observations = price_event_count is None or price_event_count >= 2
+    is_atl = bool(
+        lp is not None
+        and lp > floor
+        and atl is not None
+        and float(lp) <= float(atl)
+        and has_meaningful_spread
+        and has_min_observations
+    )
 
-    return WantlistItem(
+    return WantlistItemResponse(
         **raw,
         price_delta_usd=delta_usd,
         price_delta_pct=delta_pct,
         is_target_hit=is_target_hit,
         is_all_time_low=is_atl,
+        price_event_count=price_event_count if price_event_count is not None else 0,
+        tracking_since=tracking_since,
     )
 
 
-def _build_detail(store, release_id: int, floor: float) -> WantlistDetail:
+def _build_detail(store, release_id: int, floor: float) -> WantlistDetailResponse:
     raw = store.get_wantlist_item(release_id)
     if not raw:
         raise HTTPException(status_code=404, detail=f"Wantlist release {release_id} not found")
-    item = _enrich_wantlist_item(raw, floor)
+    meta = _get_wantlist_tracking_meta(store, [release_id], floor)
+    price_event_count, tracking_since = meta.get(int(release_id), (0, None))
+    item = _enrich_wantlist_item(
+        raw,
+        floor,
+        price_event_count=price_event_count,
+        tracking_since=tracking_since,
+    )
     events = store.list_wantlist_price_events(release_id)
     alerts = store.list_wantlist_alerts(release_id=release_id, limit=50)
-    return WantlistDetail(**item.model_dump(), price_events=events, alerts=alerts)
+    return WantlistDetailResponse(**item.model_dump(), price_events=events, alerts=alerts)
 
 
-@router.get("", response_model=list[WantlistItem])
-async def list_wantlist(request: Request) -> list[WantlistItem]:
+@router.get("", response_model=list[WantlistItemResponse])
+async def list_wantlist(request: Request) -> list[WantlistItemResponse]:
     store = request.app.state.store
     floor = float(store.get_settings().get("price_floor_usd", 2.0))
-    return [_enrich_wantlist_item(w, floor) for w in store.list_wantlist()]
+    rows = store.list_wantlist()
+    meta = _get_wantlist_tracking_meta(store, [r["release_id"] for r in rows], floor)
+    return [
+        _enrich_wantlist_item(
+            w,
+            floor,
+            price_event_count=meta.get(int(w["release_id"]), (0, None))[0],
+            tracking_since=meta.get(int(w["release_id"]), (0, None))[1],
+        )
+        for w in rows
+    ]
 
 
 # ── Static routes MUST precede /{release_id} ─────────────────────────────────
@@ -137,19 +224,19 @@ async def ack_wantlist_alert(alert_id: int, request: Request) -> dict[str, bool]
 
 
 # ── Item routes ──────────────────────────────────────────────────────────────
-@router.get("/{release_id}", response_model=WantlistDetail)
-async def get_wantlist_detail(release_id: int, request: Request) -> WantlistDetail:
+@router.get("/{release_id}", response_model=WantlistDetailResponse)
+async def get_wantlist_detail(release_id: int, request: Request) -> WantlistDetailResponse:
     store = request.app.state.store
     floor = float(store.get_settings().get("price_floor_usd", 2.0))
     return _build_detail(store, release_id, floor)
 
 
-@router.patch("/{release_id}/watch", response_model=WantlistDetail)
+@router.patch("/{release_id}/watch", response_model=WantlistDetailResponse)
 async def update_wantlist_watch(
     release_id: int,
     payload: WantlistWatchUpdate,
     request: Request,
-) -> WantlistDetail:
+) -> WantlistDetailResponse:
     store = request.app.state.store
     if not store.get_wantlist_item(release_id):
         raise HTTPException(status_code=404, detail=f"Wantlist release {release_id} not found")
@@ -159,12 +246,12 @@ async def update_wantlist_watch(
     return _build_detail(store, release_id, floor)
 
 
-@router.post("/{release_id}/refresh", response_model=WantlistDetail)
+@router.post("/{release_id}/refresh", response_model=WantlistDetailResponse)
 async def refresh_single_wantlist_item(
     release_id: int,
     request: Request,
     silent: bool = Query(default=False),
-) -> WantlistDetail:
+) -> WantlistDetailResponse:
     store = request.app.state.store
     monitor = request.app.state.wantlist_monitor
     if not store.get_wantlist_item(release_id):

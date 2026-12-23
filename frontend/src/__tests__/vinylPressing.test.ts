@@ -8,6 +8,9 @@ import {
   parseVinylPressing,
   partitionTracksByDisc,
   PKG_PHYSICS,
+  PRESSING_COLOR_PRESETS,
+  PRESSING_FINISH_OPTIONS,
+  resolveVinylPressing,
   type VinylDiscSpec,
 } from "../lib/vinylPressing";
 
@@ -395,5 +398,118 @@ describe("vinylPressing", () => {
     expect(stFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("striped");
     expect(swFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("swirl");
     expect(stFull.container.querySelectorAll("path").length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("exposes all 11 pressing finish options and curated color presets", () => {
+    expect(PRESSING_FINISH_OPTIONS).toHaveLength(11);
+    const values = PRESSING_FINISH_OPTIONS.map((o) => o.value);
+    expect(values).toEqual(
+      expect.arrayContaining([
+        "black",
+        "solid",
+        "translucent",
+        "splatter",
+        "swirl",
+        "striped",
+        "smoke",
+        "split",
+        "metallic",
+        "galaxy",
+        "liquid",
+      ]),
+    );
+    expect(PRESSING_COLOR_PRESETS.length).toBeGreaterThanOrEqual(12);
+    for (const preset of PRESSING_COLOR_PRESETS) {
+      expect(preset.hex).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it("resolves manual pressing overrides with fallback, packaging inference, and merge behavior", () => {
+    const blackFormat = [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }];
+    const boxFormat = [
+      { name: "Box Set", qty: "1", text: null, descriptions: ["Deluxe Edition"] },
+      { name: "Vinyl", qty: "3", text: "", descriptions: ["LP"] },
+    ];
+
+    // Null or empty override falls back directly to Discogs parser
+    expect(resolveVinylPressing(blackFormat, null)).toEqual(parseVinylPressing(blackFormat));
+    expect(
+      resolveVinylPressing(blackFormat, {
+        release_id: 1,
+        packaging: null,
+        discs: [],
+        updated_at: "2026-12-23T00:00:00Z",
+      }),
+    ).toEqual(parseVinylPressing(blackFormat));
+
+    // Explicit packaging & multi-disc override
+    const custom = resolveVinylPressing(blackFormat, {
+      release_id: 9001,
+      packaging: "2lp",
+      discs: [
+        {
+          label: "Emerald Smoke",
+          finish: "smoke",
+          base: "#2d6e45",
+          secondary: "#0f1115",
+          tertiary: "#2c313a",
+          label_color: "#d4b47c",
+        },
+        {
+          label: "",
+          finish: "liquid",
+          base: "#c4c9cf",
+          secondary: "#121418",
+          tertiary: "#3e4552",
+          label_color: null,
+        },
+      ],
+      updated_at: "2026-12-23T00:00:00Z",
+    });
+    expect(custom.packaging).toBe("2lp");
+    expect(custom.shortPkg).toBe("2LP");
+    expect(custom.discCount).toBe(2);
+    expect(custom.discs[0]).toEqual({
+      label: "Emerald Smoke",
+      finish: "smoke",
+      base: "#2d6e45",
+      secondary: "#0f1115",
+      tertiary: "#2c313a",
+      labelColor: "#d4b47c",
+    });
+    expect(custom.discs[1].label).toBe("Liquid Filled");
+    expect(custom.discs[1].finish).toBe("liquid");
+    expect(custom.discs[1].labelColor).toMatch(/^#[0-9a-f]{6}$/);
+
+    // Auto packaging preserves box set hint from Discogs metadata for <=3 discs
+    const inferredBox = resolveVinylPressing(boxFormat, {
+      release_id: 9002,
+      packaging: null,
+      discs: [
+        { label: "A", finish: "solid", base: "#a82d31", secondary: "#dc625e" },
+        { label: "B", finish: "solid", base: "#2d5f94", secondary: "#72a8db" },
+        { label: "C", finish: "solid", base: "#2d6e45", secondary: "#6cb582" },
+      ],
+      updated_at: "2026-12-23T00:00:00Z",
+    });
+    expect(inferredBox.packaging).toBe("boxset");
+    expect(inferredBox.shortPkg).toBe("3LP BOX");
+    expect(inferredBox.isBoxSet).toBe(true);
+
+    // Auto packaging promotes 4+ discs to boxset
+    const inferred4 = resolveVinylPressing(blackFormat, {
+      release_id: 9003,
+      packaging: null,
+      discs: Array.from({ length: 4 }, (_, i) => ({
+        label: `Disc ${i + 1}`,
+        finish: "splatter" as const,
+        base: "#c4c9cf",
+        secondary: "#244a8c",
+      })),
+      updated_at: "2026-12-23T00:00:00Z",
+    });
+    expect(inferred4.packaging).toBe("boxset");
+    expect(inferred4.discCount).toBe(4);
+    expect(inferred4.shortPkg).toBe("4LP BOX");
   });
 });

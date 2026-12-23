@@ -14,6 +14,46 @@ export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
 export type PurchasesSubTab = "receipts" | "orders" | "triage";
 
+export type VinylPackagingType = "1lp" | "2lp" | "3lp" | "boxset";
+export type VinylFinishType =
+  | "black"
+  | "solid"
+  | "translucent"
+  | "splatter"
+  | "swirl"
+  | "striped"
+  | "smoke"
+  | "split"
+  | "metallic"
+  | "galaxy"
+  | "liquid";
+
+export interface PressingDiscOverride {
+  label: string;
+  finish: VinylFinishType;
+  base: string;
+  secondary: string;
+  tertiary?: string | null;
+  label_color?: string | null;
+}
+
+export interface PressingOverrideInput {
+  packaging: VinylPackagingType | null;
+  discs: PressingDiscOverride[];
+}
+
+export interface PressingOverrideRecord {
+  release_id: number;
+  packaging: VinylPackagingType | null;
+  discs: PressingDiscOverride[];
+  updated_at: string;
+}
+
+export interface PressingOverrideResponse {
+  release_id: number;
+  override: PressingOverrideRecord | null;
+}
+
 export interface LabelInfo {
   name: string;
   catno: string | null;
@@ -185,6 +225,7 @@ export interface ReleaseSummary {
   purchase: PurchaseRecord | null;
   receipt_count?: number;
   series?: SeriesTag | null;
+  pressing_override?: PressingOverrideRecord | null;
   valuation: ReleaseValuation;
 }
 
@@ -457,6 +498,8 @@ export interface WantlistItem {
   price_delta_pct: number | null;
   is_target_hit: boolean;
   is_all_time_low: boolean;
+  price_event_count?: number;
+  tracking_since?: string | null;
 }
 
 export interface WantlistWatchUpdate {

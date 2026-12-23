@@ -1,19 +1,182 @@
-import type { FormatInfo, TrackItem } from "../types";
+import type {
+  FormatInfo,
+  PressingOverrideRecord,
+  TrackItem,
+  VinylFinishType,
+  VinylPackagingType,
+} from "../types";
 
-export type VinylPackaging = "1lp" | "2lp" | "3lp" | "boxset";
+export type VinylPackaging = VinylPackagingType;
 
-export type VinylFinish =
-  | "black"
-  | "solid"
-  | "translucent"
-  | "splatter"
-  | "swirl"
-  | "striped"
-  | "smoke"
-  | "split"
-  | "metallic"
-  | "galaxy"
-  | "liquid";
+export type VinylFinish = VinylFinishType;
+
+export interface PressingFinishOption {
+  value: VinylFinish;
+  label: string;
+  primaryLabel: string;
+  secondaryLabel: string;
+  tertiaryLabel: string;
+  showSecondary: boolean;
+  showTertiary: boolean;
+  hint: string;
+}
+
+export interface PressingColorPreset {
+  name: string;
+  hex: string;
+}
+
+export const PRESSING_FINISH_OPTIONS: PressingFinishOption[] = [
+  {
+    value: "black",
+    label: "Classic Black",
+    primaryLabel: "Vinyl Base",
+    secondaryLabel: "Sheen",
+    tertiaryLabel: "Accent",
+    showSecondary: false,
+    showTertiary: false,
+    hint: "Standard obsidian pressing with warm groove sheen",
+  },
+  {
+    value: "solid",
+    label: "Solid Color",
+    primaryLabel: "Disc Color",
+    secondaryLabel: "Center Sheen",
+    tertiaryLabel: "Accent",
+    showSecondary: true,
+    showTertiary: false,
+    hint: "Opaque colored vinyl with subtle radial lighting",
+  },
+  {
+    value: "translucent",
+    label: "Translucent / Clear",
+    primaryLabel: "Body Tint",
+    secondaryLabel: "Rim Tint",
+    tertiaryLabel: "Accent",
+    showSecondary: true,
+    showTertiary: false,
+    hint: "See-through tinted or crystal clear pressing",
+  },
+  {
+    value: "splatter",
+    label: "Splatter",
+    primaryLabel: "Base Color",
+    secondaryLabel: "Splatter 1",
+    tertiaryLabel: "Splatter 2",
+    showSecondary: true,
+    showTertiary: true,
+    hint: "Burst smears and droplets flung across the base",
+  },
+  {
+    value: "swirl",
+    label: "Swirl / Marble",
+    primaryLabel: "Base Color",
+    secondaryLabel: "Swirl 1",
+    tertiaryLabel: "Swirl 2",
+    showSecondary: true,
+    showTertiary: true,
+    hint: "Tapered marbled streams flowing from label to rim",
+  },
+  {
+    value: "striped",
+    label: "Striped",
+    primaryLabel: "Stripe 1",
+    secondaryLabel: "Stripe 2",
+    tertiaryLabel: "Stripe 3",
+    showSecondary: true,
+    showTertiary: true,
+    hint: "Wavy pressed bi- or tri-color bands",
+  },
+  {
+    value: "smoke",
+    label: "Smoke / Haze",
+    primaryLabel: "Base Tint",
+    secondaryLabel: "Smoke Color",
+    tertiaryLabel: "Haze Accent",
+    showSecondary: true,
+    showTertiary: true,
+    hint: "Layered radial smoke plumes inside translucent vinyl",
+  },
+  {
+    value: "split",
+    label: "Split (Half/Half)",
+    primaryLabel: "Half A",
+    secondaryLabel: "Half B",
+    tertiaryLabel: "Accent",
+    showSecondary: true,
+    showTertiary: false,
+    hint: "Two distinct colors joined down the center",
+  },
+  {
+    value: "metallic",
+    label: "Metallic",
+    primaryLabel: "Metal Tone",
+    secondaryLabel: "Highlight",
+    tertiaryLabel: "Accent",
+    showSecondary: true,
+    showTertiary: false,
+    hint: "Brushed metallic sheen (gold, silver, copper)",
+  },
+  {
+    value: "galaxy",
+    label: "Galaxy",
+    primaryLabel: "Deep Base",
+    secondaryLabel: "Cloud 1",
+    tertiaryLabel: "Cloud 2",
+    showSecondary: true,
+    showTertiary: true,
+    hint: "Layered nebula clouds with starlight specks",
+  },
+  {
+    value: "liquid",
+    label: "Liquid / Oil Fill",
+    primaryLabel: "Shell Tint",
+    secondaryLabel: "Liquid Fill",
+    tertiaryLabel: "Meniscus Sheen",
+    showSecondary: true,
+    showTertiary: true,
+    hint: "Separated oil/liquid pockets sealed between clear plates",
+  },
+];
+
+export const PRESSING_COLOR_PRESETS: PressingColorPreset[] = [
+  { name: "Obsidian Black", hex: "#151619" },
+  { name: "Clear Crystal", hex: "#c4c9cf" },
+  { name: "Bone Cream", hex: "#dcd4c4" },
+  { name: "Smoke Grey", hex: "#5a6069" },
+  { name: "Silver Chrome", hex: "#9aa2ad" },
+  { name: "Crimson Red", hex: "#8f242c" },
+  { name: "Scarlet Red", hex: "#a82d31" },
+  { name: "Rose Pink", hex: "#c96288" },
+  { name: "Magenta", hex: "#a83878" },
+  { name: "Tangerine", hex: "#cf6c2b" },
+  { name: "Amber Honey", hex: "#c97a2c" },
+  { name: "Metallic Gold", hex: "#b38d38" },
+  { name: "Lemon Yellow", hex: "#c9a835" },
+  { name: "Acid Lime", hex: "#88a832" },
+  { name: "Forest Green", hex: "#2d6e45" },
+  { name: "Emerald", hex: "#246e4c" },
+  { name: "Teal Cyan", hex: "#2a7c8c" },
+  { name: "Sky Blue", hex: "#4ea4d6" },
+  { name: "Cobalt Blue", hex: "#244a8c" },
+  { name: "Royal Purple", hex: "#5c3480" },
+  { name: "Lavender", hex: "#8b72b5" },
+  { name: "Copper Bronze", hex: "#9e6b4a" },
+];
+
+const FINISH_DEFAULT_LABELS: Record<VinylFinish, string> = {
+  black: "Classic Black",
+  solid: "Colored Vinyl",
+  translucent: "Translucent Vinyl",
+  splatter: "Splatter Vinyl",
+  swirl: "Swirl Vinyl",
+  striped: "Striped Vinyl",
+  smoke: "Smoke Vinyl",
+  split: "Split Vinyl",
+  metallic: "Metallic Vinyl",
+  galaxy: "Galaxy Vinyl",
+  liquid: "Liquid Filled",
+};
 
 export interface VinylDiscSpec {
   label: string;
@@ -465,13 +628,38 @@ function splitMultiDiscColorString(rawText: string, qty: number): string[] | nul
   return Array.from({ length: qty }, (_, idx) => parts[idx % parts.length]);
 }
 
-export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
-  const isBoxSet = formats.some(
+function hasBoxSetHint(formats: FormatInfo[]): boolean {
+  return formats.some(
     (f) =>
       /box\s*set/i.test(f.name || "") ||
       f.descriptions.some((d) => /box\s*set/i.test(d)) ||
       /box/i.test(f.text || ""),
   );
+}
+
+function inferPackaging(discCount: number, isBoxSetHint: boolean): VinylPackaging {
+  if (isBoxSetHint || discCount >= 4) return "boxset";
+  if (discCount === 3) return "3lp";
+  if (discCount === 2) return "2lp";
+  return "1lp";
+}
+
+function buildPressingSpec(packaging: VinylPackaging, discs: VinylDiscSpec[]): VinylPressingSpec {
+  const discCount = discs.length;
+  const shortPkg = packaging === "boxset" ? `${discCount}LP BOX` : `${discCount}LP`;
+  const label =
+    packaging === "boxset"
+      ? `${discCount}LP Box Set`
+      : packaging === "3lp"
+        ? "3LP Trifold"
+        : packaging === "2lp"
+          ? "2LP Gatefold"
+          : "Single LP";
+  return { packaging, shortPkg, label, discCount, isBoxSet: packaging === "boxset", discs };
+}
+
+export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
+  const isBoxSet = hasBoxSetHint(formats);
 
   const vinylEntries = formats.filter(
     (f) => !f.name || /vinyl|lp|12"|7"/i.test(f.name),
@@ -505,28 +693,27 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
 
   const discs =
     expanded.length > 0 ? expanded.slice(0, 8) : [{ ...CLASSIC_BLACK_DISC }];
-  const discCount = discs.length;
+  const packaging = inferPackaging(discs.length, isBoxSet);
+  return buildPressingSpec(packaging, discs);
+}
 
-  let packaging: VinylPackaging = "1lp";
-  if (isBoxSet || discCount >= 4) {
-    packaging = "boxset";
-  } else if (discCount === 3) {
-    packaging = "3lp";
-  } else if (discCount === 2) {
-    packaging = "2lp";
+export function resolveVinylPressing(
+  formats: FormatInfo[],
+  override?: PressingOverrideRecord | null,
+): VinylPressingSpec {
+  if (!override || !Array.isArray(override.discs) || override.discs.length === 0) {
+    return parseVinylPressing(formats);
   }
-
-  const shortPkg = packaging === "boxset" ? `${discCount}LP BOX` : `${discCount}LP`;
-  const label =
-    packaging === "boxset"
-      ? `${discCount}LP Box Set`
-      : packaging === "3lp"
-        ? "3LP Trifold"
-        : packaging === "2lp"
-          ? "2LP Gatefold"
-          : "Single LP";
-
-  return { packaging, shortPkg, label, discCount, isBoxSet: packaging === "boxset", discs };
+  const discs: VinylDiscSpec[] = override.discs.slice(0, 8).map((d, idx) => ({
+    label: d.label.trim() || FINISH_DEFAULT_LABELS[d.finish] || "Colored Vinyl",
+    finish: d.finish,
+    base: d.base,
+    secondary: d.secondary,
+    tertiary: d.tertiary || undefined,
+    labelColor: d.label_color || LABEL_COLORS[idx % LABEL_COLORS.length],
+  }));
+  const packaging = override.packaging ?? inferPackaging(discs.length, hasBoxSetHint(formats));
+  return buildPressingSpec(packaging, discs);
 }
 
 export function partitionTracksByDisc(
