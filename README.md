@@ -23,13 +23,6 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
       <img src="docs/screenshots/disc-focus.webp" alt="Disc-focused inspection of an 8LP splatter box set" />
     </td>
   </tr>
-  <tr>
-    <td colspan="2" align="center">
-      <strong>Mobile Disc-Focused Bottom Sheet</strong><br />
-      Compact mobile chrome collapse with an album-world gradient tracklist sheet and touch-priority disc drag.<br /><br />
-      <img src="docs/screenshots/mobile-focus.webp" alt="Mobile disc-focused tracklist sheet" width="320" />
-    </td>
-  </tr>
 </table>
 
 ---
