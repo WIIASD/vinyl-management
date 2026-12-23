@@ -614,20 +614,45 @@
 
 @keyframes liquidSlosh {
   0% {
-    transform: rotate(-9deg);
+    transform: rotate(-4.5deg);
   }
-  50% {
-    transform: rotate(9deg);
+  36% {
+    transform: rotate(6.5deg);
+  }
+  68% {
+    transform: rotate(-2.5deg);
   }
   100% {
-    transform: rotate(-9deg);
+    transform: rotate(-4.5deg);
   }
 }
 
 .liquid-slosh {
   transform-origin: 132px 132px;
   transform-box: view-box;
-  animation: liquidSlosh 8.5s ease-in-out infinite;
+  animation: liquidSlosh 9.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes liquidDrift {
+  0% {
+    transform: translateY(0px) rotate(4deg);
+  }
+  38% {
+    transform: translateY(0.9px) rotate(-5.5deg);
+  }
+  72% {
+    transform: translateY(0.3px) rotate(2.2deg);
+  }
+  100% {
+    transform: translateY(0px) rotate(4deg);
+  }
+}
+
+.liquid-drift {
+  transform-origin: 132px 132px;
+  transform-box: view-box;
+  animation: liquidDrift 13s ease-in-out infinite;
   will-change: transform;
 }
 
@@ -667,7 +692,7 @@
   pointer-events: none;
   border-radius: 50%;
   transform-origin: center center;
-  will-change: transform;
+  will-change: transform, filter;
   filter: drop-shadow(0 28px 44px rgba(0, 0, 0, 0.78));
 }
 .vinyl-drag-portal svg {
@@ -697,9 +722,6 @@ body.is-vinyl-dragging * {
 }
 .vinyl-disc.is-fanned {
   opacity: 1;
-}
-.vinyl-disc.is-dimmed {
-  opacity: 0.56;
 }
 
 .sleeve-stage.pkg-1lp .vinyl-disc {
@@ -1168,7 +1190,8 @@ body.is-vinyl-dragging * {
   }
 
   .disc-rotor,
-  .liquid-slosh {
+  .liquid-slosh,
+  .liquid-drift {
     animation: none !important;
   }
 

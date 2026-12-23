@@ -387,10 +387,28 @@ describe("vinylPressing", () => {
     expect(liqFull.container.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
     expect(liqFull.container.querySelectorAll("[data-liquid-glob]").length).toBeGreaterThanOrEqual(5);
     expect(liqFull.container.querySelector(".liquid-slosh")).not.toBeNull();
+    expect(liqFull.container.querySelector(".liquid-drift")).not.toBeNull();
     expect(liqFull.container.innerHTML).not.toContain("276 280");
+    // Organic shape-morphing SVG <animate attributeName="d"> uses consistent command counts across all 5 loop frames
+    const morphAnims = Array.from(liqFull.container.querySelectorAll('animate[attributeName="d"]'));
+    expect(morphAnims.length).toBeGreaterThanOrEqual(8);
+    for (const anim of morphAnims) {
+      const frames = (anim.getAttribute("values") || "").split(";");
+      expect(frames).toHaveLength(5);
+      const signature = (d: string) => d.match(/[A-Za-z]/g)?.join("") ?? "";
+      const baseSig = signature(frames[0]);
+      expect(baseSig.length).toBeGreaterThan(0);
+      for (const f of frames) {
+        expect(signature(f)).toBe(baseSig);
+      }
+      expect(frames[4]).toBe(frames[0]);
+    }
+    expect(liqFull.container.querySelector("feGaussianBlur")).toBeNull();
     expect(liqMini.container.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
     expect(liqMini.container.querySelectorAll("[data-liquid-glob]").length).toBeGreaterThanOrEqual(2);
     expect(liqMini.container.querySelector(".liquid-slosh")).toBeNull();
+    expect(liqMini.container.querySelector(".liquid-drift")).toBeNull();
+    expect(liqMini.container.querySelectorAll("animate")).toHaveLength(0);
 
     // Striped renders distinct band markup separate from swirl
     const stFull = render(createElement(VinylDiscSvg, { disc: samples.striped, uid: "33638781-0", discIdx: 0 }));
