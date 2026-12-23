@@ -36,6 +36,7 @@ export function CoverArt({ src, title, className = "", eager = false }: CoverArt
     <img
       src={src}
       alt={title}
+      draggable={false}
       loading={eager ? "eager" : "lazy"}
       decoding={eager ? "sync" : "async"}
       referrerPolicy="no-referrer"

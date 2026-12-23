@@ -1,0 +1,250 @@
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import vinylTextureSource from "../lib/vinylTexture.ts?raw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { VinylDiscSpec } from "../lib/vinylPressing";
+import {
+  clearVinylTextureCache,
+  getVinylDiscTextureUrl,
+  getVinylGroovesOverlayUrl,
+  getVinylSheenOverlayUrl,
+} from "../lib/vinylTexture";
+
+interface MockCanvasRecord {
+  width: number;
+  height: number;
+  pixels: Uint8ClampedArray;
+  digest: string;
+}
+
+function hashBytes(bytes: Uint8ClampedArray): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < bytes.length; i += 4) {
+    h1 ^= bytes[i] ^ (bytes[i + 1] << 8) ^ (bytes[i + 2] << 16) ^ (bytes[i + 3] << 24);
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2 ^ bytes[i + 3] ^ (i & 0xff), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}`;
+}
+
+function installMockCanvas2D() {
+  const created: MockCanvasRecord[] = [];
+  const spy = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockImplementation(function (this: HTMLCanvasElement, kind: string) {
+      if (kind !== "2d") return null;
+      let stored = new Uint8ClampedArray(this.width * this.height * 4);
+      const record: MockCanvasRecord = {
+        width: this.width,
+        height: this.height,
+        pixels: stored,
+        digest: "",
+      };
+      created.push(record);
+      return {
+        createImageData: (w: number, h: number) => ({
+          width: w,
+          height: h,
+          data: new Uint8ClampedArray(w * h * 4),
+        }),
+        putImageData: (img: ImageData) => {
+          stored = new Uint8ClampedArray(img.data);
+          record.pixels = stored;
+          record.digest = hashBytes(stored);
+        },
+      } as unknown as CanvasRenderingContext2D;
+    });
+
+  const toDataUrlSpy = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockImplementation(function (this: HTMLCanvasElement) {
+      const rec = created[created.length - 1];
+      return `data:image/png;base64,mock-${rec.width}x${rec.height}-${rec.digest}`;
+    });
+
+  return { created, spy, toDataUrlSpy };
+}
+
+const ALL_FINISHES: VinylDiscSpec[] = [
+  { label: "Black", finish: "black", base: "#151619", secondary: "#2a2d33", labelColor: "#c89648" },
+  { label: "Solid", finish: "solid", base: "#a82d31", secondary: "#dc625e", labelColor: "#d4b47c" },
+  { label: "Clear", finish: "translucent", base: "#c4c9cf", secondary: "#f0f2f5", labelColor: "#8eaec9" },
+  { label: "Splatter", finish: "splatter", base: "#c4c9cf", secondary: "#17181c", tertiary: "#a82d31", labelColor: "#c98e7c" },
+  { label: "Swirl", finish: "swirl", base: "#dcd4c4", secondary: "#5a6069", tertiary: "#2a7c8c", labelColor: "#9cb89c" },
+  { label: "Striped", finish: "striped", base: "#cf6c2b", secondary: "#244a8c", tertiary: "#f7f3eb", labelColor: "#cfad76" },
+  { label: "Smoke", finish: "smoke", base: "#c4c9cf", secondary: "#1c2026", tertiary: "#5b626e", labelColor: "#9eb8ae" },
+  { label: "Split", finish: "split", base: "#17181c", secondary: "#c4c9cf", labelColor: "#c9a4c4" },
+  { label: "Metallic", finish: "metallic", base: "#9aa2ad", secondary: "#f0f2f5", labelColor: "#d6c496" },
+  { label: "Galaxy", finish: "galaxy", base: "#242830", secondary: "#5c3480", tertiary: "#4ea4d6", labelColor: "#8eaec9" },
+  { label: "Liquid", finish: "liquid", base: "#c4c9cf", secondary: "#2d5f94", tertiary: "#72a8db", labelColor: "#d4b47c" },
+];
+
+describe("vinylTexture", () => {
+  beforeEach(() => {
+    clearVinylTextureCache();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearVinylTextureCache();
+  });
+
+  it("returns null cleanly when Canvas 2D is unavailable (jsdom default)", () => {
+    const spy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null);
+
+    expect(
+      getVinylDiscTextureUrl({
+        disc: ALL_FINISHES[0],
+        seed: "no-canvas-seed",
+      }),
+    ).toBeNull();
+    expect(getVinylGroovesOverlayUrl()).toBeNull();
+    expect(getVinylSheenOverlayUrl(true)).toBeNull();
+    expect(getVinylSheenOverlayUrl(false)).toBeNull();
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it("is deterministic for identical disc + seed inputs across all 11 finishes", () => {
+    installMockCanvas2D();
+
+    for (const disc of ALL_FINISHES) {
+      const a = getVinylDiscTextureUrl({ disc, seed: "release-42-disc-0", size: 96 });
+      clearVinylTextureCache();
+      const b = getVinylDiscTextureUrl({ disc, seed: "release-42-disc-0", size: 96 });
+
+      expect(a).toBeTruthy();
+      expect(a).toBe(b);
+    }
+  });
+
+  it("varies procedurally across different seeds for patterned finishes", () => {
+    installMockCanvas2D();
+    const seededFinishes = ALL_FINISHES.filter((d) =>
+      ["smoke", "splatter", "swirl", "galaxy", "split", "striped", "metallic", "liquid"].includes(
+        d.finish,
+      ),
+    );
+
+    for (const disc of seededFinishes) {
+      const s1 = getVinylDiscTextureUrl({ disc, seed: "seed-alpha", size: 96 });
+      const s2 = getVinylDiscTextureUrl({ disc, seed: "seed-beta", size: 96 });
+      expect(s1).toBeTruthy();
+      expect(s2).toBeTruthy();
+      expect(s1).not.toBe(s2);
+    }
+  });
+
+  it("produces translucent alpha ranges on clear/smoke/galaxy/liquid and clean center label holes", () => {
+    const { created } = installMockCanvas2D();
+
+    const avgAlphaAt = (pixels: Uint8ClampedArray, size: number, rNorm: number): number => {
+      const half = size * 0.5;
+      let sum = 0;
+      let count = 0;
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2;
+        const x = Math.round(half + Math.cos(ang) * rNorm * half);
+        const y = Math.round(half + Math.sin(ang) * rNorm * half);
+        sum += pixels[(y * size + x) * 4 + 3] / 255;
+        count++;
+      }
+      return sum / count;
+    };
+
+    const translucent = ALL_FINISHES.find((d) => d.finish === "translucent")!;
+    getVinylDiscTextureUrl({ disc: translucent, seed: "alpha-check", size: 128 });
+    const tRec = created[created.length - 1];
+    expect(avgAlphaAt(tRec.pixels, 128, 0.7)).toBeGreaterThan(0.5);
+    expect(avgAlphaAt(tRec.pixels, 128, 0.7)).toBeLessThan(0.8);
+    expect(avgAlphaAt(tRec.pixels, 128, 0.15)).toBe(0);
+
+    const smoke = ALL_FINISHES.find((d) => d.finish === "smoke")!;
+    getVinylDiscTextureUrl({ disc: smoke, seed: "smoke-alpha", size: 128 });
+    const sRec = created[created.length - 1];
+    expect(avgAlphaAt(sRec.pixels, 128, 0.68)).toBeGreaterThan(0.65);
+    expect(avgAlphaAt(sRec.pixels, 128, 0.68)).toBeLessThan(0.95);
+
+    const galaxy = ALL_FINISHES.find((d) => d.finish === "galaxy")!;
+    getVinylDiscTextureUrl({ disc: galaxy, seed: "galaxy-alpha", size: 128 });
+    const gRec = created[created.length - 1];
+    expect(avgAlphaAt(gRec.pixels, 128, 0.68)).toBeGreaterThan(0.7);
+    expect(avgAlphaAt(gRec.pixels, 128, 0.68)).toBeLessThan(0.96);
+
+    const black = ALL_FINISHES.find((d) => d.finish === "black")!;
+    getVinylDiscTextureUrl({ disc: black, seed: "black-alpha", size: 128 });
+    const bRec = created[created.length - 1];
+    expect(avgAlphaAt(bRec.pixels, 128, 0.7)).toBeGreaterThan(0.99);
+    expect(avgAlphaAt(bRec.pixels, 128, 0.12)).toBe(0);
+  });
+
+  it("caches hits and enforces 120-entry LRU eviction", () => {
+    const { created } = installMockCanvas2D();
+    const disc = ALL_FINISHES[1];
+
+    const first = getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
+    expect(created.length).toBe(1);
+    const second = getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
+    expect(second).toBe(first);
+    expect(created.length).toBe(1);
+
+    // Fill cache to 120 entries (lru-0 is already MRU, lru-1..lru-119)
+    for (let i = 1; i < 120; i++) {
+      getVinylDiscTextureUrl({ disc, seed: `lru-${i}`, size: 64 });
+    }
+    expect(created.length).toBe(120);
+
+    // Touch lru-0 so it becomes MRU; lru-1 should now be evicted first
+    getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
+    expect(created.length).toBe(120);
+
+    // Insert entry #121 -> evicts lru-1
+    getVinylDiscTextureUrl({ disc, seed: "lru-120", size: 64 });
+    expect(created.length).toBe(121);
+
+    // lru-0 must still hit cache
+    getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
+    expect(created.length).toBe(121);
+
+    // lru-1 must re-render
+    getVinylDiscTextureUrl({ disc, seed: "lru-1", size: 64 });
+    expect(created.length).toBe(122);
+
+    // clearVinylTextureCache resets everything
+    clearVinylTextureCache();
+    getVinylDiscTextureUrl({ disc, seed: "lru-0", size: 64 });
+    expect(created.length).toBe(123);
+  });
+
+  it("renders and caches grooves and dark/light sheen overlays with transparent label centers", () => {
+    const { created } = installMockCanvas2D();
+
+    const g1 = getVinylGroovesOverlayUrl(96);
+    const g2 = getVinylGroovesOverlayUrl(96);
+    expect(g1).toBeTruthy();
+    expect(g1).toBe(g2);
+    const gRec = created[0];
+    expect(gRec.pixels[(48 * 96 + 48) * 4 + 3]).toBe(0);
+
+    const sd1 = getVinylSheenOverlayUrl(true, 96);
+    const sd2 = getVinylSheenOverlayUrl(true, 96);
+    const sl1 = getVinylSheenOverlayUrl(false, 96);
+    expect(sd1).toBeTruthy();
+    expect(sd1).toBe(sd2);
+    expect(sl1).toBeTruthy();
+    expect(sd1).not.toBe(sl1);
+    const sRec = created[1];
+    expect(sRec.pixels[(48 * 96 + 48) * 4 + 3]).toBe(0);
+    expect(created.length).toBe(3);
+  });
+
+  it("contains zero blur APIs, zero backdrop-filter, and zero private paths/hosts", () => {
+    const src = String(vinylTextureSource);
+    expect(src).not.toMatch(/blur\s*\(/i);
+    expect(src).not.toMatch(/backdrop-filter/i);
+    expect(src).not.toMatch(/ctx\.filter/i);
+    expect(src).not.toMatch(/shadowBlur/i);
+    expect(src).not.toMatch(/192\.168\.|wiiasd|\.secrets|\/home\//i);
+  });
+});
