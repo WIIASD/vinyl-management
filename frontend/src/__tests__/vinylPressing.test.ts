@@ -403,7 +403,11 @@ describe("vinylPressing", () => {
       }
       expect(frames[4]).toBe(frames[0]);
     }
+    expect(liqFull.container.querySelector(".vinyl-disc-surface")).not.toBeNull();
+    expect(liqFull.container.querySelector(".vinyl-liquid-canvas")).not.toBeNull();
     expect(liqFull.container.querySelector("feGaussianBlur")).toBeNull();
+    expect(liqMini.container.querySelector(".vinyl-disc-surface")).not.toBeNull();
+    expect(liqMini.container.querySelector(".vinyl-liquid-canvas")).toBeNull();
     expect(liqMini.container.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
     expect(liqMini.container.querySelectorAll("[data-liquid-glob]").length).toBeGreaterThanOrEqual(2);
     expect(liqMini.container.querySelector(".liquid-slosh")).toBeNull();
@@ -413,6 +417,8 @@ describe("vinylPressing", () => {
     // Striped renders distinct band markup separate from swirl
     const stFull = render(createElement(VinylDiscSvg, { disc: samples.striped, uid: "33638781-0", discIdx: 0 }));
     const swFull = render(createElement(VinylDiscSvg, { disc: samples.swirl, uid: "33638781-0", discIdx: 0 }));
+    expect(stFull.container.querySelector(".vinyl-liquid-canvas")).toBeNull();
+    expect(swFull.container.querySelector(".vinyl-liquid-canvas")).toBeNull();
     expect(stFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("striped");
     expect(swFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("swirl");
     expect(stFull.container.querySelectorAll("path").length).toBeGreaterThanOrEqual(10);

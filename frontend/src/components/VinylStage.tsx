@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import {
   computeDiscLayout,
@@ -73,6 +74,13 @@ interface ActiveDragState {
   grabOffsetY: number;
   lastCenterX: number;
   lastCenterY: number;
+  lastMoveTime: number;
+  lastClientX: number;
+  lastClientY: number;
+  lastVx: number;
+  lastVy: number;
+  hasVelSample: boolean;
+  lastTiltDeg: number;
   captured: boolean;
 }
 
@@ -80,6 +88,11 @@ const DRAG_THRESHOLD_PX = 8;
 const PORTAL_THRESHOLD_PX = 28;
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 const EASE_PULL = "cubic-bezier(0.32, 0, 0.68, 1)";
+const EASE_RETURN_BEAT1 = "cubic-bezier(0.28, 0.12, 0.35, 1)";
+const EASE_RETURN_COVER = "cubic-bezier(0.33, 0, 0.3, 1)";
+const EASE_RETURN_BEAT2 = "cubic-bezier(0.22, 0.85, 0.32, 1)";
+const EASE_CLICK_PULL_BEAT1 = "cubic-bezier(0.36, 0.05, 0.45, 1)";
+const EASE_CLICK_PULL_BEAT2 = "cubic-bezier(0.22, 0.86, 0.30, 1)";
 
 export function PackagingThickness({ packaging }: { packaging: VinylPackaging }) {
   if (packaging === "2lp" || packaging === "3lp") {
@@ -264,6 +277,14 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   const latestPortalFilterRef = useRef("");
   const dragStateRef = useRef<ActiveDragState | null>(null);
   const detachWindowListenersRef = useRef<(() => void) | null>(null);
+  const hoverLiquidRef = useRef<{ idx: number; x: number; y: number; t: number } | null>(null);
+  const releaseIdRef = useRef(releaseId);
+  releaseIdRef.current = releaseId;
+
+  const pushLiquid = useCallback((idx: number, input: LiquidMotionInput) => {
+    if (discSpecsRef.current[idx]?.finish !== "liquid") return;
+    pushLiquidMotion(`${releaseIdRef.current}-${idx}`, input);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -353,13 +374,14 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       document.body.classList.remove("is-vinyl-dragging");
 
       if (drag) {
-        if (drag.captured && typeof drag.hitEl.releasePointerCapture === "function") {
+        if (drag.captured && typeof drag.el.releasePointerCapture === "function") {
           try {
-            drag.hitEl.releasePointerCapture(drag.pointerId);
+            drag.el.releasePointerCapture(drag.pointerId);
           } catch {
             // Ignore if capture was already released
           }
         }
+        pushLiquid(drag.idx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
         drag.el.classList.remove("is-dragging");
         if (restoreDisc) {
           drag.el.style.visibility = "";
@@ -413,7 +435,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         setDragPortal(null);
       }
     },
-    [heroCoverRef],
+    [heroCoverRef, pushLiquid],
   );
 
   // Sync rotor animation phase, initial transform, and hide in-stage disc atomically when portal mounts
@@ -619,7 +641,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         el.classList.remove("is-front", "is-focused", "is-dragging");
         el.style.zIndex = String(14 - k);
         if (k === prevIdx || k < nextIdx) {
-          animateOne(el, liveTransform(el, k === prevIdx ? frontTransform : restTransform(k)), restTransform(k), 290, EASE_OUT);
+          animateOne(
+            el,
+            liveTransform(el, k === prevIdx ? frontTransform : restTransform(k)),
+            restTransform(k),
+            380,
+            EASE_CLICK_PULL_BEAT2,
+          );
         }
       });
       return;
@@ -657,26 +685,26 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         el.classList.toggle("is-focused", i === nextIdx);
         el.style.zIndex = String(14 - i);
       });
-      animateOne(coverEl, coverLive, `translateX(${-phys.nudge}px)`, 210, EASE_PULL);
+      animateOne(coverEl, coverLive, `translateX(${-phys.nudge}px)`, 290, EASE_CLICK_PULL_BEAT1);
       els.forEach((el, j) => {
         if (!el) return;
         if (j < nextIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 200, EASE_PULL);
+          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 280, EASE_CLICK_PULL_BEAT1);
         } else if (j > nextIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 200, EASE_OUT);
+          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 280, EASE_OUT);
         }
       });
       const targetEl = els[nextIdx];
       if (targetEl) {
         const apexTf = apexTransform(nextIdx, -1);
-        animateOne(targetEl, liveTransform(targetEl, restTransform(nextIdx)), apexTf, 210, EASE_PULL, 0, () => {
+        animateOne(targetEl, liveTransform(targetEl, restTransform(nextIdx)), apexTf, 290, EASE_CLICK_PULL_BEAT1, 0, () => {
           targetEl.style.zIndex = "30";
           targetEl.classList.add("is-front");
-          animateOne(targetEl, apexTf, frontTransform, 290, EASE_OUT);
-          animateOne(coverEl, `translateX(${-phys.nudge}px)`, "translateX(0px)", 290, EASE_OUT);
+          animateOne(targetEl, apexTf, frontTransform, 390, EASE_CLICK_PULL_BEAT2);
+          animateOne(coverEl, `translateX(${-phys.nudge}px)`, "translateX(0px)", 390, EASE_CLICK_PULL_BEAT2);
           els.forEach((el, i) => {
             if (!el) return;
-            if (i < nextIdx) animateOne(el, tuckTransform(i), restTransform(i), 290, EASE_OUT);
+            if (i < nextIdx) animateOne(el, tuckTransform(i), restTransform(i), 390, EASE_CLICK_PULL_BEAT2);
           });
         });
       }
@@ -688,13 +716,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         el.classList.add("is-fanned");
         el.classList.remove("is-focused");
       });
-      animateOne(coverEl, coverLive, `translateX(${-phys.nudge}px)`, 180, EASE_PULL);
+      animateOne(coverEl, coverLive, `translateX(${-phys.nudge}px)`, 270, EASE_RETURN_COVER);
       els.forEach((el, j) => {
         if (!el) return;
         if (j < prevIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 170, EASE_PULL);
+          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 260, EASE_RETURN_COVER);
         } else if (j > prevIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 170, EASE_OUT);
+          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 260, EASE_OUT);
         }
       });
       const prevEl = els[prevIdx];
@@ -702,13 +730,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         prevEl.style.zIndex = "30";
         prevEl.classList.add("is-front");
         const apexTf = apexTransform(prevIdx, -1);
-        animateOne(prevEl, liveTransform(prevEl, frontTransform), apexTf, 180, EASE_PULL, 0, () => {
+        animateOne(prevEl, liveTransform(prevEl, frontTransform), apexTf, 270, EASE_RETURN_BEAT1, 0, () => {
           prevEl.style.zIndex = String(14 - prevIdx);
           prevEl.classList.remove("is-front");
-          animateOne(prevEl, apexTf, restTransform(prevIdx), 230, EASE_OUT);
-          animateOne(coverEl, `translateX(${-phys.nudge}px)`, "translateX(0px)", 230, EASE_OUT);
+          animateOne(prevEl, apexTf, restTransform(prevIdx), 380, EASE_RETURN_BEAT2);
+          animateOne(coverEl, `translateX(${-phys.nudge}px)`, "translateX(0px)", 380, EASE_RETURN_BEAT2);
           els.forEach((el, j) => {
-            if (el && j < prevIdx) animateOne(el, tuckTransform(j), restTransform(j), 230, EASE_OUT);
+            if (el && j < prevIdx) animateOne(el, tuckTransform(j), restTransform(j), 380, EASE_RETURN_BEAT2);
           });
         });
       }
@@ -720,23 +748,23 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         el.classList.add("is-fanned");
         el.classList.toggle("is-focused", i === nextIdx);
       });
-      animateOne(coverEl, coverLive, `translateX(${-phys.nudge}px)`, 190, EASE_PULL);
+      animateOne(coverEl, coverLive, `translateX(${-phys.nudge}px)`, 280, EASE_RETURN_COVER);
       const prevEl = els[prevIdx];
       if (prevEl) {
         const prevReturnApex = apexTransform(prevIdx, +1);
         const prevMidTarget = prevIdx < nextIdx ? tuckTransform(prevIdx) : restTransform(prevIdx);
-        animateOne(prevEl, liveTransform(prevEl, frontTransform), prevReturnApex, 140, EASE_PULL, 0, () => {
+        animateOne(prevEl, liveTransform(prevEl, frontTransform), prevReturnApex, 230, EASE_RETURN_BEAT1, 0, () => {
           prevEl.style.zIndex = String(14 - prevIdx);
           prevEl.classList.remove("is-front");
-          animateOne(prevEl, prevReturnApex, prevMidTarget, 120, EASE_OUT);
+          animateOne(prevEl, prevReturnApex, prevMidTarget, 260, EASE_RETURN_BEAT2);
         });
       }
       els.forEach((el, j) => {
         if (!el || j === prevIdx || j === nextIdx) return;
         if (j < nextIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 190, EASE_PULL);
+          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 270, EASE_RETURN_COVER);
         } else {
-          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 190, EASE_OUT);
+          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 270, EASE_OUT);
         }
       });
       const nextEl = els[nextIdx];
@@ -744,14 +772,14 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         nextEl.style.zIndex = String(14 - nextIdx);
         nextEl.classList.remove("is-front");
         const nextApex = apexTransform(nextIdx, -1);
-        animateOne(nextEl, liveTransform(nextEl, restTransform(nextIdx)), nextApex, 210, EASE_PULL, 55, () => {
+        animateOne(nextEl, liveTransform(nextEl, restTransform(nextIdx)), nextApex, 280, EASE_CLICK_PULL_BEAT1, 90, () => {
           nextEl.style.zIndex = "30";
           nextEl.classList.add("is-front");
-          animateOne(nextEl, nextApex, frontTransform, 285, EASE_OUT);
-          animateOne(coverEl, `translateX(${-phys.nudge}px)`, "translateX(0px)", 285, EASE_OUT);
+          animateOne(nextEl, nextApex, frontTransform, 390, EASE_CLICK_PULL_BEAT2);
+          animateOne(coverEl, `translateX(${-phys.nudge}px)`, "translateX(0px)", 390, EASE_CLICK_PULL_BEAT2);
           els.forEach((el, i) => {
             if (!el) return;
-            if (i < nextIdx) animateOne(el, liveTransform(el, tuckTransform(i)), restTransform(i), 285, EASE_OUT);
+            if (i < nextIdx) animateOne(el, liveTransform(el, tuckTransform(i)), restTransform(i), 390, EASE_CLICK_PULL_BEAT2);
           });
         });
       }
@@ -771,7 +799,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   ]);
 
   const animateCoverToZero = useCallback(
-    (dur: number) => {
+    (dur: number, easing: string = EASE_OUT) => {
       const coverEl = heroCoverRef.current;
       if (!coverEl) return;
       const from = liveTransform(coverEl, "translateX(0px)");
@@ -784,7 +812,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       coverEl.style.transform = from;
       const anim = coverEl.animate(
         [{ transform: from }, { transform: "translateX(0px)" }],
-        { duration: dur, easing: EASE_OUT, fill: "forwards" },
+        { duration: dur, easing, fill: "forwards" },
       );
       anim.onfinish = () => {
         if (seq !== focusSeqRef.current) return;
@@ -825,6 +853,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
       const rotorTime = readRotorTime(el);
       const tilt = clamp(dx * 0.035, -10, 10);
+      drag.lastTiltDeg = tilt;
       const initialTransform = formatPortalTransform(
         startCenterX,
         startCenterY,
@@ -897,6 +926,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       const coverEl = heroCoverRef.current;
       const coverStartX = coverEl ? readLiveTranslateRotate(coverEl, 0, 0, 0).x : 0;
 
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       const drag: ActiveDragState = {
         pointerId: e.pointerId,
         pointerType: e.pointerType || "mouse",
@@ -919,14 +949,63 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         grabOffsetY: 0,
         lastCenterX: rect.left + rect.width / 2,
         lastCenterY: rect.top + rect.height / 2,
+        lastMoveTime: nowMs,
+        lastClientX: e.clientX,
+        lastClientY: e.clientY,
+        lastVx: 0,
+        lastVy: 0,
+        hasVelSample: false,
+        lastTiltDeg: startPose.rot,
         captured: false,
       };
       dragStateRef.current = drag;
+
+      let touchMoveAttached = false;
+      const onWindowTouchMove = (ev: TouchEvent) => {
+        const cur = dragStateRef.current;
+        if (!cur || cur.pointerType !== "touch" || cur.phase === "pending") return;
+        if (ev.cancelable) ev.preventDefault();
+      };
+
+      const ensureTouchMoveLock = () => {
+        if (touchMoveAttached || drag.pointerType !== "touch") return;
+        touchMoveAttached = true;
+        window.addEventListener("touchmove", onWindowTouchMove, { passive: false });
+      };
 
       const detach = () => {
         window.removeEventListener("pointermove", onWindowPointerMove);
         window.removeEventListener("pointerup", onWindowPointerUp);
         window.removeEventListener("pointercancel", onWindowPointerUp);
+        if (touchMoveAttached) {
+          touchMoveAttached = false;
+          window.removeEventListener("touchmove", onWindowTouchMove);
+        }
+      };
+
+      const computeMotionSample = (cur: ActiveDragState, clientX: number, clientY: number) => {
+        const t = typeof performance !== "undefined" ? performance.now() : Date.now();
+        const dt = clamp((t - cur.lastMoveTime) / 1000, 0.01, 0.08);
+        const rawVx = (clientX - cur.lastClientX) / dt;
+        const rawVy = (clientY - cur.lastClientY) / dt;
+        const vx = cur.hasVelSample ? cur.lastVx * 0.45 + rawVx * 0.55 : rawVx * 0.5;
+        const vy = cur.hasVelSample ? cur.lastVy * 0.45 + rawVy * 0.55 : rawVy * 0.5;
+        const dvx = cur.hasVelSample ? vx - cur.lastVx : vx * 0.4;
+        const dvy = cur.hasVelSample ? vy - cur.lastVy : vy * 0.4;
+        const ax = dvx / dt;
+        const ay = dvy / dt;
+        cur.lastMoveTime = t;
+        cur.lastClientX = clientX;
+        cur.lastClientY = clientY;
+        cur.lastVx = vx;
+        cur.lastVy = vy;
+        cur.hasVelSample = true;
+        return {
+          discAccelX: clamp(ax / 850, -18, 18),
+          discAccelY: clamp(ay / 850, -18, 18),
+          kickX: clamp(-dvx / 2200, -0.85, 0.85),
+          kickY: clamp(-dvy / 2200, -0.85, 0.85),
+        };
       };
 
       const onWindowPointerMove = (ev: PointerEvent) => {
@@ -940,21 +1019,10 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         if (cur.phase === "pending") {
           if (pullDist <= DRAG_THRESHOLD_PX) return;
 
-          // On touch devices, yield vertical gestures on fanned discs to native page scroll
-          if (
-            cur.pointerType === "touch" &&
-            !cur.wasFront &&
-            Math.abs(dy) > Math.abs(dx) * 1.4
-          ) {
-            detach();
-            detachWindowListenersRef.current = null;
-            dragStateRef.current = null;
-            return;
-          }
-
-          if (typeof cur.hitEl.setPointerCapture === "function") {
+          // Capture on HTML container (not SVG circle) for reliable Android Chrome touch dragging
+          if (typeof cur.el.setPointerCapture === "function") {
             try {
-              cur.hitEl.setPointerCapture(cur.pointerId);
+              cur.el.setPointerCapture(cur.pointerId);
               cur.captured = true;
             } catch {
               // Fall back cleanly to window listeners
@@ -969,22 +1037,30 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           document.body.classList.add("is-vinyl-dragging");
 
           if (cur.wasFront || pullDist >= PORTAL_THRESHOLD_PX) {
+            cur.phase = "portal";
+            ensureTouchMoveLock();
+            const sample = computeMotionSample(cur, ev.clientX, ev.clientY);
             enterPortalPhase(cur, ev.clientX, ev.clientY, dx);
+            pushLiquid(cur.idx, { ...sample, tiltDeg: cur.lastTiltDeg });
             return;
           }
           cur.phase = "pull";
+          ensureTouchMoveLock();
         }
 
         if (ev.cancelable) ev.preventDefault();
 
         if (cur.phase === "pull") {
+          const sample = computeMotionSample(cur, ev.clientX, ev.clientY);
           if (pullDist >= PORTAL_THRESHOLD_PX) {
             enterPortalPhase(cur, ev.clientX, ev.clientY, dx);
+            pushLiquid(cur.idx, { ...sample, tiltDeg: cur.lastTiltDeg });
             return;
           }
           const scale = cur.liveScale || 1;
           cur.el.style.zIndex = String(14 - cur.idx);
           cur.el.style.transform = `translateX(${cur.startTx + dx / scale}px) translateY(${cur.startTy + dy / scale}px) rotate(${cur.startRot}deg) scale(1)`;
+          pushLiquid(cur.idx, { ...sample, tiltDeg: cur.startRot });
           const cov = heroCoverRef.current;
           if (cov) {
             clearElementAnims(cov);
@@ -995,11 +1071,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         }
 
         if (cur.phase === "portal") {
+          const sample = computeMotionSample(cur, ev.clientX, ev.clientY);
           const cx = ev.clientX + cur.grabOffsetX;
           const cy = ev.clientY + cur.grabOffsetY;
           cur.lastCenterX = cx;
           cur.lastCenterY = cy;
           const tilt = clamp(dx * 0.035, -10, 10);
+          cur.lastTiltDeg = tilt;
           const tf = formatPortalTransform(
             cx,
             cy,
@@ -1011,6 +1089,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           if (portalElRef.current) {
             portalElRef.current.style.transform = tf;
           }
+          pushLiquid(cur.idx, { ...sample, tiltDeg: tilt });
           if (cur.wasFront) {
             const cov = heroCoverRef.current;
             const stEl = stageRef.current;
@@ -1043,9 +1122,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         dragStateRef.current = null;
         document.body.classList.remove("is-vinyl-dragging");
 
-        if (cur.captured && typeof cur.hitEl.releasePointerCapture === "function") {
+        if (cur.captured && typeof cur.el.releasePointerCapture === "function") {
           try {
-            cur.hitEl.releasePointerCapture(cur.pointerId);
+            cur.el.releasePointerCapture(cur.pointerId);
           } catch {
             // Ignore already released capture
           }
@@ -1058,7 +1137,20 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         scheduleClearJustDragged();
         cur.el.classList.remove("is-dragging");
 
+        // Inertial deceleration kick on release so liquid continues sloshing naturally
+        const releaseKickX = clamp(cur.lastVx / 550, -2.5, 2.5);
+        const releaseKickY = clamp(cur.lastVy / 550, -2.5, 2.5);
+        const releaseAccelX = clamp(-cur.lastVx / 160, -16, 16);
+        const releaseAccelY = clamp(-cur.lastVy / 160, -16, 16);
+
         if (cur.phase === "pull") {
+          pushLiquid(cur.idx, {
+            discAccelX: releaseAccelX,
+            discAccelY: releaseAccelY,
+            tiltDeg: 0,
+            kickX: releaseKickX,
+            kickY: releaseKickY,
+          });
           const targetRest = restTransformRef.current(cur.idx);
           const fromTf = liveTransform(cur.el, cur.el.style.transform || targetRest);
           const seq = focusSeqRef.current;
@@ -1068,19 +1160,29 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           if (canAnimate(cur.el)) {
             const anim = cur.el.animate(
               [{ transform: fromTf }, { transform: targetRest }],
-              { duration: 220, easing: EASE_OUT, fill: "forwards" },
+              { duration: 310, easing: EASE_RETURN_BEAT2, fill: "forwards" },
             );
             anim.onfinish = () => {
               if (seq !== focusSeqRef.current) return;
               cur.el.style.transform = targetRest;
               clearElementAnims(cur.el);
+              pushLiquid(cur.idx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
             };
           } else {
             cur.el.style.transform = targetRest;
+            pushLiquid(cur.idx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
           }
-          animateCoverToZero(220);
+          animateCoverToZero(310, EASE_RETURN_BEAT2);
           return;
         }
+
+        pushLiquid(cur.idx, {
+          discAccelX: releaseAccelX,
+          discAccelY: releaseAccelY,
+          tiltDeg: 0,
+          kickX: releaseKickX,
+          kickY: releaseKickY,
+        });
 
         // Phase B release: if dragging a foreground disc to the right side, tuck back into sleeve; otherwise land in front
         const targetIdx = cur.idx;
@@ -1138,7 +1240,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             apexCenterX - cur.lastCenterX,
             apexCenterY - cur.lastCenterY,
           );
-          const beat1Dur = Math.round(clamp(200 + distToApex * 0.14, 210, 310));
+          const beat1Dur = Math.round(clamp(280 + distToApex * 0.16, 290, 400));
 
           const cov = heroCoverRef.current;
           if (cov) {
@@ -1148,7 +1250,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             if (canAnimate(cov)) {
               const covAnim = cov.animate(
                 [{ transform: covFrom }, { transform: `translateX(${-curPhysNow.nudge}px)` }],
-                { duration: 170, easing: EASE_PULL, fill: "forwards" },
+                { duration: 280, easing: EASE_RETURN_COVER, fill: "forwards" },
               );
               covAnim.onfinish = () => {
                 if (landSeq !== landingSeqRef.current) return;
@@ -1169,8 +1271,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             other.style.transform = from;
             if (canAnimate(other)) {
               const a = other.animate([{ transform: from }, { transform: to }], {
-                duration: 170,
-                easing: EASE_PULL,
+                duration: 280,
+                easing: EASE_RETURN_COVER,
                 fill: "forwards",
               });
               a.onfinish = () => {
@@ -1250,24 +1352,26 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               }
             };
 
-            // Beat 2: slide cleanly behind cover/front discs into resting fanned slot
+            // Beat 2: calm slide behind cover/front discs into resting fanned slot
             if (canAnimate(targetEl)) {
               const slideAnim = targetEl.animate(
                 [{ transform: apexStageTf }, { transform: restStageTf }],
-                { duration: 230, easing: EASE_OUT, fill: "forwards" },
+                { duration: 420, easing: EASE_RETURN_BEAT2, fill: "forwards" },
               );
               slideAnim.onfinish = () => {
                 if (activeFocusSeq !== focusSeqRef.current) return;
                 targetEl.style.transform = restStageTf;
                 clearElementAnims(targetEl);
                 restoreTargetStyle();
+                pushLiquid(targetIdx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
               };
             } else {
               targetEl.style.transform = restStageTf;
               restoreTargetStyle();
+              pushLiquid(targetIdx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
             }
 
-            animateCoverToZero(230);
+            animateCoverToZero(420, EASE_RETURN_BEAT2);
             allDiscs.forEach((other, j) => {
               if (!other || j >= targetIdx) return;
               const from = liveTransform(other, tuckTransform(j));
@@ -1276,8 +1380,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               other.style.transform = from;
               if (canAnimate(other)) {
                 const a = other.animate([{ transform: from }, { transform: to }], {
-                  duration: 230,
-                  easing: EASE_OUT,
+                  duration: 420,
+                  easing: EASE_RETURN_BEAT2,
                   fill: "forwards",
                 });
                 a.onfinish = () => {
@@ -1303,7 +1407,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               { transform: releaseTransform, filter: liftedFilter },
               { transform: apexPortalTf, filter: restShadowFilter },
             ],
-            { duration: beat1Dur, easing: EASE_OUT, fill: "forwards" },
+            { duration: beat1Dur, easing: EASE_RETURN_BEAT1, fill: "forwards" },
           );
           portalAnimRef.current = anim;
           anim.onfinish = finishReturnToSleeve;
@@ -1323,7 +1427,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         );
         const landedFrontFilter = formatDropShadow(0, 24, 36, 0.74, liveScaleNow);
         const dist = Math.hypot(frontCenterX - cur.lastCenterX, frontCenterY - cur.lastCenterY);
-        const dur = Math.round(clamp(300 + dist * 0.18, 320, 440));
+        const dur = Math.round(clamp(360 + dist * 0.2, 380, 520));
 
         // Pre-warm hidden target disc with transition disabled to avoid any shadow/opacity flash on swap
         clearElementAnims(targetEl);
@@ -1334,7 +1438,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         targetEl.classList.remove("is-dragging");
         targetEl.style.opacity = "1";
 
-        animateCoverToZero(290);
+        animateCoverToZero(380, EASE_CLICK_PULL_BEAT2);
 
         if (activeDiscIdxRef.current !== targetIdx) {
           dragLandingIdxRef.current = targetIdx;
@@ -1392,6 +1496,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           landingDiscIdxRef.current = -1;
           landingReturningToSleeveRef.current = false;
           dragLandingIdxRef.current = -1;
+          pushLiquid(targetIdx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
           if (isMountedRef.current) {
             setDragPortal(null);
           }
@@ -1410,7 +1515,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             { transform: releaseTransform, filter: liftedFilter },
             { transform: landTransform, filter: landedFrontFilter },
           ],
-          { duration: dur, easing: EASE_OUT, fill: "forwards" },
+          { duration: dur, easing: EASE_CLICK_PULL_BEAT2, fill: "forwards" },
         );
         portalAnimRef.current = anim;
         anim.onfinish = finishLanding;
@@ -1429,9 +1534,35 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       clearJustDraggedTimer,
       enterPortalPhase,
       heroCoverRef,
+      pushLiquid,
       scheduleClearJustDragged,
       tuckTransform,
     ],
+  );
+
+  const handleDiscPointerMove = useCallback(
+    (i: number, e: ReactPointerEvent<SVGCircleElement>) => {
+      if (dragStateRef.current || e.pointerType === "touch") return;
+      if (discSpecsRef.current[i]?.finish !== "liquid") return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const prev = hoverLiquidRef.current;
+      if (!prev || prev.idx !== i || now - prev.t > 180) {
+        hoverLiquidRef.current = { idx: i, x: e.clientX, y: e.clientY, t: now };
+        return;
+      }
+      const dt = clamp((now - prev.t) / 1000, 0.012, 0.12);
+      const vx = (e.clientX - prev.x) / dt;
+      const vy = (e.clientY - prev.y) / dt;
+      hoverLiquidRef.current = { idx: i, x: e.clientX, y: e.clientY, t: now };
+      if (Math.hypot(vx, vy) < 18) return;
+      pushLiquid(i, {
+        discAccelX: clamp(-vx / 360, -4.5, 4.5),
+        discAccelY: clamp(-vy / 360, -4.5, 4.5),
+        kickX: clamp(vx / 1800, -0.5, 0.5),
+        kickY: clamp(vy / 1800, -0.5, 0.5),
+      });
+    },
+    [pushLiquid],
   );
 
   const retractDiscs = useCallback((): Promise<void> => {
@@ -1588,6 +1719,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                   disc={disc}
                   uid={`${releaseId}-${i}`}
                   discIdx={i}
+                  paused={dragPortal?.idx === i}
                   onHitClick={() => {
                     if (isClosing || isRetractingRef.current) return;
                     if (justDraggedRef.current) {
@@ -1598,6 +1730,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                     onSelectDisc(activeDiscIdx === i ? -1 : i);
                   }}
                   onHitPointerDown={(e) => handleDiscPointerDown(i, e)}
+                  onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
                 />
               </div>
             );
