@@ -105,6 +105,29 @@ export function buildReleaseGradientStyle(palette: CoverPaletteInfo | null): CSS
   };
 }
 
+export function buildMobileSheetGradientStyle(palette: CoverPaletteInfo | null): CSSProperties {
+  if (palette) {
+    return {
+      backgroundColor: "#15120f",
+      backgroundImage: [
+        "linear-gradient(180deg, rgba(10, 9, 8, 0.16) 0%, rgba(10, 9, 8, 0.36) 100%)",
+        `radial-gradient(ellipse 84% 72% at 22% 18%, ${palette.primary}99 0%, transparent 72%)`,
+        `radial-gradient(ellipse 76% 68% at 88% 78%, ${palette.secondary}66 0%, transparent 68%)`,
+        `linear-gradient(155deg, ${palette.primary} 0%, ${palette.secondary} 62%, #15120f 100%)`,
+      ].join(", "),
+    };
+  }
+  return {
+    backgroundColor: "#15120f",
+    backgroundImage: [
+      "linear-gradient(180deg, rgba(10, 9, 8, 0.16) 0%, rgba(10, 9, 8, 0.36) 100%)",
+      "radial-gradient(ellipse 84% 72% at 22% 18%, rgba(214, 160, 84, 0.30) 0%, transparent 72%)",
+      "radial-gradient(ellipse 76% 68% at 88% 78%, rgba(148, 107, 69, 0.18) 0%, transparent 68%)",
+      "linear-gradient(155deg, #2b2117 0%, #15120f 100%)",
+    ].join(", "),
+  };
+}
+
 export function buildPackagingThemeVars(palette: CoverPaletteInfo | null): CSSProperties {
   const defaultVars = {
     "--pkg-dark": "#1b1612",

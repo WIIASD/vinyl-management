@@ -408,7 +408,10 @@ export function WantlistPage({
       )}
 
       {/* Flat editorial utility strip */}
-      <div className="space-y-3 border-b border-ink/[0.1] pb-4">
+      <div
+        data-testid="wantlist-utility-bar"
+        className="sticky-utility-bar sticky top-0 z-10 -mx-4 space-y-3 border-b border-ink/[0.1] px-4 pb-3 pt-2.5 sm:-mx-9 sm:px-9"
+      >
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />

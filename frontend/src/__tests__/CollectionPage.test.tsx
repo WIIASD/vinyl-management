@@ -553,6 +553,9 @@ describe("CollectionPage", () => {
 
       await user.click(document.body);
       expect(dialog).not.toHaveClass("is-open");
+
+      const utilityBar = screen.getByTestId("collection-utility-bar");
+      expect(utilityBar).toHaveClass("sticky", "top-0");
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
