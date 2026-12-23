@@ -8,6 +8,7 @@ export type VinylFinish =
   | "translucent"
   | "splatter"
   | "swirl"
+  | "striped"
   | "smoke"
   | "split"
   | "metallic"
@@ -303,7 +304,8 @@ function detectFinish(text: string, colorCount: number): VinylFinish {
   if (/\bgalaxy\b/.test(l)) return "galaxy";
   if (/\bsplatter\b/.test(l)) return "splatter";
   if (/\b(smok(?:e|y)|haze|fog)\b/.test(l)) return "smoke";
-  if (/\b(swirl|marble|striped)\b/.test(l)) return "swirl";
+  if (/\bstriped\b/.test(l)) return "striped";
+  if (/\b(swirl|marbled?)\b/.test(l)) return "swirl";
   if (/\bsplit\b/.test(l)) return "split";
   if (/\b(metallic|gold\s+metallic|silver\s+nugget|brushed|copper)\b/.test(l)) return "metallic";
   if (/\b(translucent|transparent|transparant|clear)\b/.test(l)) return "translucent";
@@ -446,16 +448,21 @@ function buildDiscFromText(rawText: string, index: number): VinylDiscSpec {
 function splitMultiDiscColorString(rawText: string, qty: number): string[] | null {
   if (qty <= 1) return null;
   const trimmed = rawText.replace(/\([^)]*\)/g, "").trim();
-  // Avoid splitting single-disc multi-color descriptions like "Red w/ Yellow Splatter"
-  if (/\b(splatter|swirl|split|smoke|liquid|with|w\/)\b/i.test(trimmed)) return null;
+  // Avoid splitting single-disc multi-color descriptions like "Red w/ Yellow Splatter" or "Red/Black/White Striped"
+  if (/\b(with|w\/)\b/i.test(trimmed)) return null;
   const parts = trimmed
     .split(/\s*(?:\/|&|\band\b)\s*/i)
     .map((p) => p.trim())
     .filter(Boolean);
-  if (parts.length >= 2 && parts.every((p) => extractMatchedColors(p).length > 0)) {
-    return Array.from({ length: qty }, (_, idx) => parts[idx % parts.length]);
+  if (parts.length < 2 || !parts.every((p) => extractMatchedColors(p).length > 0)) {
+    return null;
   }
-  return null;
+  const finishRe = /\b(splatter|swirl|striped|marbled?|galaxy|split|smoke|liquid)\b/i;
+  if (finishRe.test(trimmed)) {
+    // Allow splitting when every segment declares its own finish (e.g. "Yellow Marble / Blue Marble")
+    if (!parts.every((p) => finishRe.test(p))) return null;
+  }
+  return Array.from({ length: qty }, (_, idx) => parts[idx % parts.length]);
 }
 
 export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
