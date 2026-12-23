@@ -10,6 +10,8 @@ export type VinylPackaging = VinylPackagingType;
 
 export type VinylFinish = VinylFinishType;
 
+export type VinylSize = "12in" | "10in" | "7in";
+
 export interface PressingFinishOption {
   value: VinylFinish;
   label: string;
@@ -200,6 +202,7 @@ export interface VinylDiscSpec {
 
 export interface VinylPressingSpec {
   packaging: VinylPackaging;
+  size: VinylSize;
   shortPkg: string;
   label: string;
   discCount: number;
@@ -703,25 +706,94 @@ function inferPackaging(discCount: number, isBoxSetHint: boolean): VinylPackagin
   return "1lp";
 }
 
-function buildPressingSpec(packaging: VinylPackaging, discs: VinylDiscSpec[]): VinylPressingSpec {
+export function inferVinylSize(formats: FormatInfo[]): VinylSize {
+  const vinylEntries = formats.filter(
+    (f) => !f.name || /vinyl|lp|12"|10"|7"/i.test(f.name),
+  );
+  if (vinylEntries.length === 0) return "12in";
+
+  let has12 = false;
+  let has10 = false;
+  let has7 = false;
+
+  for (const entry of vinylEntries) {
+    const tokens = [entry.name, ...(entry.descriptions ?? []), entry.text]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .join(" ");
+    const is12 = /\b12(?:"|\s*-?\s*inch|\s*in\b)|\bLP\b/i.test(tokens);
+    const is10 = /\b10(?:"|\s*-?\s*inch|\s*in\b)/i.test(tokens);
+    const is7 = /\b7(?:"|\s*-?\s*inch|\s*in\b)/i.test(tokens);
+    if (is12) {
+      has12 = true;
+    } else if (is10) {
+      has10 = true;
+    } else if (is7) {
+      has7 = true;
+    } else {
+      has12 = true;
+    }
+  }
+
+  if (has12) return "12in";
+  if (has10) return "10in";
+  if (has7) return "7in";
+  return "12in";
+}
+
+function buildPressingSpec(
+  packaging: VinylPackaging,
+  discs: VinylDiscSpec[],
+  size: VinylSize = "12in",
+): VinylPressingSpec {
   const discCount = discs.length;
-  const shortPkg = packaging === "boxset" ? `${discCount}LP BOX` : `${discCount}LP`;
-  const label =
-    packaging === "boxset"
-      ? `${discCount}LP Box Set`
-      : packaging === "3lp"
-        ? "3LP Trifold"
-        : packaging === "2lp"
-          ? "2LP Gatefold"
-          : "Single LP";
-  return { packaging, shortPkg, label, discCount, isBoxSet: packaging === "boxset", discs };
+  let shortPkg: string;
+  let label: string;
+  if (size === "7in") {
+    shortPkg =
+      packaging === "boxset"
+        ? `${discCount}×7" BOX`
+        : discCount === 1
+          ? '7"'
+          : `${discCount}×7"`;
+    label =
+      packaging === "boxset"
+        ? `${discCount}×7" Box Set`
+        : discCount === 1
+          ? '7" Single'
+          : `${discCount}×7" Set`;
+  } else if (size === "10in") {
+    shortPkg =
+      packaging === "boxset"
+        ? `${discCount}×10" BOX`
+        : discCount === 1
+          ? '10"'
+          : `${discCount}×10"`;
+    label =
+      packaging === "boxset"
+        ? `${discCount}×10" Box Set`
+        : discCount === 1
+          ? '10" Record'
+          : `${discCount}×10" Set`;
+  } else {
+    shortPkg = packaging === "boxset" ? `${discCount}LP BOX` : `${discCount}LP`;
+    label =
+      packaging === "boxset"
+        ? `${discCount}LP Box Set`
+        : packaging === "3lp"
+          ? "3LP Trifold"
+          : packaging === "2lp"
+            ? "2LP Gatefold"
+            : "Single LP";
+  }
+  return { packaging, size, shortPkg, label, discCount, isBoxSet: packaging === "boxset", discs };
 }
 
 export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
   const isBoxSet = hasBoxSetHint(formats);
+  const size = inferVinylSize(formats);
 
   const vinylEntries = formats.filter(
-    (f) => !f.name || /vinyl|lp|12"|7"/i.test(f.name),
+    (f) => !f.name || /vinyl|lp|12"|10"|7"/i.test(f.name),
   );
 
   const expanded: VinylDiscSpec[] = [];
@@ -767,7 +839,7 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
   const discs =
     expanded.length > 0 ? expanded.slice(0, 8) : [{ ...CLASSIC_BLACK_DISC }];
   const packaging = inferPackaging(discs.length, isBoxSet);
-  return buildPressingSpec(packaging, discs);
+  return buildPressingSpec(packaging, discs, size);
 }
 
 export function resolveVinylPressing(
@@ -786,7 +858,7 @@ export function resolveVinylPressing(
     labelColor: d.label_color || LABEL_COLORS[idx % LABEL_COLORS.length],
   }));
   const packaging = override.packaging ?? inferPackaging(discs.length, hasBoxSetHint(formats));
-  return buildPressingSpec(packaging, discs);
+  return buildPressingSpec(packaging, discs, inferVinylSize(formats));
 }
 
 export function partitionTracksByDisc(

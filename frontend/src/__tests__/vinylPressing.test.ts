@@ -1,10 +1,12 @@
 import { render } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { ReleaseCard } from "../components/ReleaseCard";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
   computeDiscLayout,
+  inferVinylSize,
   parseVinylPressing,
   partitionTracksByDisc,
   PKG_PHYSICS,
@@ -635,5 +637,70 @@ describe("vinylPressing", () => {
     );
     expect(picFallback.container.querySelector("svg")?.getAttribute("data-finish")).toBe("picture");
     expect(picFallback.container.innerHTML).not.toContain("-lbl-paper");
+  });
+
+  it("infers physical 7-inch and 10-inch shelf sizes while keeping 2LP + bonus 7-inch sets at 12-inch", () => {
+    const sevenInch = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Purple", descriptions: ['7"', "45 RPM"] },
+    ]);
+    expect(sevenInch.size).toBe("7in");
+    expect(sevenInch.shortPkg).toBe('7"');
+    expect(sevenInch.label).toBe('7" Single');
+
+    const tenInch = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['10"', "EP"] },
+    ]);
+    expect(tenInch.size).toBe("10in");
+    expect(tenInch.shortPkg).toBe('10"');
+    expect(tenInch.label).toBe('10" Record');
+
+    // Mixed 2LP + bonus 7" single stays 12in so the full jacket isn't shrunk on the shelf
+    const mixedBonusSeven = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP", "Album", "Stereo"] },
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "45 RPM", "Single"] },
+    ]);
+    expect(mixedBonusSeven.size).toBe("12in");
+    expect(mixedBonusSeven.shortPkg).toBe("3LP");
+
+    // 12" Single stays 12in
+    expect(
+      inferVinylSize([{ name: "Vinyl", qty: "1", text: null, descriptions: ['12"', "Single"] }]),
+    ).toBe("12in");
+
+    // ReleaseCard tags 7" and 12" sleeves with matching data-vinyl-size and CSS class
+    const rendered7 = render(
+      createElement(ReleaseCard, {
+        item: {
+          release_id: 29144494,
+          title: "Celeste Classic 2: Lani's Trek",
+          cover_image: null,
+          thumb: null,
+          formats: [{ name: "Vinyl", qty: "1", text: "Purple", descriptions: ['7"', "45 RPM"] }],
+        },
+        onSelect: () => {},
+      }),
+    );
+    const btn7 = rendered7.container.querySelector("button[data-release-card='29144494']");
+    expect(btn7?.getAttribute("data-vinyl-size")).toBe("7in");
+    expect(btn7?.className).toContain("sleeve-size-7in");
+
+    const rendered12 = render(
+      createElement(ReleaseCard, {
+        item: {
+          release_id: 30044794,
+          title: "Mugen Train OST",
+          cover_image: null,
+          thumb: null,
+          formats: [
+            { name: "Vinyl", qty: "2", text: null, descriptions: ["LP", "Album"] },
+            { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "Single"] },
+          ],
+        },
+        onSelect: () => {},
+      }),
+    );
+    const btn12 = rendered12.container.querySelector("button[data-release-card='30044794']");
+    expect(btn12?.getAttribute("data-vinyl-size")).toBe("12in");
+    expect(btn12?.className).toContain("sleeve-size-12in");
   });
 });

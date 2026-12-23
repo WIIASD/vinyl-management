@@ -106,6 +106,14 @@
     box-shadow 240ms ease;
 }
 
+.sleeve-card.sleeve-size-10in .sleeve-frame {
+  width: 84%;
+}
+
+.sleeve-card.sleeve-size-7in .sleeve-frame {
+  width: 64%;
+}
+
 .sleeve-art-clip {
   position: relative;
   z-index: 2;

@@ -1,4 +1,5 @@
 import { memo, type MouseEvent } from "react";
+import { inferVinylSize } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
 import type {
   FormatInfo,
@@ -61,10 +62,13 @@ export const ReleaseCard = memo(function ReleaseCard({
     onSelect(item.release_id);
   };
 
+  const vinylSize = inferVinylSize(item.formats);
+
   return (
     <button
       type="button"
       data-release-card={item.release_id}
+      data-vinyl-size={vinylSize}
       aria-label={item.title}
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : undefined}
@@ -74,7 +78,7 @@ export const ReleaseCard = memo(function ReleaseCard({
         }
       }}
       onClick={handleClick}
-      className="release-card sleeve-card group"
+      className={`release-card sleeve-card sleeve-size-${vinylSize} group`}
     >
       <div data-transition-cover className="sleeve-frame">
         <div className="sleeve-art-clip">
