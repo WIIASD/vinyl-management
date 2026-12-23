@@ -25,6 +25,7 @@ import {
   buildReleaseGradientStyle,
 } from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
 import {
   partitionTracksByDisc,
   PKG_PHYSICS,
@@ -33,6 +34,7 @@ import {
 } from "../lib/vinylPressing";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin } from "../types";
+import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
 
@@ -262,6 +264,11 @@ export function ShowcaseReleaseDetail({
   }, [pressing.packaging]);
 
   const isMobileViewport = viewportWidth < 640;
+  const previewAudio = useTrackPreviewAudio(releaseId, isClosing);
+  const hasAnyPreview = useMemo(
+    () => release.tracklist.some((t) => Boolean(t.preview_url)),
+    [release.tracklist],
+  );
   const isDiscFocused = activeDiscIdx !== -1;
   const targetSheetOpen = isDiscFocused && !isClosing && siblingExitDir === null;
   const targetChromeCollapsed = targetSheetOpen && isMobileViewport;
@@ -837,67 +844,14 @@ export function ShowcaseReleaseDetail({
     );
   };
 
-  const renderTracklistBody = () => {
-    if (shownSides.length > 0) {
-      return (
-        <div className="space-y-4">
-          {shownSides.map((group) => (
-            <div key={group.side}>
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
-                {group.side}
-              </div>
-              <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
-                {group.tracks.map((t, i) => (
-                  <div
-                    key={`${group.side}-${i}`}
-                    className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
-                  >
-                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
-                      {t.position}
-                    </span>
-                    <span className="truncate">{t.title}</span>
-                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-                      {t.duration}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    return release.tracklist.length > 0 ? (
-      <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
-        {release.tracklist.map((t, i) =>
-          t.type === "heading" ? (
-            <div
-              key={i}
-              className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
-            >
-              {t.title}
-            </div>
-          ) : (
-            <div
-              key={i}
-              className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
-            >
-              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
-                {t.position}
-              </span>
-              <span className="truncate">{t.title}</span>
-              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-                {t.duration}
-              </span>
-            </div>
-          ),
-        )}
-      </div>
-    ) : (
-      <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">No tracklist metadata available.</p>
-    );
-  };
+  const renderTracklistBody = () => (
+    <TracklistView
+      mode={shownSides.length > 0 ? "sides" : "flat"}
+      sides={shownSides}
+      tracklist={release.tracklist}
+      preview={previewAudio}
+    />
+  );
 
   return (
     <div
@@ -1031,6 +985,7 @@ export function ShowcaseReleaseDetail({
               isClosing={isClosing || siblingExitDir !== null}
               animateMetaClass={metaAnimClass}
               focusedMode={sheetOpen}
+              isPlayingPreview={previewAudio.isPlaying}
               onPortalFlightChange={setPortalFlightActive}
             />
           </div>
@@ -1091,6 +1046,12 @@ export function ShowcaseReleaseDetail({
                 </div>
 
                 {renderDiscSwitcher("focused")}
+
+                {hasAnyPreview && (
+                  <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
+                    30s Preview
+                  </div>
+                )}
 
                 <div className="border-t border-[rgba(246,241,232,0.12)] pt-3">
                   {renderTracklistBody()}
@@ -1187,9 +1148,14 @@ export function ShowcaseReleaseDetail({
               <div className={`mt-6 space-y-6 ${bodyAnimClass}`}>
                 <section>
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
+                    <h2 className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
                       <Music2 className="h-3.5 w-3.5 text-[var(--detail-accent)]" />
-                      Tracklist
+                      <span>Tracklist</span>
+                      {hasAnyPreview && (
+                        <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px text-[8.8px] tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
+                          30s Preview
+                        </span>
+                      )}
                     </h2>
                     {renderDiscSwitcher("inline")}
                   </div>

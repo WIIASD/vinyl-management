@@ -14,12 +14,14 @@ import type {
   PreorderStatus,
   PressingOverrideInput,
   PressingOverrideResponse,
+  PreviewStatusResponse,
   PurchaseInput,
   PurchaseRecord,
   ReceiptDetailsUpdateInput,
   ReleaseDetail,
   ReleaseReceiptRecord,
   ReleaseSeriesResponse,
+  ResolvePreviewResponse,
   ScreenshotTriageResponse,
   SeriesAutoTagResponse,
   SeriesMediaType,
@@ -400,4 +402,14 @@ export const api = {
   getShowcaseStatus: () => request<ShowcaseStatusResponse>("/api/showcase/status"),
   triggerShowcaseExport: () =>
     request<ShowcaseStatusResponse>("/api/showcase/export", { method: "POST" }),
+
+  getPreviewStatus: () => request<PreviewStatusResponse>("/api/previews/status"),
+  resolveReleasePreviews: (releaseId: number) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/resolve`, {
+      method: "POST",
+    }),
+  triggerPreviewBackfill: (force = false) =>
+    request<PreviewStatusResponse>(`/api/previews/backfill?force=${force}`, {
+      method: "POST",
+    }),
 };

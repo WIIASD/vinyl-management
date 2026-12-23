@@ -1,0 +1,140 @@
+import { Loader2, Pause, Play } from "lucide-react";
+import type { DiscSideGroup } from "../lib/vinylPressing";
+import { formatPreviewTime, type TrackPreviewState } from "../lib/useTrackPreviewAudio";
+import type { TrackItem } from "../types";
+
+interface TracklistViewProps {
+  mode: "sides" | "flat";
+  sides?: DiscSideGroup[];
+  tracklist?: TrackItem[];
+  preview?: TrackPreviewState;
+  emptyText?: string;
+}
+
+function makeTrackKey(prefix: string, t: TrackItem, idx: number): string {
+  return `${prefix}:${t.position}:${t.title}:${idx}`;
+}
+
+export function TracklistView({
+  mode,
+  sides = [],
+  tracklist = [],
+  preview,
+  emptyText = "No tracklist metadata available.",
+}: TracklistViewProps) {
+  const renderRow = (t: TrackItem, key: string) => {
+    const hasPreview = Boolean(preview && t.preview_url);
+    const isActive = Boolean(preview && preview.playingKey === key);
+    const isPlaying = isActive && Boolean(preview?.isPlaying);
+    const isLoading = isActive && Boolean(preview?.isLoading);
+    const isError = Boolean(preview && preview.errorKey === key);
+
+    return (
+      <li
+        key={key}
+        data-track-row={key}
+        data-preview-active={isActive ? "true" : undefined}
+        className={`relative grid grid-cols-[26px_28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[13.5px] transition-colors ${
+          isActive
+            ? "bg-[rgba(246,241,232,0.05)] text-[#f6f1e8]"
+            : "text-[rgba(246,241,232,0.92)]"
+        }`}
+      >
+        <div className="flex h-6 w-6 items-center justify-center">
+          {hasPreview && preview && t.preview_url ? (
+            <button
+              type="button"
+              data-preview-btn
+              aria-label={isPlaying ? `Pause ${t.title}` : `Preview ${t.title}`}
+              aria-pressed={isPlaying}
+              title={
+                isError
+                  ? "Preview unavailable"
+                  : isPlaying
+                    ? "Pause 30s preview"
+                    : "Play 30s preview"
+              }
+              onClick={() => preview.toggleTrack(key, t.preview_url!, t.title)}
+              className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.94] ${
+                isActive
+                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)] text-[#15120f]"
+                  : "border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.82)] hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+              }`}
+            >
+              {isLoading ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="h-3 w-3 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-3 w-3 fill-current" />
+              )}
+            </button>
+          ) : null}
+        </div>
+        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+          {t.position}
+        </span>
+        <span className={`truncate ${isActive ? "font-medium text-[var(--detail-accent)]" : ""}`}>
+          {t.title}
+        </span>
+        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
+          {isActive && preview
+            ? `${formatPreviewTime(preview.currentTime)} / ${formatPreviewTime(preview.duration)}`
+            : isError
+              ? "Err"
+              : t.duration}
+        </span>
+        {isActive && preview && (
+          <span
+            aria-hidden="true"
+            data-preview-progress
+            className="pointer-events-none absolute bottom-0 left-0 right-0 h-[1.5px] bg-[rgba(246,241,232,0.12)]"
+          >
+            <span
+              className="block h-full origin-left bg-[var(--detail-accent)] transition-transform duration-150 ease-linear"
+              style={{ transform: `scaleX(${preview.progress.toFixed(4)})` }}
+            />
+          </span>
+        )}
+      </li>
+    );
+  };
+
+  if (mode === "sides" && sides.length > 0) {
+    return (
+      <div className="space-y-4">
+        {sides.map((group) => (
+          <div key={group.side}>
+            <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+              {group.side}
+            </div>
+            <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
+              {group.tracks.map((t, i) => renderRow(t, makeTrackKey(group.side, t, i)))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (tracklist.length === 0) {
+    return <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">{emptyText}</p>;
+  }
+
+  return (
+    <ul className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+      {tracklist.map((t, i) =>
+        t.type === "heading" ? (
+          <li
+            key={`h-${i}`}
+            className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
+          >
+            {t.title}
+          </li>
+        ) : (
+          renderRow(t, makeTrackKey("flat", t, i))
+        ),
+      )}
+    </ul>
+  );
+}

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.db import VinylStore, utc_now_iso
+from app.services.preview_service import is_valid_preview_url
 from app.services.valuation import extract_clean_artists, extract_format_tags
 
 logger = logging.getLogger(__name__)
@@ -128,24 +129,31 @@ def _sanitize_formats(raw_formats: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _sanitize_tracklist(raw_tracklist: Any) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
+def _sanitize_tracklist(
+    raw_tracklist: Any,
+    previews_by_index: dict[int, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     if not isinstance(raw_tracklist, list):
         return out
-    for tr in raw_tracklist:
+    for idx, tr in enumerate(raw_tracklist):
         if not isinstance(tr, dict):
             continue
         title = str(tr.get("title") or "").strip()
         if not title:
             continue
-        out.append(
-            {
-                "position": str(tr.get("position") or "").strip(),
-                "title": title,
-                "duration": str(tr.get("duration") or "").strip(),
-                "type": str(tr.get("type") or "track").strip() or "track",
-            }
-        )
+        entry: dict[str, Any] = {
+            "position": str(tr.get("position") or "").strip(),
+            "title": title,
+            "duration": str(tr.get("duration") or "").strip(),
+            "type": str(tr.get("type") or "track").strip() or "track",
+        }
+        if previews_by_index and entry["type"] != "heading":
+            pv = previews_by_index.get(idx)
+            url = str(pv.get("preview_url") or "").strip() if pv else ""
+            if is_valid_preview_url(url):
+                entry["preview_url"] = url
+        out.append(entry)
     return out
 
 
@@ -214,6 +222,7 @@ def build_showcase_payload(
     pressing_overrides = store.list_pressing_overrides()
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
+    previews_map = store.list_all_track_previews()
 
     items: list[dict[str, Any]] = []
     covers_to_sync: dict[str, Path] = {}
@@ -232,7 +241,7 @@ def build_showcase_payload(
 
         formats = _sanitize_formats(rel.get("formats"))
         labels = _sanitize_labels(rel.get("labels"))
-        tracklist = _sanitize_tracklist(rel.get("tracklist"))
+        tracklist = _sanitize_tracklist(rel.get("tracklist"), previews_map.get(rid))
         track_titles = [t["title"] for t in tracklist if t["type"] != "heading"]
         videos = _sanitize_videos(rel.get("videos"))
         artists = [str(a).strip() for a in (rel.get("artists") or []) if str(a).strip()]

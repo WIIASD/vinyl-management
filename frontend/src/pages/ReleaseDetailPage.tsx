@@ -29,6 +29,7 @@ import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
+import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "../components/VinylStage";
@@ -48,6 +49,7 @@ import {
 } from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
+import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
 import {
   partitionTracksByDisc,
   PKG_PHYSICS,
@@ -308,6 +310,34 @@ export function ReleaseDetailPage({
   onCloseAnimationEndRef.current = onCloseAnimationEnd;
 
   const activeDetail = detail && detail.release_id === releaseId ? detail : null;
+  const previewAudio = useTrackPreviewAudio(releaseId, isClosing);
+  const [findingPreviews, setFindingPreviews] = useState(false);
+  const hasAnyPreview = useMemo(
+    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(t.preview_url))),
+    [activeDetail?.tracklist],
+  );
+  const handleFindPreviews = async () => {
+    if (!activeDetail) return;
+    setFindingPreviews(true);
+    setError(null);
+    try {
+      const res = await api.resolveReleasePreviews(activeDetail.release_id);
+      setDetail((cur) =>
+        cur && cur.release_id === activeDetail.release_id
+          ? { ...cur, tracklist: res.tracklist }
+          : cur,
+      );
+      showToast(
+        res.meta.matched_tracks > 0
+          ? `Found ${res.meta.matched_tracks} preview${res.meta.matched_tracks === 1 ? "" : "s"}`
+          : "No iTunes previews found",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to look up track previews");
+    } finally {
+      setFindingPreviews(false);
+    }
+  };
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
@@ -1250,31 +1280,7 @@ export function ReleaseDetailPage({
     if (!activeDetail) return null;
     if (discSides.length > 0 && shownDisc && !showAllTracks) {
       return shownSides.length > 0 ? (
-        <div className="space-y-4">
-          {shownSides.map((grp) => (
-            <div key={grp.side}>
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-                {grp.side}
-              </div>
-              <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
-                {grp.tracks.map((t, i) => (
-                  <li
-                    key={`${grp.side}-${i}`}
-                    className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[13.5px] text-[rgba(246,241,232,0.92)]"
-                  >
-                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
-                      {t.position}
-                    </span>
-                    <span className="truncate">{t.title}</span>
-                    <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-                      {t.duration}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
+        <TracklistView mode="sides" sides={shownSides} preview={previewAudio} />
       ) : (
         <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
           No tracks mapped to LP {shownDiscIdx + 1}.{" "}
@@ -1289,36 +1295,13 @@ export function ReleaseDetailPage({
       );
     }
 
-    return activeDetail.tracklist.length > 0 ? (
-      <div className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
-        {activeDetail.tracklist.map((t, i) =>
-          t.type === "heading" ? (
-            <div
-              key={i}
-              className="pb-1 pt-3 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent)]"
-            >
-              {t.title}
-            </div>
-          ) : (
-            <div
-              key={i}
-              className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.92)]"
-            >
-              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
-                {t.position}
-              </span>
-              <span className="truncate">{t.title}</span>
-              <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-                {t.duration}
-              </span>
-            </div>
-          ),
-        )}
-      </div>
-    ) : (
-      <p className="py-5 text-xs text-[rgba(246,241,232,0.55)]">
-        No tracklist metadata synced yet.
-      </p>
+    return (
+      <TracklistView
+        mode="flat"
+        tracklist={activeDetail.tracklist}
+        preview={previewAudio}
+        emptyText="No tracklist metadata synced yet."
+      />
     );
   };
 
@@ -1485,6 +1468,7 @@ export function ReleaseDetailPage({
                 isClosing={isClosing || siblingExitDir !== null}
                 animateMetaClass={metaAnimClass}
                 focusedMode={sheetOpen}
+                isPlayingPreview={previewAudio.isPlaying}
                 onPortalFlightChange={setPortalFlightActive}
               />
 
@@ -1578,6 +1562,12 @@ export function ReleaseDetailPage({
                   </div>
 
                   {renderDiscSwitcher("focused")}
+
+                  {hasAnyPreview && (
+                    <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
+                      30s Preview
+                    </div>
+                  )}
 
                   <div className="border-t border-[rgba(246,241,232,0.12)] pt-3">
                     {renderTracklistBody()}
@@ -1906,15 +1896,31 @@ export function ReleaseDetailPage({
                             {activeDetail.tracklist.filter((t) => t.type !== "heading").length})
                           </h2>
                         )}
-                        {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowAllTracks(false)}
-                            className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
-                          >
-                            LP {shownDiscIdx + 1} only
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {hasAnyPreview ? (
+                            <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
+                              30s Preview
+                            </span>
+                          ) : activeDetail.tracklist.some((t) => t.type !== "heading") ? (
+                            <button
+                              type="button"
+                              disabled={findingPreviews}
+                              onClick={handleFindPreviews}
+                              className="rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.7)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-45"
+                            >
+                              {findingPreviews ? "Searching…" : "Find Previews"}
+                            </button>
+                          ) : null}
+                          {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllTracks(false)}
+                              className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
+                            >
+                              LP {shownDiscIdx + 1} only
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {renderDiscSwitcher("inline")}

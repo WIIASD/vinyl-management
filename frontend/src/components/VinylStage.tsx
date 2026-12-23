@@ -42,6 +42,7 @@ interface VinylStageProps {
   isClosing?: boolean;
   animateMetaClass?: string;
   focusedMode?: boolean;
+  isPlayingPreview?: boolean;
   onPortalFlightChange?: (active: boolean) => void;
 }
 
@@ -227,6 +228,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     isClosing = false,
     animateMetaClass = "",
     focusedMode = false,
+    isPlayingPreview = false,
     onPortalFlightChange,
   },
   ref,
@@ -311,6 +313,25 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, [pressing.packaging]);
+
+  useEffect(() => {
+    const root = stageRef.current;
+    if (!root) return;
+    const rate = isPlayingPreview ? 1.65 : 1;
+    const rotors = root.querySelectorAll<SVGGElement>(".disc-rotor");
+    rotors.forEach((rotor) => {
+      if (typeof rotor.getAnimations !== "function") return;
+      rotor.getAnimations().forEach((anim) => {
+        if (typeof anim.updatePlaybackRate === "function") {
+          try {
+            anim.updatePlaybackRate(rate);
+          } catch {
+            // Ignore engines rejecting playback rate updates
+          }
+        }
+      });
+    });
+  }, [isPlayingPreview, releaseId, activeDiscIdx]);
 
   const restTransform = useCallback(
     (i: number) =>

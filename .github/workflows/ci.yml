@@ -50,7 +50,7 @@ jobs:
       - name: Static showcase build (verify zero API references)
         run: |
           npm run build:showcase
-          if grep -rnE '"/api/|/api/(collection|purchases|wantlist|stats|sync|auth|covers|series|receipts|preorders|unassigned|showcase)' dist-showcase/assets/*.js; then
+          if grep -rnE '"/api/|/api/(collection|purchases|wantlist|stats|sync|auth|covers|series|receipts|preorders|unassigned|showcase|previews)' dist-showcase/assets/*.js; then
             echo "ERROR: Static showcase bundle must not contain /api/ references"
             exit 1
           fi

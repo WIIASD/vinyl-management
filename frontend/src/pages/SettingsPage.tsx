@@ -1,8 +1,15 @@
-import { Check, Download, RefreshCw, Save, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Download, Music2, RefreshCw, Save, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
-import type { AppSettings, JobType, PriceRefreshMode, SyncRunRecord, SyncStatus } from "../types";
+import type {
+  AppSettings,
+  JobType,
+  PreviewStatusResponse,
+  PriceRefreshMode,
+  SyncRunRecord,
+  SyncStatus,
+} from "../types";
 
 interface SettingsPageProps {
   syncStatus: SyncStatus | null;
@@ -27,6 +34,9 @@ export function SettingsPage({
   const [error, setError] = useState<string | null>(null);
   const [showcaseStatus, setShowcaseStatus] = useState<ShowcaseStatusResponse | null>(null);
   const [exportingShowcase, setExportingShowcase] = useState(false);
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
+  const [startingPreviewScan, setStartingPreviewScan] = useState(false);
+  const [unmatchedOpen, setUnmatchedOpen] = useState(false);
 
   useEffect(() => {
     if (syncStatus?.settings) setForm(syncStatus.settings);
@@ -42,10 +52,52 @@ export function SettingsPage({
       .catch(() => {
         // Ignore if unavailable in older mock environments
       });
+    api
+      .getPreviewStatus()
+      .then((res) => {
+        if (active) setPreviewStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!previewStatus?.progress.running) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      api
+        .getPreviewStatus()
+        .then((res) => {
+          if (active) setPreviewStatus(res);
+        })
+        .catch(() => {
+          // Keep polling silently
+        });
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [previewStatus?.progress.running]);
+
+  const handleScanPreviews = async (force = false) => {
+    setStartingPreviewScan(true);
+    setError(null);
+    try {
+      const next = await api.triggerPreviewBackfill(force);
+      setPreviewStatus(next);
+      setToast("Preview scan started");
+      setTimeout(() => setToast(null), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start preview scan");
+    } finally {
+      setStartingPreviewScan(false);
+    }
+  };
 
   const handleExportShowcase = async () => {
     setExportingShowcase(true);
@@ -496,6 +548,114 @@ export function SettingsPage({
               {exportingShowcase ? "Exporting..." : "Rebuild Now"}
             </button>
           </div>
+        </section>
+      )}
+
+      {previewStatus && (
+        <section className="border-b border-ink/[0.12] pb-7">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
+                <Music2 className="h-4 w-4 text-accent" />
+                Track Previews (30s iTunes)
+              </h2>
+              <p className="mt-1 font-mono text-[11px] text-muted tabular-nums">
+                Matched: <span className="text-gain">{previewStatus.matched_releases}</span> ·{" "}
+                Partial: <span className="text-accent">{previewStatus.partial_releases}</span> ·{" "}
+                Unmatched: <span className="text-loss">{previewStatus.unmatched_releases}</span> ·{" "}
+                Unchecked: <span className="text-dim">{previewStatus.unchecked_releases}</span> ·{" "}
+                Tracks: {previewStatus.matched_tracks}/{previewStatus.total_tracks}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={startingPreviewScan || previewStatus.progress.running}
+              onClick={() => handleScanPreviews(false)}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3.5 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  startingPreviewScan || previewStatus.progress.running ? "animate-spin" : ""
+                }`}
+              />
+              {previewStatus.progress.running ? "Scanning..." : "Scan Missing Previews"}
+            </button>
+          </div>
+
+          {previewStatus.progress.running && (
+            <div className="mt-4 border-l-2 border-accent bg-surface/65 px-4 py-3">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-ink">
+                <span className="truncate">
+                  {previewStatus.progress.current_title || "Scanning iTunes previews..."}
+                </span>
+                <span className="shrink-0 font-mono text-accent tabular-nums">
+                  {previewStatus.progress.processed}/{previewStatus.progress.total}
+                </span>
+              </div>
+              <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
+                <div
+                  className="h-full bg-accent transition-all duration-300"
+                  style={{
+                    width: `${
+                      previewStatus.progress.total > 0
+                        ? Math.round(
+                            (previewStatus.progress.processed / previewStatus.progress.total) * 100,
+                          )
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {previewStatus.progress.last_error && (
+            <p className="mt-2 text-xs text-loss">{previewStatus.progress.last_error}</p>
+          )}
+
+          {previewStatus.unmatched.length > 0 && (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => setUnmatchedOpen((cur) => !cur)}
+                className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.07em] text-muted transition hover:text-ink"
+              >
+                {unmatchedOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                Unmatched / Unchecked ({previewStatus.unmatched.length})
+              </button>
+              {unmatchedOpen && (
+                <ul className="mt-2.5 max-h-64 divide-y divide-ink/[0.08] overflow-y-auto rounded-[2px] border border-ink/[0.1] px-3 py-1 text-xs">
+                  {previewStatus.unmatched.map((item) => (
+                    <li
+                      key={item.release_id}
+                      className="flex items-center justify-between gap-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-ink">{item.title}</div>
+                        <div className="truncate font-mono text-[10px] text-dim">
+                          {item.artists.join(", ") || "Unknown"} · {item.track_count} tracks
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.06em]">
+                        {item.has_youtube_videos && (
+                          <span className="rounded-[2px] border border-accent/40 px-1.5 py-0.5 text-accent">
+                            YouTube
+                          </span>
+                        )}
+                        <span className="rounded-[2px] border border-ink/[0.14] px-1.5 py-0.5 text-dim">
+                          {item.status}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </section>
       )}
 
