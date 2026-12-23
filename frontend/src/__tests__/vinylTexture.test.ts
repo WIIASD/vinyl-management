@@ -299,7 +299,7 @@ describe("vinylTexture", () => {
       expect(src, label).not.toMatch(/backdrop-filter/i);
       expect(src, label).not.toMatch(/ctx\.filter/i);
       expect(src, label).not.toMatch(/shadowBlur/i);
-      expect(src, label).not.toMatch(/192\.168\.|wiiasd|\.secrets|\/home\//i);
+      expect(src, label).not.toMatch(/192\.168\.|\.secrets|\/home\//i);
     }
     expect(String(vinylTextureCoreSource)).not.toMatch(/\bdocument\b|\bwindow\b|HTMLCanvasElement/);
   });

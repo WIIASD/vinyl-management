@@ -195,17 +195,6 @@ To publish the zero-API static showcase alongside your private dashboard, set `S
       - ./data/showcase-site:/usr/share/nginx/html:ro
 ```
 
-### Portainer Deployment
-```bash
-PORTAINER_ENDPOINT_ID=2 \
-DEPLOY_MODE=ghcr \
-DATA_HOST_DIR=/path/to/data \
-DISCOGS_ENV_HOST_PATH=/path/to/discogs.env \
-TZ_NAME=America/Los_Angeles \
-HOST_PORT=7577 \
-./scripts/deploy-portainer.sh
-```
-
 ---
 
 ## Local Development
