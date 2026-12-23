@@ -7,6 +7,7 @@ import type { VinylPressingSpec } from "../lib/vinylPressing";
 
 const PRESSING_3LP: VinylPressingSpec = {
   packaging: "3lp",
+  size: "12in",
   shortPkg: "3LP",
   label: "3LP Trifold",
   discCount: 3,
@@ -89,6 +90,7 @@ function makeRect(left: number, top: number, width: number, height: number): DOM
 
 const PRESSING_LIQUID_1LP: VinylPressingSpec = {
   packaging: "1lp",
+  size: "12in",
   shortPkg: "1LP",
   label: "1LP Jacket",
   discCount: 1,
