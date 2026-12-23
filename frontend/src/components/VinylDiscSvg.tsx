@@ -38,7 +38,8 @@ export function VinylDiscSvg({
 
   const c = 132;
   const R = 129;
-  const discOpacity = disc.finish === "translucent" ? 0.74 : 1;
+  const discOpacity =
+    disc.finish === "translucent" ? 0.74 : disc.finish === "smoke" ? 0.88 : 1;
   const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
   const sloshDelay = `${(-discIdx * 2.7).toFixed(1)}s`;
   const labelR = mini ? 46 : 44;
@@ -59,7 +60,49 @@ export function VinylDiscSvg({
           op: 0.56 + rng() * 0.28,
         };
       });
-      return { ribbons, splats: [], clouds: [], specks: [], droplets: [], bubbles: [] };
+      return { ribbons, splats: [], clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
+    }
+    if (disc.finish === "smoke") {
+      // Cluster billowing smoke into 2 sweeping asymmetric bands across translucent vinyl
+      const bandAngles = [rng() * Math.PI * 2, 0];
+      bandAngles[1] = bandAngles[0] + Math.PI * (0.88 + rng() * 0.28);
+      const plumeCount = mini ? 3 : 7;
+      const smokePlumes = Array.from({ length: plumeCount }, (_, i) => {
+        const band = bandAngles[i % 2];
+        const ang = band + (rng() - 0.5) * 1.15;
+        const rad = i % 3 === 0 ? 44 + rng() * 34 : 74 + rng() * 42;
+        return {
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
+          rx: mini ? 54 + rng() * 24 : 46 + rng() * 36,
+          ry: mini ? 34 + rng() * 18 : 26 + rng() * 24,
+          rot: Math.round((ang * 180) / Math.PI + (rng() - 0.5) * 55),
+          col: i % 3 === 1 ? disc.tertiary || disc.secondary : disc.secondary,
+          op: mini ? 0.85 : 0.72 + rng() * 0.22,
+        };
+      });
+      const smokeWisps = !mini
+        ? Array.from({ length: 6 }, (_, i) => {
+            const band = bandAngles[i % 2];
+            const ang = band + (rng() - 0.5) * 0.9;
+            const r0 = 46 + rng() * 18;
+            const rMid = 78 + rng() * 24;
+            const rEnd = 104 + rng() * 26;
+            const x0 = c + Math.cos(ang) * r0;
+            const y0 = c + Math.sin(ang) * r0;
+            const cx1 = c + Math.cos(ang + 0.55) * rMid;
+            const cy1 = c + Math.sin(ang + 0.55) * rMid;
+            const x1 = c + Math.cos(ang + 0.95) * rEnd;
+            const y1 = c + Math.sin(ang + 0.95) * rEnd;
+            return {
+              d: `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${cx1.toFixed(1)} ${cy1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`,
+              stroke: i % 2 === 0 ? disc.secondary : disc.tertiary || disc.secondary,
+              sw: 8 + rng() * 10,
+              op: 0.22 + rng() * 0.16,
+            };
+          })
+        : [];
+      return { ribbons: [], splats: [], clouds: [], specks: [], smokePlumes, smokeWisps, droplets: [], bubbles: [] };
     }
     if (disc.finish === "splatter") {
       const cols = [disc.secondary, disc.tertiary || disc.secondary];
@@ -88,7 +131,7 @@ export function VinylDiscSvg({
           dot,
         };
       });
-      return { ribbons: [], splats, clouds: [], specks: [], droplets: [], bubbles: [] };
+      return { ribbons: [], splats, clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
     }
     if (disc.finish === "galaxy") {
       const clouds = Array.from({ length: 6 }, (_, i) => {
@@ -117,7 +160,7 @@ export function VinylDiscSvg({
             };
           })
         : [];
-      return { ribbons: [], splats: [], clouds, specks, droplets: [], bubbles: [] };
+      return { ribbons: [], splats: [], clouds, specks, smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
     }
     if (disc.finish === "liquid") {
       const dropletCount = mini ? 0 : 7;
@@ -157,9 +200,9 @@ export function VinylDiscSvg({
           inPool: i < 6,
         };
       });
-      return { ribbons: [], splats: [], clouds: [], specks: [], droplets, bubbles };
+      return { ribbons: [], splats: [], clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets, bubbles };
     }
-    return { ribbons: [], splats: [], clouds: [], specks: [], droplets: [], bubbles: [] };
+    return { ribbons: [], splats: [], clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
   }, [disc.finish, disc.secondary, disc.tertiary, mini, uid]);
 
   const grooveRadii = [122, 116, 110, 104, 98, 92, 86, 80, 74, 68, 62];
@@ -237,6 +280,51 @@ export function VinylDiscSvg({
               opacity={rb.op}
             />
           ))}
+        </>
+      )}
+      {disc.finish === "smoke" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />
+          {procedural.smokePlumes.map((pl, idx) => (
+            <ellipse
+              key={`pl-${idx}`}
+              cx={pl.cx}
+              cy={pl.cy}
+              rx={pl.rx}
+              ry={pl.ry}
+              transform={`rotate(${pl.rot} ${pl.cx.toFixed(1)} ${pl.cy.toFixed(1)})`}
+              fill={`url(#${safeId}-sm${idx})`}
+              opacity={pl.op}
+            />
+          ))}
+          {procedural.smokeWisps.map((ws, idx) => (
+            <g key={`ws-${idx}`}>
+              <path
+                d={ws.d}
+                fill="none"
+                stroke={ws.stroke}
+                strokeWidth={ws.sw * 1.9}
+                strokeLinecap="round"
+                opacity={ws.op * 0.42}
+              />
+              <path
+                d={ws.d}
+                fill="none"
+                stroke={ws.stroke}
+                strokeWidth={ws.sw * 0.65}
+                strokeLinecap="round"
+                opacity={ws.op}
+              />
+            </g>
+          ))}
+          <circle
+            cx={c}
+            cy={c}
+            r={R - 1.5}
+            fill="none"
+            stroke="rgba(255,255,255,0.28)"
+            strokeWidth={2.0}
+          />
         </>
       )}
       {disc.finish === "splatter" && (
@@ -360,6 +448,24 @@ export function VinylDiscSvg({
             <stop offset="88%" stopColor={disc.secondary || disc.base} stopOpacity={0.78} />
             <stop offset="100%" stopColor={disc.secondary || disc.base} stopOpacity={0.96} />
           </radialGradient>
+        )}
+        {disc.finish === "smoke" && (
+          <>
+            <radialGradient id={`${safeId}-b`} cx="46%" cy="40%" r="58%">
+              <stop offset="0%" stopColor={disc.base} stopOpacity={0.96} />
+              <stop offset="62%" stopColor={disc.base} stopOpacity={0.84} />
+              <stop offset="92%" stopColor={disc.base} stopOpacity={0.72} />
+              <stop offset="100%" stopColor="rgba(10,12,15,0.88)" stopOpacity={0.95} />
+            </radialGradient>
+            {procedural.smokePlumes.map((pl, idx) => (
+              <radialGradient key={`sm-${idx}`} id={`${safeId}-sm${idx}`} cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor={pl.col} stopOpacity={0.68} />
+                <stop offset="38%" stopColor={pl.col} stopOpacity={0.42} />
+                <stop offset="72%" stopColor={pl.col} stopOpacity={0.14} />
+                <stop offset="100%" stopColor={pl.col} stopOpacity={0} />
+              </radialGradient>
+            ))}
+          </>
         )}
         {isLiquid && (
           <>

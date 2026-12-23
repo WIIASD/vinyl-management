@@ -237,4 +237,33 @@ describe("vinylPressing", () => {
       expect(PKG_PHYSICS[pkg].discDelay).toBeGreaterThanOrEqual(PKG_PHYSICS[pkg].openMs);
     }
   });
+
+  it("separates smoke pressings from swirl pressings", () => {
+    const aot = parseVinylPressing([
+      {
+        name: "Vinyl",
+        qty: "3",
+        text: "Green w/ heavy Black Smoke",
+        descriptions: ["LP", "Album"],
+      },
+    ]);
+    expect(aot.packaging).toBe("3lp");
+    expect(aot.discCount).toBe(3);
+    expect(aot.discs.every((d) => d.finish === "smoke")).toBe(true);
+    expect(aot.discs[0].base).toBe("#2d6e45");
+    expect(aot.discs[0].secondary).toBe("#0f1115");
+    expect(aot.discs[0].tertiary).toBe("#2c313a");
+
+    const clearSmoke = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Clear Smoke", descriptions: ["LP"] },
+    ]);
+    expect(clearSmoke.discs[0].finish).toBe("smoke");
+    expect(clearSmoke.discs[0].base).toBe("#c4c9cf");
+    expect(clearSmoke.discs[0].secondary).toBe("#2c313a");
+
+    const celesteSwirl = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Blue/Pink Swirl", descriptions: ["LP"] },
+    ]);
+    expect(celesteSwirl.discs[0].finish).toBe("swirl");
+  });
 });

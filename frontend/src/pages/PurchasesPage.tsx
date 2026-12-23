@@ -7,14 +7,22 @@ import {
   Package,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CoverArt } from "../components/CoverArt";
 import { MissingDatesTriage } from "../components/MissingDatesTriage";
 import { OrdersPanel } from "../components/OrdersPanel";
 import { ReceiptScannerPanel, isValidQueueResponse } from "../components/ReceiptScannerPanel";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
+import {
+  capturePageSnapshot,
+  type PageSlideDirection,
+  type PageTransitionHandle,
+  type PageTransitionSnapshot,
+  runPageTransition,
+} from "../lib/pageTransition";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
   InboxItem,
@@ -55,10 +63,23 @@ export function PurchasesPage({
   onSelectSubTab,
 }: PurchasesPageProps) {
   const mountedRef = useRef(true);
+  const subTabStageRef = useRef<HTMLDivElement>(null);
+  const subTabBodyRef = useRef<HTMLDivElement>(null);
+  const pendingSubTabTransitionRef = useRef<PageTransitionSnapshot | null>(null);
+  const activeSubTabTransitionRef = useRef<PageTransitionHandle | null>(null);
   const [internalSubTab, setInternalSubTab] = useState<PurchasesSubTab>("receipts");
   const [queueState, setQueueState] = useState<TriageQueueStateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const cancelSubTabTransition = useCallback(() => {
+    pendingSubTabTransitionRef.current = null;
+    if (activeSubTabTransitionRef.current) {
+      const handle = activeSubTabTransitionRef.current;
+      activeSubTabTransitionRef.current = null;
+      handle.cancel();
+    }
+  }, []);
 
   const currentSubTab = activeSubTab ?? internalSubTab;
   const [subTabTrack, setSubTabTrack] = useState<{
@@ -75,25 +96,68 @@ export function PurchasesPage({
       ? "subtab-enter-right"
       : subTabTrack.dir === "left"
         ? "subtab-enter-left"
-        : "subtab-enter";
+        : "";
 
   const selectSubTab = useCallback(
     (tab: PurchasesSubTab) => {
+      if (
+        tab !== currentSubTab &&
+        !prefersReducedMotion() &&
+        subTabStageRef.current &&
+        subTabBodyRef.current
+      ) {
+        const dir: PageSlideDirection =
+          SUBTAB_ORDER.indexOf(tab) > SUBTAB_ORDER.indexOf(currentSubTab) ? 1 : -1;
+        const snap = capturePageSnapshot(subTabStageRef.current, subTabBodyRef.current, dir, {
+          resetScroll: false,
+        });
+        cancelSubTabTransition();
+        if (snap) {
+          pendingSubTabTransitionRef.current = snap;
+          setSubTabTrack({ tab, dir: "none" });
+        }
+      } else {
+        cancelSubTabTransition();
+      }
       if (onSelectSubTab) {
         onSelectSubTab(tab);
       } else {
         setInternalSubTab(tab);
       }
     },
-    [onSelectSubTab],
+    [currentSubTab, onSelectSubTab, cancelSubTabTransition],
   );
+
+  useLayoutEffect(() => {
+    if (
+      pendingSubTabTransitionRef.current &&
+      subTabStageRef.current &&
+      subTabBodyRef.current
+    ) {
+      const snap = pendingSubTabTransitionRef.current;
+      pendingSubTabTransitionRef.current = null;
+      activeSubTabTransitionRef.current = runPageTransition(
+        subTabStageRef.current,
+        subTabBodyRef.current,
+        snap,
+        () => {
+          activeSubTabTransitionRef.current = null;
+        },
+      );
+      return;
+    }
+    if (activeSubTabTransitionRef.current) {
+      cancelSubTabTransition();
+    }
+  }, [currentSubTab, cancelSubTabTransition]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      cancelSubTabTransition();
     };
-  }, []);
+  }, [cancelSubTabTransition]);
 
   const refreshQueue = useCallback(async () => {
     try {
@@ -343,7 +407,8 @@ export function PurchasesPage({
       </div>
 
       {/* Tab panels */}
-      <div key={currentSubTab} className={subTabAnimClass}>
+      <div ref={subTabStageRef} data-testid="purchases-subtab-stage" className="relative">
+        <div key={currentSubTab} ref={subTabBodyRef} className={subTabAnimClass}>
         {currentSubTab === "receipts" && (
           <div role="tabpanel" aria-label="Receipt Intake">
             <ReceiptScannerPanel
@@ -480,6 +545,7 @@ export function PurchasesPage({
             />
           </div>
         )}
+        </div>
       </div>
     </div>
   );
