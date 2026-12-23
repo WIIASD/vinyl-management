@@ -451,6 +451,9 @@ async def delete_pressing_override(
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
     store.delete_pressing_override(release_id)
     return PressingOverrideResponse(release_id=release_id, override=None)
+
+
+@router.patch("/{release_id}/receipts/{receipt_id}", response_model=ReleaseReceiptRecord)
 async def update_release_receipt(
     release_id: int,
     receipt_id: int,
