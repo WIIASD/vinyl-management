@@ -869,24 +869,38 @@ export function ReleaseDetailPage({
   );
 
   const [portalFlightActive, setPortalFlightActive] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
   const [stageScale, setStageScale] = useState<number>(() => getStageScale(pressing.packaging));
   useEffect(() => {
-    const update = () => setStageScale(getStageScale(pressing.packaging));
+    const update = () => {
+      setViewportWidth(window.innerWidth);
+      setStageScale(getStageScale(pressing.packaging));
+    };
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, [pressing.packaging]);
-  const focusedStageClearPx = Math.ceil(phys.baseH * stageScale) + 64;
 
+  const isMobileViewport = viewportWidth < 640;
   const isDiscFocused = activeDiscIdx !== -1 && activeTab === "overview";
-  const targetChromeCollapsed = isDiscFocused && !isClosing && siblingExitDir === null;
+  const targetSheetOpen = isDiscFocused && !isClosing && siblingExitDir === null;
+  const targetChromeCollapsed = targetSheetOpen && isMobileViewport;
+  const committedSheetOpenRef = useRef(false);
   const committedChromeCollapsedRef = useRef(false);
   if (!portalFlightActive) {
+    committedSheetOpenRef.current = targetSheetOpen;
     committedChromeCollapsedRef.current = targetChromeCollapsed;
   }
+  const sheetOpen = portalFlightActive ? committedSheetOpenRef.current : targetSheetOpen;
   const chromeCollapsed = portalFlightActive
     ? committedChromeCollapsedRef.current
     : targetChromeCollapsed;
+
+  const focusedStageClearPx = chromeCollapsed
+    ? Math.ceil(phys.baseH * stageScale) + 64
+    : Math.ceil(phys.baseH * stageScale) + (viewportWidth >= 768 ? 196 : 224);
 
   useEffect(() => {
     onDiscFocusChange?.(chromeCollapsed);
@@ -1350,7 +1364,7 @@ export function ReleaseDetailPage({
       <div
         className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
           chromeCollapsed
-            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-6 sm:px-8 sm:pt-4 lg:pb-10"
+            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-6 sm:px-8 sm:pt-6 lg:pb-14"
             : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
         } ${pageExitClass}`}
       >
@@ -1446,7 +1460,7 @@ export function ReleaseDetailPage({
             <div
               className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] lg:sticky lg:self-start lg:pr-8 ${
                 chromeCollapsed
-                  ? "gap-0 pt-2 lg:top-5 lg:gap-4 lg:pt-8"
+                  ? "gap-0 pt-2 lg:top-8 lg:gap-5 lg:pt-12"
                   : "gap-5 pt-4 lg:top-8 lg:pt-12"
               }`}
             >
@@ -1468,18 +1482,18 @@ export function ReleaseDetailPage({
                 holdForFlight={coverFlightActive}
                 isClosing={isClosing || siblingExitDir !== null}
                 animateMetaClass={metaAnimClass}
-                focusedMode={chromeCollapsed}
+                focusedMode={sheetOpen}
                 onPortalFlightChange={setPortalFlightActive}
               />
 
               <div
                 data-testid="stage-cover-actions"
-                data-collapsed={chromeCollapsed ? "true" : "false"}
-                className="focus-chrome-collapse"
+                data-collapsed={sheetOpen ? "true" : "false"}
+                className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
                   <div
-                    aria-hidden={chromeCollapsed || undefined}
+                    aria-hidden={sheetOpen || undefined}
                     className={`flex items-center gap-2 ${metaAnimClass}`}
                   >
                     <button
@@ -1507,11 +1521,7 @@ export function ReleaseDetailPage({
             </div>
 
             {/* RIGHT GATEFOLD: Editorial Metadata, Tracklist & Ledger */}
-            <div
-              className={`relative flex flex-col lg:pl-12 ${
-                chromeCollapsed ? "lg:pt-2" : "lg:pt-6"
-              }`}
-            >
+            <div className="relative flex flex-col lg:pl-12 lg:pt-6">
               <span
                 key={`divider-${releaseId}`}
                 aria-hidden="true"
@@ -1589,7 +1599,7 @@ export function ReleaseDetailPage({
                 </div>
               )}
 
-              <div className={chromeCollapsed ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
+              <div className={sheetOpen ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
               <div
                 key={`meta-${releaseId}`}
                 data-testid="release-hero-meta"
@@ -2727,7 +2737,7 @@ export function ReleaseDetailPage({
       </div>
 
       {/* Mobile / Android bottom tracklist sheet when a disc is focused in the foreground */}
-      {chromeCollapsed && activeDetail && shownDisc && (
+      {sheetOpen && activeDetail && shownDisc && (
         <div
           role="region"
           aria-label="Focused disc tracklist"
