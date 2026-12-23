@@ -17,15 +17,19 @@ import { CoverArt } from "../components/CoverArt";
 import { WantlistDrawer } from "../components/WantlistDrawer";
 import { api } from "../lib/api";
 import { formatPct, formatRelativeTime, formatUsd } from "../lib/format";
+import {
+  formatTrackedLowTooltip,
+  type WantlistItemWithTracking,
+  wantlistAlertLabel,
+} from "../lib/wantlistHelpers";
 import type {
   WantlistAlertRecord,
-  WantlistItem,
   WantlistMonitorStatus,
   WantlistPriority,
 } from "../types";
 
 interface WantlistPageProps {
-  items: WantlistItem[];
+  items: WantlistItemWithTracking[];
   alerts: WantlistAlertRecord[];
   monitorStatus: WantlistMonitorStatus | null;
   discogsConfigured: boolean;
@@ -80,21 +84,10 @@ function priorityBadge(priority: WantlistPriority): {
 }
 
 function alertTypeBadge(type: string): string {
-  switch (type) {
-    case "target_hit":
-      return "Target Hit";
-    case "back_in_stock":
-      return "Back in Stock";
-    case "price_drop":
-      return "Price Drop";
-    case "new_low":
-      return "All-Time Low";
-    default:
-      return type;
-  }
+  return wantlistAlertLabel(type);
 }
 
-function dealRatio(item: WantlistItem): number {
+function dealRatio(item: WantlistItemWithTracking): number {
   if (
     item.target_price_usd === null ||
     item.target_price_usd <= 0 ||
@@ -119,7 +112,7 @@ export function WantlistPage({
   const [sortBy, setSortBy] = useState<SortKey>("date_added");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<WantlistItem | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<WantlistItemWithTracking | null>(null);
   const [checkingId, setCheckingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,7 +190,7 @@ export function WantlistPage({
     return list;
   }, [items, query, filterMode, styleFilter, sortBy]);
 
-  const handleCyclePriority = async (item: WantlistItem) => {
+  const handleCyclePriority = async (item: WantlistItemWithTracking) => {
     setError(null);
     try {
       await api.updateWantlistWatch(item.release_id, {
@@ -544,8 +537,11 @@ export function WantlistPage({
                         </span>
                       )}
                       {!item.is_target_hit && item.is_all_time_low && (
-                        <span className="rounded-[2px] bg-[#89b4c4] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-canvas">
-                          All-Time Low
+                        <span
+                          title={formatTrackedLowTooltip(item)}
+                          className="rounded-[2px] bg-[#89b4c4] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-canvas"
+                        >
+                          Tracked Low
                         </span>
                       )}
                     </div>

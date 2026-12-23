@@ -170,4 +170,104 @@ describe("WantlistPage", () => {
     await user.click(rowBtns[rowBtns.length - 1]);
     expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
   });
+
+  it("renders Tracked Low labels, omits badge on flat items, and shows drawer tracking context", async () => {
+    const trackedLowItem = {
+      ...ITEMS[1],
+      want_id: 303,
+      release_id: 303,
+      title: "Dropped Soundtrack",
+      artists: ["Composer C"],
+      lowest_price: 78,
+      prev_lowest_price: 95,
+      all_time_low: 78,
+      all_time_high: 95,
+      num_for_sale: 3,
+      price_delta_usd: -17,
+      price_delta_pct: -17.9,
+      is_target_hit: false,
+      is_all_time_low: true,
+      price_event_count: 4,
+      tracking_since: "2026-10-12T00:00:00Z",
+    };
+    const flatItem = {
+      ...ITEMS[1],
+      want_id: 202,
+      release_id: 202,
+      title: "Static Price LP",
+      is_all_time_low: false,
+      price_event_count: 1,
+      tracking_since: "2026-12-01T00:00:00Z",
+    };
+    const newLowAlert: WantlistAlertRecord = {
+      id: 2,
+      release_id: 303,
+      title: "Dropped Soundtrack",
+      alert_type: "new_low",
+      old_price: 95,
+      new_price: 78,
+      target_price: null,
+      num_for_sale: 3,
+      acknowledged: false,
+      created_at: "2026-12-20T05:00:00Z",
+    };
+    const detail: WantlistDetail & { price_event_count?: number; tracking_since?: string | null } = {
+      ...trackedLowItem,
+      price_events: [
+        { id: 1, observed_at: "2026-10-12T00:00:00Z", release_id: 303, lowest_price: 95, num_for_sale: 3 },
+        { id: 2, observed_at: "2026-12-20T05:00:00Z", release_id: 303, lowest_price: 78, num_for_sale: 3 },
+      ],
+      alerts: [newLowAlert],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/wantlist/303") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <WantlistPage
+        items={[trackedLowItem, flatItem]}
+        alerts={[newLowAlert]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    // No misleading All-Time labels anywhere
+    expect(screen.queryByText(/All-Time/i)).not.toBeInTheDocument();
+
+    // Only one card badge (Dropped Soundtrack) + one alert banner badge = 2
+    const trackedLowLabels = screen.getAllByText("Tracked Low");
+    expect(trackedLowLabels).toHaveLength(2);
+    const cardBadge = trackedLowLabels.find((el) => el.hasAttribute("title"));
+    expect(cardBadge).toHaveAttribute(
+      "title",
+      expect.stringContaining("$78.00–$95.00"),
+    );
+    expect(cardBadge).toHaveAttribute(
+      "title",
+      expect.stringContaining("2026-10-12"),
+    );
+
+    // Flat item card does not show Tracked Low badge
+    const flatCard = screen.getByText("Static Price LP").closest("button");
+    expect(flatCard).not.toHaveTextContent("Tracked Low");
+
+    // Open drawer and verify Tracked Low / Tracked High labels + tracking context
+    await user.click(screen.getByText("Dropped Soundtrack", { selector: "h3" }));
+    expect(await screen.findByText("Tracked High")).toBeInTheDocument();
+    expect(screen.getByText("Tracking since 2026-10-12 · 4 price obs")).toBeInTheDocument();
+    // Drawer adds Tracked Low pill (title attr) + Tracked Low stat label
+    expect(await screen.findByText("Tracked Low", { selector: "div" })).toBeInTheDocument();
+    expect(screen.queryByText(/All-Time/i)).not.toBeInTheDocument();
+  });
 });

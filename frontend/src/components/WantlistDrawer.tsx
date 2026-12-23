@@ -4,7 +4,13 @@ import { api } from "../lib/api";
 import { formatRelativeTime, formatUsd } from "../lib/format";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavior";
-import type { WantlistDetail, WantlistPriority } from "../types";
+import {
+  formatTrackedLowTooltip,
+  formatTrackingContext,
+  type WantlistDetailWithTracking,
+  wantlistAlertLabel,
+} from "../lib/wantlistHelpers";
+import type { WantlistPriority } from "../types";
 import { CoverArt } from "./CoverArt";
 import { DrawerPriceChart } from "./DrawerPriceChart";
 
@@ -16,18 +22,7 @@ interface WantlistDrawerProps {
 }
 
 function alertLabel(type: string): string {
-  switch (type) {
-    case "target_hit":
-      return "Target Hit";
-    case "back_in_stock":
-      return "Back in Stock";
-    case "price_drop":
-      return "Price Drop";
-    case "new_low":
-      return "All-Time Low";
-    default:
-      return type;
-  }
+  return wantlistAlertLabel(type);
 }
 
 export function WantlistDrawer({
@@ -36,7 +31,7 @@ export function WantlistDrawer({
   onClose,
   onChanged,
 }: WantlistDrawerProps) {
-  const [detail, setDetail] = useState<WantlistDetail | null>(null);
+  const [detail, setDetail] = useState<WantlistDetailWithTracking | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -261,6 +256,14 @@ export function WantlistDrawer({
                         {s}
                       </span>
                     ))}
+                    {detail.is_all_time_low && (
+                      <span
+                        title={formatTrackedLowTooltip(detail)}
+                        className="rounded-[2px] border border-[#89b4c4]/40 bg-[#89b4c4]/15 px-2 py-0.5 font-semibold uppercase tracking-[0.04em] text-[#89b4c4]"
+                      >
+                        Tracked Low
+                      </span>
+                    )}
                     {detail.blocked_from_sale && (
                       <span className="rounded-[2px] border border-loss/40 bg-loss/10 px-2 py-0.5 text-loss">
                         Blocked from sale
@@ -273,41 +276,46 @@ export function WantlistDrawer({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.1] pb-5 sm:grid-cols-4">
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                    Lowest Price
+              <div className="border-b border-ink/[0.1] pb-5">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                      Lowest Price
+                    </div>
+                    <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
+                      {formatUsd(detail.lowest_price)}
+                    </div>
+                    <div className="font-mono text-[10px] text-muted">
+                      {detail.num_for_sale ?? "—"} for sale
+                    </div>
                   </div>
-                  <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
-                    {formatUsd(detail.lowest_price)}
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                      Target
+                    </div>
+                    <div className="mt-1 font-serif text-xl font-medium text-gain tabular-nums">
+                      {formatUsd(detail.target_price_usd)}
+                    </div>
                   </div>
-                  <div className="font-mono text-[10px] text-muted">
-                    {detail.num_for_sale ?? "—"} for sale
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                      Tracked Low
+                    </div>
+                    <div className="mt-1 font-serif text-xl font-medium text-[#89b4c4] tabular-nums">
+                      {formatUsd(detail.all_time_low)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+                      Tracked High
+                    </div>
+                    <div className="mt-1 font-serif text-xl font-medium text-muted tabular-nums">
+                      {formatUsd(detail.all_time_high)}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                    Target
-                  </div>
-                  <div className="mt-1 font-serif text-xl font-medium text-gain tabular-nums">
-                    {formatUsd(detail.target_price_usd)}
-                  </div>
-                </div>
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                    All-Time Low
-                  </div>
-                  <div className="mt-1 font-serif text-xl font-medium text-[#89b4c4] tabular-nums">
-                    {formatUsd(detail.all_time_low)}
-                  </div>
-                </div>
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                    All-Time High
-                  </div>
-                  <div className="mt-1 font-serif text-xl font-medium text-muted tabular-nums">
-                    {formatUsd(detail.all_time_high)}
-                  </div>
+                <div className="mt-3 font-mono text-[10px] text-dim tabular-nums">
+                  {formatTrackingContext(detail)}
                 </div>
               </div>
 

@@ -74,7 +74,12 @@ def evaluate_wantlist_alert(
         and new_price is not None
         and new_price < prev_all_time_low
     ):
-        alert_type = "new_low"
+        drop_below_low = round(float(prev_all_time_low) - float(new_price), 6)
+        drop_below_low_pct = (
+            drop_below_low / float(prev_all_time_low) if prev_all_time_low > 0 else 0.0
+        )
+        if drop_below_low >= 2.0 or drop_below_low_pct >= 0.05:
+            alert_type = "new_low"
 
     if alert_type is None:
         return None

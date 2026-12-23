@@ -264,3 +264,251 @@ async def test_client_priority_lock_allows_sequential_requests():
         client.get_marketplace_stats(2, priority="high"),
     )
     assert sorted(order) == ["/marketplace/stats/1", "/marketplace/stats/2"]
+
+
+def test_new_low_alert_requires_meaningful_drop():
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+    # Sub-threshold noise drop: -$1.50 (< $2) and -1.5% (< 5%)
+    d_noise = evaluate_wantlist_alert(
+        old_price=100.0,
+        new_price=98.5,
+        old_num_for_sale=2,
+        new_num_for_sale=2,
+        prev_all_time_low=100.0,
+        target_price_usd=None,
+        alert_on_back_in_stock=True,
+        drop_pct_threshold=15.0,
+        last_alerted_price=None,
+        last_alerted_at=None,
+        cooldown_hours=24,
+        now_dt=now,
+    )
+    assert d_noise is None
+
+    # Exact $2.00 drop fires new_low even if < 5%
+    d_abs = evaluate_wantlist_alert(
+        old_price=100.0,
+        new_price=98.0,
+        old_num_for_sale=2,
+        new_num_for_sale=2,
+        prev_all_time_low=100.0,
+        target_price_usd=None,
+        alert_on_back_in_stock=True,
+        drop_pct_threshold=15.0,
+        last_alerted_price=None,
+        last_alerted_at=None,
+        cooldown_hours=24,
+        now_dt=now,
+    )
+    assert d_abs is not None and d_abs.alert_type == "new_low"
+
+    # 5% drop fires new_low even if < $2.00
+    d_pct = evaluate_wantlist_alert(
+        old_price=20.0,
+        new_price=19.0,
+        old_num_for_sale=2,
+        new_num_for_sale=2,
+        prev_all_time_low=20.0,
+        target_price_usd=None,
+        alert_on_back_in_stock=True,
+        drop_pct_threshold=15.0,
+        last_alerted_price=None,
+        last_alerted_at=None,
+        cooldown_hours=24,
+        now_dt=now,
+    )
+    assert d_pct is not None and d_pct.alert_type == "new_low"
+
+    # Low-priced noise drop: -$0.50 (< $2) and -2.5% (< 5%)
+    d_low_noise = evaluate_wantlist_alert(
+        old_price=20.0,
+        new_price=19.5,
+        old_num_for_sale=2,
+        new_num_for_sale=2,
+        prev_all_time_low=20.0,
+        target_price_usd=None,
+        alert_on_back_in_stock=True,
+        drop_pct_threshold=15.0,
+        last_alerted_price=None,
+        last_alerted_at=None,
+        cooldown_hours=24,
+        now_dt=now,
+    )
+    assert d_low_noise is None
+
+
+def test_enrich_wantlist_item_tracked_low_rules():
+    from app.routers.wantlist import _enrich_wantlist_item
+
+    base = {
+        "want_id": 1,
+        "release_id": 1,
+        "title": "Test LP",
+        "artists": ["Artist"],
+        "genres": [],
+        "styles": [],
+        "labels": [],
+        "formats": [],
+    }
+
+    # First observation (ath == atl, count == 1)
+    first = _enrich_wantlist_item(
+        {**base, "lowest_price": 80.0, "all_time_low": 80.0, "all_time_high": 80.0},
+        floor=2.0,
+        price_event_count=1,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert first.is_all_time_low is False
+    assert first.price_event_count == 1
+    assert first.tracking_since == "2026-10-01T00:00:00Z"
+
+    # Flat price across multiple observations
+    flat = _enrich_wantlist_item(
+        {**base, "lowest_price": 80.0, "all_time_low": 80.0, "all_time_high": 80.0},
+        floor=2.0,
+        price_event_count=4,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert flat.is_all_time_low is False
+
+    # Tiny noise drop (< $2 and < 5%)
+    noise = _enrich_wantlist_item(
+        {**base, "lowest_price": 98.5, "all_time_low": 98.5, "all_time_high": 100.0},
+        floor=2.0,
+        price_event_count=2,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert noise.is_all_time_low is False
+
+    # Spread exists, but only 1 priced observation
+    single_obs = _enrich_wantlist_item(
+        {**base, "lowest_price": 70.0, "all_time_low": 70.0, "all_time_high": 100.0},
+        floor=2.0,
+        price_event_count=1,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert single_obs.is_all_time_low is False
+
+    # Genuine drop >= $2.00 with >= 2 observations
+    genuine_abs = _enrich_wantlist_item(
+        {**base, "lowest_price": 98.0, "all_time_low": 98.0, "all_time_high": 100.0},
+        floor=2.0,
+        price_event_count=2,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert genuine_abs.is_all_time_low is True
+
+    # Genuine drop >= 5% (even < $2.00) with >= 2 observations
+    genuine_pct = _enrich_wantlist_item(
+        {**base, "lowest_price": 19.0, "all_time_low": 19.0, "all_time_high": 20.0},
+        floor=2.0,
+        price_event_count=2,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert genuine_pct.is_all_time_low is True
+
+    # Current price above tracked low
+    rebounded = _enrich_wantlist_item(
+        {**base, "lowest_price": 95.0, "all_time_low": 80.0, "all_time_high": 100.0},
+        floor=2.0,
+        price_event_count=3,
+        tracking_since="2026-10-01T00:00:00Z",
+    )
+    assert rebounded.is_all_time_low is False
+
+
+def test_wantlist_endpoints_expose_tracking_metadata_and_tracked_low(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.replace_wantlist(
+        [
+            {"want_id": 10, "release_id": 10, "title": "First Obs LP"},
+            {"want_id": 20, "release_id": 20, "title": "Flat LP"},
+            {"want_id": 30, "release_id": 30, "title": "Noise Drop LP"},
+            {"want_id": 40, "release_id": 40, "title": "Genuine Low LP"},
+        ]
+    )
+
+    # First obs (unpriced event + 1 priced event) -> count=1, tracking_since=earliest row
+    store.record_wantlist_price_check(
+        10, lowest_price=None, num_for_sale=0, blocked_from_sale=False,
+        checked_at="2026-10-01T00:00:00Z",
+    )
+    store.record_wantlist_price_check(
+        10, lowest_price=50.0, num_for_sale=1, blocked_from_sale=False,
+        checked_at="2026-10-05T00:00:00Z",
+    )
+
+    # Flat LP (stock changed, price stayed $60, plus a junk floor row)
+    store.record_wantlist_price_check(
+        20, lowest_price=60.0, num_for_sale=1, blocked_from_sale=False,
+        checked_at="2026-10-02T00:00:00Z",
+    )
+    store.record_wantlist_price_check(
+        20, lowest_price=1.5, num_for_sale=2, blocked_from_sale=False,
+        checked_at="2026-10-03T00:00:00Z",
+    )
+    store.record_wantlist_price_check(
+        20, lowest_price=60.0, num_for_sale=2, blocked_from_sale=False,
+        checked_at="2026-10-06T00:00:00Z",
+    )
+
+    # Noise Drop LP ($100 -> $98.50)
+    store.record_wantlist_price_check(
+        30, lowest_price=100.0, num_for_sale=2, blocked_from_sale=False,
+        checked_at="2026-10-04T00:00:00Z",
+    )
+    store.record_wantlist_price_check(
+        30, lowest_price=98.5, num_for_sale=2, blocked_from_sale=False,
+        checked_at="2026-10-10T00:00:00Z",
+    )
+
+    # Genuine Low LP ($95 -> $80)
+    store.record_wantlist_price_check(
+        40, lowest_price=95.0, num_for_sale=3, blocked_from_sale=False,
+        checked_at="2026-10-01T12:00:00Z",
+    )
+    store.record_wantlist_price_check(
+        40, lowest_price=80.0, num_for_sale=2, blocked_from_sale=False,
+        checked_at="2026-10-12T12:00:00Z",
+    )
+
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="fake-token",
+        discogs_username="demo_user",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store, discogs_client=FakeStatsClient({}))
+    client = TestClient(app)
+
+    items = {i["release_id"]: i for i in client.get("/api/wantlist").json()}
+    assert items[10]["price_event_count"] == 1
+    assert items[10]["tracking_since"] == "2026-10-01T00:00:00Z"
+    assert items[10]["is_all_time_low"] is False
+
+    assert items[20]["price_event_count"] == 2  # excludes junk $1.50 row
+    assert items[20]["tracking_since"] == "2026-10-02T00:00:00Z"
+    assert items[20]["is_all_time_low"] is False
+
+    assert items[30]["price_event_count"] == 2
+    assert items[30]["is_all_time_low"] is False
+
+    assert items[40]["price_event_count"] == 2
+    assert items[40]["tracking_since"] == "2026-10-01T12:00:00Z"
+    assert items[40]["is_all_time_low"] is True
+
+    detail = client.get("/api/wantlist/40").json()
+    assert detail["price_event_count"] == 2
+    assert detail["tracking_since"] == "2026-10-01T12:00:00Z"
+    assert detail["is_all_time_low"] is True
+    assert len(detail["price_events"]) == 2
