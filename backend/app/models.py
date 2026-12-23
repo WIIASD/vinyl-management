@@ -1,14 +1,77 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 ValueSource = Literal["marketplace", "history", "purchase", "raw"]
 PreorderStatus = Literal["pending", "shipped", "arrived"]
 PriceRefreshMode = Literal["daily", "weekly", "rolling"]
 JobType = Literal["light", "prices", "full"]
 CoverSource = Literal["discogs", "itunes", "deezer", "discogs_master", "shopify", "custom_url"]
+VinylPackagingType = Literal["1lp", "2lp", "3lp", "boxset"]
+VinylFinishType = Literal[
+    "black",
+    "solid",
+    "translucent",
+    "splatter",
+    "swirl",
+    "striped",
+    "smoke",
+    "split",
+    "metallic",
+    "galaxy",
+    "liquid",
+]
+
+
+class PressingDiscOverride(BaseModel):
+    label: str = Field(default="", max_length=120)
+    finish: VinylFinishType = "solid"
+    base: str
+    secondary: str
+    tertiary: str | None = None
+    label_color: str | None = None
+
+    @field_validator("base", "secondary")
+    @classmethod
+    def _validate_required_hex(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not _HEX_COLOR_RE.match(cleaned):
+            raise ValueError("Color must be a #rrggbb hex string")
+        return cleaned
+
+    @field_validator("tertiary", "label_color")
+    @classmethod
+    def _validate_optional_hex(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        if not cleaned:
+            return None
+        if not _HEX_COLOR_RE.match(cleaned):
+            raise ValueError("Color must be a #rrggbb hex string")
+        return cleaned
+
+
+class PressingOverrideInput(BaseModel):
+    packaging: VinylPackagingType | None = None
+    discs: list[PressingDiscOverride] = Field(min_length=1, max_length=8)
+
+
+class PressingOverrideRecord(BaseModel):
+    release_id: int
+    packaging: VinylPackagingType | None = None
+    discs: list[PressingDiscOverride]
+    updated_at: str
+
+
+class PressingOverrideResponse(BaseModel):
+    release_id: int
+    override: PressingOverrideRecord | None = None
 
 
 class CoverAuditInfo(BaseModel):
@@ -174,6 +237,7 @@ class ReleaseSummary(BaseModel):
     purchase: PurchaseRecord | None = None
     receipt_count: int = 0
     series: SeriesTag | None = None
+    pressing_override: PressingOverrideRecord | None = None
     valuation: ReleaseValuationModel
 
 
