@@ -1231,8 +1231,8 @@ body.is-vinyl-dragging * {
 }
 .mobile-disc-sheet {
   min-height: 210px;
-  max-height: 64vh;
-  max-height: min(64dvh, calc(100dvh - var(--focused-stage-clear, 248px)));
+  max-height: 68vh;
+  max-height: min(68dvh, calc(100dvh - var(--focused-stage-clear, 248px)));
 }
 .mobile-sheet-enter {
   animation: mobileSheetSlideUp 280ms var(--ease-fluid) both;

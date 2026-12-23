@@ -1348,7 +1348,7 @@ export function ReleaseDetailPage({
       <div
         className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
           chromeCollapsed
-            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-[calc(64dvh+24px)] sm:px-8 sm:pt-4 lg:pb-10"
+            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-6 sm:px-8 sm:pt-4 lg:pb-10"
             : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
         } ${pageExitClass}`}
       >
@@ -1587,7 +1587,7 @@ export function ReleaseDetailPage({
                 </div>
               )}
 
-              <div className={isDiscFocused ? "lg:hidden" : ""}>
+              <div className={chromeCollapsed ? "hidden" : isDiscFocused ? "lg:hidden" : ""}>
               <div
                 key={`meta-${releaseId}`}
                 data-testid="release-hero-meta"
