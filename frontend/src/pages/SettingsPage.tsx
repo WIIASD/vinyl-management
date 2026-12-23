@@ -1,5 +1,5 @@
 import { Check, Download, Music2, RefreshCw, Save, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
 import { api } from "../lib/api";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
@@ -37,6 +37,27 @@ export function SettingsPage({
   const [exportingShowcase, setExportingShowcase] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
+  const previewNoticeTimerRef = useRef<number | null>(null);
+
+  const showPreviewNotice = useCallback((message: string) => {
+    if (previewNoticeTimerRef.current !== null) {
+      window.clearTimeout(previewNoticeTimerRef.current);
+    }
+    setPreviewNotice(message);
+    previewNoticeTimerRef.current = window.setTimeout(() => {
+      setPreviewNotice(null);
+      previewNoticeTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewNoticeTimerRef.current !== null) {
+        window.clearTimeout(previewNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (syncStatus?.settings) setForm(syncStatus.settings);
@@ -72,7 +93,13 @@ export function SettingsPage({
       api
         .getPreviewStatus()
         .then((res) => {
-          if (active) setPreviewStatus(res);
+          if (!active) return;
+          setPreviewStatus(res);
+          if (!res.progress.running) {
+            active = false;
+            window.clearInterval(timer);
+            showPreviewNotice("Preview scan finished");
+          }
         })
         .catch(() => {
           // Keep polling silently
@@ -82,7 +109,7 @@ export function SettingsPage({
       active = false;
       window.clearInterval(timer);
     };
-  }, [previewStatus?.progress.running]);
+  }, [previewStatus?.progress.running, showPreviewNotice]);
 
   const handleScanPreviews = async (force = false) => {
     setStartingPreviewScan(true);
@@ -90,8 +117,11 @@ export function SettingsPage({
     try {
       const next = await api.triggerPreviewBackfill(force);
       setPreviewStatus(next);
-      setToast("Preview scan started");
-      setTimeout(() => setToast(null), 3000);
+      if (next.progress.running) {
+        showPreviewNotice(`Scanning ${next.progress.total} missing/partial releases...`);
+      } else if (next.progress.total === 0) {
+        showPreviewNotice("All non-manual releases are already matched");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start preview scan");
     } finally {
@@ -555,10 +585,21 @@ export function SettingsPage({
         <section className="border-b border-ink/[0.12] pb-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
-                <Music2 className="h-4 w-4 text-accent" />
-                Track Previews (30s iTunes)
-              </h2>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
+                  <Music2 className="h-4 w-4 text-accent" />
+                  Track Previews (30s iTunes)
+                </h2>
+                {previewNotice && (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-gain/35 bg-gain/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] text-gain"
+                  >
+                    <Check className="h-3 w-3" /> {previewNotice}
+                  </span>
+                )}
+              </div>
               <p className="mt-1 font-mono text-[11px] text-muted tabular-nums">
                 Matched: <span className="text-gain">{previewStatus.matched_releases}</span> ·{" "}
                 Partial: <span className="text-accent">{previewStatus.partial_releases}</span> ·{" "}
@@ -617,6 +658,7 @@ export function SettingsPage({
             status={previewStatus}
             onStatusUpdated={setPreviewStatus}
             onToast={(msg) => {
+              showPreviewNotice(msg);
               setToast(msg);
               setTimeout(() => setToast(null), 3000);
             }}

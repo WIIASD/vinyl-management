@@ -1444,7 +1444,7 @@ class PreviewService:
             "releases": releases_list,
         }
 
-    async def _run_backfill(self, *, force: bool = False) -> None:
+    def _collect_backfill_targets(self, *, force: bool = False) -> list[dict[str, Any]]:
         releases = self.store.list_releases()
         meta_map = self.store.list_release_preview_meta()
         seen: set[int] = set()
@@ -1457,16 +1457,25 @@ class PreviewService:
             existing = meta_map.get(rid)
             if existing and existing.get("manual"):
                 continue
-            if not force and existing is not None:
+            if not force and existing is not None and existing.get("status") == "matched":
                 continue
             targets.append(rel)
+        return targets
 
-        self.progress = BackfillProgress(
-            running=True,
-            processed=0,
-            total=len(targets),
-            started_at=utc_now_iso(),
-        )
+    async def _run_backfill(
+        self,
+        *,
+        force: bool = False,
+        targets: list[dict[str, Any]] | None = None,
+    ) -> None:
+        if targets is None:
+            targets = self._collect_backfill_targets(force=force)
+            self.progress = BackfillProgress(
+                running=True,
+                processed=0,
+                total=len(targets),
+                started_at=utc_now_iso(),
+            )
         if not targets:
             self.progress.running = False
             self.progress.finished_at = utc_now_iso()
@@ -1514,8 +1523,25 @@ class PreviewService:
     def start_backfill(self, *, force: bool = False) -> dict[str, Any]:
         if self._backfill_task is not None and not self._backfill_task.done():
             return self.get_status()
+        targets = self._collect_backfill_targets(force=force)
+        now = utc_now_iso()
+        if not targets:
+            self.progress = BackfillProgress(
+                running=False,
+                processed=0,
+                total=0,
+                started_at=now,
+                finished_at=now,
+            )
+            return self.get_status()
+        self.progress = BackfillProgress(
+            running=True,
+            processed=0,
+            total=len(targets),
+            started_at=now,
+        )
         loop = asyncio.get_running_loop()
-        self._backfill_task = loop.create_task(self._run_backfill(force=force))
+        self._backfill_task = loop.create_task(self._run_backfill(force=force, targets=targets))
         return self.get_status()
 
     async def stop(self) -> None:
