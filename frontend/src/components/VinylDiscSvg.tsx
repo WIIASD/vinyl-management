@@ -22,6 +22,7 @@ interface VinylDiscSvgProps {
   mini?: boolean;
   discIdx?: number;
   patternSeed?: string;
+  coverSrc?: string | null;
   paused?: boolean;
   onHitClick?: () => void;
   onHitPointerDown?: (e: ReactPointerEvent<SVGCircleElement>) => void;
@@ -672,6 +673,7 @@ export function VinylDiscSvg({
   mini = false,
   discIdx = 0,
   patternSeed,
+  coverSrc = null,
   paused = false,
   onHitClick,
   onHitPointerDown,
@@ -692,6 +694,8 @@ export function VinylDiscSvg({
   const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
   const sloshDelay = `${(-discIdx * 2.7).toFixed(1)}s`;
   const labelR = mini ? 46 : 44;
+  const isPicture = disc.finish === "picture";
+  const usePictureCover = isPicture && Boolean(coverSrc);
   const isLiquid = disc.finish === "liquid";
   const isLiveLiquid = !mini && isLiquid;
   const isClearShell = isLiquid && disc.base.toLowerCase() === "#c4c9cf";
@@ -710,14 +714,14 @@ export function VinylDiscSvg({
 
   // Photorealistic Canvas 2D textures & overlays (returns null in jsdom -> SVG fallback stays intact)
   const textureUrl = useMemo(() => {
-    if (isLiveLiquid) return null;
+    if (isLiveLiquid || usePictureCover) return null;
     return getVinylDiscTextureUrl({ disc, seed, mini });
-  }, [disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, seed, mini, isLiveLiquid]);
+  }, [disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, seed, mini, isLiveLiquid, usePictureCover]);
 
   const groovesOverlayUrl = useMemo(() => {
-    if (!isLiveLiquid) return null;
-    return getVinylGroovesOverlayUrl();
-  }, [isLiveLiquid]);
+    if (!isLiveLiquid && !usePictureCover) return null;
+    return getVinylGroovesOverlayUrl(mini ? 128 : undefined);
+  }, [isLiveLiquid, usePictureCover, mini]);
 
   const sheenOverlayUrl = useMemo(() => {
     if (mini) return getVinylSheenOverlayUrl(true, 128);
@@ -1309,6 +1313,27 @@ export function VinylDiscSvg({
         </>
       )}
       {disc.finish === "metallic" && <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />}
+      {disc.finish === "picture" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />
+          <circle
+            cx={c}
+            cy={c}
+            r={R - 14}
+            fill="none"
+            stroke="rgba(214,160,84,0.45)"
+            strokeWidth={mini ? 4 : 3}
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={R - 34}
+            fill="none"
+            stroke="rgba(255,255,255,0.2)"
+            strokeWidth={mini ? 2.5 : 1.5}
+          />
+        </>
+      )}
       {disc.finish === "swirl" && (
         <>
           <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />
@@ -1475,11 +1500,13 @@ export function VinylDiscSvg({
           <clipPath id={`${safeId}-clip`}>
             <circle cx={c} cy={c} r={R} />
           </clipPath>
-          <radialGradient id={`${safeId}-lbl-paper`} cx="44%" cy="38%" r="64%">
-            <stop offset="0%" stopColor={shiftHexLuminance(disc.labelColor, 0.16)} />
-            <stop offset="66%" stopColor={disc.labelColor} />
-            <stop offset="100%" stopColor={shiftHexLuminance(disc.labelColor, -0.14)} />
-          </radialGradient>
+          {!isPicture && (
+            <radialGradient id={`${safeId}-lbl-paper`} cx="44%" cy="38%" r="64%">
+              <stop offset="0%" stopColor={shiftHexLuminance(disc.labelColor, 0.16)} />
+              <stop offset="66%" stopColor={disc.labelColor} />
+              <stop offset="100%" stopColor={shiftHexLuminance(disc.labelColor, -0.14)} />
+            </radialGradient>
+          )}
           <radialGradient id={`${safeId}-spindle`} cx="50%" cy="62%" r="58%">
             <stop offset="0%" stopColor="#26201a" />
             <stop offset="56%" stopColor="#120f0c" />
@@ -1619,6 +1646,13 @@ export function VinylDiscSvg({
               <stop offset="100%" stopColor={disc.secondary} />
             </linearGradient>
           )}
+          {textureUrl === null && disc.finish === "picture" && (
+            <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor={disc.base} />
+              <stop offset="52%" stopColor="#3c404a" />
+              <stop offset="100%" stopColor={disc.secondary} />
+            </linearGradient>
+          )}
           {textureUrl === null && disc.finish === "galaxy" &&
             procedural.clouds.map((cl, idx) => (
               <radialGradient key={idx} id={`${safeId}-g${idx}`} cx="50%" cy="50%" r="50%">
@@ -1630,7 +1664,7 @@ export function VinylDiscSvg({
         </defs>
         <g
           clipPath={`url(#${safeId}-clip)`}
-          opacity={textureUrl !== null || useLiveLiquidCanvas ? 1 : discOpacity}
+          opacity={textureUrl !== null || useLiveLiquidCanvas || usePictureCover ? 1 : discOpacity}
         >
           {useLiveLiquidCanvas ? (
             <>
@@ -1669,6 +1703,70 @@ export function VinylDiscSvg({
                 fill="none"
                 stroke="rgba(255,255,255,0.34)"
                 strokeWidth={1.1}
+              />
+            </>
+          ) : usePictureCover ? (
+            <>
+              {mini ? (
+                <>
+                  <circle cx={c} cy={c} r={R} fill="#181614" />
+                  <image
+                    href={coverSrc!}
+                    x={3}
+                    y={3}
+                    width={258}
+                    height={258}
+                    preserveAspectRatio="xMidYMid slice"
+                    data-picture-art="true"
+                  />
+                  {groovesOverlayUrl !== null ? (
+                    <image
+                      href={groovesOverlayUrl}
+                      x={3}
+                      y={3}
+                      width={258}
+                      height={258}
+                      opacity={0.28}
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  ) : (
+                    grooveLines
+                  )}
+                </>
+              ) : (
+                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+                  <circle cx={c} cy={c} r={R} fill="#181614" />
+                  <image
+                    href={coverSrc!}
+                    x={3}
+                    y={3}
+                    width={258}
+                    height={258}
+                    preserveAspectRatio="xMidYMid slice"
+                    data-picture-art="true"
+                  />
+                  {groovesOverlayUrl !== null ? (
+                    <image
+                      href={groovesOverlayUrl}
+                      x={3}
+                      y={3}
+                      width={258}
+                      height={258}
+                      opacity={0.62}
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  ) : (
+                    grooveLines
+                  )}
+                </g>
+              )}
+              <circle
+                cx={c}
+                cy={c}
+                r={R - 1.4}
+                fill="none"
+                stroke="rgba(255,255,255,0.28)"
+                strokeWidth={mini ? 2.4 : 2.1}
               />
             </>
           ) : textureUrl !== null ? (
@@ -1985,69 +2083,94 @@ export function VinylDiscSvg({
           stroke={isLiquid ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.18)"}
           strokeWidth={mini ? 2 : 0.9}
         />
-        {/* Archival center paper label */}
-        <circle cx={c} cy={c} r={labelR} fill={`url(#${safeId}-lbl-paper)`} />
-        <circle
-          cx={c}
-          cy={c}
-          r={labelR}
-          fill="none"
-          stroke={mini ? "rgba(255,255,255,0.22)" : "rgba(18,14,10,0.26)"}
-          strokeWidth={mini ? 1.5 : 0.75}
-        />
-        {!mini && (
-          <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-            {/* Pressed label lip & double concentric hairline recess rings */}
+        {/* Archival center paper label (omitted on full-bleed picture discs) */}
+        {isPicture ? (
+          !mini && (
+            <>
+              <circle
+                cx={c}
+                cy={c}
+                r={labelR}
+                fill="none"
+                stroke="rgba(255,255,255,0.26)"
+                strokeWidth={0.75}
+              />
+              <circle
+                cx={c}
+                cy={c}
+                r={16.4}
+                fill="none"
+                stroke="rgba(255,255,255,0.20)"
+                strokeWidth={0.75}
+              />
+            </>
+          )
+        ) : (
+          <>
+            <circle cx={c} cy={c} r={labelR} fill={`url(#${safeId}-lbl-paper)`} />
             <circle
               cx={c}
               cy={c}
-              r={labelR - 0.85}
+              r={labelR}
               fill="none"
-              stroke="rgba(255,255,255,0.26)"
-              strokeWidth={0.65}
+              stroke={mini ? "rgba(255,255,255,0.22)" : "rgba(18,14,10,0.26)"}
+              strokeWidth={mini ? 1.5 : 0.75}
             />
-            <circle
-              cx={c}
-              cy={c}
-              r={39}
-              fill="none"
-              stroke={labelInk(0.24)}
-              strokeWidth={0.75}
-            />
-            <circle
-              cx={c}
-              cy={c}
-              r={36.6}
-              fill="none"
-              stroke={labelInk(0.11)}
-              strokeWidth={0.5}
-            />
-            {/* Inner center pressing-ring ridge */}
-            <circle
-              cx={c}
-              cy={c}
-              r={16.4}
-              fill="none"
-              stroke={labelInk(0.14)}
-              strokeWidth={0.75}
-            />
-            <circle
-              cx={c}
-              cy={c}
-              r={15.6}
-              fill="none"
-              stroke="rgba(255,255,255,0.16)"
-              strokeWidth={0.55}
-            />
-            {/* Archival label typography bars & side rules */}
-            <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
-            <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
-            <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-            <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-            <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
-            <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
-            <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
-          </g>
+            {!mini && (
+              <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+                {/* Pressed label lip & double concentric hairline recess rings */}
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={labelR - 0.85}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.26)"
+                  strokeWidth={0.65}
+                />
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={39}
+                  fill="none"
+                  stroke={labelInk(0.24)}
+                  strokeWidth={0.75}
+                />
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={36.6}
+                  fill="none"
+                  stroke={labelInk(0.11)}
+                  strokeWidth={0.5}
+                />
+                {/* Inner center pressing-ring ridge */}
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={16.4}
+                  fill="none"
+                  stroke={labelInk(0.14)}
+                  strokeWidth={0.75}
+                />
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={15.6}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.16)"
+                  strokeWidth={0.55}
+                />
+                {/* Archival label typography bars & side rules */}
+                <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
+                <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
+                <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
+                <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
+                <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
+                <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
+                <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
+              </g>
+            )}
+          </>
         )}
         {/* Realistic 3D recessed center spindle hole */}
         {mini ? (

@@ -137,6 +137,16 @@ export const PRESSING_FINISH_OPTIONS: PressingFinishOption[] = [
     showTertiary: true,
     hint: "Separated oil/liquid pockets sealed between clear plates",
   },
+  {
+    value: "picture",
+    label: "Picture Disc",
+    primaryLabel: "Rim Tint",
+    secondaryLabel: "Backing",
+    tertiaryLabel: "Accent",
+    showSecondary: false,
+    showTertiary: false,
+    hint: "Full-bleed artwork laminated under clear pressed grooves",
+  },
 ];
 
 export const PRESSING_COLOR_PRESETS: PressingColorPreset[] = [
@@ -176,6 +186,7 @@ const FINISH_DEFAULT_LABELS: Record<VinylFinish, string> = {
   metallic: "Metallic Vinyl",
   galaxy: "Galaxy Vinyl",
   liquid: "Liquid Filled",
+  picture: "Picture Disc",
 };
 
 export interface VinylDiscSpec {
@@ -398,7 +409,7 @@ const COLOR_MAP: Array<[RegExp, string, string]> = [
   [/\b(?:silver|chrome|grey|gray|ash|slate|smoke)\b/i, "#727882", "#c3c9d1"],
   [/\b(?:cream|ivory|bone|chalk)\b/i, "#dcd4c4", "#f7f3eb"],
   [/\b(?:white)\b/i, "#e0dbd0", "#f7f4ee"],
-  [/\b(?:clear|transparent|crystal)\b/i, "#c4c9cf", "#f0f2f5"],
+  [/\b(?:clear|crystal)\b/i, "#c4c9cf", "#f0f2f5"],
   [/\b(?:black)\b/i, "#17181c", "#343740"],
 ];
 
@@ -464,6 +475,7 @@ function detectFinish(text: string, colorCount: number): VinylFinish {
   if (/\b(liquid[\s-]*fill(?:ed)?|liquid|oil\s+effect|water[\s-]*fill(?:ed)?|sand[\s-]*fill(?:ed)?)\b/.test(l)) {
     return "liquid";
   }
+  if (/\bpicture\s*disc\b/.test(l)) return "picture";
   if (/\bgalaxy\b/.test(l)) return "galaxy";
   if (/\bsplatter\b/.test(l)) return "splatter";
   if (/\b(smok(?:e|y)|haze|fog)\b/.test(l)) return "smoke";
@@ -476,11 +488,32 @@ function detectFinish(text: string, colorCount: number): VinylFinish {
   return "solid";
 }
 
-function buildDiscFromText(rawText: string, index: number): VinylDiscSpec {
+function buildDiscFromText(
+  rawText: string,
+  index: number,
+  options?: { isPictureDisc?: boolean },
+): VinylDiscSpec {
   const label = cleanColorLabel(rawText);
   const colors = extractMatchedColors(rawText);
-  const finish = detectFinish(rawText, colors.length);
+  const finish = options?.isPictureDisc ? "picture" : detectFinish(rawText, colors.length);
   const labelColor = LABEL_COLORS[index % LABEL_COLORS.length];
+
+  if (finish === "picture") {
+    const cleanPicText = rawText.replace(/\bpicture\s*disc\b/gi, " ");
+    const picLabel = cleanColorLabel(cleanPicText);
+    const picColors = extractMatchedColors(cleanPicText);
+    return {
+      label: picLabel
+        ? /picture\s*disc/i.test(picLabel)
+          ? picLabel
+          : `${picLabel} · Picture Disc`
+        : "Picture Disc",
+      finish: "picture",
+      base: picColors[0]?.base ?? "#d8d4cc",
+      secondary: picColors[1]?.base ?? "#23252b",
+      labelColor,
+    };
+  }
 
   if (finish === "liquid") {
     const liquidColors = extractMatchedColors(
@@ -572,6 +605,42 @@ function buildDiscFromText(rawText: string, index: number): VinylDiscSpec {
     };
   }
 
+  if (finish === "translucent") {
+    const tintedColors = extractMatchedColors(
+      rawText.replace(/\b(clear|transparent|transparant|translucent|crystal)\b/gi, " "),
+    );
+    if (tintedColors.length >= 1) {
+      const t0 = tintedColors[0];
+      const t1 = tintedColors[1];
+      const t2 = tintedColors[2];
+      return {
+        label: label || "Translucent Vinyl",
+        finish: "translucent",
+        base: t0.base,
+        secondary: t1 ? t1.base : t0.secondary,
+        tertiary: t2 ? t2.base : t1 ? t1.secondary : undefined,
+        labelColor,
+      };
+    }
+    return {
+      label: label || (/\bcolou?red\b/i.test(rawText) ? "Translucent Colored" : "Clear Vinyl"),
+      finish: "translucent",
+      base: "#c4c9cf",
+      secondary: "#f0f2f5",
+      labelColor,
+    };
+  }
+
+  if (finish === "black" && !label && /\bcolou?red\b/i.test(rawText)) {
+    return {
+      label: "Colored Vinyl",
+      finish: "solid",
+      base: "#4f5565",
+      secondary: "#8c93a6",
+      labelColor,
+    };
+  }
+
   if (finish === "black" && !label) {
     return { ...CLASSIC_BLACK_DISC, labelColor };
   }
@@ -582,21 +651,6 @@ function buildDiscFromText(rawText: string, index: number): VinylDiscSpec {
   const c0 = colors[0] ?? { base: "#1d1e24", secondary: "#40434e" };
   const c1 = colors[1];
   const c2 = colors[2];
-
-  // Clear-only fallback
-  if (
-    finish === "translucent" &&
-    colors.length === 1 &&
-    /\b(clear|transparent|transparant)\b/i.test(rawText)
-  ) {
-    return {
-      label: label || "Clear Vinyl",
-      finish: "translucent",
-      base: "#c4c9cf",
-      secondary: "#f0f2f5",
-      labelColor,
-    };
-  }
 
   return {
     label: label || (finish === "black" ? "Classic Black" : "Colored Vinyl"),
@@ -625,7 +679,12 @@ function splitMultiDiscColorString(rawText: string, qty: number): string[] | nul
     // Allow splitting when every segment declares its own finish (e.g. "Yellow Marble / Blue Marble")
     if (!parts.every((p) => finishRe.test(p))) return null;
   }
-  return Array.from({ length: qty }, (_, idx) => parts[idx % parts.length]);
+  const leadingOpacity = trimmed.match(/^(translucent|transparent|transparant|clear)\s+/i)?.[1] ?? null;
+  const opacityRe = /\b(translucent|transparent|transparant|clear|opaque)\b/i;
+  const normalizedParts = leadingOpacity
+    ? parts.map((p) => (opacityRe.test(p) ? p : `${leadingOpacity} ${p}`))
+    : parts;
+  return Array.from({ length: qty }, (_, idx) => normalizedParts[idx % normalizedParts.length]);
 }
 
 function hasBoxSetHint(formats: FormatInfo[]): boolean {
@@ -670,10 +729,24 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
     const qtyRaw = Number.parseInt(entry.qty || "1", 10);
     const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : 1;
     const text = (entry.text || "").trim();
+    const isPictureDisc =
+      (entry.descriptions ?? []).some((d) => /picture\s*disc/i.test(d)) ||
+      /\bpicture\s*disc\b/i.test(text);
 
     if (!text) {
       for (let i = 0; i < qty; i++) {
-        expanded.push({ ...CLASSIC_BLACK_DISC, labelColor: LABEL_COLORS[expanded.length % LABEL_COLORS.length] });
+        const labelColor = LABEL_COLORS[expanded.length % LABEL_COLORS.length];
+        if (isPictureDisc) {
+          expanded.push({
+            label: "Picture Disc",
+            finish: "picture",
+            base: "#d8d4cc",
+            secondary: "#23252b",
+            labelColor,
+          });
+        } else {
+          expanded.push({ ...CLASSIC_BLACK_DISC, labelColor });
+        }
       }
       continue;
     }
@@ -681,13 +754,13 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
     const perDisc = splitMultiDiscColorString(text, qty);
     if (perDisc) {
       for (const part of perDisc) {
-        expanded.push(buildDiscFromText(part, expanded.length));
+        expanded.push(buildDiscFromText(part, expanded.length, { isPictureDisc }));
       }
       continue;
     }
 
     for (let i = 0; i < qty; i++) {
-      expanded.push(buildDiscFromText(text, expanded.length));
+      expanded.push(buildDiscFromText(text, expanded.length, { isPictureDisc }));
     }
   }
 

@@ -262,6 +262,26 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
     assert upd_res.json()["override"]["packaging"] is None
     assert len(upd_res.json()["override"]["discs"]) == 1
 
+    # Picture disc finish is accepted and persisted
+    pic_res = client.put(
+        "/api/collection/9001/pressing",
+        json={
+            "packaging": "1lp",
+            "discs": [
+                {
+                    "label": "Picture Disc",
+                    "finish": "picture",
+                    "base": "#d8d4cc",
+                    "secondary": "#23252b",
+                }
+            ],
+        },
+    )
+    assert pic_res.status_code == 200
+    assert pic_res.json()["override"]["discs"][0]["finish"] == "picture"
+    pic_fetched = client.get("/api/collection/9001/pressing").json()["override"]
+    assert pic_fetched["discs"][0]["finish"] == "picture"
+
     # DELETE resets cleanly back to Discogs fallback (idempotent)
     del_res = client.delete("/api/collection/9001/pressing")
     assert del_res.status_code == 200

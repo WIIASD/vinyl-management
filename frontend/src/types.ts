@@ -26,7 +26,8 @@ export type VinylFinishType =
   | "split"
   | "metallic"
   | "galaxy"
-  | "liquid";
+  | "liquid"
+  | "picture";
 
 export interface PressingDiscOverride {
   label: string;

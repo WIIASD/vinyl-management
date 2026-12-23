@@ -95,6 +95,7 @@ function buildInitialDraft(
 interface PressingOverrideEditorProps {
   releaseId: number;
   formats: FormatInfo[];
+  coverSrc?: string | null;
   savedOverride: PressingOverrideRecord | null;
   draftOverride: PressingOverrideRecord | null;
   onDraftChange: (draft: PressingOverrideRecord | null) => void;
@@ -106,6 +107,7 @@ interface PressingOverrideEditorProps {
 export function PressingOverrideEditor({
   releaseId,
   formats,
+  coverSrc = null,
   savedOverride,
   draftOverride,
   onDraftChange,
@@ -413,6 +415,7 @@ export function PressingOverrideEditor({
                         <VinylDiscSvg
                           disc={previewDisc}
                           uid={`override-preview-${releaseId}-${idx}`}
+                          coverSrc={coverSrc}
                           mini
                         />
                       </div>

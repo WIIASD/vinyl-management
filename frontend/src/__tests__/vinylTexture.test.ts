@@ -77,6 +77,7 @@ const ALL_FINISHES: VinylDiscSpec[] = [
   { label: "Metallic", finish: "metallic", base: "#9aa2ad", secondary: "#f0f2f5", labelColor: "#d6c496" },
   { label: "Galaxy", finish: "galaxy", base: "#242830", secondary: "#5c3480", tertiary: "#4ea4d6", labelColor: "#8eaec9" },
   { label: "Liquid", finish: "liquid", base: "#c4c9cf", secondary: "#2d5f94", tertiary: "#72a8db", labelColor: "#d4b47c" },
+  { label: "Picture Disc", finish: "picture", base: "#d8d4cc", secondary: "#23252b", labelColor: "#c89648" },
 ];
 
 describe("vinylTexture", () => {
@@ -106,7 +107,7 @@ describe("vinylTexture", () => {
     expect(spy).toHaveBeenCalled();
   });
 
-  it("is deterministic for identical disc + seed inputs across all 11 finishes", () => {
+  it("is deterministic for identical disc + seed inputs across all 12 finishes", () => {
     installMockCanvas2D();
 
     for (const disc of ALL_FINISHES) {
@@ -159,6 +160,30 @@ describe("vinylTexture", () => {
     expect(avgAlphaAt(tRec.pixels, 128, 0.7)).toBeGreaterThan(0.5);
     expect(avgAlphaAt(tRec.pixels, 128, 0.7)).toBeLessThan(0.8);
     expect(avgAlphaAt(tRec.pixels, 128, 0.15)).toBe(0);
+
+    // Tinted translucent discs retain strong chromatic hue (not pale grey clear)
+    const tintedCases: Array<{ spec: VinylDiscSpec; check: (r: number, g: number, b: number) => boolean }> = [
+      {
+        spec: { label: "Clear Purple", finish: "translucent", base: "#5c3480", secondary: "#a675cc", labelColor: "#d4b47c" },
+        check: (r, g, b) => b > g + 35 && r > g + 15,
+      },
+      {
+        spec: { label: "Clear Green", finish: "translucent", base: "#2d6e45", secondary: "#6cb582", labelColor: "#d4b47c" },
+        check: (r, g, b) => g > r + 35 && g > b + 15,
+      },
+      {
+        spec: { label: "Transparent Red", finish: "translucent", base: "#a82d31", secondary: "#dc625e", labelColor: "#d4b47c" },
+        check: (r, g, b) => r > g + 60 && r > b + 60,
+      },
+    ];
+    for (const { spec, check } of tintedCases) {
+      getVinylDiscTextureUrl({ disc: spec, seed: `tint-${spec.label}`, size: 128 });
+      const rec = created[created.length - 1];
+      const idx = (64 * 128 + 108) * 4;
+      expect(check(rec.pixels[idx], rec.pixels[idx + 1], rec.pixels[idx + 2]), spec.label).toBe(true);
+      expect(rec.pixels[idx + 3] / 255, spec.label).toBeGreaterThan(0.65);
+      expect(rec.pixels[idx + 3] / 255, spec.label).toBeLessThan(0.95);
+    }
 
     const smoke = ALL_FINISHES.find((d) => d.finish === "smoke")!;
     getVinylDiscTextureUrl({ disc: smoke, seed: "smoke-alpha", size: 128 });

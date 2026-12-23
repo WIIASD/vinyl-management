@@ -819,7 +819,7 @@ function renderDiscTexture(opts: VinylTextureOptions): string | null {
       let grooveStrength = 1;
 
       if (finish === "translucent") {
-        // Frosted pearl-clear or tinted translucent resin with delicate cloudy fBm & rim refraction
+        // Frosted pearl-clear or tinted stained-glass translucent resin with delicate cloudy fBm & rim refraction
         const qx = fbm2d(nWarp, rx * 1.9, ry * 1.9, 3);
         const qy = fbm2d(nWarp, rx * 1.9 + 5.2, ry * 1.9 + 1.3, 3);
         const cloud = fbm2d(nMain, rx * 2.5 + qx * 1.15, ry * 2.5 + qy * 1.15, 4);
@@ -829,20 +829,34 @@ function renderDiscTexture(opts: VinylTextureOptions): string | null {
         const puckThick = 1 - smoothstep(labelR, labelR + 0.075, r);
         const thickness = clamp01(rimThick * 0.9 + puckThick * 0.55);
 
-        const frostBase = isPaleBase ? mixRgb(clearTint, [246, 248, 251], 0.55) : clearTint;
-        const cloudColor = isPaleBase
-          ? ([252, 253, 255] as RGB)
-          : mixRgb(frostBase, shiftRgb(secondaryRaw, 0.36), 0.42);
-        rgb = mixRgb(frostBase, cloudColor, milky * (isPaleBase ? 0.28 : 0.38) + microCloud * 0.04);
-        rgb = mixRgb(
-          rgb,
-          isPaleBase ? [232, 236, 242] : secondaryRaw,
-          thickness * (isPaleBase ? 0.28 : 0.34),
-        );
-        // Clean frosted acrylic body alpha (~0.58-0.74), slightly denser at outer thickness rim
-        alpha = lerp(0.58, 0.72, milky * 0.65 + microCloud * 0.1) + thickness * 0.12;
-        alpha = clamp(alpha, 0.56, 0.86);
+        if (isPaleBase) {
+          const frostBase = mixRgb(clearTint, [246, 248, 251], 0.55);
+          const cloudColor: RGB = [252, 253, 255];
+          rgb = mixRgb(frostBase, cloudColor, milky * 0.28 + microCloud * 0.04);
+          rgb = mixRgb(rgb, [232, 236, 242], thickness * 0.28);
+          alpha = clamp(lerp(0.58, 0.72, milky * 0.65 + microCloud * 0.1) + thickness * 0.12, 0.56, 0.86);
+        } else {
+          const deepTint = shiftRgb(baseRaw, -0.24);
+          const glowTint = mixRgb(baseRaw, shiftRgb(secondaryRaw, 0.14), 0.34);
+          rgb = mixRgb(baseRaw, glowTint, milky * 0.28 + microCloud * 0.05);
+          rgb = mixRgb(rgb, deepTint, thickness * 0.4);
+          alpha = clamp(lerp(0.68, 0.8, milky * 0.55 + microCloud * 0.1) + thickness * 0.14, 0.66, 0.9);
+        }
         grooveStrength = 0.98;
+      } else if (finish === "picture") {
+        // Fallback radial art-disc graphic when release cover artwork is unavailable
+        const artAngle = theta + rot;
+        const spoke = 0.5 + 0.5 * Math.cos(artAngle * 6 + r * 3.2);
+        const innerBand = smoothstep(labelR + 0.06, 0.72, r) * (1 - smoothstep(0.72, 0.93, r));
+        const halftone = 0.5 + 0.5 * Math.sin(r * 54 + Math.cos(artAngle * 3) * 1.4);
+        const warmPaper = isPaleBase ? baseRaw : mixRgb(baseRaw, [222, 214, 198], 0.42);
+        const inkTone = mixRgb(secondaryRaw, [38, 42, 52], 0.35);
+        const accentTone = mixRgb(warmPaper, [214, 160, 84], 0.38);
+        rgb = mixRgb(warmPaper, inkTone, spoke * 0.42 + innerBand * 0.22);
+        rgb = mixRgb(rgb, accentTone, halftone * innerBand * 0.28);
+        rgb = mixRgb(rgb, [238, 240, 244], smoothstep(0.92, 0.996, r) * 0.35);
+        alpha = 0.96;
+        grooveStrength = 1.02;
       } else if (finish === "smoke") {
         // Frosted translucent resin infused with crisp radial/turbulent wispy smoke tendrils
         const radLen = Math.max(0.18, r);
