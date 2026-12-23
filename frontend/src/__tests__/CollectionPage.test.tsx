@@ -421,4 +421,141 @@ describe("CollectionPage", () => {
       rectSpy.mockRestore();
     }
   });
+
+  it("opens Filters as a body-portaled modal dialog on mobile and supports close, Done, Escape, and backdrop dismiss", async () => {
+    const user = userEvent.setup();
+    const originalInnerWidth = window.innerWidth;
+    const originalMatchMedia = window.matchMedia;
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query.includes("639px"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+
+    try {
+      render(
+        <CollectionPage
+          items={SAMPLE_ITEMS}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      const trigger = screen.getByRole("button", { name: /^Filters$/i });
+      const dialog = screen.getByRole("dialog", { name: "Filter and sort collection" });
+      const backdrop = screen.getByTestId("filter-popover-backdrop");
+
+      expect(dialog.parentElement).toBe(document.body);
+      expect(dialog).not.toHaveClass("is-open");
+      expect(backdrop).not.toHaveClass("is-open");
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+      // Open via Filters button
+      await user.click(trigger);
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(dialog).toHaveClass("is-open");
+      expect(dialog).toHaveAttribute("aria-modal", "true");
+      expect(backdrop).toHaveClass("is-open");
+
+      // Interacting with a filter inside the portaled dialog keeps it open
+      await user.selectOptions(screen.getByLabelText("Filter by format"), "2×LP");
+      expect(dialog).toHaveClass("is-open");
+      expect(screen.getByText("1 / 2 shown")).toBeInTheDocument();
+
+      // Dismiss via backdrop click
+      await user.click(backdrop);
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(dialog).not.toHaveClass("is-open");
+      expect(backdrop).not.toHaveClass("is-open");
+
+      // Reopen and dismiss via Close button (restores focus to Filters button)
+      await user.click(trigger);
+      await user.click(screen.getByRole("button", { name: "Close filters" }));
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(trigger).toHaveFocus();
+
+      // Reopen and dismiss via Done button (restores focus to Filters button)
+      await user.click(trigger);
+      await user.click(screen.getByRole("button", { name: "Done" }));
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(trigger).toHaveFocus();
+
+      // Reopen, clear filters, and dismiss via Escape
+      await user.click(trigger);
+      await user.click(screen.getByRole("button", { name: "Clear filters" }));
+      expect(screen.getByText("2 / 2 shown")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(trigger).toHaveFocus();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+    }
+  });
+
+  it("keeps Filters inline inside the anchor wrapper on desktop", async () => {
+    const user = userEvent.setup();
+    const originalInnerWidth = window.innerWidth;
+    const originalMatchMedia = window.matchMedia;
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+
+    try {
+      render(
+        <CollectionPage
+          items={SAMPLE_ITEMS}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      const trigger = screen.getByRole("button", { name: /^Filters$/i });
+      const dialog = screen.getByRole("dialog", { name: "Filter and sort collection" });
+
+      expect(dialog.parentElement).not.toBe(document.body);
+      expect(dialog.parentElement).toBe(trigger.parentElement);
+      expect(screen.queryByTestId("filter-popover-backdrop")).not.toBeInTheDocument();
+
+      await user.click(trigger);
+      expect(dialog).toHaveClass("is-open");
+      expect(dialog).not.toHaveAttribute("aria-modal");
+
+      await user.click(document.body);
+      expect(dialog).not.toHaveClass("is-open");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+    }
+  });
 });

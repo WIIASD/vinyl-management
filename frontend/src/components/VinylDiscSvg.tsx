@@ -9,18 +9,449 @@ interface VinylDiscSvgProps {
   onHitClick?: () => void;
 }
 
+type Pt = [number, number];
+
+interface SwirlRibbon {
+  d: string;
+  fill: string;
+  op: number;
+  veinD?: string;
+  veinFill?: string;
+  veinOp?: number;
+}
+
+interface StripeBand {
+  d: string;
+  bleedD: string;
+  fill: string;
+  bleedFill: string;
+  op: number;
+}
+
+interface SplatItem {
+  points: string;
+  fill: string;
+  op: number;
+  dots: Array<{ cx: number; cy: number; rx: number; ry: number; rot: number; op: number }>;
+}
+
+interface GalaxyCloud {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  rot: number;
+  col: string;
+}
+
+interface GalaxySpeck {
+  cx: number;
+  cy: number;
+  r: number;
+  op: number;
+}
+
+interface SmokeCloud {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  rot: number;
+  fx: number;
+  fy: number;
+  col: string;
+  peakOp: number;
+  midOp: number;
+  outerOp: number;
+  layerOp: number;
+}
+
+interface LiquidPool {
+  d: string;
+  depthD: string;
+  highlightD: string;
+  specularD: string;
+  gradX1: number;
+  gradY1: number;
+  gradX2: number;
+  gradY2: number;
+  fillOp: number;
+  depthOp: number;
+}
+
+interface LiquidGlobule {
+  d: string;
+  specCx: number;
+  specCy: number;
+  specRx: number;
+  specRy: number;
+  specRot: number;
+  op: number;
+}
+
+interface LiquidBubble {
+  cx: number;
+  cy: number;
+  r: number;
+  inPool: boolean;
+}
+
+interface ProceduralData {
+  ribbons: SwirlRibbon[];
+  stripeRot: number;
+  stripeBands: StripeBand[];
+  splats: SplatItem[];
+  looseDots: Array<{ cx: number; cy: number; r: number; fill: string; op: number }>;
+  clouds: GalaxyCloud[];
+  specks: GalaxySpeck[];
+  smokeClouds: SmokeCloud[];
+  liquidPools: LiquidPool[];
+  liquidGlobules: LiquidGlobule[];
+  bubbles: LiquidBubble[];
+}
+
+const EMPTY_PROC: ProceduralData = {
+  ribbons: [],
+  stripeRot: 0,
+  stripeBands: [],
+  splats: [],
+  looseDots: [],
+  clouds: [],
+  specks: [],
+  smokeClouds: [],
+  liquidPools: [],
+  liquidGlobules: [],
+  bubbles: [],
+};
+
 function makeRng(seedStr: string): () => number {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < seedStr.length; i++) {
     h ^= seedStr.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
+  // Extra avalanche so sequential UIDs like "31049534-0" / "31049534-1" diverge cleanly
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
   return () => {
-    h += 0x6d2b79f5;
+    h = (h + 0x6d2b79f5) >>> 0;
     let t = h;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const n = Number.parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function shiftHexLuminance(hex: string, factor: number): string {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return hex;
+  const adjust = (ch: number) => {
+    const val = factor >= 0 ? ch + (255 - ch) * factor : ch * (1 + factor);
+    return Math.max(0, Math.min(255, Math.round(val)));
+  };
+  return `#${adjust(rgb[0]).toString(16).padStart(2, "0")}${adjust(rgb[1]).toString(16).padStart(2, "0")}${adjust(rgb[2]).toString(16).padStart(2, "0")}`;
+}
+
+function hexLuminance(hex: string): number {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return 0.5;
+  return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function f1(n: number): string {
+  return n.toFixed(1);
+}
+
+/** Closed smooth Catmull-Rom spline converted to cubic Bezier segments. */
+function closedCatmullRomPath(pts: Pt[], tension = 0.18): string {
+  const n = pts.length;
+  if (n < 3) return "";
+  let d = `M ${f1(pts[0][0])} ${f1(pts[0][1])}`;
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n];
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % n];
+    const p3 = pts[(i + 2) % n];
+    const cp1x = p1[0] + (p2[0] - p0[0]) * tension;
+    const cp1y = p1[1] + (p2[1] - p0[1]) * tension;
+    const cp2x = p2[0] - (p3[0] - p1[0]) * tension;
+    const cp2y = p2[1] - (p3[1] - p1[1]) * tension;
+    d += ` C ${f1(cp1x)} ${f1(cp1y)}, ${f1(cp2x)} ${f1(cp2y)}, ${f1(p2[0])} ${f1(p2[1])}`;
+  }
+  return `${d} Z`;
+}
+
+/** Open smooth Catmull-Rom spline for specular highlights and meniscus crests. */
+function openCatmullRomPath(pts: Pt[], tension = 0.18): string {
+  const n = pts.length;
+  if (n < 2) return "";
+  if (n === 2) {
+    return `M ${f1(pts[0][0])} ${f1(pts[0][1])} L ${f1(pts[1][0])} ${f1(pts[1][1])}`;
+  }
+  let d = `M ${f1(pts[0][0])} ${f1(pts[0][1])}`;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(n - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) * tension;
+    const cp1y = p1[1] + (p2[1] - p0[1]) * tension;
+    const cp2x = p2[0] - (p3[0] - p1[0]) * tension;
+    const cp2y = p2[1] - (p3[1] - p1[1]) * tension;
+    d += ` C ${f1(cp1x)} ${f1(cp1y)}, ${f1(cp2x)} ${f1(cp2y)}, ${f1(p2[0])} ${f1(p2[1])}`;
+  }
+  return d;
+}
+
+/** Organic wavy horizontal band across the rotated 264x264 canvas (with bleed overshoot). */
+function buildStripeBandPath(
+  yTop: number,
+  yBot: number,
+  ampTop: number,
+  ampBot: number,
+  freqTop: number,
+  freqBot: number,
+  phaseTop: number,
+  phaseBot: number,
+  skew: number,
+  bleedPad: number,
+): string {
+  const steps = 10;
+  const x0 = -36;
+  const x1 = 300;
+  const topPts: Pt[] = [];
+  const botPts: Pt[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = x0 + (x1 - x0) * t;
+    const drift = (t - 0.5) * skew;
+    const wTop =
+      Math.sin(t * Math.PI * freqTop + phaseTop) * ampTop +
+      Math.sin(t * Math.PI * (freqTop * 1.9) + phaseTop * 1.3) * ampTop * 0.3;
+    const wBot =
+      Math.sin(t * Math.PI * freqBot + phaseBot) * ampBot +
+      Math.sin(t * Math.PI * (freqBot * 1.8) + phaseBot * 1.2) * ampBot * 0.3;
+    topPts.push([x, yTop - bleedPad + drift + wTop]);
+    botPts.push([x, yBot + bleedPad + drift + wBot]);
+  }
+  let d = openCatmullRomPath(topPts, 0.16);
+  const revBot = botPts.slice().reverse();
+  d += ` L ${f1(revBot[0][0])} ${f1(revBot[0][1])}`;
+  for (let i = 0; i < revBot.length - 1; i++) {
+    const p0 = revBot[Math.max(0, i - 1)];
+    const p1 = revBot[i];
+    const p2 = revBot[i + 1];
+    const p3 = revBot[Math.min(revBot.length - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) * 0.16;
+    const cp1y = p1[1] + (p2[1] - p0[1]) * 0.16;
+    const cp2x = p2[0] - (p3[0] - p1[0]) * 0.16;
+    const cp2y = p2[1] - (p3[1] - p1[1]) * 0.16;
+    d += ` C ${f1(cp1x)} ${f1(cp1y)}, ${f1(cp2x)} ${f1(cp2y)}, ${f1(p2[0])} ${f1(p2[1])}`;
+  }
+  return `${d} Z`;
+}
+
+/** Tapered closed curved swirl/marble stream anchored behind label and sweeping off disc rim. */
+function buildSwirlStream(
+  c: number,
+  aStart: number,
+  sweep: number,
+  rStart: number,
+  rEnd: number,
+  maxWidth: number,
+  rng: () => number,
+  offsetFactor = 0,
+): string {
+  const samples = 11;
+  const waveFreq = 1.4 + rng() * 1.8;
+  const wavePhase = rng() * Math.PI * 2;
+  const flareBias = 0.38 + rng() * 0.34;
+  const leftPts: Pt[] = [];
+  const rightPts: Pt[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    // Ease radial outward flow with subtle swirl twist
+    const r = rStart + (rEnd - rStart) * Math.pow(t, 0.92 + rng() * 0.04);
+    const twist = Math.pow(t, 1.08) * sweep;
+    const wobble = Math.sin(t * Math.PI * waveFreq + wavePhase) * (0.09 + 0.08 * t);
+    const ang = aStart + twist + wobble;
+    // Taper gently at label and flare naturally outward like pressed molten PVC
+    const profile =
+      (0.28 + 0.72 * Math.pow(t, 0.65)) *
+      (0.65 + 0.35 * Math.sin(t * Math.PI * (0.85 + flareBias) + wavePhase * 0.4));
+    const hw = Math.max(1.2, maxWidth * 0.5 * profile);
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    // Tangential/normal vector perpendicular to radial flow
+    const nx = -sin;
+    const ny = cos;
+    const cx = c + cos * r + nx * offsetFactor * hw;
+    const cy = c + sin * r + ny * offsetFactor * hw;
+    leftPts.push([cx + nx * hw, cy + ny * hw]);
+    rightPts.push([cx - nx * hw, cy - ny * hw]);
+  }
+  return closedCatmullRomPath(leftPts.concat(rightPts.reverse()), 0.16);
+}
+
+/** Organic curved oil/liquid pocket confined strictly inside the 360-deg annular chamber. */
+function buildArcPool(
+  c: number,
+  aStart: number,
+  aSpan: number,
+  anchor: "outer" | "inner" | "bridge",
+  thickness: number,
+  rng: () => number,
+): LiquidPool {
+  const rInnerWall = 53.5;
+  const rOuterWall = 121.2;
+  const samples = Math.max(8, Math.round(aSpan * 11));
+  const lobeFreq = 1.6 + rng() * 2.2;
+  const lobePhase = rng() * Math.PI * 2;
+  const driftPhase = rng() * Math.PI * 2;
+  const driftAmp = anchor === "bridge" ? 13 + rng() * 10 : 4 + rng() * 6;
+  const waistPull = 0.5 + rng() * 0.3;
+  const capPower = 0.5 + rng() * 0.2;
+
+  const outerPts: Pt[] = [];
+  const innerPts: Pt[] = [];
+  const depthOuterPts: Pt[] = [];
+  const depthInnerPts: Pt[] = [];
+  const highlightPts: Pt[] = [];
+  const specPts: Pt[] = [];
+
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    const a = aStart + t * aSpan;
+    const env = Math.pow(Math.max(0.0001, Math.sin(t * Math.PI)), capPower);
+    const wave = waistPull + (1 - waistPull) * (0.5 + 0.5 * Math.sin(t * Math.PI * lobeFreq + lobePhase));
+    const drift = Math.sin(t * Math.PI * (0.85 + (anchor === "bridge" ? 0.65 : 0.3)) + driftPhase) * driftAmp;
+
+    let baseCenterR: number;
+    if (anchor === "outer") {
+      baseCenterR = 104 - thickness * 0.26 + drift * 0.55;
+    } else if (anchor === "inner") {
+      baseCenterR = 70 + thickness * 0.28 + drift * 0.5;
+    } else {
+      baseCenterR = 87 + drift;
+    }
+
+    const hw = Math.max(i === 0 || i === samples ? 0.6 : 3.2, thickness * 0.5 * env * wave);
+    let rOut = baseCenterR + hw;
+    let rIn = baseCenterR - hw;
+
+    // Cling smoothly along the acrylic outer/inner wall for capillary realism
+    if (anchor === "outer" && t > 0.1 && t < 0.9) {
+      rOut = Math.min(rOuterWall, Math.max(rOut, rOuterWall - 2.2 - (1 - env) * 14));
+      rIn = clamp(rIn, rInnerWall + 3.5, rOut - (i === 0 || i === samples ? 1.0 : 5.5));
+    } else if (anchor === "inner" && t > 0.1 && t < 0.9) {
+      rIn = Math.max(rInnerWall, Math.min(rIn, rInnerWall + 2.2 + (1 - env) * 14));
+      rOut = clamp(rOut, rIn + (i === 0 || i === samples ? 1.0 : 5.5), rOuterWall - 3.5);
+    } else {
+      rOut = clamp(rOut, rInnerWall + 5, rOuterWall);
+      rIn = clamp(rIn, rInnerWall, rOut - (i === 0 || i === samples ? 1.0 : 5.5));
+    }
+
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    if (i === 0 || i === samples) {
+      const rMid = (rOut + rIn) * 0.5;
+      outerPts.push([c + cos * rMid, c + sin * rMid]);
+    } else {
+      outerPts.push([c + cos * rOut, c + sin * rOut]);
+      innerPts.push([c + cos * rIn, c + sin * rIn]);
+    }
+
+    // Inner depth core inset ~28% for viscous oil thickness
+    if (i >= 1 && i <= samples - 1) {
+      const rMid = (rOut + rIn) * 0.5;
+      const coreHw = Math.max(1.6, (rOut - rIn) * 0.35);
+      depthOuterPts.push([c + cos * (rMid + coreHw * 1.18), c + sin * (rMid + coreHw * 1.18)]);
+      depthInnerPts.push([c + cos * (rMid - coreHw * 0.78), c + sin * (rMid - coreHw * 0.78)]);
+
+      // Subtle capillary meniscus arc only across the mid-belly so caps stay natural
+      if (t >= 0.16 && t <= 0.84) {
+        const hR = anchor === "outer" ? rIn + 2.0 : rOut - 2.0;
+        highlightPts.push([c + cos * hR, c + sin * hR]);
+      }
+      if (t >= 0.24 && t <= 0.58) {
+        const sR = rOut - (rOut - rIn) * 0.26;
+        specPts.push([c + cos * sR, c + sin * sR]);
+      }
+    }
+  }
+
+  const loopPts = outerPts.concat(innerPts.reverse());
+  const depthPts = depthOuterPts.concat(depthInnerPts.reverse());
+  const midA = aStart + aSpan * 0.5;
+  return {
+    d: closedCatmullRomPath(loopPts, 0.17),
+    depthD: depthPts.length >= 4 ? closedCatmullRomPath(depthPts, 0.18) : "",
+    highlightD: highlightPts.length >= 3 ? openCatmullRomPath(highlightPts, 0.18) : "",
+    specularD: specPts.length >= 2 ? openCatmullRomPath(specPts, 0.18) : "",
+    gradX1: clamp(0.5 - Math.cos(midA) * 0.45, 0, 1),
+    gradY1: clamp(0.5 - Math.sin(midA) * 0.45, 0, 1),
+    gradX2: clamp(0.5 + Math.cos(midA) * 0.45, 0, 1),
+    gradY2: clamp(0.5 + Math.sin(midA) * 0.45, 0, 1),
+    fillOp: 0.86 + rng() * 0.12,
+    depthOp: 0.44 + rng() * 0.28,
+  };
+}
+
+/** Smooth deformed curved droplet/globule elongated along the chamber ring curve. */
+function buildGlobule(
+  c: number,
+  ang: number,
+  rad: number,
+  tangLen: number,
+  normLen: number,
+  rng: () => number,
+): LiquidGlobule {
+  const cx = c + Math.cos(ang) * rad;
+  const cy = c + Math.sin(ang) * rad;
+  const tangent = ang + Math.PI * 0.5 + (rng() - 0.5) * 0.32;
+  const cosT = Math.cos(tangent);
+  const sinT = Math.sin(tangent);
+  const verts = 8;
+  const h2 = rng() * Math.PI * 2;
+  const h3 = rng() * Math.PI * 2;
+  const curveAmt = (rng() - 0.35) * normLen * 0.65;
+  const pts: Pt[] = [];
+  for (let k = 0; k < verts; k++) {
+    const t = (k / verts) * Math.PI * 2;
+    const mod = 1 + 0.22 * Math.sin(t * 2 + h2) + 0.12 * Math.cos(t * 3 + h3);
+    const lx = Math.cos(t) * tangLen * mod;
+    const bend = Math.cos(t) * Math.cos(t) * curveAmt;
+    const ly = Math.sin(t) * normLen * mod + bend;
+    const px = cx + lx * cosT - ly * sinT;
+    const py = cy + lx * sinT + ly * cosT;
+    const dx = px - c;
+    const dy = py - c;
+    const dist = Math.hypot(dx, dy) || 1;
+    const cd = clamp(dist, 56.5, 118.5);
+    pts.push([c + (dx / dist) * cd, c + (dy / dist) * cd]);
+  }
+  return {
+    d: closedCatmullRomPath(pts, 0.21),
+    specCx: cx - cosT * tangLen * 0.24 + sinT * normLen * 0.22,
+    specCy: cy - sinT * tangLen * 0.24 - cosT * normLen * 0.22,
+    specRx: Math.max(1.0, tangLen * 0.36),
+    specRy: Math.max(0.55, normLen * 0.2),
+    specRot: Math.round((tangent * 180) / Math.PI),
+    op: 0.8 + rng() * 0.18,
   };
 }
 
@@ -39,109 +470,338 @@ export function VinylDiscSvg({
   const c = 132;
   const R = 129;
   const discOpacity =
-    disc.finish === "translucent" ? 0.74 : disc.finish === "smoke" ? 0.88 : 1;
+    disc.finish === "translucent" ? 0.74 : disc.finish === "smoke" ? 0.92 : 1;
   const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
   const sloshDelay = `${(-discIdx * 2.7).toFixed(1)}s`;
   const labelR = mini ? 46 : 44;
   const isLiquid = disc.finish === "liquid";
   const isClearShell = isLiquid && disc.base.toLowerCase() === "#c4c9cf";
+  const isDarkOil = isLiquid && hexLuminance(disc.secondary) < 0.14;
+  const isSmokeDarkBase = disc.finish === "smoke" && hexLuminance(disc.base) < 0.28;
 
-  const procedural = useMemo(() => {
+  const procedural = useMemo<ProceduralData>(() => {
     const rng = makeRng(uid);
+
     if (disc.finish === "swirl") {
-      const ribbons = Array.from({ length: 8 }, (_, i) => {
-        const ang = (i / 8) * Math.PI * 2 + rng() * 0.4;
-        const r1 = 44 + rng() * 34;
-        const r2 = 88 + rng() * 44;
+      // Tapered closed marbled streams anchored behind label and flowing off the disc edge (zero blunt caps)
+      const baseRot = rng() * Math.PI * 2;
+      const clusterCount = 2 + Math.floor(rng() * 2); // 2 or 3 dominant swirl sectors
+      const clusterAngles = Array.from({ length: clusterCount }, (_, k) =>
+        baseRot + (k / clusterCount) * Math.PI * 2 + (rng() - 0.5) * 0.72,
+      );
+      const ribbonCount = mini ? 5 + Math.floor(rng() * 2) : 7 + Math.floor(rng() * 6); // 7..12 full
+      const tertiaryBias = 0.26 + rng() * 0.42;
+      const globalSpinDir = rng() < 0.5 ? 1 : -1;
+      const twistScale = 0.72 + rng() * 1.15;
+      const palette = [
+        disc.secondary,
+        disc.tertiary || shiftHexLuminance(disc.secondary, 0.24),
+        shiftHexLuminance(disc.base, -0.28),
+      ];
+
+      const ribbons: SwirlRibbon[] = Array.from({ length: ribbonCount }, (_, i) => {
+        const useCluster = i < Math.ceil(ribbonCount * 0.72);
+        const ang = useCluster
+          ? clusterAngles[i % clusterCount] + (rng() - 0.5) * 1.05
+          : baseRot + rng() * Math.PI * 2;
+        const dir = rng() < 0.9 ? globalSpinDir : -globalSpinDir;
+        const rStart = 24 + rng() * 16; // Starts cleanly behind the center label
+        const rEnd = 136 + rng() * 16; // Sweeps cleanly past the clipped disc rim
+        const sweep = (0.7 + rng() * 1.45) * twistScale * dir;
+        const maxWidth = mini ? 30 + rng() * 22 : 16 + rng() * 34;
+        const pick = rng();
+        const fill =
+          pick < tertiaryBias
+            ? palette[1]
+            : pick < 0.85 || mini
+              ? palette[0]
+              : palette[2];
+        const hasVein = !mini && maxWidth >= 22 && rng() < 0.72;
+        const veinFill = fill === palette[0] ? palette[1] : palette[0];
         return {
-          d: `M ${(c + Math.cos(ang) * r1).toFixed(1)} ${(c + Math.sin(ang) * r1).toFixed(1)} Q ${(c + Math.cos(ang + 0.65) * (r2 + 22)).toFixed(1)} ${(c + Math.sin(ang + 0.65) * (r2 + 22)).toFixed(1)} ${(c + Math.cos(ang + 1.3) * r2).toFixed(1)} ${(c + Math.sin(ang + 1.3) * r2).toFixed(1)}`,
-          stroke: i % 2 === 0 ? disc.secondary : disc.tertiary || disc.secondary,
-          sw: 12 + rng() * 14,
-          op: 0.56 + rng() * 0.28,
+          d: buildSwirlStream(c, ang, sweep, rStart, rEnd, maxWidth, rng, 0),
+          fill,
+          op: mini ? 0.74 + rng() * 0.2 : 0.38 + rng() * 0.36,
+          veinD: hasVein
+            ? buildSwirlStream(c, ang + (rng() - 0.5) * 0.08, sweep * (0.94 + rng() * 0.14), rStart + 4, rEnd, maxWidth * 0.32, rng, rng() < 0.5 ? 0.6 : -0.6)
+            : undefined,
+          veinFill: hasVein ? veinFill : undefined,
+          veinOp: hasVein ? 0.34 + rng() * 0.28 : undefined,
         };
       });
-      return { ribbons, splats: [], clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
+      return { ...EMPTY_PROC, ribbons };
     }
+
+    if (disc.finish === "striped") {
+      // Distinct pressed tri-color / bi-color wavy bands at a seeded angle
+      const stripeRot = Math.round(rng() * 180);
+      const colors = disc.tertiary
+        ? [disc.base, disc.secondary, disc.tertiary]
+        : [disc.base, disc.secondary, shiftHexLuminance(disc.base, -0.22)];
+      // Permute color order per disc so LP 1/2/3 don't stack identically
+      const offset = Math.floor(rng() * colors.length);
+      const ordered = colors.map((_, k) => colors[(k + offset) % colors.length]);
+
+      const bandCount = mini ? 4 + Math.floor(rng() * 2) : 5 + Math.floor(rng() * 5); // 5..9 full
+      const weights = Array.from({ length: bandCount }, (_, idx) => {
+        // Mix bold wide slabs and snappy accent stripes
+        const isAccent = !mini && idx > 0 && idx < bandCount - 1 && rng() < 0.36;
+        return isAccent ? 0.35 + rng() * 0.35 : 0.85 + rng() * 1.15;
+      });
+      const totalW = weights.reduce((a, b) => a + b, 0);
+      const startY = -12;
+      const spanY = 288;
+      const skew = (rng() - 0.5) * (mini ? 12 : 24);
+      let cursorY = startY;
+      let prevAmp = (rng() - 0.5) * (mini ? 5 : 10);
+      let prevFreq = 1.4 + rng() * 1.8;
+      let prevPhase = rng() * Math.PI * 2;
+      const stripeBands: StripeBand[] = [];
+
+      for (let i = 0; i < bandCount; i++) {
+        const h = (weights[i] / totalW) * spanY;
+        const nextAmp = mini ? (rng() - 0.5) * 6 : (rng() < 0.5 ? 1 : -1) * (3 + rng() * 8.5);
+        const nextFreq = 1.3 + rng() * 2.2;
+        const nextPhase = rng() * Math.PI * 2;
+        const yBot = cursorY + h;
+        const fill = ordered[i % ordered.length];
+        const nextFill = ordered[(i + 1) % ordered.length];
+        stripeBands.push({
+          d: buildStripeBandPath(cursorY, yBot, prevAmp, nextAmp, prevFreq, nextFreq, prevPhase, nextPhase, skew, 0),
+          bleedD: buildStripeBandPath(cursorY, yBot, prevAmp, nextAmp, prevFreq, nextFreq, prevPhase, nextPhase, skew, mini ? 1.5 : 3.2),
+          fill,
+          bleedFill: nextFill,
+          op: 0.94,
+        });
+        cursorY = yBot;
+        prevAmp = nextAmp;
+        prevFreq = nextFreq;
+        prevPhase = nextPhase;
+      }
+      return { ...EMPTY_PROC, stripeRot, stripeBands };
+    }
+
     if (disc.finish === "smoke") {
-      // Cluster billowing smoke into 2 sweeping asymmetric bands across translucent vinyl
-      const bandAngles = [rng() * Math.PI * 2, 0];
-      bandAngles[1] = bandAngles[0] + Math.PI * (0.88 + rng() * 0.28);
-      const plumeCount = mini ? 3 : 7;
-      const smokePlumes = Array.from({ length: plumeCount }, (_, i) => {
-        const band = bandAngles[i % 2];
-        const ang = band + (rng() - 0.5) * 1.15;
-        const rad = i % 3 === 0 ? 44 + rng() * 34 : 74 + rng() * 42;
+      // Strictly organic multi-scale off-center radialGradient smoke clouds (zero stroke paths)
+      const baseAngle = rng() * Math.PI * 2;
+      const sectorCount = 1 + Math.floor(rng() * 3); // 1 sweeping bank, 2 opposing plumes, or 3 pockets
+      const sectorAngles =
+        sectorCount === 1
+          ? [baseAngle]
+          : sectorCount === 2
+            ? [baseAngle, baseAngle + Math.PI * (0.76 + rng() * 0.44)]
+            : [
+                baseAngle,
+                baseAngle + 1.9 + (rng() - 0.5) * 0.55,
+                baseAngle + 4.0 + (rng() - 0.5) * 0.65,
+              ];
+      const sectorSpread = sectorCount === 1 ? 1.35 : sectorCount === 2 ? 0.92 : 0.68;
+      const secondaryCol = disc.secondary;
+      const tertiaryCol = disc.tertiary || shiftHexLuminance(disc.secondary, 0.22);
+
+      const smokeClouds: SmokeCloud[] = [];
+      const pickSectorAng = (spreadMult = 1) =>
+        sectorAngles[Math.floor(rng() * sectorAngles.length)] +
+        (rng() - 0.5) * sectorSpread * spreadMult;
+
+      if (mini) {
+        // Bold smoky haze + concentrated dark core knots unmistakable at 15px
+        const miniCount = 4 + Math.floor(rng() * 2);
+        for (let i = 0; i < miniCount; i++) {
+          const isCore = i >= 2;
+          const ang = pickSectorAng(isCore ? 0.72 : 1.05);
+          const rad = isCore ? 56 + rng() * 38 : 42 + rng() * 44;
+          smokeClouds.push({
+            cx: c + Math.cos(ang) * rad,
+            cy: c + Math.sin(ang) * rad,
+            rx: isCore ? 42 + rng() * 24 : 74 + rng() * 34,
+            ry: isCore ? 28 + rng() * 18 : 46 + rng() * 24,
+            rot: Math.round((ang * 180) / Math.PI + (rng() - 0.5) * 60),
+            fx: Math.round(32 + rng() * 36),
+            fy: Math.round(32 + rng() * 36),
+            col: i % 3 === 1 ? tertiaryCol : secondaryCol,
+            peakOp: isCore ? 0.88 : 0.62,
+            midOp: isCore ? 0.58 : 0.34,
+            outerOp: isCore ? 0.2 : 0.1,
+            layerOp: isCore ? 0.95 : 0.85,
+          });
+        }
+        return { ...EMPTY_PROC, smokeClouds };
+      }
+
+      // Tier 1: broad drifting ambient haze clouds
+      const hazeCount = 4 + Math.floor(rng() * 4); // 4..7
+      for (let i = 0; i < hazeCount; i++) {
+        const ang = pickSectorAng(1.18);
+        const rad = 52 + rng() * 52;
+        smokeClouds.push({
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
+          rx: 58 + rng() * 44,
+          ry: 34 + rng() * 30,
+          rot: Math.round((ang * 180) / Math.PI + (rng() - 0.5) * 75),
+          fx: Math.round(30 + rng() * 40),
+          fy: Math.round(30 + rng() * 40),
+          col: rng() < 0.4 ? tertiaryCol : secondaryCol,
+          peakOp: 0.42 + rng() * 0.18,
+          midOp: 0.22 + rng() * 0.12,
+          outerOp: 0.07 + rng() * 0.05,
+          layerOp: 0.72 + rng() * 0.2,
+        });
+      }
+
+      // Tier 2: mid-scale billowing smoke bodies drifting outward from the center puck
+      const bodyCount = 10 + Math.floor(rng() * 7); // 10..16
+      for (let i = 0; i < bodyCount; i++) {
+        const ang = pickSectorAng(0.95);
+        const rad = 46 + rng() * 72;
+        const elong = 1.3 + rng() * 1.15;
+        const ry = 18 + rng() * 20;
+        smokeClouds.push({
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
+          rx: ry * elong,
+          ry,
+          rot: Math.round((ang * 180) / Math.PI + (rng() - 0.5) * 58),
+          fx: Math.round(28 + rng() * 44),
+          fy: Math.round(28 + rng() * 44),
+          col: rng() < 0.34 ? tertiaryCol : secondaryCol,
+          peakOp: 0.56 + rng() * 0.24,
+          midOp: 0.32 + rng() * 0.18,
+          outerOp: 0.1 + rng() * 0.07,
+          layerOp: 0.74 + rng() * 0.22,
+        });
+      }
+
+      // Tier 3: soft elongated radial veils (no blunt stroke caps, fades smoothly to 0 at every tip)
+      const veilCount = 5 + Math.floor(rng() * 5); // 5..9
+      for (let i = 0; i < veilCount; i++) {
+        const ang = pickSectorAng(1.1);
+        const rad = 66 + rng() * 50;
+        smokeClouds.push({
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
+          rx: 38 + rng() * 36,
+          ry: 9 + rng() * 10,
+          rot: Math.round((ang * 180) / Math.PI + (rng() < 0.5 ? 18 : -18) + (rng() - 0.5) * 32),
+          fx: Math.round(26 + rng() * 48),
+          fy: Math.round(38 + rng() * 24),
+          col: rng() < 0.45 ? tertiaryCol : secondaryCol,
+          peakOp: 0.48 + rng() * 0.2,
+          midOp: 0.24 + rng() * 0.14,
+          outerOp: 0.06 + rng() * 0.04,
+          layerOp: 0.68 + rng() * 0.22,
+        });
+      }
+
+      // Tier 4: dense heavy ink/soot core knots nestled inside the drift clusters
+      const coreCount = 6 + Math.floor(rng() * 6); // 6..11
+      for (let i = 0; i < coreCount; i++) {
+        const ang = pickSectorAng(0.68);
+        const rad = 50 + rng() * 64;
+        smokeClouds.push({
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
+          rx: 20 + rng() * 24,
+          ry: 13 + rng() * 17,
+          rot: Math.round((ang * 180) / Math.PI + (rng() - 0.5) * 65),
+          fx: Math.round(32 + rng() * 36),
+          fy: Math.round(32 + rng() * 36),
+          col: secondaryCol,
+          peakOp: 0.78 + rng() * 0.18,
+          midOp: 0.5 + rng() * 0.18,
+          outerOp: 0.15 + rng() * 0.08,
+          layerOp: 0.86 + rng() * 0.13,
+        });
+      }
+
+      return { ...EMPTY_PROC, smokeClouds };
+    }
+
+    if (disc.finish === "splatter") {
+      // Seeded burst clusters, sparse gaps, varied inner radii, smear widths & multi-dot trails
+      const cols = disc.tertiary ? [disc.secondary, disc.tertiary] : [disc.secondary];
+      const clusterCount = 2 + Math.floor(rng() * 3); // 2..4 burst clusters
+      const clusterAngles = Array.from({ length: clusterCount }, (_, k) =>
+        rng() * 0.45 + (k / clusterCount) * Math.PI * 2 + (rng() - 0.5) * 0.65,
+      );
+      const count = mini ? 9 + Math.floor(rng() * 6) : 18 + Math.floor(rng() * 24); // 18..41 full
+      const primaryBias = 0.42 + rng() * 0.34;
+      const splats: SplatItem[] = Array.from({ length: count }, () => {
+        const clustered = rng() < 0.74;
+        const ang = clustered
+          ? clusterAngles[Math.floor(rng() * clusterCount)] + (rng() - 0.5) * (0.48 + rng() * 0.72)
+          : rng() * Math.PI * 2;
+        const rStart = mini ? 38 + rng() * 10 : 34 + rng() * 34;
+        const len = clamp(rStart + 22 + rng() * 76, 56, 134);
+        const isThick = rng() < 0.22;
+        const baseSpread = isThick ? 3.4 + rng() * 3.8 : 1.2 + rng() * 2.8;
+        const tipSpread = isThick ? 0.6 + rng() * 1.6 : 0.2 + rng() * 0.5;
+        const bend = (rng() - 0.5) * (mini ? 0.08 : 0.18);
+        const rMid = rStart + (len - rStart) * (0.48 + rng() * 0.16);
+        const px = -Math.sin(ang);
+        const py = Math.cos(ang);
+        const x1 = c + Math.cos(ang) * rStart;
+        const y1 = c + Math.sin(ang) * rStart;
+        const xm = c + Math.cos(ang + bend * 0.5) * rMid;
+        const ym = c + Math.sin(ang + bend * 0.5) * rMid;
+        const x2 = c + Math.cos(ang + bend) * len;
+        const y2 = c + Math.sin(ang + bend) * len;
+        const fill = cols.length > 1 && rng() > primaryBias ? cols[1] : cols[0];
+        const dotCount = mini ? (rng() < 0.45 ? 1 : 0) : rng() < 0.35 ? 2 : rng() < 0.82 ? 1 : 0;
+        const dots = Array.from({ length: dotCount }, (_, dj) => {
+          const dist = dj === 0 ? len + 2 + rng() * 12 : rStart + (len - rStart) * (0.35 + rng() * 0.8);
+          const dAng = ang + bend + (rng() - 0.5) * 0.14;
+          const rDot = mini ? 2.4 + rng() * 2.2 : 1.1 + rng() * 3.4;
+          return {
+            cx: c + Math.cos(dAng) * clamp(dist, 48, 126),
+            cy: c + Math.sin(dAng) * clamp(dist, 48, 126),
+            rx: rDot * (1 + rng() * 0.55),
+            ry: rDot * (0.72 + rng() * 0.28),
+            rot: Math.round((dAng * 180) / Math.PI),
+            op: 0.72 + rng() * 0.24,
+          };
+        });
+        return {
+          points: [
+            `${f1(x1 + px * baseSpread * 0.42)},${f1(y1 + py * baseSpread * 0.42)}`,
+            `${f1(xm + px * baseSpread * 0.78)},${f1(ym + py * baseSpread * 0.78)}`,
+            `${f1(x2 + px * tipSpread)},${f1(y2 + py * tipSpread)}`,
+            `${f1(x2 - px * tipSpread)},${f1(y2 - py * tipSpread)}`,
+            `${f1(xm - px * baseSpread * 0.62)},${f1(ym - py * baseSpread * 0.62)}`,
+            `${f1(x1 - px * baseSpread * 0.42)},${f1(y1 - py * baseSpread * 0.42)}`,
+          ].join(" "),
+          fill,
+          op: 0.7 + rng() * 0.26,
+          dots,
+        };
+      });
+
+      const looseDotCount = mini ? 3 + Math.floor(rng() * 3) : 10 + Math.floor(rng() * 18);
+      const looseDots = Array.from({ length: looseDotCount }, () => {
+        const ang =
+          rng() < 0.7
+            ? clusterAngles[Math.floor(rng() * clusterCount)] + (rng() - 0.5) * 0.9
+            : rng() * Math.PI * 2;
+        const rad = 52 + rng() * 72;
         return {
           cx: c + Math.cos(ang) * rad,
           cy: c + Math.sin(ang) * rad,
-          rx: mini ? 54 + rng() * 24 : 46 + rng() * 36,
-          ry: mini ? 34 + rng() * 18 : 26 + rng() * 24,
-          rot: Math.round((ang * 180) / Math.PI + (rng() - 0.5) * 55),
-          col: i % 3 === 1 ? disc.tertiary || disc.secondary : disc.secondary,
-          op: mini ? 0.85 : 0.72 + rng() * 0.22,
+          r: mini ? 2.0 + rng() * 2.0 : 1.0 + rng() * 2.8,
+          fill: cols.length > 1 && rng() > primaryBias ? cols[1] : cols[0],
+          op: 0.66 + rng() * 0.28,
         };
       });
-      const smokeWisps = !mini
-        ? Array.from({ length: 6 }, (_, i) => {
-            const band = bandAngles[i % 2];
-            const ang = band + (rng() - 0.5) * 0.9;
-            const r0 = 46 + rng() * 18;
-            const rMid = 78 + rng() * 24;
-            const rEnd = 104 + rng() * 26;
-            const x0 = c + Math.cos(ang) * r0;
-            const y0 = c + Math.sin(ang) * r0;
-            const cx1 = c + Math.cos(ang + 0.55) * rMid;
-            const cy1 = c + Math.sin(ang + 0.55) * rMid;
-            const x1 = c + Math.cos(ang + 0.95) * rEnd;
-            const y1 = c + Math.sin(ang + 0.95) * rEnd;
-            return {
-              d: `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${cx1.toFixed(1)} ${cy1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`,
-              stroke: i % 2 === 0 ? disc.secondary : disc.tertiary || disc.secondary,
-              sw: 8 + rng() * 10,
-              op: 0.22 + rng() * 0.16,
-            };
-          })
-        : [];
-      return { ribbons: [], splats: [], clouds: [], specks: [], smokePlumes, smokeWisps, droplets: [], bubbles: [] };
+      return { ...EMPTY_PROC, splats, looseDots };
     }
-    if (disc.finish === "splatter") {
-      const cols = [disc.secondary, disc.tertiary || disc.secondary];
-      const count = mini ? 10 : 26;
-      const splats = Array.from({ length: count }, (_, i) => {
-        const ang = rng() * Math.PI * 2;
-        const len = 62 + rng() * 68;
-        const spread = 2.5 + rng() * 5.2;
-        const x1 = c + Math.cos(ang) * 40;
-        const y1 = c + Math.sin(ang) * 40;
-        const px = -Math.sin(ang) * spread;
-        const py = Math.cos(ang) * spread;
-        const x2 = c + Math.cos(ang) * len;
-        const y2 = c + Math.sin(ang) * len;
-        const dot = !mini
-          ? {
-              cx: c + Math.cos(ang + (rng() - 0.5) * 0.14) * (len + rng() * 14),
-              cy: c + Math.sin(ang + (rng() - 0.5) * 0.14) * (len + rng() * 14),
-              r: 1.6 + rng() * 3.4,
-            }
-          : null;
-        return {
-          points: `${(x1 + px * 0.45).toFixed(1)},${(y1 + py * 0.45).toFixed(1)} ${(x1 - px * 0.45).toFixed(1)},${(y1 - py * 0.45).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`,
-          fill: cols[i % cols.length],
-          op: 0.76 + rng() * 0.2,
-          dot,
-        };
-      });
-      return { ribbons: [], splats, clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
-    }
+
     if (disc.finish === "galaxy") {
       const clouds = Array.from({ length: 6 }, (_, i) => {
         const ang = (i / 6) * Math.PI * 2 + rng() * 0.5;
         const rad = 52 + rng() * 44;
-        const cx = c + Math.cos(ang) * rad;
-        const cy = c + Math.sin(ang) * rad;
         return {
-          cx,
-          cy,
+          cx: c + Math.cos(ang) * rad,
+          cy: c + Math.sin(ang) * rad,
           rx: 52 + rng() * 28,
           ry: 28 + rng() * 22,
           rot: Math.round(rng() * 180),
@@ -160,55 +820,111 @@ export function VinylDiscSvg({
             };
           })
         : [];
-      return { ribbons: [], splats: [], clouds, specks, smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
+      return { ...EMPTY_PROC, clouds, specks };
     }
+
     if (disc.finish === "liquid") {
-      const dropletCount = mini ? 0 : 7;
-      const droplets = Array.from({ length: dropletCount }, (_, i) => {
-        // Small oil/liquid residue beads clinging near the outer wall or just above the meniscus
-        if (i < 4) {
-          const rimAng = i % 2 === 0 ? Math.PI * (0.94 + rng() * 0.24) : Math.PI * (-0.18 + rng() * 0.24);
-          const rad = 104 + rng() * 14;
-          const r = 1.8 + rng() * 2.5;
+      // Separated organic oil/liquid pockets, globules & curving immiscible pools around 360 deg
+      const poolCount = mini ? 3 : 3 + Math.floor(rng() * 3); // 3..5 major separated pools
+      const baseAngle = rng() * Math.PI * 2;
+      const sectorWeights = Array.from({ length: poolCount }, () => 0.7 + rng() * 0.78);
+      const weightSum = sectorWeights.reduce((a, b) => a + b, 0);
+      const anchorCycle: Array<"outer" | "inner" | "bridge"> = ["outer", "bridge", "inner"];
+      const anchorOffset = Math.floor(rng() * 3);
+
+      const liquidPools: LiquidPool[] = [];
+      const gapAngles: Array<{ start: number; span: number }> = [];
+      const poolMeta: Array<{ aStart: number; aSpan: number; anchor: "outer" | "inner" | "bridge" }> = [];
+      let cursor = baseAngle;
+
+      for (let i = 0; i < poolCount; i++) {
+        const sectorSpan = (sectorWeights[i] / weightSum) * Math.PI * 2;
+        const fillFrac = mini ? 0.56 + rng() * 0.14 : 0.42 + rng() * 0.28;
+        const aSpan = clamp(sectorSpan * fillFrac, 0.42, 1.62);
+        const leadGap = (sectorSpan - aSpan) * (0.25 + rng() * 0.5);
+        const aStart = cursor + leadGap;
+        const anchor = mini
+          ? i % 2 === 0
+            ? "outer"
+            : "bridge"
+          : rng() < 0.72
+            ? anchorCycle[(i + anchorOffset) % anchorCycle.length]
+            : "outer";
+        const thickness = mini ? 34 + rng() * 14 : 18 + rng() * 24;
+
+        liquidPools.push(buildArcPool(c, aStart, aSpan, anchor, thickness, rng));
+        poolMeta.push({ aStart, aSpan, anchor });
+
+        const gapStart = aStart + aSpan;
+        const gapSpan = Math.max(0.2, cursor + sectorSpan - gapStart);
+        gapAngles.push({ start: gapStart, span: gapSpan });
+        cursor += sectorSpan;
+      }
+
+      // Detached floating globules positioned in clear gaps or opposite open radial lanes
+      const globCount = mini ? 2 + Math.floor(rng() * 2) : 5 + Math.floor(rng() * 5); // 5..9 full
+      const liquidGlobules: LiquidGlobule[] = Array.from({ length: globCount }, (_, i) => {
+        const inGap = i < Math.ceil(globCount * 0.68) && gapAngles.length > 0;
+        let ang: number;
+        let rad: number;
+        if (inGap) {
+          const gap = gapAngles[i % gapAngles.length];
+          ang = gap.start + gap.span * (0.2 + rng() * 0.6);
+          rad = mini ? 80 + rng() * 22 : 66 + rng() * 42;
+        } else {
+          const pm = poolMeta[i % poolMeta.length];
+          ang = pm.aStart + pm.aSpan * (0.2 + rng() * 0.6);
+          rad = pm.anchor === "outer" ? 64 + rng() * 10 : pm.anchor === "inner" ? 105 + rng() * 10 : 87 + (rng() - 0.5) * 12;
+        }
+        const tangLen = mini ? 12 + rng() * 9 : 7 + rng() * 14;
+        const normLen = mini ? 5.8 + rng() * 3.8 : 2.8 + rng() * 5.4;
+        return buildGlobule(c, ang, rad, tangLen, normLen, rng);
+      });
+
+      // Tiny trapped air bubbles inside pools and glossy micro-beads clinging in clear channels
+      const bubbleCount = mini ? 0 : 10 + Math.floor(rng() * 9); // 10..18
+      const bubbles: LiquidBubble[] = Array.from({ length: bubbleCount }, (_, i) => {
+        const inPool = i < Math.ceil(bubbleCount * 0.58);
+        if (inPool) {
+          const pm = poolMeta[i % poolMeta.length];
+          const ang = pm.aStart + pm.aSpan * (0.16 + rng() * 0.68);
+          const rad =
+            pm.anchor === "outer"
+              ? 96 + rng() * 18
+              : pm.anchor === "inner"
+                ? 59 + rng() * 18
+                : 74 + rng() * 24;
           return {
-            cx: c + Math.cos(rimAng) * rad,
-            cy: c + Math.sin(rimAng) * rad,
-            rx: r * (1.0 + rng() * 0.4),
-            ry: r * (0.68 + rng() * 0.28),
-            rot: Math.round(((rimAng * 180) / Math.PI) + 90),
-            op: 0.58 + rng() * 0.24,
+            cx: c + Math.cos(ang) * rad,
+            cy: c + Math.sin(ang) * rad,
+            r: 1.2 + rng() * 2.5,
+            inPool: true,
           };
         }
-        const r = 1.6 + rng() * 2.2;
-        return {
-          cx: 56 + rng() * 152,
-          cy: 112 + rng() * 16,
-          rx: r * (1.1 + rng() * 0.4),
-          ry: r * (0.72 + rng() * 0.26),
-          rot: Math.round((rng() - 0.5) * 35),
-          op: 0.55 + rng() * 0.24,
-        };
-      });
-      const bubbleCount = mini ? 0 : 9;
-      const bubbles = Array.from({ length: bubbleCount }, (_, i) => {
-        const ang = i < 6 ? 0.25 + rng() * (Math.PI - 0.5) : Math.PI * (1.08 + rng() * 0.84);
-        const rad = i < 6 ? 60 + rng() * 50 : 78 + rng() * 38;
+        const gap = gapAngles[i % gapAngles.length];
+        const ang = gap.start + gap.span * (0.15 + rng() * 0.7);
+        const rad = 60 + rng() * 54;
         return {
           cx: c + Math.cos(ang) * rad,
           cy: c + Math.sin(ang) * rad,
-          r: i < 6 ? 1.4 + rng() * 2.6 : 1.1 + rng() * 1.6,
-          inPool: i < 6,
+          r: 1.0 + rng() * 1.9,
+          inPool: false,
         };
       });
-      return { ribbons: [], splats: [], clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets, bubbles };
+
+      return { ...EMPTY_PROC, liquidPools, liquidGlobules, bubbles };
     }
-    return { ribbons: [], splats: [], clouds: [], specks: [], smokePlumes: [], smokeWisps: [], droplets: [], bubbles: [] };
-  }, [disc.finish, disc.secondary, disc.tertiary, mini, uid]);
+
+    return EMPTY_PROC;
+  }, [disc.base, disc.finish, disc.secondary, disc.tertiary, mini, uid]);
 
   const grooveRadii = [122, 116, 110, 104, 98, 92, 86, 80, 74, 68, 62];
   const showCatchArcs =
     !mini &&
-    (disc.finish === "black" || disc.finish === "solid" || disc.finish === "translucent");
+    (disc.finish === "black" ||
+      disc.finish === "solid" ||
+      disc.finish === "translucent" ||
+      disc.finish === "striped");
 
   const grooveLines =
     !mini &&
@@ -222,7 +938,7 @@ export function VinylDiscSvg({
         stroke={
           isLiquid
             ? i % 2 === 0
-              ? "rgba(255,255,255,0.10)"
+              ? "rgba(255,255,255,0.11)"
               : "rgba(0,0,0,0.14)"
             : i % 2 === 0
               ? "rgba(255,255,255,0.085)"
@@ -268,54 +984,58 @@ export function VinylDiscSvg({
       {disc.finish === "metallic" && <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />}
       {disc.finish === "swirl" && (
         <>
-          <circle cx={c} cy={c} r={R} fill={disc.base} />
+          <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />
           {procedural.ribbons.map((rb, idx) => (
-            <path
-              key={idx}
-              d={rb.d}
-              fill="none"
-              stroke={rb.stroke}
-              strokeWidth={rb.sw}
-              strokeLinecap="round"
-              opacity={rb.op}
-            />
+            <g key={idx}>
+              <path d={rb.d} fill={rb.fill} opacity={rb.op} />
+              {rb.veinD && (
+                <path d={rb.veinD} fill={rb.veinFill} opacity={rb.veinOp} />
+              )}
+            </g>
           ))}
+        </>
+      )}
+      {disc.finish === "striped" && (
+        <>
+          <circle cx={c} cy={c} r={R} fill={disc.base} />
+          <g transform={`rotate(${procedural.stripeRot} ${c} ${c})`}>
+            {procedural.stripeBands.map((bd, idx) => (
+              <path
+                key={`st-bl-${idx}`}
+                d={bd.bleedD}
+                fill={bd.bleedFill}
+                opacity={0.34}
+              />
+            ))}
+            {procedural.stripeBands.map((bd, idx) => (
+              <path key={`st-${idx}`} d={bd.d} fill={bd.fill} opacity={bd.op} />
+            ))}
+          </g>
+          <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} opacity={0.36} />
+          <circle
+            cx={c}
+            cy={c}
+            r={R - 1.5}
+            fill="none"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.8}
+          />
         </>
       )}
       {disc.finish === "smoke" && (
         <>
           <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />
-          {procedural.smokePlumes.map((pl, idx) => (
+          {procedural.smokeClouds.map((cl, idx) => (
             <ellipse
-              key={`pl-${idx}`}
-              cx={pl.cx}
-              cy={pl.cy}
-              rx={pl.rx}
-              ry={pl.ry}
-              transform={`rotate(${pl.rot} ${pl.cx.toFixed(1)} ${pl.cy.toFixed(1)})`}
+              key={`sc-${idx}`}
+              cx={cl.cx}
+              cy={cl.cy}
+              rx={cl.rx}
+              ry={cl.ry}
+              transform={`rotate(${cl.rot} ${f1(cl.cx)} ${f1(cl.cy)})`}
               fill={`url(#${safeId}-sm${idx})`}
-              opacity={pl.op}
+              opacity={cl.layerOp}
             />
-          ))}
-          {procedural.smokeWisps.map((ws, idx) => (
-            <g key={`ws-${idx}`}>
-              <path
-                d={ws.d}
-                fill="none"
-                stroke={ws.stroke}
-                strokeWidth={ws.sw * 1.9}
-                strokeLinecap="round"
-                opacity={ws.op * 0.42}
-              />
-              <path
-                d={ws.d}
-                fill="none"
-                stroke={ws.stroke}
-                strokeWidth={ws.sw * 0.65}
-                strokeLinecap="round"
-                opacity={ws.op}
-              />
-            </g>
           ))}
           <circle
             cx={c}
@@ -329,14 +1049,26 @@ export function VinylDiscSvg({
       )}
       {disc.finish === "splatter" && (
         <>
-          <circle cx={c} cy={c} r={R} fill={disc.base} opacity={0.88} />
+          <circle cx={c} cy={c} r={R} fill={disc.base} opacity={0.9} />
           {procedural.splats.map((sp, idx) => (
             <g key={idx}>
               <polygon points={sp.points} fill={sp.fill} opacity={sp.op} />
-              {sp.dot && (
-                <circle cx={sp.dot.cx} cy={sp.dot.cy} r={sp.dot.r} fill={sp.fill} opacity={0.88} />
-              )}
+              {sp.dots.map((dt, di) => (
+                <ellipse
+                  key={di}
+                  cx={dt.cx}
+                  cy={dt.cy}
+                  rx={dt.rx}
+                  ry={dt.ry}
+                  transform={`rotate(${dt.rot} ${f1(dt.cx)} ${f1(dt.cy)})`}
+                  fill={sp.fill}
+                  opacity={dt.op}
+                />
+              ))}
             </g>
+          ))}
+          {procedural.looseDots.map((ld, idx) => (
+            <circle key={`ld-${idx}`} cx={ld.cx} cy={ld.cy} r={ld.r} fill={ld.fill} opacity={ld.op} />
           ))}
         </>
       )}
@@ -393,20 +1125,15 @@ export function VinylDiscSvg({
     </>
   );
 
-  // Organic lower crescent meniscus filling ~46% of the double-walled chamber
-  const liquidPoolPath =
-    "M -12 132 C 26 116, 62 146, 102 130 C 138 115, 168 148, 212 128 C 242 114, 260 124, 276 128 L 276 280 L -12 280 Z";
-  const liquidDepthPath =
-    "M -12 152 C 34 138, 74 166, 120 150 C 160 136, 198 164, 276 144 L 276 280 L -12 280 Z";
-  const meniscusWavePath =
-    "M -12 132 C 26 116, 62 146, 102 130 C 138 115, 168 148, 212 128 C 242 114, 260 124, 276 128";
-  const miniPoolPath =
-    "M -10 136 C 48 114, 128 156, 206 122 C 238 110, 258 118, 276 122 L 276 280 L -10 280 Z";
-  const miniWavePath =
-    "M -10 136 C 48 114, 128 156, 206 122 C 238 110, 258 118, 276 122";
+  const liquidEdgeRim = isDarkOil ? "#50647a" : disc.tertiary || "#9dd4ff";
+  const liquidDeepTone = isDarkOil ? "#050608" : shiftHexLuminance(disc.secondary, -0.34);
 
   return (
-    <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg">
+    <svg
+      viewBox="0 0 264 264"
+      xmlns="http://www.w3.org/2000/svg"
+      data-finish={disc.finish}
+    >
       <defs>
         <clipPath id={`${safeId}-clip`}>
           <circle cx={c} cy={c} r={R} />
@@ -441,6 +1168,20 @@ export function VinylDiscSvg({
             <stop offset="100%" stopColor="rgba(0,0,0,0.45)" />
           </radialGradient>
         )}
+        {disc.finish === "swirl" && (
+          <radialGradient id={`${safeId}-b`} cx="45%" cy="38%" r="64%">
+            <stop offset="0%" stopColor={shiftHexLuminance(disc.base, 0.16)} />
+            <stop offset="68%" stopColor={disc.base} />
+            <stop offset="100%" stopColor={shiftHexLuminance(disc.base, -0.22)} />
+          </radialGradient>
+        )}
+        {disc.finish === "striped" && (
+          <radialGradient id={`${safeId}-b`} cx="42%" cy="36%" r="62%">
+            <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
+            <stop offset="56%" stopColor="rgba(255,255,255,0)" />
+            <stop offset="100%" stopColor="rgba(0,0,0,0.52)" />
+          </radialGradient>
+        )}
         {disc.finish === "translucent" && (
           <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="52%">
             <stop offset="0%" stopColor={disc.base} stopOpacity={0.88} />
@@ -452,17 +1193,34 @@ export function VinylDiscSvg({
         {disc.finish === "smoke" && (
           <>
             <radialGradient id={`${safeId}-b`} cx="46%" cy="40%" r="58%">
-              <stop offset="0%" stopColor={disc.base} stopOpacity={0.96} />
-              <stop offset="62%" stopColor={disc.base} stopOpacity={0.84} />
-              <stop offset="92%" stopColor={disc.base} stopOpacity={0.72} />
-              <stop offset="100%" stopColor="rgba(10,12,15,0.88)" stopOpacity={0.95} />
+              <stop
+                offset="0%"
+                stopColor={isSmokeDarkBase ? shiftHexLuminance(disc.base, 0.28) : disc.base}
+                stopOpacity={0.98}
+              />
+              <stop
+                offset="52%"
+                stopColor={isSmokeDarkBase ? shiftHexLuminance(disc.base, 0.14) : disc.base}
+                stopOpacity={0.9}
+              />
+              <stop offset="86%" stopColor={disc.base} stopOpacity={0.8} />
+              <stop offset="100%" stopColor={shiftHexLuminance(disc.base, -0.34)} stopOpacity={0.96} />
             </radialGradient>
-            {procedural.smokePlumes.map((pl, idx) => (
-              <radialGradient key={`sm-${idx}`} id={`${safeId}-sm${idx}`} cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor={pl.col} stopOpacity={0.68} />
-                <stop offset="38%" stopColor={pl.col} stopOpacity={0.42} />
-                <stop offset="72%" stopColor={pl.col} stopOpacity={0.14} />
-                <stop offset="100%" stopColor={pl.col} stopOpacity={0} />
+            {procedural.smokeClouds.map((cl, idx) => (
+              <radialGradient
+                key={`sm-${idx}`}
+                id={`${safeId}-sm${idx}`}
+                cx="50%"
+                cy="50%"
+                fx={`${cl.fx}%`}
+                fy={`${cl.fy}%`}
+                r="50%"
+              >
+                <stop offset="0%" stopColor={cl.col} stopOpacity={cl.peakOp} />
+                <stop offset="22%" stopColor={cl.col} stopOpacity={cl.peakOp * 0.86} />
+                <stop offset="46%" stopColor={cl.col} stopOpacity={cl.midOp} />
+                <stop offset="72%" stopColor={cl.col} stopOpacity={cl.outerOp} />
+                <stop offset="100%" stopColor={cl.col} stopOpacity={0} />
               </radialGradient>
             ))}
           </>
@@ -472,31 +1230,35 @@ export function VinylDiscSvg({
             <radialGradient id={`${safeId}-shell`} cx="46%" cy="40%" r="56%">
               <stop
                 offset="0%"
-                stopColor={isClearShell ? "#dfe5ec" : disc.base}
-                stopOpacity={isClearShell ? 0.56 : 0.72}
+                stopColor={isClearShell ? "#edf1f5" : shiftHexLuminance(disc.base, 0.18)}
+                stopOpacity={isClearShell ? 0.78 : 0.78}
               />
               <stop
-                offset="64%"
-                stopColor={isClearShell ? "#c4c9cf" : disc.base}
-                stopOpacity={isClearShell ? 0.42 : 0.54}
+                offset="60%"
+                stopColor={isClearShell ? "#cfd6de" : disc.base}
+                stopOpacity={isClearShell ? 0.62 : 0.62}
               />
               <stop
                 offset="100%"
-                stopColor={isClearShell ? "#eef2f6" : disc.base}
-                stopOpacity={isClearShell ? 0.68 : 0.82}
+                stopColor={isClearShell ? "#eef2f6" : shiftHexLuminance(disc.base, -0.14)}
+                stopOpacity={isClearShell ? 0.84 : 0.86}
               />
             </radialGradient>
-            <linearGradient id={`${safeId}-liq`} x1="0" y1="0.46" x2="0" y2="1">
-              <stop offset="0%" stopColor={disc.tertiary || disc.secondary} stopOpacity={0.82} />
-              <stop offset="12%" stopColor={disc.secondary} stopOpacity={0.86} />
-              <stop offset="60%" stopColor={disc.secondary} stopOpacity={0.94} />
-              <stop offset="100%" stopColor={disc.secondary} stopOpacity={0.99} />
-            </linearGradient>
-            <linearGradient id={`${safeId}-liq-depth`} x1="0.1" y1="0.45" x2="0.9" y2="1">
-              <stop offset="0%" stopColor="rgba(0,0,0,0.08)" />
-              <stop offset="55%" stopColor="rgba(0,0,0,0.34)" />
-              <stop offset="100%" stopColor="rgba(0,0,0,0.56)" />
-            </linearGradient>
+            {procedural.liquidPools.map((pl, idx) => (
+              <linearGradient
+                key={`lp-${idx}`}
+                id={`${safeId}-lp${idx}`}
+                x1={pl.gradX1}
+                y1={pl.gradY1}
+                x2={pl.gradX2}
+                y2={pl.gradY2}
+              >
+                <stop offset="0%" stopColor={isDarkOil ? "#232833" : disc.tertiary || disc.secondary} stopOpacity={0.92} />
+                <stop offset="32%" stopColor={disc.secondary} stopOpacity={0.96} />
+                <stop offset="80%" stopColor={liquidDeepTone} stopOpacity={0.99} />
+                <stop offset="100%" stopColor={disc.secondary} stopOpacity={0.93} />
+              </linearGradient>
+            ))}
           </>
         )}
         {disc.finish === "metallic" && (
@@ -523,85 +1285,81 @@ export function VinylDiscSvg({
             {/* Double-walled translucent acrylic outer shell */}
             <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-shell)`} />
 
-            {/* Gravity-pooled liquid chamber (sloshes independently of disc spin) */}
+            {/* Separated organic oil/liquid pools & globules drifting inside the 360-deg chamber */}
             <g clipPath={`url(#${safeId}-chamber)`}>
               <g
                 className={mini ? undefined : "liquid-slosh"}
                 style={mini ? undefined : { animationDelay: sloshDelay }}
               >
-                <path
-                  d={mini ? miniPoolPath : liquidPoolPath}
-                  fill={`url(#${safeId}-liq)`}
-                  transform={mini ? "rotate(-12 132 132)" : undefined}
-                />
-                {!mini && (
-                  <>
-                    <path d={liquidDepthPath} fill={`url(#${safeId}-liq-depth)`} />
-                    {/* Glossy viscous ribbon along the wave crest */}
+                {procedural.liquidPools.map((pl, idx) => (
+                  <g key={`pool-${idx}`} data-liquid-pool={idx}>
                     <path
-                      d={meniscusWavePath}
-                      fill="none"
-                      stroke={disc.tertiary || "rgba(255,255,255,0.45)"}
-                      strokeWidth={2.2}
-                      strokeOpacity={0.42}
+                      d={pl.d}
+                      fill={`url(#${safeId}-lp${idx})`}
+                      opacity={pl.fillOp}
                     />
+                    {!mini && pl.depthD && (
+                      <path d={pl.depthD} fill={liquidDeepTone} opacity={pl.depthOp} />
+                    )}
+                    {!mini && pl.highlightD && (
+                      <path
+                        d={pl.highlightD}
+                        fill="none"
+                        stroke={liquidEdgeRim}
+                        strokeWidth={1.6}
+                        strokeLinecap="round"
+                        strokeOpacity={isDarkOil ? 0.34 : 0.42}
+                      />
+                    )}
+                    {!mini && pl.specularD && (
+                      <path
+                        d={pl.specularD}
+                        fill="none"
+                        stroke="rgba(255,255,255,0.44)"
+                        strokeWidth={1.3}
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </g>
+                ))}
+                {procedural.liquidGlobules.map((gl, idx) => (
+                  <g key={`glob-${idx}`} data-liquid-glob={idx}>
                     <path
-                      d={meniscusWavePath}
-                      fill="none"
-                      stroke="rgba(255,255,255,0.38)"
-                      strokeWidth={1.0}
+                      d={gl.d}
+                      fill={disc.secondary}
+                      opacity={gl.op}
                     />
-                    {/* Suspended droplets & trapped air bubbles */}
-                    {procedural.droplets.map((dr, idx) => (
-                      <g
-                        key={`dr-${idx}`}
-                        transform={`rotate(${dr.rot} ${dr.cx.toFixed(1)} ${dr.cy.toFixed(1)})`}
-                      >
-                        <ellipse
-                          cx={dr.cx}
-                          cy={dr.cy}
-                          rx={dr.rx}
-                          ry={dr.ry}
-                          fill={disc.secondary}
-                          opacity={dr.op}
-                        />
-                        <circle
-                          cx={dr.cx - dr.rx * 0.28}
-                          cy={dr.cy - dr.ry * 0.28}
-                          r={Math.max(0.8, dr.ry * 0.26)}
-                          fill="rgba(255,255,255,0.52)"
-                        />
-                      </g>
-                    ))}
-                    {procedural.bubbles.map((bb, idx) => (
-                      <g key={`bb-${idx}`}>
-                        <circle
-                          cx={bb.cx}
-                          cy={bb.cy}
-                          r={bb.r}
-                          fill={bb.inPool ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.22)"}
-                          stroke="rgba(255,255,255,0.48)"
-                          strokeWidth={0.75}
-                        />
-                        <circle
-                          cx={bb.cx - bb.r * 0.3}
-                          cy={bb.cy - bb.r * 0.3}
-                          r={Math.max(0.5, bb.r * 0.28)}
-                          fill="rgba(255,255,255,0.85)"
-                        />
-                      </g>
-                    ))}
-                  </>
-                )}
-                {mini && (
-                  <path
-                    d={miniWavePath}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.6)"
-                    strokeWidth={3.2}
-                    transform="rotate(-12 132 132)"
-                  />
-                )}
+                    {!mini && (
+                      <ellipse
+                        cx={gl.specCx}
+                        cy={gl.specCy}
+                        rx={gl.specRx}
+                        ry={gl.specRy}
+                        transform={`rotate(${gl.specRot} ${f1(gl.specCx)} ${f1(gl.specCy)})`}
+                        fill="rgba(255,255,255,0.48)"
+                      />
+                    )}
+                  </g>
+                ))}
+                {!mini &&
+                  procedural.bubbles.map((bb, idx) => (
+                    <g key={`bb-${idx}`}>
+                      <circle
+                        cx={bb.cx}
+                        cy={bb.cy}
+                        r={bb.r}
+                        fill={bb.inPool ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)"}
+                        stroke="rgba(255,255,255,0.58)"
+                        strokeWidth={0.75}
+                      />
+                      <circle
+                        cx={bb.cx - bb.r * 0.3}
+                        cy={bb.cy - bb.r * 0.3}
+                        r={Math.max(0.5, bb.r * 0.28)}
+                        fill="rgba(255,255,255,0.88)"
+                      />
+                    </g>
+                  ))}
               </g>
             </g>
 
@@ -627,8 +1385,8 @@ export function VinylDiscSvg({
               cy={c}
               r={mini ? 120 : 124}
               fill="none"
-              stroke="rgba(255,255,255,0.34)"
-              strokeWidth={mini ? 3 : 2.1}
+              stroke="rgba(255,255,255,0.42)"
+              strokeWidth={mini ? 3.2 : 2.1}
             />
             {!mini && (
               <>
@@ -637,7 +1395,7 @@ export function VinylDiscSvg({
                   cy={c}
                   r={126.5}
                   fill="none"
-                  stroke="rgba(255,255,255,0.16)"
+                  stroke="rgba(255,255,255,0.18)"
                   strokeWidth={0.9}
                 />
                 <circle
@@ -645,7 +1403,7 @@ export function VinylDiscSvg({
                   cy={c}
                   r={50}
                   fill="none"
-                  stroke="rgba(255,255,255,0.32)"
+                  stroke="rgba(255,255,255,0.38)"
                   strokeWidth={1.8}
                 />
               </>
@@ -665,7 +1423,7 @@ export function VinylDiscSvg({
         cy={c}
         r={R}
         fill="none"
-        stroke={isLiquid ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.18)"}
+        stroke={isLiquid ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.18)"}
         strokeWidth={mini ? 2 : 0.9}
       />
       <circle cx={c} cy={c} r={labelR} fill={disc.labelColor} />

@@ -101,6 +101,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   const discRefs = useRef<Array<HTMLDivElement | null>>([]);
   const prevDiscIdxRef = useRef<number>(-1);
   const focusSeqRef = useRef<number>(0);
+  const enterDelayMsRef = useRef(enterDelayMs);
+  enterDelayMsRef.current = enterDelayMs;
+  const skipFanEnterRef = useRef(skipFanEnter);
+  skipFanEnterRef.current = skipFanEnter;
+  const physRef = useRef(phys);
+  physRef.current = phys;
 
   useEffect(() => {
     const update = () => setStageScale(getStageScale(pressing.packaging));
@@ -130,66 +136,108 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   );
 
   const frontTransform = `translateX(${phys.frontX}px) translateY(-8px) rotate(0deg) scale(${phys.frontScale})`;
+  const restTransformRef = useRef(restTransform);
+  restTransformRef.current = restTransform;
 
-  // Reset & fan discs out whenever releaseId changes
+  // Reset & fan discs out only when release/packaging/disc count or holdForFlight changes
   useLayoutEffect(() => {
     prevDiscIdxRef.current = -1;
-    focusSeqRef.current += 1;
+    const runSeq = ++focusSeqRef.current;
     const els = discRefs.current.slice(0, pressing.discs.length);
-    const delayBase = enterDelayMs ?? phys.discDelay;
+    const curPhys = physRef.current;
+    const curRestTransform = restTransformRef.current;
+    const delayBase = enterDelayMsRef.current ?? curPhys.discDelay;
+    const shouldSkip = skipFanEnterRef.current;
     const reduced = prefersReducedMotion();
 
     els.forEach((el, i) => {
       if (!el) return;
-      clearElementAnims(el);
+      const restTf = curRestTransform(i);
+      el.style.transition = "filter 200ms ease";
       el.classList.remove("is-front", "is-focused", "is-dimmed", "is-retracting");
       el.style.zIndex = String(14 - i);
-      el.style.visibility = "";
-      el.style.opacity = "";
 
-      if (reduced || (skipFanEnter && !holdForFlight)) {
+      if (reduced || (shouldSkip && !holdForFlight)) {
+        el.style.visibility = "";
+        el.style.opacity = "1";
+        el.style.transform = restTf;
         el.classList.add("is-fanned");
-        el.style.transform = restTransform(i);
+        clearElementAnims(el);
+        if (typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(() => {
+            if (runSeq !== focusSeqRef.current) return;
+            el.style.opacity = "";
+            el.style.transition = "";
+          });
+        } else {
+          el.style.opacity = "";
+          el.style.transition = "";
+        }
         return;
       }
 
       if (holdForFlight) {
+        el.style.transition = "none";
         el.classList.remove("is-fanned");
         el.style.visibility = "hidden";
         el.style.opacity = "0";
         el.style.transform = "translateX(0) rotate(-32deg)";
+        clearElementAnims(el);
         return;
       }
 
       if (!canAnimate(el)) {
+        el.style.visibility = "";
+        el.style.opacity = "1";
+        el.style.transform = restTf;
         el.classList.add("is-fanned");
-        el.style.transform = restTransform(i);
+        clearElementAnims(el);
+        el.style.opacity = "";
+        el.style.transition = "";
         return;
       }
 
-      const d = delayBase + i * phys.discStagger;
+      const d = delayBase + i * curPhys.discStagger;
       el.classList.remove("is-fanned");
       el.style.visibility = "";
       el.style.opacity = "0";
       el.style.transform = "translateX(0) rotate(-32deg)";
+      clearElementAnims(el);
       el.animate([{ opacity: 0 }, { opacity: 1 }], {
         duration: 60,
         delay: Math.max(0, d),
         easing: "ease-out",
-        fill: "forwards",
+        fill: "both",
       });
       const anim = el.animate(
         [
           { transform: "translateX(0) rotate(-32deg)" },
-          { transform: restTransform(i) },
+          { transform: restTf },
         ],
-        { duration: phys.discDur, delay: d, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+        {
+          duration: curPhys.discDur,
+          delay: d,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "both",
+        },
       );
       anim.onfinish = () => {
-        clearElementAnims(el);
+        if (runSeq !== focusSeqRef.current) return;
+        // Commit final resting state before cancelling WAAPI to avoid WebKit 1-frame opacity drop
+        el.style.transform = restTf;
+        el.style.opacity = "1";
         el.classList.add("is-fanned");
-        el.style.opacity = "";
-        el.style.transform = restTransform(i);
+        clearElementAnims(el);
+        if (typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(() => {
+            if (runSeq !== focusSeqRef.current) return;
+            el.style.opacity = "";
+            window.requestAnimationFrame(() => {
+              if (runSeq !== focusSeqRef.current) return;
+              el.style.transition = "";
+            });
+          });
+        }
       };
     });
 
@@ -197,13 +245,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       focusSeqRef.current += 1;
       els.forEach(clearElementAnims);
     };
-  }, [releaseId, pressing.discs.length, phys.discDelay, phys.discDur, phys.discStagger, enterDelayMs, skipFanEnter, holdForFlight, restTransform]);
+  }, [releaseId, pressing.packaging, pressing.discs.length, holdForFlight]);
 
   // Zero-overlap covered-disc pull-out / put-back / direct-switch choreography
   useEffect(() => {
     const prevIdx = prevDiscIdxRef.current;
     const nextIdx = activeDiscIdx;
-    if (prevIdx === nextIdx || isClosing) return;
+    if (prevIdx === nextIdx || isClosing || holdForFlight) return;
     prevDiscIdxRef.current = nextIdx;
 
     const seq = ++focusSeqRef.current;
@@ -233,12 +281,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         duration: dur,
         delay,
         easing,
-        fill: "forwards",
+        fill: delay > 0 ? "both" : "forwards",
       });
       anim.onfinish = () => {
         if (seq !== focusSeqRef.current) return;
-        clearElementAnims(el);
         el.style.transform = toTf;
+        clearElementAnims(el);
         if (onDone) onDone();
       };
     };
@@ -252,6 +300,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         if (!el) return;
         clearElementAnims(el);
         const isTarget = i === nextIdx;
+        el.style.transition = "";
         el.style.zIndex = isTarget ? "30" : String(14 - i);
         el.style.opacity = "";
         el.classList.add("is-fanned");
@@ -268,6 +317,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     if (prevIdx === -1 && nextIdx !== -1) {
       els.forEach((el, i) => {
         if (!el) return;
+        el.style.transition = "";
         el.style.opacity = "";
         el.classList.add("is-fanned");
         el.classList.remove("is-dimmed", "is-front");
@@ -301,6 +351,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     } else if (nextIdx === -1 && prevIdx !== -1) {
       els.forEach((el) => {
         if (!el) return;
+        el.style.transition = "";
         el.style.opacity = "";
         el.classList.add("is-fanned");
         el.classList.remove("is-dimmed", "is-focused");
@@ -332,6 +383,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     } else if (prevIdx !== -1 && nextIdx !== -1) {
       els.forEach((el, i) => {
         if (!el) return;
+        el.style.transition = "";
         el.style.opacity = "";
         el.classList.add("is-fanned");
         el.classList.remove("is-dimmed");
@@ -374,7 +426,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         });
       }
     }
-  }, [activeDiscIdx, isClosing, pressing.discs.length, phys.nudge, heroCoverRef, frontTransform, restTransform, tuckTransform, apexTransform]);
+  }, [activeDiscIdx, isClosing, holdForFlight, pressing.discs.length, phys.nudge, heroCoverRef, frontTransform, restTransform, tuckTransform, apexTransform]);
 
   const retractDiscs = useCallback((): Promise<void> => {
     focusSeqRef.current += 1;
@@ -386,12 +438,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     const els = discRefs.current.slice(0, pressing.discs.length).filter((e): e is HTMLDivElement => Boolean(e));
     if (els.length === 0 || prefersReducedMotion()) {
       els.forEach((el, i) => {
-        clearElementAnims(el);
+        el.style.transition = "none";
         el.classList.remove("is-front", "is-focused", "is-dimmed", "is-fanned");
         el.style.zIndex = String(14 - i);
         el.style.visibility = "hidden";
         el.style.opacity = "0";
         el.style.transform = "translate3d(0%, 0, 0)";
+        clearElementAnims(el);
       });
       return Promise.resolve();
     }
@@ -403,21 +456,28 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           const startTransform = cs.transform && cs.transform !== "none" ? cs.transform : "translateX(0px)";
           const startOpacity = Number(cs.opacity || "1");
           const wasInFront = el.classList.contains("is-front") || el.style.zIndex === "30";
+          // Disable CSS opacity transition before dropping .is-fanned so delayed discs never flash to 0
+          el.style.transition = "filter 200ms ease";
+          el.style.opacity = String(startOpacity);
+          el.style.transform = startTransform;
+          if (!wasInFront) {
+            el.style.zIndex = String(14 - i);
+          }
           el.classList.remove("is-focused", "is-dimmed", "is-fanned");
           el.classList.add("is-retracting");
           clearElementAnims(el);
-          el.style.transform = startTransform;
-          el.style.opacity = String(startOpacity);
 
           let settled = false;
           const done = () => {
             if (settled) return;
             settled = true;
-            el.classList.remove("is-front");
+            el.style.transition = "filter 200ms ease";
+            el.classList.remove("is-front", "is-fanned");
             el.style.zIndex = String(14 - i);
             el.style.visibility = "hidden";
             el.style.opacity = "0";
             el.style.transform = "translateX(0) rotate(-26deg)";
+            clearElementAnims(el);
             resolve();
           };
 
@@ -433,9 +493,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                 { transform: startTransform, opacity: startOpacity },
                 { transform: apexTf, opacity: 1 },
               ],
-              { duration: 110, easing: "cubic-bezier(0.32, 0, 0.68, 1)", fill: "forwards" },
+              { duration: 110, easing: "cubic-bezier(0.32, 0, 0.68, 1)", fill: "both" },
             );
             p1.onfinish = () => {
+              if (settled) return;
+              el.style.transform = apexTf;
+              el.style.opacity = "1";
               el.classList.remove("is-front");
               el.style.zIndex = String(14 - i);
               const p2 = el.animate(
@@ -444,11 +507,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                   { transform: "translateX(0) rotate(-26deg)", opacity: 0, offset: 0.84 },
                   { transform: "translateX(0) rotate(-26deg)", opacity: 0, offset: 1 },
                 ],
-                { duration: 140, easing: "cubic-bezier(0.4, 0, 0.85, 0.55)", fill: "forwards" },
+                { duration: 140, easing: "cubic-bezier(0.4, 0, 0.85, 0.55)", fill: "both" },
               );
+              p1.cancel();
               p2.onfinish = done;
             };
-            window.setTimeout(done, 300);
+            window.setTimeout(done, 340);
             return;
           }
 
@@ -459,7 +523,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               { transform: "translateX(0) rotate(-26deg)", opacity: 0, offset: 0.82 },
               { transform: "translateX(0) rotate(-26deg)", opacity: 0, offset: 1 },
             ],
-            { duration: 155, delay: revDelay, easing: "cubic-bezier(0.4, 0, 0.85, 0.55)", fill: "forwards" },
+            { duration: 155, delay: revDelay, easing: "cubic-bezier(0.4, 0, 0.85, 0.55)", fill: "both" },
           );
           anim.onfinish = done;
           window.setTimeout(done, 155 + revDelay + 40);
@@ -491,29 +555,36 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           } as CSSProperties
         }
       >
-        <div className={`sleeve-stage pkg-${pressing.packaging}`}>
-          {pressing.discs.map((disc, i) => (
-            <div
-              key={`${releaseId}-disc-${i}`}
-              ref={(node) => {
-                discRefs.current[i] = node;
-              }}
-              data-disc-idx={i}
-              data-testid={i === 0 ? "release-hero-vinyl-peek" : undefined}
-              className="vinyl-disc"
-              style={{ zIndex: 14 - i }}
-            >
-              <VinylDiscSvg
-                disc={disc}
-                uid={`${releaseId}-${i}`}
-                discIdx={i}
-                onHitClick={() => {
-                  if (isClosing) return;
-                  onSelectDisc(activeDiscIdx === i ? -1 : i);
+        <div
+          className={`sleeve-stage pkg-${pressing.packaging}`}
+          style={{ isolation: "isolate" }}
+        >
+          {Array.from({ length: pressing.discs.length }, (_, k) => {
+            const i = pressing.discs.length - 1 - k;
+            const disc = pressing.discs[i];
+            return (
+              <div
+                key={`${releaseId}-disc-${i}`}
+                ref={(node) => {
+                  discRefs.current[i] = node;
                 }}
-              />
-            </div>
-          ))}
+                data-disc-idx={i}
+                data-testid={i === 0 ? "release-hero-vinyl-peek" : undefined}
+                className="vinyl-disc"
+                style={{ zIndex: 14 - i }}
+              >
+                <VinylDiscSvg
+                  disc={disc}
+                  uid={`${releaseId}-${i}`}
+                  discIdx={i}
+                  onHitClick={() => {
+                    if (isClosing) return;
+                    onSelectDisc(activeDiscIdx === i ? -1 : i);
+                  }}
+                />
+              </div>
+            );
+          })}
           <div
             ref={heroCoverRef}
             data-testid="release-hero-cover"

@@ -1,11 +1,19 @@
+import { render } from "@testing-library/react";
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
   computeDiscLayout,
   parseVinylPressing,
   partitionTracksByDisc,
   PKG_PHYSICS,
+  type VinylDiscSpec,
 } from "../lib/vinylPressing";
+
+function normalizeIds(html: string): string {
+  return html.replace(/vd-[a-zA-Z0-9]+-[mf]/g, "vd-NORM");
+}
 
 describe("vinylPressing", () => {
   it("parses default 1LP classic black vinyl", () => {
@@ -66,7 +74,33 @@ describe("vinylPressing", () => {
     ]);
     expect(gg.packaging).toBe("boxset");
     expect(gg.shortPkg).toBe("3LP BOX");
-    expect(gg.discs.every((d) => d.finish === "swirl")).toBe(true);
+    expect(gg.discs.every((d) => d.finish === "striped")).toBe(true);
+    expect(gg.discs[0].base).toBe("#a82d31");
+    expect(gg.discs[0].secondary).toBe("#17181c");
+    expect(gg.discs[0].tertiary).toBe("#e0dbd0");
+  });
+
+  it("parses marbled pressings as swirl without splitting on slashes", () => {
+    const elden = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "Grey Marbled", descriptions: ["LP"] },
+    ]);
+    expect(elden.discCount).toBe(2);
+    expect(elden.discs.every((d) => d.finish === "swirl")).toBe(true);
+
+    const stripedMulti = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "Red/Black/White Striped", descriptions: ["LP"] },
+    ]);
+    expect(stripedMulti.discCount).toBe(2);
+    expect(stripedMulti.discs.every((d) => d.finish === "striped")).toBe(true);
+
+    // Per-disc repeated finish still splits cleanly (e.g. Black Myth: Wukong)
+    const wukong = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "Yellow Marble / Blue Marble", descriptions: ["LP"] },
+    ]);
+    expect(wukong.discCount).toBe(2);
+    expect(wukong.discs.every((d) => d.finish === "swirl")).toBe(true);
+    expect(wukong.discs[0].base).toBe("#c9a835");
+    expect(wukong.discs[1].base).toBe("#2d5f94");
   });
 
   it("parses 6LP and 8LP Box Sets cleanly and caps at 8 discs", () => {
@@ -265,5 +299,101 @@ describe("vinylPressing", () => {
       { name: "Vinyl", qty: "1", text: "Blue/Pink Swirl", descriptions: ["LP"] },
     ]);
     expect(celesteSwirl.discs[0].finish).toBe("swirl");
+  });
+
+  it("renders smoke, striped, liquid, swirl, and splatter SVGs with zero blur and per-disc variation", () => {
+    const samples: Record<string, VinylDiscSpec> = {
+      striped: {
+        label: "Red Translucent/Black/White Striped",
+        finish: "striped",
+        base: "#a82d31",
+        secondary: "#17181c",
+        tertiary: "#e0dbd0",
+        labelColor: "#d4b47c",
+      },
+      splatter: {
+        label: "Aurora",
+        finish: "splatter",
+        base: "#2d5f94",
+        secondary: "#5c3480",
+        tertiary: "#e0dbd0",
+        labelColor: "#c98e7c",
+      },
+      smoke: {
+        label: "Green w/ heavy Black Smoke",
+        finish: "smoke",
+        base: "#2d6e45",
+        secondary: "#0f1115",
+        tertiary: "#2c313a",
+        labelColor: "#d4b47c",
+      },
+      swirl: {
+        label: "Blue/Pink Swirl",
+        finish: "swirl",
+        base: "#2d5f94",
+        secondary: "#c96288",
+        tertiary: "#f0aac2",
+        labelColor: "#8eaec9",
+      },
+      liquid: {
+        label: "Magenta Transparent, Blue Liquid Filled",
+        finish: "liquid",
+        base: "#a83878",
+        secondary: "#2d5f94",
+        tertiary: "#72a8db",
+        labelColor: "#9cb89c",
+      },
+    };
+
+    for (const [name, spec] of Object.entries(samples)) {
+      const a1 = render(createElement(VinylDiscSvg, { disc: spec, uid: `31049534-0-${name}`, discIdx: 0 }));
+      const a2 = render(createElement(VinylDiscSvg, { disc: spec, uid: `31049534-0-${name}`, discIdx: 0 }));
+      const b = render(createElement(VinylDiscSvg, { disc: spec, uid: `31049534-1-${name}`, discIdx: 1 }));
+      const c = render(createElement(VinylDiscSvg, { disc: spec, uid: `99887766-0-${name}`, discIdx: 0 }));
+      const m = render(createElement(VinylDiscSvg, { disc: spec, uid: `31049534-0-${name}`, mini: true }));
+
+      const htmlA1 = a1.container.innerHTML;
+      const htmlA2 = a2.container.innerHTML;
+      const htmlB = b.container.innerHTML;
+      const htmlC = c.container.innerHTML;
+      const htmlM = m.container.innerHTML;
+
+      // Deterministic for same uid
+      expect(htmlA1).toBe(htmlA2);
+      // Distinct per disc and per record
+      expect(normalizeIds(htmlA1)).not.toBe(normalizeIds(htmlB));
+      expect(normalizeIds(htmlA1)).not.toBe(normalizeIds(htmlC));
+      // Strictly zero blur / GaussianBlur / backdrop-filter
+      for (const html of [htmlA1, htmlB, htmlC, htmlM]) {
+        expect(html).not.toMatch(/feGaussianBlur|backdrop-filter|blur\(/i);
+      }
+      expect(a1.container.querySelector("svg")?.getAttribute("data-finish")).toBe(spec.finish);
+    }
+
+    // Smoke uses strictly radialGradient clouds — zero constant-width path strips
+    const smokeFull = render(createElement(VinylDiscSvg, { disc: samples.smoke, uid: "31049534-0", discIdx: 0 }));
+    const smokeMini = render(createElement(VinylDiscSvg, { disc: samples.smoke, uid: "31049534-0", mini: true }));
+    expect(smokeFull.container.querySelectorAll("path")).toHaveLength(0);
+    expect(smokeMini.container.querySelectorAll("path")).toHaveLength(0);
+    expect(smokeFull.container.querySelectorAll("radialGradient").length).toBeGreaterThan(20);
+    expect(smokeMini.container.querySelectorAll("radialGradient").length).toBeGreaterThan(4);
+
+    // Liquid uses separated pools & globules around 360 deg (no bottom waterline slab)
+    const liqFull = render(createElement(VinylDiscSvg, { disc: samples.liquid, uid: "39120312-0", discIdx: 0 }));
+    const liqMini = render(createElement(VinylDiscSvg, { disc: samples.liquid, uid: "39120312-0", mini: true }));
+    expect(liqFull.container.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
+    expect(liqFull.container.querySelectorAll("[data-liquid-glob]").length).toBeGreaterThanOrEqual(5);
+    expect(liqFull.container.querySelector(".liquid-slosh")).not.toBeNull();
+    expect(liqFull.container.innerHTML).not.toContain("276 280");
+    expect(liqMini.container.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
+    expect(liqMini.container.querySelectorAll("[data-liquid-glob]").length).toBeGreaterThanOrEqual(2);
+    expect(liqMini.container.querySelector(".liquid-slosh")).toBeNull();
+
+    // Striped renders distinct band markup separate from swirl
+    const stFull = render(createElement(VinylDiscSvg, { disc: samples.striped, uid: "33638781-0", discIdx: 0 }));
+    const swFull = render(createElement(VinylDiscSvg, { disc: samples.swirl, uid: "33638781-0", discIdx: 0 }));
+    expect(stFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("striped");
+    expect(swFull.container.querySelector("svg")?.getAttribute("data-finish")).toBe("swirl");
+    expect(stFull.container.querySelectorAll("path").length).toBeGreaterThanOrEqual(10);
   });
 });
