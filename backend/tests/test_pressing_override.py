@@ -112,7 +112,14 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
             "/api/collection/999999/pressing",
             json={
                 "packaging": "1lp",
-                "discs": [{"label": "Red", "finish": "solid", "base": "#a82d31", "secondary": "#dc625e"}],
+                "discs": [
+                    {
+                        "label": "Red",
+                        "finish": "solid",
+                        "base": "#a82d31",
+                        "secondary": "#dc625e",
+                    }
+                ],
             },
         ).status_code
         == 404
@@ -161,7 +168,14 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
         "/api/collection/9001/pressing",
         json={
             "packaging": "1lp",
-            "discs": [{"label": "Bad", "finish": "sparkle", "base": "#111111", "secondary": "#222222"}],
+            "discs": [
+                {
+                    "label": "Bad",
+                    "finish": "sparkle",
+                    "base": "#111111",
+                    "secondary": "#222222",
+                }
+            ],
         },
     )
     assert bad_finish.status_code == 422
@@ -224,8 +238,10 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
     # Included in GET pressing, GET collection, and GET detail
     get_res = client.get("/api/collection/9001/pressing").json()
     assert get_res["override"]["packaging"] == "2lp"
-    assert client.get("/api/collection").json()["items"][0]["pressing_override"]["discs"][0]["finish"] == "smoke"
-    assert client.get("/api/collection/9001").json()["pressing_override"]["discs"][1]["finish"] == "liquid"
+    col_ov = client.get("/api/collection").json()["items"][0]["pressing_override"]
+    assert col_ov["discs"][0]["finish"] == "smoke"
+    detail_ov = client.get("/api/collection/9001").json()["pressing_override"]
+    assert detail_ov["discs"][1]["finish"] == "liquid"
 
     # Update existing override cleanly
     upd_res = client.put(
