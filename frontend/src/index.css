@@ -462,6 +462,8 @@
     0 0 0 1px rgba(242, 236, 225, 0.12);
   flex-shrink: 0;
   cursor: pointer;
+  transform: translateZ(0);
+  will-change: transform;
 }
 
 .hero-cover-clip {
@@ -650,6 +652,9 @@
 .vinyl-disc .disc-hit {
   pointer-events: fill;
   cursor: pointer;
+}
+.vinyl-disc.is-retracting {
+  transition: filter 200ms ease;
 }
 .vinyl-disc.is-retracting .disc-hit {
   pointer-events: none;
