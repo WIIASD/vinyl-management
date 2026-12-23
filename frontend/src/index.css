@@ -243,6 +243,16 @@
   z-index: 5;
 }
 
+.page-ghost-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 5;
+  will-change: transform, opacity;
+}
+
 /* =========================================================
    FILTER POPOVER (#1d1915 elevated work zone, zero blur)
    ========================================================= */

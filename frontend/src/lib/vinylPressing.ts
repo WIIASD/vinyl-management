@@ -8,6 +8,7 @@ export type VinylFinish =
   | "translucent"
   | "splatter"
   | "swirl"
+  | "smoke"
   | "split"
   | "metallic"
   | "galaxy"
@@ -301,7 +302,8 @@ function detectFinish(text: string, colorCount: number): VinylFinish {
   }
   if (/\bgalaxy\b/.test(l)) return "galaxy";
   if (/\bsplatter\b/.test(l)) return "splatter";
-  if (/\b(swirl|marble|smoke|striped)\b/.test(l)) return "swirl";
+  if (/\b(smok(?:e|y)|haze|fog)\b/.test(l)) return "smoke";
+  if (/\b(swirl|marble|striped)\b/.test(l)) return "swirl";
   if (/\bsplit\b/.test(l)) return "split";
   if (/\b(metallic|gold\s+metallic|silver\s+nugget|brushed|copper)\b/.test(l)) return "metallic";
   if (/\b(translucent|transparent|transparant|clear)\b/.test(l)) return "translucent";
@@ -356,6 +358,51 @@ function buildDiscFromText(rawText: string, index: number): VinylDiscSpec {
       base: "#c4c9cf",
       secondary: "#2d5f94",
       tertiary: "#72a8db",
+      labelColor,
+    };
+  }
+
+  if (finish === "smoke") {
+    const smokeColors = extractMatchedColors(
+      rawText.replace(/\b(heavy|light|smok(?:e|y)|haze|fog)\b/gi, " "),
+    );
+    if (smokeColors.length >= 2) {
+      const isBlackSmoke = smokeColors[1].base === "#17181c";
+      return {
+        label: label || "Smoke Vinyl",
+        finish: "smoke",
+        base: smokeColors[0].base,
+        secondary: isBlackSmoke ? "#0f1115" : smokeColors[1].base,
+        tertiary: isBlackSmoke ? "#2c313a" : smokeColors[1].secondary,
+        labelColor,
+      };
+    }
+    if (smokeColors.length === 1) {
+      if (smokeColors[0].base === "#c4c9cf") {
+        return {
+          label: label || "Clear Smoke",
+          finish: "smoke",
+          base: "#c4c9cf",
+          secondary: "#2c313a",
+          tertiary: "#636b78",
+          labelColor,
+        };
+      }
+      return {
+        label: label || "Smoke Vinyl",
+        finish: "smoke",
+        base: smokeColors[0].base,
+        secondary: "#16181e",
+        tertiary: smokeColors[0].secondary,
+        labelColor,
+      };
+    }
+    return {
+      label: label || "Smoke Vinyl",
+      finish: "smoke",
+      base: "#b8bec6",
+      secondary: "#252930",
+      tertiary: "#5b626e",
       labelColor,
     };
   }
