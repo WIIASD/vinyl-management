@@ -1,4 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, useMemo } from "react";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
 
 interface VinylDiscSvgProps {
@@ -68,17 +69,34 @@ interface SmokeCloud {
   layerOp: number;
 }
 
+interface LiquidPoolFrame {
+  d: string;
+  depthD: string;
+  highlightD: string;
+  specularD: string;
+}
+
 interface LiquidPool {
   d: string;
   depthD: string;
   highlightD: string;
   specularD: string;
+  frames: LiquidPoolFrame[];
+  morphDur: string;
+  morphBegin: string;
   gradX1: number;
   gradY1: number;
   gradX2: number;
   gradY2: number;
   fillOp: number;
   depthOp: number;
+}
+
+interface LiquidGlobuleFrame {
+  d: string;
+  specCx: number;
+  specCy: number;
+  specRot: number;
 }
 
 interface LiquidGlobule {
@@ -88,6 +106,9 @@ interface LiquidGlobule {
   specRx: number;
   specRy: number;
   specRot: number;
+  frames: LiquidGlobuleFrame[];
+  morphDur: string;
+  morphBegin: string;
   op: number;
 }
 
@@ -96,6 +117,10 @@ interface LiquidBubble {
   cy: number;
   r: number;
   inPool: boolean;
+  dx: number;
+  dy: number;
+  dur: string;
+  begin: string;
 }
 
 interface ProceduralData {
@@ -309,25 +334,24 @@ function buildSwirlStream(
   return closedCatmullRomPath(leftPts.concat(rightPts.reverse()), 0.16);
 }
 
-/** Organic curved oil/liquid pocket confined strictly inside the 360-deg annular chamber. */
-function buildArcPool(
+/** Sample one morph frame of a curved oil/liquid pocket with fixed point counts for smooth SVG interpolation. */
+function sampleArcPoolFrame(
   c: number,
   aStart: number,
   aSpan: number,
   anchor: "outer" | "inner" | "bridge",
   thickness: number,
-  rng: () => number,
-): LiquidPool {
+  samples: number,
+  lobeFreq: number,
+  lobePhase: number,
+  driftPhase: number,
+  driftAmp: number,
+  waistPull: number,
+  capPower: number,
+  gravitySagY: number,
+): LiquidPoolFrame {
   const rInnerWall = 53.5;
   const rOuterWall = 121.2;
-  const samples = Math.max(8, Math.round(aSpan * 11));
-  const lobeFreq = 1.6 + rng() * 2.2;
-  const lobePhase = rng() * Math.PI * 2;
-  const driftPhase = rng() * Math.PI * 2;
-  const driftAmp = anchor === "bridge" ? 13 + rng() * 10 : 4 + rng() * 6;
-  const waistPull = 0.5 + rng() * 0.3;
-  const capPower = 0.5 + rng() * 0.2;
-
   const outerPts: Pt[] = [];
   const innerPts: Pt[] = [];
   const depthOuterPts: Pt[] = [];
@@ -367,43 +391,143 @@ function buildArcPool(
       rIn = clamp(rIn, rInnerWall, rOut - (i === 0 || i === samples ? 1.0 : 5.5));
     }
 
-    const cos = Math.cos(a);
-    const sin = Math.sin(a);
+    // Gravity sag in polar coordinates keeps rOut > rIn everywhere so pools never pinch or self-intersect
+    const gravAngPull = gravitySagY * 0.011 * Math.cos(a) * (0.45 + 0.55 * env);
+    const gravRadPull = gravitySagY * 0.65 * Math.sin(a) * (0.35 + 0.65 * env);
+    const cos = Math.cos(a + gravAngPull);
+    const sin = Math.sin(a + gravAngPull);
+    const minSpan = i === 0 || i === samples ? 0.6 : 5.5;
+    const gIn = clamp(rIn + gravRadPull, rInnerWall, rOuterWall - minSpan);
+    const gOut = clamp(rOut + gravRadPull, gIn + minSpan, rOuterWall);
+    const ptAt = (r: number): Pt => [c + cos * r, c + sin * r];
+
     if (i === 0 || i === samples) {
-      const rMid = (rOut + rIn) * 0.5;
-      outerPts.push([c + cos * rMid, c + sin * rMid]);
+      outerPts.push(ptAt((gOut + gIn) * 0.5));
     } else {
-      outerPts.push([c + cos * rOut, c + sin * rOut]);
-      innerPts.push([c + cos * rIn, c + sin * rIn]);
+      outerPts.push(ptAt(gOut));
+      innerPts.push(ptAt(gIn));
     }
 
     // Inner depth core inset ~28% for viscous oil thickness
     if (i >= 1 && i <= samples - 1) {
-      const rMid = (rOut + rIn) * 0.5;
-      const coreHw = Math.max(1.6, (rOut - rIn) * 0.35);
-      depthOuterPts.push([c + cos * (rMid + coreHw * 1.18), c + sin * (rMid + coreHw * 1.18)]);
-      depthInnerPts.push([c + cos * (rMid - coreHw * 0.78), c + sin * (rMid - coreHw * 0.78)]);
+      const rMid = (gOut + gIn) * 0.5;
+      const coreHw = Math.max(1.6, (gOut - gIn) * 0.35);
+      depthOuterPts.push(ptAt(Math.min(gOut - 0.8, rMid + coreHw * 1.1)));
+      depthInnerPts.push(ptAt(Math.max(gIn + 0.8, rMid - coreHw * 0.78)));
 
       // Subtle capillary meniscus arc only across the mid-belly so caps stay natural
       if (t >= 0.16 && t <= 0.84) {
-        const hR = anchor === "outer" ? rIn + 2.0 : rOut - 2.0;
-        highlightPts.push([c + cos * hR, c + sin * hR]);
+        const hR = anchor === "outer" ? gIn + 2.0 : gOut - 2.0;
+        highlightPts.push(ptAt(clamp(hR, gIn + 0.8, gOut - 0.8)));
       }
       if (t >= 0.24 && t <= 0.58) {
-        const sR = rOut - (rOut - rIn) * 0.26;
-        specPts.push([c + cos * sR, c + sin * sR]);
+        const sR = gOut - (gOut - gIn) * 0.26;
+        specPts.push(ptAt(clamp(sR, gIn + 0.8, gOut - 0.8)));
       }
     }
   }
 
   const loopPts = outerPts.concat(innerPts.reverse());
   const depthPts = depthOuterPts.concat(depthInnerPts.reverse());
-  const midA = aStart + aSpan * 0.5;
   return {
     d: closedCatmullRomPath(loopPts, 0.17),
     depthD: depthPts.length >= 4 ? closedCatmullRomPath(depthPts, 0.18) : "",
     highlightD: highlightPts.length >= 3 ? openCatmullRomPath(highlightPts, 0.18) : "",
     specularD: specPts.length >= 2 ? openCatmullRomPath(specPts, 0.18) : "",
+  };
+}
+
+/** Organic curved oil/liquid pocket with gravity-reactive shape-morph frames inside the 360-deg chamber. */
+function buildArcPool(
+  c: number,
+  aStart: number,
+  aSpan: number,
+  anchor: "outer" | "inner" | "bridge",
+  thickness: number,
+  rng: () => number,
+  mini: boolean,
+): LiquidPool {
+  const samples = Math.max(8, Math.round(aSpan * 11));
+  const lobeFreq = 1.6 + rng() * 2.2;
+  const lobePhase = rng() * Math.PI * 2;
+  const driftPhase = rng() * Math.PI * 2;
+  const driftAmp = anchor === "bridge" ? 13 + rng() * 10 : 4 + rng() * 6;
+  const waistPull = 0.5 + rng() * 0.3;
+  const capPower = 0.5 + rng() * 0.2;
+  const midA = aStart + aSpan * 0.5;
+  // Gravity cues: right side pulls clockwise downward; bottom pools spread wider against outer rim
+  const gravTang = Math.cos(midA);
+  const gravRad = Math.sin(midA);
+  const f0 = sampleArcPoolFrame(
+    c,
+    aStart,
+    aSpan,
+    anchor,
+    thickness,
+    samples,
+    lobeFreq,
+    lobePhase,
+    driftPhase,
+    driftAmp,
+    waistPull,
+    capPower,
+    0,
+  );
+  const frames: LiquidPoolFrame[] = mini
+    ? [f0]
+    : [
+        f0,
+        sampleArcPoolFrame(
+          c,
+          aStart + gravTang * 0.08 + 0.025,
+          clamp(aSpan * (1.06 + gravRad * 0.06), 0.38, 1.72),
+          anchor,
+          thickness * (0.94 + Math.max(0, gravRad) * 0.16),
+          samples,
+          lobeFreq,
+          lobePhase + 0.72,
+          driftPhase + 0.48,
+          driftAmp * 1.12,
+          waistPull,
+          capPower,
+          3.2,
+        ),
+        sampleArcPoolFrame(
+          c,
+          aStart + gravTang * 0.12 - 0.035,
+          clamp(aSpan * (0.92 - gravRad * 0.04), 0.36, 1.68),
+          anchor,
+          thickness * (1.12 - Math.max(0, -gravRad) * 0.08),
+          samples,
+          lobeFreq,
+          lobePhase + 1.48,
+          driftPhase + 0.96,
+          driftAmp * 0.9,
+          waistPull,
+          capPower,
+          5.0,
+        ),
+        sampleArcPoolFrame(
+          c,
+          aStart - gravTang * 0.05 - 0.015,
+          clamp(aSpan * 1.03, 0.38, 1.7),
+          anchor,
+          thickness * 0.97,
+          samples,
+          lobeFreq,
+          lobePhase + 2.15,
+          driftPhase + 1.42,
+          driftAmp * 1.06,
+          waistPull,
+          capPower,
+          1.6,
+        ),
+      ];
+  return {
+    ...f0,
+    frames,
+    morphDur: `${(7.0 + rng() * 3.8).toFixed(1)}s`,
+    morphBegin: `${(-rng() * 6.5).toFixed(2)}s`,
     gradX1: clamp(0.5 - Math.cos(midA) * 0.45, 0, 1),
     gradY1: clamp(0.5 - Math.sin(midA) * 0.45, 0, 1),
     gradX2: clamp(0.5 + Math.cos(midA) * 0.45, 0, 1),
@@ -413,24 +537,24 @@ function buildArcPool(
   };
 }
 
-/** Smooth deformed curved droplet/globule elongated along the chamber ring curve. */
-function buildGlobule(
+function sampleGlobuleFrame(
   c: number,
   ang: number,
   rad: number,
   tangLen: number,
   normLen: number,
-  rng: () => number,
-): LiquidGlobule {
+  h2: number,
+  h3: number,
+  curveAmt: number,
+  tanJitter: number,
+  gravitySagY: number,
+): LiquidGlobuleFrame {
   const cx = c + Math.cos(ang) * rad;
-  const cy = c + Math.sin(ang) * rad;
-  const tangent = ang + Math.PI * 0.5 + (rng() - 0.5) * 0.32;
+  const cy = c + Math.sin(ang) * rad + gravitySagY;
+  const tangent = ang + Math.PI * 0.5 + tanJitter;
   const cosT = Math.cos(tangent);
   const sinT = Math.sin(tangent);
   const verts = 8;
-  const h2 = rng() * Math.PI * 2;
-  const h3 = rng() * Math.PI * 2;
-  const curveAmt = (rng() - 0.35) * normLen * 0.65;
   const pts: Pt[] = [];
   for (let k = 0; k < verts; k++) {
     const t = (k / verts) * Math.PI * 2;
@@ -446,13 +570,82 @@ function buildGlobule(
     const cd = clamp(dist, 56.5, 118.5);
     pts.push([c + (dx / dist) * cd, c + (dy / dist) * cd]);
   }
+  const cdCenter = clamp(Math.hypot(cx - c, cy - c) || 1, 58, 115);
+  const baseAng = Math.atan2(cy - c, cx - c);
+  const scx = c + Math.cos(baseAng) * cdCenter;
+  const scy = c + Math.sin(baseAng) * cdCenter;
   return {
     d: closedCatmullRomPath(pts, 0.21),
-    specCx: cx - cosT * tangLen * 0.24 + sinT * normLen * 0.22,
-    specCy: cy - sinT * tangLen * 0.24 - cosT * normLen * 0.22,
+    specCx: scx - cosT * tangLen * 0.24 + sinT * normLen * 0.22,
+    specCy: scy - sinT * tangLen * 0.24 - cosT * normLen * 0.22,
+    specRot: Math.round((tangent * 180) / Math.PI),
+  };
+}
+
+/** Smooth deformed curved droplet/globule with gentle squish/stretch morph frames inside the ring. */
+function buildGlobule(
+  c: number,
+  ang: number,
+  rad: number,
+  tangLen: number,
+  normLen: number,
+  rng: () => number,
+  mini: boolean,
+): LiquidGlobule {
+  const h2 = rng() * Math.PI * 2;
+  const h3 = rng() * Math.PI * 2;
+  const curveAmt = (rng() - 0.35) * normLen * 0.65;
+  const tanJitter = (rng() - 0.5) * 0.32;
+  const gravTang = Math.cos(ang);
+  const f0 = sampleGlobuleFrame(c, ang, rad, tangLen, normLen, h2, h3, curveAmt, tanJitter, 0);
+  const frames: LiquidGlobuleFrame[] = mini
+    ? [f0]
+    : [
+        f0,
+        sampleGlobuleFrame(
+          c,
+          ang + gravTang * 0.055 + 0.02,
+          clamp(rad + 1.8, 62, 113),
+          tangLen * 1.12,
+          normLen * 0.88,
+          h2 + 0.65,
+          h3 + 0.82,
+          curveAmt * 1.2,
+          tanJitter + 0.06,
+          2.0,
+        ),
+        sampleGlobuleFrame(
+          c,
+          ang + gravTang * 0.09 - 0.025,
+          clamp(rad - 1.4, 62, 113),
+          tangLen * 0.9,
+          normLen * 1.14,
+          h2 + 1.38,
+          h3 + 1.64,
+          curveAmt * 0.65,
+          tanJitter - 0.05,
+          3.4,
+        ),
+        sampleGlobuleFrame(
+          c,
+          ang - gravTang * 0.03,
+          clamp(rad + 0.8, 62, 113),
+          tangLen * 1.05,
+          normLen * 0.95,
+          h2 + 2.1,
+          h3 + 2.38,
+          curveAmt * 1.08,
+          tanJitter + 0.03,
+          1.1,
+        ),
+      ];
+  return {
+    ...f0,
     specRx: Math.max(1.0, tangLen * 0.36),
     specRy: Math.max(0.55, normLen * 0.2),
-    specRot: Math.round((tangent * 180) / Math.PI),
+    frames,
+    morphDur: `${(6.2 + rng() * 3.4).toFixed(1)}s`,
+    morphBegin: `${(-rng() * 5.5).toFixed(2)}s`,
     op: 0.8 + rng() * 0.18,
   };
 }
@@ -471,6 +664,7 @@ export function VinylDiscSvg({
     [uid, mini],
   );
   const seed = patternSeed ?? uid;
+  const animateLiquid = !mini && !prefersReducedMotion();
 
   const c = 132;
   const R = 129;
@@ -857,7 +1051,7 @@ export function VinylDiscSvg({
             : "outer";
         const thickness = mini ? 34 + rng() * 14 : 18 + rng() * 24;
 
-        liquidPools.push(buildArcPool(c, aStart, aSpan, anchor, thickness, rng));
+        liquidPools.push(buildArcPool(c, aStart, aSpan, anchor, thickness, rng, mini));
         poolMeta.push({ aStart, aSpan, anchor });
 
         const gapStart = aStart + aSpan;
@@ -883,13 +1077,17 @@ export function VinylDiscSvg({
         }
         const tangLen = mini ? 12 + rng() * 9 : 7 + rng() * 14;
         const normLen = mini ? 5.8 + rng() * 3.8 : 2.8 + rng() * 5.4;
-        return buildGlobule(c, ang, rad, tangLen, normLen, rng);
+        return buildGlobule(c, ang, rad, tangLen, normLen, rng, mini);
       });
 
       // Tiny trapped air bubbles inside pools and glossy micro-beads clinging in clear channels
       const bubbleCount = mini ? 0 : 10 + Math.floor(rng() * 9); // 10..18
       const bubbles: LiquidBubble[] = Array.from({ length: bubbleCount }, (_, i) => {
         const inPool = i < Math.ceil(bubbleCount * 0.58);
+        const driftDx = (rng() - 0.5) * 4.4;
+        const driftDy = -1.2 - rng() * 2.6;
+        const dur = `${(3.4 + rng() * 2.8).toFixed(1)}s`;
+        const begin = `${(-rng() * 4.2).toFixed(2)}s`;
         if (inPool) {
           const pm = poolMeta[i % poolMeta.length];
           const ang = pm.aStart + pm.aSpan * (0.16 + rng() * 0.68);
@@ -904,6 +1102,10 @@ export function VinylDiscSvg({
             cy: c + Math.sin(ang) * rad,
             r: 1.2 + rng() * 2.5,
             inPool: true,
+            dx: driftDx,
+            dy: driftDy,
+            dur,
+            begin,
           };
         }
         const gap = gapAngles[i % gapAngles.length];
@@ -914,6 +1116,10 @@ export function VinylDiscSvg({
           cy: c + Math.sin(ang) * rad,
           r: 1.0 + rng() * 1.9,
           inPool: false,
+          dx: driftDx * 1.2,
+          dy: driftDy * 1.1,
+          dur,
+          begin,
         };
       });
 
@@ -1302,9 +1508,35 @@ export function VinylDiscSvg({
                       d={pl.d}
                       fill={`url(#${safeId}-lp${idx})`}
                       opacity={pl.fillOp}
-                    />
+                    >
+                      {animateLiquid && pl.frames.length >= 4 && (
+                        <animate
+                          attributeName="d"
+                          values={`${pl.frames[0].d};${pl.frames[1].d};${pl.frames[2].d};${pl.frames[3].d};${pl.frames[0].d}`}
+                          dur={pl.morphDur}
+                          begin={pl.morphBegin}
+                          repeatCount="indefinite"
+                          calcMode="spline"
+                          keyTimes="0;0.34;0.68;0.88;1"
+                          keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                        />
+                      )}
+                    </path>
                     {!mini && pl.depthD && (
-                      <path d={pl.depthD} fill={liquidDeepTone} opacity={pl.depthOp} />
+                      <path d={pl.depthD} fill={liquidDeepTone} opacity={pl.depthOp}>
+                        {animateLiquid && pl.frames.length >= 4 && pl.frames[1].depthD && (
+                          <animate
+                            attributeName="d"
+                            values={`${pl.frames[0].depthD};${pl.frames[1].depthD};${pl.frames[2].depthD};${pl.frames[3].depthD};${pl.frames[0].depthD}`}
+                            dur={pl.morphDur}
+                            begin={pl.morphBegin}
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keyTimes="0;0.34;0.68;0.88;1"
+                            keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                          />
+                        )}
+                      </path>
                     )}
                     {!mini && pl.highlightD && (
                       <path
@@ -1314,7 +1546,20 @@ export function VinylDiscSvg({
                         strokeWidth={1.6}
                         strokeLinecap="round"
                         strokeOpacity={isDarkOil ? 0.34 : 0.42}
-                      />
+                      >
+                        {animateLiquid && pl.frames.length >= 4 && pl.frames[1].highlightD && (
+                          <animate
+                            attributeName="d"
+                            values={`${pl.frames[0].highlightD};${pl.frames[1].highlightD};${pl.frames[2].highlightD};${pl.frames[3].highlightD};${pl.frames[0].highlightD}`}
+                            dur={pl.morphDur}
+                            begin={pl.morphBegin}
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keyTimes="0;0.34;0.68;0.88;1"
+                            keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                          />
+                        )}
+                      </path>
                     )}
                     {!mini && pl.specularD && (
                       <path
@@ -1323,17 +1568,48 @@ export function VinylDiscSvg({
                         stroke="rgba(255,255,255,0.44)"
                         strokeWidth={1.3}
                         strokeLinecap="round"
-                      />
+                      >
+                        {animateLiquid && pl.frames.length >= 4 && pl.frames[1].specularD && (
+                          <animate
+                            attributeName="d"
+                            values={`${pl.frames[0].specularD};${pl.frames[1].specularD};${pl.frames[2].specularD};${pl.frames[3].specularD};${pl.frames[0].specularD}`}
+                            dur={pl.morphDur}
+                            begin={pl.morphBegin}
+                            repeatCount="indefinite"
+                            calcMode="spline"
+                            keyTimes="0;0.34;0.68;0.88;1"
+                            keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                          />
+                        )}
+                      </path>
                     )}
                   </g>
                 ))}
+              </g>
+              <g
+                className={mini ? undefined : "liquid-drift"}
+                style={mini ? undefined : { animationDelay: sloshDelay }}
+              >
                 {procedural.liquidGlobules.map((gl, idx) => (
                   <g key={`glob-${idx}`} data-liquid-glob={idx}>
                     <path
                       d={gl.d}
                       fill={disc.secondary}
                       opacity={gl.op}
-                    />
+                    >
+                      {animateLiquid && gl.frames.length >= 4 && (
+                        <animate
+                          attributeName="d"
+                          values={`${gl.frames[0].d};${gl.frames[1].d};${gl.frames[2].d};${gl.frames[3].d};${gl.frames[0].d}`}
+                          dur={gl.morphDur}
+                          begin={gl.morphBegin}
+                          repeatCount="indefinite"
+                          calcMode="spline"
+                          keyTimes="0;0.34;0.68;0.88;1"
+                          keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                        />
+                      )}
+                    </path>
                     {!mini && (
                       <ellipse
                         cx={gl.specCx}
@@ -1342,7 +1618,32 @@ export function VinylDiscSvg({
                         ry={gl.specRy}
                         transform={`rotate(${gl.specRot} ${f1(gl.specCx)} ${f1(gl.specCy)})`}
                         fill="rgba(255,255,255,0.48)"
-                      />
+                      >
+                        {animateLiquid && gl.frames.length >= 4 && (
+                          <>
+                            <animate
+                              attributeName="cx"
+                              values={`${f1(gl.frames[0].specCx)};${f1(gl.frames[1].specCx)};${f1(gl.frames[2].specCx)};${f1(gl.frames[3].specCx)};${f1(gl.frames[0].specCx)}`}
+                              dur={gl.morphDur}
+                              begin={gl.morphBegin}
+                              repeatCount="indefinite"
+                              calcMode="spline"
+                              keyTimes="0;0.34;0.68;0.88;1"
+                              keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                            />
+                            <animate
+                              attributeName="cy"
+                              values={`${f1(gl.frames[0].specCy)};${f1(gl.frames[1].specCy)};${f1(gl.frames[2].specCy)};${f1(gl.frames[3].specCy)};${f1(gl.frames[0].specCy)}`}
+                              dur={gl.morphDur}
+                              begin={gl.morphBegin}
+                              repeatCount="indefinite"
+                              calcMode="spline"
+                              keyTimes="0;0.34;0.68;0.88;1"
+                              keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                            />
+                          </>
+                        )}
+                      </ellipse>
                     )}
                   </g>
                 ))}
@@ -1356,13 +1657,51 @@ export function VinylDiscSvg({
                         fill={bb.inPool ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)"}
                         stroke="rgba(255,255,255,0.58)"
                         strokeWidth={0.75}
-                      />
+                      >
+                        {animateLiquid && (
+                          <>
+                            <animate
+                              attributeName="cx"
+                              values={`${f1(bb.cx)};${f1(bb.cx + bb.dx)};${f1(bb.cx - bb.dx * 0.5)};${f1(bb.cx)}`}
+                              dur={bb.dur}
+                              begin={bb.begin}
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="cy"
+                              values={`${f1(bb.cy)};${f1(bb.cy + bb.dy)};${f1(bb.cy - bb.dy * 0.4)};${f1(bb.cy)}`}
+                              dur={bb.dur}
+                              begin={bb.begin}
+                              repeatCount="indefinite"
+                            />
+                          </>
+                        )}
+                      </circle>
                       <circle
                         cx={bb.cx - bb.r * 0.3}
                         cy={bb.cy - bb.r * 0.3}
                         r={Math.max(0.5, bb.r * 0.28)}
                         fill="rgba(255,255,255,0.88)"
-                      />
+                      >
+                        {animateLiquid && (
+                          <>
+                            <animate
+                              attributeName="cx"
+                              values={`${f1(bb.cx - bb.r * 0.3)};${f1(bb.cx - bb.r * 0.3 + bb.dx)};${f1(bb.cx - bb.r * 0.3 - bb.dx * 0.5)};${f1(bb.cx - bb.r * 0.3)}`}
+                              dur={bb.dur}
+                              begin={bb.begin}
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="cy"
+                              values={`${f1(bb.cy - bb.r * 0.3)};${f1(bb.cy - bb.r * 0.3 + bb.dy)};${f1(bb.cy - bb.r * 0.3 - bb.dy * 0.4)};${f1(bb.cy - bb.r * 0.3)}`}
+                              dur={bb.dur}
+                              begin={bb.begin}
+                              repeatCount="indefinite"
+                            />
+                          </>
+                        )}
+                      </circle>
                     </g>
                   ))}
               </g>

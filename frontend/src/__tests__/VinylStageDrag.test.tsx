@@ -178,6 +178,9 @@ describe("VinylStage drag pull-out", () => {
         if (this.classList.contains("sleeve-stage")) {
           return makeRect(100, 120, 452, 246);
         }
+        if (this.classList.contains("hero-cover")) {
+          return makeRect(100, 120, 232, 232);
+        }
         if (this.classList.contains("vinyl-disc")) {
           const idx = Number(this.getAttribute("data-disc-idx") || "0");
           const isFront = this.classList.contains("is-front") || this.style.zIndex === "30";
@@ -327,7 +330,7 @@ describe("VinylStage drag pull-out", () => {
     expect(portal.parentElement).toBe(document.body);
     expect(portal.style.width).toBe("228px");
     expect(disc2.style.visibility).toBe("hidden");
-    expect(disc0.classList.contains("is-dimmed")).toBe(true);
+    expect(disc0.classList.contains("is-dimmed")).toBe(false);
     expect(portal.innerHTML).toContain('id="vd-310495342drag-f-clip"');
     expect(portal.querySelector("svg")?.getAttribute("data-finish")).toBe("splatter");
 
@@ -336,22 +339,25 @@ describe("VinylStage drag pull-out", () => {
     expect(portal.style.transform).toContain("scale(1.09)");
     expect(portal.style.transform).toContain("rotate(10.00deg)");
 
-    // Release far away -> calls onSelectDisc(2) once and animates portal to exact front viewport coords
+    // Release far away -> calls onSelectDisc(2) once and animates portal transform + shadow to front coords
     const releaseAnimStart = animRecords.length;
     sendPointer(window, "pointerup", { pointerId: 4, pointerType: "mouse", clientX: 980, clientY: 420 });
     fireEvent.click(hit2);
 
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(2);
+    // Target disc is pre-warmed with transition: none while still hidden so handoff has zero shadow flash
+    expect(disc2.style.transition).toBe("none");
+    expect(disc2.style.visibility).toBe("hidden");
 
     const portalLand = animRecords.slice(releaseAnimStart).find((r) => r.el === portal);
     expect(portalLand).toBeDefined();
     // Target center: stageLeft(100) + baseLeft(16) + 114 + frontX(108) = 338 -> left = 338 - 114 = 224
     // Target centerY: stageTop(120) + baseTop(9) + 114 - 8 = 235 -> top = 235 - 114 = 121
     expect(portalLand!.keyframes[1].transform).toBe("translate3d(224.00px, 121.00px, 0) scale(1.09) rotate(0.00deg)");
+    expect(portalLand!.keyframes[1].filter).toBe("drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.74))");
 
-    // Disc 2 stays hidden until landing finishes (no blink / no double-disc), and click-arc did NOT re-run on disc 2
-    expect(disc2.style.visibility).toBe("hidden");
+    // Disc 2 click-arc did NOT re-run
     const disc2ClickArc = animRecords.slice(releaseAnimStart).find((r) => r.el === disc2);
     expect(disc2ClickArc).toBeUndefined();
 
@@ -360,6 +366,9 @@ describe("VinylStage drag pull-out", () => {
       portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
     });
 
+    // Portal is hidden synchronously before cancel to avoid flashing lifted shadow
+    expect(portal.style.visibility).toBe("hidden");
+    expect(portalLand!.cancel).toHaveBeenCalled();
     expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
     expect(disc2.style.visibility).toBe("");
     expect(disc2.style.zIndex).toBe("30");
@@ -367,10 +376,10 @@ describe("VinylStage drag pull-out", () => {
     expect(disc2.classList.contains("is-fanned")).toBe(true);
     expect(disc2.classList.contains("is-focused")).toBe(true);
     expect(disc2.style.transform).toBe("translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)");
-    expect(disc0.classList.contains("is-dimmed")).toBe(true);
+    expect(disc0.classList.contains("is-dimmed")).toBe(false);
   });
 
-  it("dragging an already-front disc skips Phase A, does not re-call onSelectDisc, and springs back to front", () => {
+  it("dragging an already-front disc over cover/left snaps back to front without closing", () => {
     const onSelect = vi.fn();
     const { container } = render(<Harness onSelectSpy={onSelect} />);
     finishFanOut();
@@ -388,20 +397,22 @@ describe("VinylStage drag pull-out", () => {
 
     const hit0 = container.querySelector('[data-disc-idx="0"] .disc-hit')!;
     sendPointer(hit0, "pointerdown", { pointerId: 5, pointerType: "mouse", button: 0, clientX: 330, clientY: 235 });
-    // Just 14px drag (> 8px, < 28px) should immediately enter Phase B portal for an already-front disc!
-    sendPointer(window, "pointermove", { pointerId: 5, pointerType: "mouse", clientX: 344, clientY: 235 });
+    // Just 14px left drag (> 8px, < 28px) enters Phase B portal immediately for front disc
+    sendPointer(window, "pointermove", { pointerId: 5, pointerType: "mouse", clientX: 316, clientY: 235 });
 
     const portal = screen.getByTestId("vinyl-drag-portal");
     expect(portal).toBeInTheDocument();
     expect(disc0.style.visibility).toBe("hidden");
 
     const releaseStart = animRecords.length;
-    sendPointer(window, "pointerup", { pointerId: 5, pointerType: "mouse", clientX: 700, clientY: 360 });
+    // Release over the cover / left side (<= rightReturnThreshold 374) -> stays in front
+    sendPointer(window, "pointerup", { pointerId: 5, pointerType: "mouse", clientX: 210, clientY: 260 });
     fireEvent.click(hit0);
     expect(onSelect).not.toHaveBeenCalled();
 
     const portalLand = animRecords.slice(releaseStart).find((r) => r.el === portal);
     expect(portalLand).toBeDefined();
+    expect(portalLand!.keyframes[1].filter).toBe("drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.74))");
     act(() => {
       portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
     });
@@ -410,6 +421,69 @@ describe("VinylStage drag pull-out", () => {
     expect(disc0.style.visibility).toBe("");
     expect(disc0.style.zIndex).toBe("30");
     expect(disc0.classList.contains("is-front")).toBe(true);
+  });
+
+  it("dragging an already-front disc onto the right side of the album returns it inside the sleeve", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Harness onSelectSpy={onSelect} />);
+    finishFanOut();
+
+    // Bring LP 2 (middle disc) to front
+    fireEvent.click(container.querySelector('[data-swatch-idx="1"]')!);
+    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const cover = screen.getByTestId("release-hero-cover");
+    const pullAnims = animRecords.filter((r) => r.el === disc1 && !r.cancelled);
+    act(() => {
+      pullAnims[pullAnims.length - 1].anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(disc1.classList.contains("is-front")).toBe(true);
+    onSelect.mockClear();
+
+    const hit1 = container.querySelector('[data-disc-idx="1"] .disc-hit')!;
+    sendPointer(hit1, "pointerdown", { pointerId: 8, pointerType: "mouse", button: 0, clientX: 338, clientY: 235 });
+    // Drag past rightReturnThreshold (374) -> sleeve subtly opens to invite tuck-back
+    sendPointer(window, "pointermove", { pointerId: 8, pointerType: "mouse", clientX: 520, clientY: 250 });
+
+    const portal = screen.getByTestId("vinyl-drag-portal");
+    expect(cover.style.transform).toContain("translateX(-");
+
+    const releaseStart = animRecords.length;
+    sendPointer(window, "pointerup", { pointerId: 8, pointerType: "mouse", clientX: 520, clientY: 250 });
+    fireEvent.click(hit1);
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(-1);
+
+    // Beat 1 animates portal to right-side apex with resting shadow
+    const beat1Anim = animRecords.slice(releaseStart).find((r) => r.el === portal);
+    expect(beat1Anim).toBeDefined();
+    expect(beat1Anim!.keyframes[1].filter).toBe("drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58))");
+
+    // Blocking disc 0 stays opaque and tucks back
+    expect(disc0.classList.contains("is-dimmed")).toBe(false);
+    expect(disc1.style.zIndex).toBe("13");
+
+    // Complete Beat 1 -> atomic swap at apex & Beat 2 slide back into fanned slot
+    const beat2Start = animRecords.length;
+    act(() => {
+      beat1Anim!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+
+    expect(portal.style.visibility).toBe("hidden");
+    expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+    expect(disc1.style.visibility).toBe("");
+    expect(disc1.classList.contains("is-front")).toBe(false);
+    expect(disc1.classList.contains("is-fanned")).toBe(true);
+
+    const beat2Anim = animRecords.slice(beat2Start).find((r) => r.el === disc1);
+    expect(beat2Anim).toBeDefined();
+    expect(beat2Anim!.keyframes[1].transform).toBe("translateX(150px) translateY(0px) rotate(0deg) scale(1)");
+    act(() => {
+      beat2Anim!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(disc1.style.transform).toBe("translateX(150px) translateY(0px) rotate(0deg) scale(1)");
+    expect(disc1.style.zIndex).toBe("13");
   });
 
   it("yields predominantly vertical touch gesture on a fanned disc to native scroll", () => {
