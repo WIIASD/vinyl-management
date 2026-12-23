@@ -1,6 +1,7 @@
-import { LogOut, RefreshCw } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { ArrowUp, LogOut, RefreshCw } from "lucide-react";
+import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { formatPct, formatRelativeTime } from "../lib/format";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { NavTab, SyncStatus } from "../types";
 
@@ -63,6 +64,22 @@ export function Layout({
     inboxCount,
     wantlistAlertCount,
   ]);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  useEffect(() => {
+    setShowBackToTop(false);
+    const el = scrollContainerRef?.current;
+    if (!el) return;
+    const onScroll = () => {
+      const next = el.scrollTop > 320;
+      setShowBackToTop((cur) => (cur === next ? cur : next));
+    };
+    onScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollContainerRef, activeTab, overlayState]);
+
+  const backToTopVisible = showBackToTop && overlayState === "closed";
 
   return (
     <div className="listening-stage flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
@@ -263,6 +280,30 @@ export function Layout({
             <main className="min-h-full">{overlay}</main>
           </div>
         )}
+        <button
+          type="button"
+          data-testid="back-to-top-btn"
+          aria-label="Back to top"
+          aria-hidden={!backToTopVisible || undefined}
+          tabIndex={backToTopVisible ? 0 : -1}
+          onClick={() => {
+            const el = scrollContainerRef?.current;
+            if (!el) return;
+            if (typeof el.scrollTo === "function") {
+              el.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+            } else {
+              el.scrollTop = 0;
+            }
+          }}
+          className={`back-to-top-btn fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-7 ${
+            backToTopVisible
+              ? "translate-y-0 opacity-100"
+              : "pointer-events-none translate-y-3 opacity-0"
+          }`}
+        >
+          <ArrowUp className="h-3.5 w-3.5" />
+          <span>Top</span>
+        </button>
       </div>
     </div>
   );

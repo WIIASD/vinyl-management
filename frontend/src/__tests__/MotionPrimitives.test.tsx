@@ -1,5 +1,6 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -581,5 +582,56 @@ describe("MotionPrimitives", () => {
     } finally {
       rectSpy.mockRestore();
     }
+  });
+
+  it("Layout shows back-to-top button past 320px scroll, scrolls to top, and hides on overlay", async () => {
+    const user = userEvent.setup();
+    const scrollRef = createRef<HTMLDivElement>();
+    const { rerender } = render(
+      <Layout
+        activeTab="collection"
+        onNavigate={vi.fn()}
+        inboxCount={0}
+        wantlistAlertCount={0}
+        syncStatus={null}
+        onQuickSync={vi.fn()}
+        scrollContainerRef={scrollRef}
+        overlayState="closed"
+      >
+        <div>Collection content</div>
+      </Layout>,
+    );
+
+    const btn = screen.getByTestId("back-to-top-btn");
+    expect(btn).toHaveAttribute("aria-hidden", "true");
+    expect(btn).toHaveAttribute("tabIndex", "-1");
+
+    const scroller = scrollRef.current!;
+    const scrollToSpy = vi.fn();
+    scroller.scrollTo = scrollToSpy;
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 500 });
+    fireEvent.scroll(scroller);
+
+    expect(btn).not.toHaveAttribute("aria-hidden");
+    expect(btn).toHaveAttribute("tabIndex", "0");
+
+    await user.click(btn);
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: expect.any(String) });
+
+    rerender(
+      <Layout
+        activeTab="collection"
+        onNavigate={vi.fn()}
+        inboxCount={0}
+        wantlistAlertCount={0}
+        syncStatus={null}
+        onQuickSync={vi.fn()}
+        scrollContainerRef={scrollRef}
+        overlayState="open"
+      >
+        <div>Collection content</div>
+      </Layout>,
+    );
+    expect(btn).toHaveAttribute("aria-hidden", "true");
   });
 });

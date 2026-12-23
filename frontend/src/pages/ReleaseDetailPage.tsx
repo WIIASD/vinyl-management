@@ -42,6 +42,7 @@ import {
   valueSourceLabel,
 } from "../lib/format";
 import {
+  buildMobileSheetGradientStyle,
   buildPackagingThemeVars,
   buildReleaseGradientStyle,
 } from "../lib/releaseGradient";
@@ -972,6 +973,7 @@ export function ReleaseDetailPage({
     "Uncategorized";
 
   const heroGradientStyle = buildReleaseGradientStyle(palette);
+  const mobileSheetGradientStyle = buildMobileSheetGradientStyle(palette);
   const packagingThemeVars = buildPackagingThemeVars(palette);
   const accentColor = palette?.accent || "#d6a054";
 
@@ -2730,8 +2732,13 @@ export function ReleaseDetailPage({
           role="region"
           aria-label="Focused disc tracklist"
           data-testid="mobile-disc-tracklist-sheet"
-          style={{ "--focused-stage-clear": `${focusedStageClearPx}px` } as CSSProperties}
-          className="mobile-disc-sheet mobile-sheet-enter fixed inset-x-0 bottom-0 z-[60] flex flex-col rounded-t-[4px] border-x border-x-[rgba(246,241,232,0.12)] border-t-2 border-t-[var(--detail-accent)] bg-[#1a1613] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-18px_44px_rgba(0,0,0,0.78)] lg:hidden"
+          style={
+            {
+              ...mobileSheetGradientStyle,
+              "--focused-stage-clear": `${focusedStageClearPx}px`,
+            } as CSSProperties
+          }
+          className="mobile-disc-sheet mobile-sheet-enter fixed inset-x-0 bottom-0 z-[60] flex flex-col rounded-t-[4px] border-t-2 border-t-[var(--detail-accent)] bg-[#15120f] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-14px_36px_rgba(0,0,0,0.52)] lg:hidden"
         >
           <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-4 pb-2.5 pt-2.5">
             <div className="flex items-center justify-between gap-2.5">

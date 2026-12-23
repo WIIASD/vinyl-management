@@ -54,6 +54,16 @@
     var(--bg);
 }
 
+.sticky-utility-bar {
+  background:
+    radial-gradient(
+      ellipse 74% 260% at 50% -110%,
+      rgba(154, 108, 60, 0.16) 0%,
+      transparent 72%
+    ),
+    var(--bg);
+}
+
 /* =========================================================
    WALNUT SHELF (Uniform flat 1:1 sleeves on shelf)
    ========================================================= */
@@ -1371,6 +1381,7 @@ body.is-vinyl-dragging * {
   }
 
   .nav-pill-indicator,
+  .back-to-top-btn,
   .layout-header-collapse,
   .layout-header-collapse > .collapse-inner,
   .focus-chrome-collapse,

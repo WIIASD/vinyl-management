@@ -270,7 +270,17 @@ export function CollectionPage({
     viewMode,
   } = viewState;
 
-  const setQuery = (value: string) => updateViewState((s) => ({ ...s, query: value }));
+  const setQuery = (value: string) => {
+    updateViewState((s) => ({ ...s, query: value }));
+    const scrollEl = searchRef.current?.closest<HTMLElement>(".app-scroll");
+    if (scrollEl && scrollEl.scrollTop > 80) {
+      if (typeof scrollEl.scrollTo === "function") {
+        scrollEl.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      } else {
+        scrollEl.scrollTop = 0;
+      }
+    }
+  };
   const setStyleFilter = (value: string | ((cur: string) => string)) =>
     updateViewState((s) => ({
       ...s,
@@ -1079,8 +1089,11 @@ export function CollectionPage({
 
   return (
     <div className="space-y-6">
-      {/* Compact editorial utility bar */}
-      <div className="relative flex flex-col gap-3 border-b border-[rgba(242,236,225,0.08)] pb-3 md:flex-row md:items-center md:justify-between md:gap-5">
+      {/* Compact editorial utility bar (sticky for instant search while browsing) */}
+      <div
+        data-testid="collection-utility-bar"
+        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2.5 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2.5 pt-3 sm:-mx-9 sm:-mt-5 sm:px-9 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+      >
         <div className="flex flex-1 items-center gap-2 border-b border-transparent py-0.5 transition focus-within:border-[#d6a054]/55 md:max-w-[340px]">
           <Search className="h-3.5 w-3.5 shrink-0 text-[#796d5e]" />
           <input

@@ -1683,6 +1683,8 @@ describe("ReleaseDetailPage", () => {
     expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "true");
     expect(screen.getByTestId("stage-swatch-controls")).toHaveAttribute("data-collapsed", "true");
     expect(mobileSheet.style.getPropertyValue("--focused-stage-clear")).toMatch(/^\d+px$/);
+    expect(mobileSheet.style.backgroundImage).toMatch(/linear-gradient/i);
+    expect(mobileSheet.style.backgroundImage).toMatch(/radial-gradient/i);
     expect(desktopPanel).toHaveTextContent("LP 2 of 2");
     expect(desktopPanel).toHaveTextContent("Clear Purple");
     expect(desktopPanel).toHaveTextContent("Theme Gamma");
