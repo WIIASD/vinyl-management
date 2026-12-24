@@ -18,7 +18,7 @@ interface TracklistViewProps {
   renderTrackActions?: (track: TrackItem, trackIndex: number) => ReactNode;
 }
 
-function makeTrackKey(
+export function makeTrackPreviewKey(
   prefix: string,
   t: TrackItem,
   idx: number,
@@ -238,7 +238,7 @@ export function TracklistView({
             </div>
             <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
               {group.tracks.map((t, i) =>
-                renderRow(t, makeTrackKey(group.side, t, i, keyScope), i),
+                renderRow(t, makeTrackPreviewKey(group.side, t, i, keyScope), i),
               )}
             </ul>
           </div>
@@ -262,7 +262,7 @@ export function TracklistView({
             {t.title}
           </li>
         ) : (
-          renderRow(t, makeTrackKey("flat", t, i, keyScope), i)
+          renderRow(t, makeTrackPreviewKey("flat", t, i, keyScope), i)
         ),
       )}
     </ul>

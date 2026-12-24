@@ -387,6 +387,7 @@ describe("ShowcaseApp", () => {
         (this.listeners[evt] ??= []).push(cb);
       }
       emit(evt: string) {
+        if (evt === "ended") this.paused = true;
         for (const cb of this.listeners[evt] ?? []) cb();
       }
       play() {
@@ -533,12 +534,17 @@ describe("ShowcaseApp", () => {
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-      // Natural ended while in sleeve silently resets LP 1 to front
+      // Natural ended on B1 while LP 1 is in sleeve auto-advances to C1 (LP 2 front); LP 1 resets to front in sleeve
       act(() => {
         noonAudio.emit("ended");
       });
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "front"));
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(noonAudio.src).toContain("/c1.m4a");
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveAttribute(
+        "data-now-playing-disc",
+        "1",
+      );
 
       // Re-open LP 1, play Side B, pause, manual flip works when paused
       await user.click(container.querySelector('[data-swatch-idx="0"]')!);
@@ -560,7 +566,7 @@ describe("ShowcaseApp", () => {
       await user.click(within(restoredPanel).getByRole("button", { name: "Flip to Side B" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-      // Natural ended while LP 1 IS foreground keeps LP 1 foreground (idle)
+      // Natural ended on B1 while LP 1 IS foreground auto-advances to LP 2 (C1)
       act(() => {
         noonAudio2.play();
       });
@@ -568,12 +574,13 @@ describe("ShowcaseApp", () => {
       act(() => {
         noonAudio2.emit("ended");
       });
-      await waitFor(() => expect(disc0).toHaveAttribute("data-disc-spinning", "idle"));
-      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-layer", "foreground"));
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"), {
+        timeout: 1500,
+      });
 
-      // Switch audio to LP 2 Side D -> slides LP 1 back and speeds LP 2 up
-      await user.click(within(restoredPanel).getByRole("button", { name: "Preview Noon" }));
-      await user.click(within(restoredPanel).getByRole("button", { name: "All" }));
+      // Natural ended on final track (D1) while LP 2 IS foreground keeps LP 2 foreground (idle)
       await user.click(within(restoredPanel).getByRole("button", { name: "Preview Midnight" }));
       const midnightAudio = MockAudio.instances[MockAudio.instances.length - 1];
       expect(midnightAudio.src).toContain("/d1.m4a");
@@ -585,6 +592,15 @@ describe("ShowcaseApp", () => {
       expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
       expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
+      act(() => {
+        midnightAudio.emit("ended");
+      });
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "idle"));
+      expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+
+      // Replay D1 and Put Disc Back -> tucks LP 2 into sleeve keeping playback alive, fast spin & back face, overview stays on LP 2
+      await user.click(within(restoredPanel).getByRole("button", { name: "Preview Midnight" }));
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"));
 
       // Put Disc Back -> tucks LP 2 into sleeve keeping playback alive, fast spin & back face, overview stays on LP 2
       await user.click(within(restoredPanel).getByRole("button", { name: "Put Disc Back" }));
@@ -646,6 +662,7 @@ describe("ShowcaseApp", () => {
         (this.listeners[evt] ??= []).push(cb);
       }
       emit(evt: string) {
+        if (evt === "ended") this.paused = true;
         for (const cb of this.listeners[evt] ?? []) cb();
       }
       play() {
@@ -860,6 +877,7 @@ describe("ShowcaseApp", () => {
         (this.listeners[evt] ??= []).push(cb);
       }
       emit(evt: string) {
+        if (evt === "ended") this.paused = true;
         for (const cb of this.listeners[evt] ?? []) cb();
       }
       play() {
@@ -1026,6 +1044,7 @@ describe("ShowcaseApp", () => {
         (this.listeners[evt] ??= []).push(cb);
       }
       emit(evt: string) {
+        if (evt === "ended") this.paused = true;
         for (const cb of this.listeners[evt] ?? []) cb();
       }
       play() {
@@ -1148,6 +1167,136 @@ describe("ShowcaseApp", () => {
     } finally {
       Element.prototype.animate = originalAnimate;
       HTMLElement.prototype.getBoundingClientRect = originalGetRect;
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it("auto-advances across LP 1 -> LP 2 via FloatingVinylPuck on Collection page and dismisses after the last track ends", async () => {
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        MockAudio.instances.push(this);
+      }
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      emit(evt: string) {
+        if (evt === "ended") this.paused = true;
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const autoAdvanceData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          track_titles: ["Lumiere", "Silent Interlude", "Canvas"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Lumiere",
+              duration: "3:45",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+            },
+            {
+              position: "B1",
+              title: "Silent Interlude",
+              duration: "1:20",
+              type: "track",
+            },
+            {
+              position: "C1",
+              title: "Canvas",
+              duration: "4:12",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/canvas.m4a",
+            },
+          ],
+        },
+        MOCK_DATA.items[1],
+      ],
+    };
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => autoAdvanceData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+      const audio = MockAudio.instances[0];
+
+      // Return to Collection -> FloatingVinylPuck shows LP 1 (Lumiere)
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      const puck = await screen.findByTestId("floating-vinyl-puck");
+      expect(puck).toHaveAttribute("data-playing-disc", "0");
+      expect(within(puck).getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
+        "aria-label",
+        "Pause Lumiere from Clair Obscur OST",
+      );
+
+      // End A1 on Collection -> skips Silent Interlude (B1), keeps puck open, updates to LP 2 (Canvas)
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(MockAudio.instances).toHaveLength(1);
+      expect(audio.src).toContain("/canvas.m4a");
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
+      await waitFor(
+        () =>
+          expect(within(screen.getByTestId("floating-vinyl-puck")).getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
+            "aria-label",
+            "Pause Canvas from Clair Obscur OST",
+          ),
+        { timeout: 1500 },
+      );
+
+      // End final track C1 -> puck exits cleanly
+      act(() => {
+        audio.emit("ended");
+      });
+      await waitFor(() =>
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+      );
+    } finally {
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
