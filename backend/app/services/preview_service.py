@@ -1831,6 +1831,11 @@ class PreviewService:
         rel = self.store.get_release_by_id(release_id)
         if not rel:
             raise KeyError(f"Release {release_id} not found")
+        existing_meta = self.store.get_release_preview_meta(release_id)
+        if existing_meta and existing_meta.get("status") == "unavailable":
+            raise ValueError(
+                "Release is marked Not on Apple Music. Restore it first before searching previews."
+            )
         async with httpx.AsyncClient(
             transport=self._transport,
             timeout=self._timeout,
@@ -3299,6 +3304,11 @@ class PreviewService:
         rel = self.store.get_release_by_id(release_id)
         if not rel:
             raise KeyError(f"Release {release_id} not found")
+        existing_meta = self.store.get_release_preview_meta(release_id)
+        if existing_meta and existing_meta.get("status") == "unavailable":
+            raise ValueError(
+                "Release is marked Not on Apple Music. Restore it first before running AI assist."
+            )
 
         safe_budget = max(4, min(50, int(max_itunes_calls)))
         total_tracks = len(_playable_tracks(rel))

@@ -1735,4 +1735,41 @@ describe("ReleaseDetailPage", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it("omits legacy Find Previews button when tracks lack previews while keeping external listen link", async () => {
+    const detailWithExternalLink: ReleaseDetail = {
+      ...DETAIL,
+      cover_image: null,
+      thumb: null,
+      external_listen_url: "https://open.spotify.com/album/demo123",
+      external_listen_label: "Spotify",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(detailWithExternalLink), { status: 200 })),
+    );
+
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    expect(screen.getByText("Undine")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Find Previews/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Listen on Spotify/i })).toHaveAttribute(
+      "href",
+      "https://open.spotify.com/album/demo123",
+    );
+  });
 });

@@ -708,6 +708,7 @@ export function PreviewCurationPanel({
     [selectedTracklist],
   );
   const selectedStatus = selectedMeta?.status ?? selectedRelease?.status ?? "unchecked";
+  const isUnavailable = selectedStatus === "unavailable";
   const savedExternalUrl =
     selectedMeta?.external_listen_url ?? selectedRelease?.external_listen_url ?? null;
   const savedExternalLabel =
@@ -871,7 +872,8 @@ export function PreviewCurationPanel({
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={busyAction !== null || aiStarting || Boolean(aiAssist?.running)}
+                  disabled={isUnavailable || busyAction !== null || aiStarting || Boolean(aiAssist?.running)}
+                  title={isUnavailable ? "Marked Not on Apple Music — click Restore first" : undefined}
                   onClick={handleStartAIAssist}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 bg-accent/12 px-2.5 py-1.5 font-mono text-[10.5px] text-accent transition hover:bg-accent/22 disabled:opacity-40"
                 >
@@ -885,7 +887,8 @@ export function PreviewCurationPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction !== null || Boolean(aiAssist?.running)}
+                  disabled={isUnavailable || busyAction !== null || Boolean(aiAssist?.running)}
+                  title={isUnavailable ? "Marked Not on Apple Music — click Restore first" : undefined}
                   onClick={handleResolveAuto}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-ink/90 transition hover:border-accent/55 hover:text-accent disabled:opacity-40"
                 >
