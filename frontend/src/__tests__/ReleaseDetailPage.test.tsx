@@ -2914,4 +2914,138 @@ describe("ReleaseDetailPage", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("auto-focuses the playing disc on Side B on mount without flashing NowPlayingBar and does not re-trigger after Put Disc Back", async () => {
+    class FakeAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(event: string, cb: () => void) {
+        (this.listeners[event] ??= []).push(cb);
+      }
+      emit(event: string) {
+        if (event === "ended") this.paused = true;
+        for (const cb of this.listeners[event] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    vi.stubGlobal("Audio", FakeAudio);
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+
+    const album: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 940,
+      title: "Midnight 2LP",
+      cover_image: null,
+      thumb: null,
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Smoked Amber", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "Midnight Blue", descriptions: ["LP"] },
+      ],
+      tracklist: [
+        { position: "A1", title: "Dusk", duration: "2:30", type: "track" },
+        {
+          position: "B1",
+          title: "Nocturne",
+          duration: "3:15",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/nocturne.m4a",
+        },
+        { position: "C1", title: "Dawn", duration: "3:00", type: "track" },
+      ],
+      price_history: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(album), { status: 200 })),
+    );
+
+    function Wrapper({ showDetail }: { showDetail: boolean }) {
+      const globalPreview = useGlobalTrackPreview();
+      if (!showDetail) {
+        return <div data-testid="collection-placeholder">Collection</div>;
+      }
+      return (
+        <ReleaseDetailPage
+          releaseId={940}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+          globalPreview={globalPreview}
+        />
+      );
+    }
+
+    const user = userEvent.setup();
+    try {
+      const { container, rerender } = render(<Wrapper showDetail />);
+      expect(await screen.findByRole("heading", { name: "Midnight 2LP" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Preview Nocturne" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+
+      // Leave detail view (keeping globalPreview alive), then remount on same playing release
+      rerender(<Wrapper showDetail={false} />);
+      expect(screen.getByTestId("collection-placeholder")).toBeInTheDocument();
+
+      rerender(<Wrapper showDetail />);
+      expect(await screen.findByRole("heading", { name: "Midnight 2LP" })).toBeInTheDocument();
+      // NowPlayingBar stays hidden while auto-focus is pending
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+
+      // Disc 0 pulls into focus on Side B automatically
+      const focusPanel = await screen.findByTestId("disc-focus-panel", undefined, {
+        timeout: 2000,
+      });
+      expect(focusPanel).toHaveTextContent("LP 1 of 2");
+      expect(focusPanel).toHaveTextContent("Side B");
+      expect(focusPanel).toHaveTextContent("Nocturne");
+      expect(
+        container.querySelector('[data-disc-idx="0"] .vinyl-disc-flipper'),
+      ).toHaveAttribute("data-disc-face", "back");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+
+      // Put Disc Back reveals NowPlayingBar and never re-triggers auto-focus
+      await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
+      await waitFor(() =>
+        expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
+      );
+      expect(await screen.findByTestId("now-playing-bar-stage")).toHaveTextContent("B1 · Nocturne");
+
+      await act(async () => {
+        await new Promise((r) => window.setTimeout(r, 900));
+      });
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("B1 · Nocturne");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -316,6 +316,16 @@ export function ReleaseDetailPage({
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
   const onCloseAnimationEndRef = useRef(onCloseAnimationEnd);
   onCloseAnimationEndRef.current = onCloseAnimationEnd;
+  const globalPreviewRef = useRef(globalPreview);
+  globalPreviewRef.current = globalPreview;
+  const [autoFocusReleaseId, setAutoFocusReleaseId] = useState<number | null>(() =>
+    globalPreview &&
+    globalPreview.preview.playingKey !== null &&
+    globalPreview.meta?.releaseId === releaseId
+      ? releaseId
+      : null,
+  );
+  const autoFocusDoneForReleaseRef = useRef<number | null>(null);
 
   const activeDetail = detail && detail.release_id === releaseId ? detail : null;
   const localQueueRef = useRef<PreviewQueueItem[]>([]);
@@ -485,6 +495,11 @@ export function ReleaseDetailPage({
     setLocalLastAutoAdvance(null);
     lastHandledAutoSeqRef.current = 0;
     setVideosOpen(false);
+    autoFocusDoneForReleaseRef.current = null;
+    const gp = globalPreviewRef.current;
+    setAutoFocusReleaseId(
+      gp && gp.preview.playingKey !== null && gp.meta?.releaseId === releaseId ? releaseId : null,
+    );
 
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) {
@@ -1073,6 +1088,9 @@ export function ReleaseDetailPage({
         }
       : null;
 
+  const activeNowPlayingMetaRef = useRef(activeNowPlayingMeta);
+  activeNowPlayingMetaRef.current = activeNowPlayingMeta;
+
   const isPlayingThisRelease = Boolean(
     activeNowPlayingMeta && activeNowPlayingMeta.releaseId === releaseId,
   );
@@ -1082,13 +1100,22 @@ export function ReleaseDetailPage({
       : null;
   const playingDiscFace: DiscFace =
     isPlayingThisRelease && activeNowPlayingMeta ? activeNowPlayingMeta.face : "front";
+  const pendingAutoFocusPlaying =
+    autoFocusReleaseId === releaseId &&
+    autoFocusDoneForReleaseRef.current !== releaseId &&
+    !isClosing &&
+    siblingExitDir === null &&
+    previewAudio.playingKey !== null &&
+    isPlayingThisRelease &&
+    activeNowPlayingMeta !== null;
   const showDetailNowPlaying = Boolean(
     !isClosing &&
       siblingExitDir === null &&
       previewAudio.playingKey !== null &&
       isPlayingThisRelease &&
       activeNowPlayingMeta !== null &&
-      playingDiscIdx !== activeDiscIdx,
+      playingDiscIdx !== activeDiscIdx &&
+      !pendingAutoFocusPlaying,
   );
   const receivingPuckHandoff = Boolean(
     globalPreview?.returningToReleaseId === releaseId && showDetailNowPlaying,
@@ -1188,6 +1215,8 @@ export function ReleaseDetailPage({
 
   const handleTrackPlay = useCallback(
     (track: TrackItem) => {
+      autoFocusDoneForReleaseRef.current = releaseId;
+      setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
       const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(track, pressing.discs.length);
       const disc = pressing.discs[discIdx] ?? pressing.discs[0];
@@ -1237,6 +1266,77 @@ export function ReleaseDetailPage({
   );
 
   const activeAutoAdvance = globalPreview ? globalPreview.lastAutoAdvance : localLastAutoAdvance;
+  const activeAutoAdvanceRef = useRef(activeAutoAdvance);
+  activeAutoAdvanceRef.current = activeAutoAdvance;
+
+  const hasPlayingTrack = playingDiscIdx !== null;
+  useEffect(() => {
+    if (autoFocusReleaseId !== releaseId || autoFocusDoneForReleaseRef.current === releaseId) {
+      return undefined;
+    }
+    if (isClosing || siblingExitDir !== null || !hasPlayingTrack) {
+      autoFocusDoneForReleaseRef.current = releaseId;
+      setAutoFocusReleaseId(null);
+      return undefined;
+    }
+    if (coverFlightActive) {
+      return undefined;
+    }
+    if (activeDiscIdx !== -1 || activeTab !== "overview") {
+      autoFocusDoneForReleaseRef.current = releaseId;
+      setAutoFocusReleaseId(null);
+      return undefined;
+    }
+
+    const applyFocus = () => {
+      if (autoFocusDoneForReleaseRef.current === releaseId) return;
+      autoFocusDoneForReleaseRef.current = releaseId;
+      setAutoFocusReleaseId(null);
+      const meta = activeNowPlayingMetaRef.current;
+      if (!meta || meta.releaseId !== releaseId) return;
+      const targetIdx = Math.max(0, Math.min(meta.discIdx, pressing.discs.length - 1));
+      captureMobileStackSnapshot();
+      if (activeAutoAdvanceRef.current) {
+        lastHandledAutoSeqRef.current = activeAutoAdvanceRef.current.seq;
+      }
+      setDiscSelection({ releaseId, idx: targetIdx });
+      setPreviewDiscIdx(targetIdx);
+      setShowAllTracks(false);
+      setDiscFace(meta.face);
+    };
+
+    if (prefersReducedMotion()) {
+      applyFocus();
+      return undefined;
+    }
+
+    const enterDelay =
+      enterMode === "morph" || enterMode === "slide-next" || enterMode === "slide-prev"
+        ? 0
+        : 80;
+    const lastDiscDelay = Math.max(0, pressing.discs.length - 1) * phys.discStagger;
+    const pullDelayMs = Math.max(
+      enterDelay + lastDiscDelay + 100,
+      enterDelay + Math.round(phys.discDur * 0.72),
+    );
+    const timer = window.setTimeout(applyFocus, pullDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoFocusReleaseId,
+    releaseId,
+    isClosing,
+    siblingExitDir,
+    hasPlayingTrack,
+    coverFlightActive,
+    activeDiscIdx,
+    activeTab,
+    enterMode,
+    pressing.discs.length,
+    phys.discStagger,
+    phys.discDur,
+    captureMobileStackSnapshot,
+  ]);
+
   useEffect(() => {
     const evt = activeAutoAdvance;
     if (!evt || evt.next.releaseId !== releaseId || isClosing || siblingExitDir !== null) return;
@@ -1272,6 +1372,8 @@ export function ReleaseDetailPage({
 
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
+      autoFocusDoneForReleaseRef.current = releaseId;
+      setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
       if (playingDiscIdx === nextIdx && globalPreview?.returningToReleaseId === releaseId) {
         globalPreview?.endFloatingToDetail?.();
@@ -2235,7 +2337,11 @@ export function ReleaseDetailPage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveTab("manage")}
+                      onClick={() => {
+                        autoFocusDoneForReleaseRef.current = releaseId;
+                        setAutoFocusReleaseId(null);
+                        setActiveTab("manage");
+                      }}
                       className="text-[var(--detail-accent)] hover:underline"
                     >
                       Manage &amp; Ledger →
@@ -2499,7 +2605,11 @@ export function ReleaseDetailPage({
                   <button
                     ref={setDetailTabItemRef("manage")}
                     type="button"
-                    onClick={() => setActiveTab("manage")}
+                    onClick={() => {
+                      autoFocusDoneForReleaseRef.current = releaseId;
+                      setAutoFocusReleaseId(null);
+                      setActiveTab("manage");
+                    }}
                     className={`relative z-10 inline-flex items-center gap-2 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
                       activeTab === "manage"
                         ? "text-[#f6f1e8]"
@@ -2618,7 +2728,11 @@ export function ReleaseDetailPage({
                         </span>
                         <button
                           type="button"
-                          onClick={() => setActiveTab("manage")}
+                          onClick={() => {
+                            autoFocusDoneForReleaseRef.current = releaseId;
+                            setAutoFocusReleaseId(null);
+                            setActiveTab("manage");
+                          }}
                           className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--detail-accent)] hover:underline"
                         >
                           Edit Ledger →
