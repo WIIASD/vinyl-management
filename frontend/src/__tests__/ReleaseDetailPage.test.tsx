@@ -1772,4 +1772,99 @@ describe("ReleaseDetailPage", () => {
       "https://open.spotify.com/album/demo123",
     );
   });
+
+  it("collapses Videos section by default, toggles open/closed, and resets when switching releases", async () => {
+    const detail500: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 500,
+      title: "Aria OST",
+      cover_image: null,
+      thumb: null,
+      videos: [
+        { title: "Undine MV", url: "https://example.invalid/undine-mv" },
+        { title: "Live Recording", url: "https://example.invalid/live-rec" },
+      ],
+    };
+    const detail501: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 501,
+      title: "Aria Natural OST",
+      cover_image: null,
+      thumb: null,
+      videos: [{ title: "Euphoria Clip", url: "https://example.invalid/euphoria-clip" }],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/collection/500") {
+          return new Response(JSON.stringify(detail500), { status: 200 });
+        }
+        if (url === "/api/collection/501") {
+          return new Response(JSON.stringify(detail501), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const onSelectRelease = vi.fn();
+    const user = userEvent.setup();
+    const commonProps = {
+      backLabel: "Collection",
+      navReleaseIds: [500, 501],
+      folders: [{ folder_id: 1, name: "Uncategorized", count: 2 }],
+      fields: [],
+      retailers: ["HMV Japan"],
+      fxRates: { USD: 1 },
+      discogsConfigured: true,
+      onBack: vi.fn(),
+      onSelectRelease,
+      onChanged: vi.fn(),
+    };
+
+    const { rerender } = render(<ReleaseDetailPage releaseId={500} {...commonProps} />);
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    const toggle1 = screen.getByRole("button", { name: "Videos (2)" });
+    expect(toggle1).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Undine MV" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Live Recording" })).not.toBeInTheDocument();
+
+    // Expand
+    await user.click(toggle1);
+    expect(toggle1).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Undine MV" })).toHaveAttribute(
+      "href",
+      "https://example.invalid/undine-mv",
+    );
+    expect(screen.getByRole("link", { name: "Live Recording" })).toHaveAttribute(
+      "href",
+      "https://example.invalid/live-rec",
+    );
+
+    // Collapse again
+    await user.click(toggle1);
+    expect(toggle1).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Undine MV" })).not.toBeInTheDocument();
+
+    // Re-open and switch releases
+    await user.click(toggle1);
+    expect(screen.getByRole("link", { name: "Undine MV" })).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Next release"));
+    expect(onSelectRelease).toHaveBeenCalledWith(501);
+
+    rerender(<ReleaseDetailPage releaseId={501} {...commonProps} />);
+    expect(await screen.findByRole("heading", { name: "Aria Natural OST" })).toBeInTheDocument();
+    const toggle2 = screen.getByRole("button", { name: "Videos (1)" });
+    expect(toggle2).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Euphoria Clip" })).not.toBeInTheDocument();
+
+    await user.click(toggle2);
+    expect(toggle2).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Euphoria Clip" })).toHaveAttribute(
+      "href",
+      "https://example.invalid/euphoria-clip",
+    );
+  });
 });
