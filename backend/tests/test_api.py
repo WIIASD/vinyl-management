@@ -231,7 +231,9 @@ def test_full_api_lifecycle(tmp_path: Path):
     assert r.json()["lowest_price"] == 100.0
     assert client.get("/api/wantlist/alerts").json() == []
 
-    # Second check drops below target ($70 <= $75) -> target_hit alert
+    # Second check drops below target ($70 <= $75) -> target_hit alert (when restock-only is off)
+    patch_r = client.patch("/api/settings", json={"wantlist_restock_only_alerts": False})
+    assert patch_r.status_code == 200
     mock_discogs.stats_price = 70.0
     r = client.post("/api/wantlist/7001/refresh")
     assert r.status_code == 200

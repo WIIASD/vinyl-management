@@ -141,7 +141,7 @@ describe("WantlistPage", () => {
       />,
     );
 
-    expect(screen.getByText(/Active Deal Alerts \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Active Alerts \(1\)/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Deals / Target Hit" }));
     expect(screen.queryByText("Passive LP")).not.toBeInTheDocument();
@@ -269,5 +269,115 @@ describe("WantlistPage", () => {
     // Drawer adds Tracked Low pill (title attr) + Tracked Low stat label
     expect(await screen.findByText("Tracked Low", { selector: "div" })).toBeInTheDocument();
     expect(screen.queryByText(/All-Time/i)).not.toBeInTheDocument();
+  });
+
+  it("shows Restock Alerts heading with listing count and handles focusReleaseId", async () => {
+    const restockAlert: WantlistAlertRecord = {
+      id: 9,
+      release_id: 202,
+      title: "Passive LP",
+      alert_type: "back_in_stock",
+      old_price: null,
+      new_price: null,
+      target_price: null,
+      num_for_sale: 3,
+      acknowledged: false,
+      created_at: "2026-12-24T08:00:00Z",
+    };
+    const detail: WantlistDetail = { ...ITEMS[1], num_for_sale: 3, price_events: [], alerts: [restockAlert] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/wantlist/202") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const onConsume = vi.fn();
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[restockAlert]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        focusReleaseId={202}
+        onConsumeFocusReleaseId={onConsume}
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Restock Alerts (1)")).toBeInTheDocument();
+    expect(screen.getByText("3 listed")).toBeInTheDocument();
+    expect(screen.queryByText("—", { selector: "span.text-gain" })).not.toBeInTheDocument();
+    expect(onConsume).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
+  });
+
+  it("handles browser alerts enable, toggle off, blocked state, and test trigger", async () => {
+    const createdNotifications: Array<{ title: string; options?: NotificationOptions }> = [];
+    const requestPermission = vi.fn(async () => {
+      MockNotification.permission = "granted";
+      return "granted" as NotificationPermission;
+    });
+
+    class MockNotification {
+      static permission: NotificationPermission = "default";
+      static requestPermission = requestPermission;
+      onclick: (() => void) | null = null;
+      close = vi.fn();
+      constructor(title: string, options?: NotificationOptions) {
+        createdNotifications.push({ title, options });
+      }
+    }
+
+    vi.stubGlobal("Notification", MockNotification);
+    window.localStorage.clear();
+
+    const onTestToast = vi.fn();
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onTestRestockToast={onTestToast}
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Enable Browser Alerts/i }));
+    await waitFor(() => {
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByRole("button", { name: /Browser Alerts: On/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Test" }));
+    expect(onTestToast).toHaveBeenCalledTimes(1);
+    expect(createdNotifications).toHaveLength(1);
+    expect(createdNotifications[0].title).toMatch(/Test Restock Alert/i);
+
+    await user.click(screen.getByRole("button", { name: /Browser Alerts: On/i }));
+    expect(screen.getByRole("button", { name: /Enable Browser Alerts/i })).toBeInTheDocument();
+    expect(window.localStorage.getItem("vinyl_browser_restock_alerts")).toBe("off");
+    unmount();
+
+    MockNotification.permission = "denied";
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Browser Alerts Blocked/i })).toBeDisabled();
+    vi.unstubAllGlobals();
   });
 });

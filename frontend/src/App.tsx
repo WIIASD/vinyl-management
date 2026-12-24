@@ -1,8 +1,15 @@
+import { ExternalLink, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
+import {
+  getBrowserNotificationsEnabled,
+  getLastNotifiedRestockId,
+  sendBrowserRestockNotification,
+  setLastNotifiedRestockId,
+} from "./lib/restockNotifications";
 import {
   capturePageSnapshot,
   type PageSlideDirection,
@@ -121,6 +128,11 @@ export function App() {
   const [wantlist, setWantlist] = useState<WantlistItem[]>([]);
   const [wantlistAlerts, setWantlistAlerts] = useState<WantlistAlertRecord[]>([]);
   const [wantlistStatus, setWantlistStatus] = useState<WantlistMonitorStatus | null>(null);
+  const [restockToasts, setRestockToasts] = useState<WantlistAlertRecord[]>([]);
+  const [wantlistFocusReleaseId, setWantlistFocusReleaseId] = useState<number | null>(null);
+  const seenAlertIdsRef = useRef<Set<number> | null>(null);
+  const wantlistAlertsRef = useRef<WantlistAlertRecord[]>([]);
+  const lastCheckedRef = useRef<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -454,6 +466,78 @@ export function App() {
     [setHashSilently],
   );
 
+  const dismissRestockToast = useCallback((id: number) => {
+    setRestockToasts((cur) => cur.filter((t) => t.id !== id));
+  }, []);
+
+  const processFreshWantlistAlerts = useCallback(
+    (alerts: WantlistAlertRecord[], wantlistItems: WantlistItem[]) => {
+      if (seenAlertIdsRef.current === null) {
+        seenAlertIdsRef.current = new Set(alerts.map((a) => a.id));
+        return;
+      }
+      const fresh = alerts.filter(
+        (a) =>
+          !a.acknowledged &&
+          a.alert_type === "back_in_stock" &&
+          !seenAlertIdsRef.current!.has(a.id),
+      );
+      for (const a of alerts) {
+        seenAlertIdsRef.current.add(a.id);
+      }
+      if (fresh.length === 0) return;
+
+      setRestockToasts((cur) => {
+        const existingIds = new Set(cur.map((t) => t.id));
+        const uniqueFresh = fresh.filter((a) => !existingIds.has(a.id));
+        return [...uniqueFresh, ...cur].slice(0, 3);
+      });
+
+      if (getBrowserNotificationsEnabled()) {
+        const lastId = getLastNotifiedRestockId();
+        let maxId = lastId;
+        const byRelease = new Map(wantlistItems.map((i) => [i.release_id, i]));
+        for (const al of fresh) {
+          if (al.id > lastId) {
+            const wlItem = byRelease.get(al.release_id);
+            const sent = sendBrowserRestockNotification(al, {
+              icon: wlItem?.thumb || wlItem?.cover_image || null,
+              onClick: () => {
+                dismissRestockToast(al.id);
+                navigate("wantlist");
+                setWantlistFocusReleaseId(al.release_id);
+              },
+            });
+            if (sent && al.id > maxId) {
+              maxId = al.id;
+            }
+          }
+        }
+        if (maxId > lastId) {
+          setLastNotifiedRestockId(maxId);
+        }
+      }
+    },
+    [dismissRestockToast, navigate],
+  );
+
+  const handleTestRestockToast = useCallback(() => {
+    const sample = wantlist[0];
+    const synthetic: WantlistAlertRecord = {
+      id: -Date.now(),
+      release_id: sample?.release_id ?? 0,
+      title: sample?.title ?? "Sample Grail LP",
+      alert_type: "back_in_stock",
+      old_price: null,
+      new_price: sample?.lowest_price ?? 48.0,
+      target_price: sample?.target_price_usd ?? null,
+      num_for_sale: 2,
+      acknowledged: false,
+      created_at: new Date().toISOString(),
+    };
+    setRestockToasts((cur) => [synthetic, ...cur].slice(0, 3));
+  }, [wantlist]);
+
   const loadAll = useCallback(async () => {
     try {
       const [col, st, ib, po, ua, ret, wl, wla, wls, ss, sr] = await Promise.all([
@@ -477,17 +561,20 @@ export function App() {
       setUnassigned(ua);
       setRetailers(ret);
       setWantlist(wl);
+      wantlistAlertsRef.current = wla;
       setWantlistAlerts(wla);
+      lastCheckedRef.current = wls.last_checked_at;
       setWantlistStatus(wls);
       setSyncStatus(ss);
       setSyncRuns(sr);
+      processFreshWantlistAlerts(wla, wl);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load dashboard data");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [processFreshWantlistAlerts]);
 
   useEffect(() => {
     if (!authChecked || authRequired) return;
@@ -552,6 +639,53 @@ export function App() {
     }, 1500);
     return () => window.clearInterval(timer);
   }, [wantlistStatus?.progress.running, loadAll]);
+
+  // Lightweight background poll for fresh restock alerts across all tabs
+  useEffect(() => {
+    if (!authChecked || authRequired) return;
+    let inFlight = false;
+    const checkWantlist = async () => {
+      if (inFlight || document.visibilityState !== "visible" || seenAlertIdsRef.current === null) {
+        return;
+      }
+      inFlight = true;
+      try {
+        const nextStatus = await api.getWantlistStatus();
+        setWantlistStatus(nextStatus);
+        const localUnack = wantlistAlertsRef.current.filter((a) => !a.acknowledged).length;
+        const statusChanged =
+          nextStatus.unacknowledged_alerts !== localUnack ||
+          (nextStatus.unacknowledged_alerts > 0 &&
+            nextStatus.last_checked_at !== lastCheckedRef.current);
+        lastCheckedRef.current = nextStatus.last_checked_at;
+        if (statusChanged) {
+          const [wla, wl] = await Promise.all([
+            api.getWantlistAlerts(false, 100),
+            api.getWantlist(),
+          ]);
+          wantlistAlertsRef.current = wla;
+          setWantlistAlerts(wla);
+          setWantlist(wl);
+          processFreshWantlistAlerts(wla, wl);
+        }
+      } catch {
+        // retry on next tick
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(checkWantlist, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void checkWantlist();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [authChecked, authRequired, processFreshWantlistAlerts]);
 
   const handleTriggerSync = async (jobType: JobType) => {
     try {
@@ -646,6 +780,7 @@ export function App() {
     ) : null;
 
   return (
+    <>
     <Layout
       activeTab={activeTab}
       onNavigate={navigate}
@@ -721,6 +856,9 @@ export function App() {
               alerts={wantlistAlerts}
               monitorStatus={wantlistStatus}
               discogsConfigured={syncStatus?.discogs_configured ?? false}
+              focusReleaseId={wantlistFocusReleaseId}
+              onConsumeFocusReleaseId={() => setWantlistFocusReleaseId(null)}
+              onTestRestockToast={handleTestRestockToast}
               onRefresh={loadAll}
               onRefreshAllPrices={handleRefreshWantlistAll}
             />
@@ -742,6 +880,76 @@ export function App() {
         </div>
       </div>
     </Layout>
+    {restockToasts.length > 0 && (
+      <div
+        role="region"
+        aria-label="Restock notifications"
+        aria-live="polite"
+        data-testid="restock-toast-stack"
+        className="fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] left-4 right-4 z-[35] flex max-w-[390px] flex-col gap-2 sm:right-auto"
+      >
+        {restockToasts.map((alert) => (
+          <div
+            key={alert.id}
+            data-testid="restock-toast"
+            className="rounded-[3px] border border-gain/35 border-l-2 border-l-gain bg-[#1d1915] px-3.5 py-3 shadow-[0_14px_34px_rgba(0,0,0,0.68)]"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <span className="inline-block rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] text-gain">
+                  Back in Stock
+                </span>
+                <p className="mt-1.5 truncate font-serif text-[14px] font-medium leading-snug text-ink">
+                  {alert.title}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] tabular-nums">
+                  <span className="text-[#89b4c4]">
+                    {alert.num_for_sale !== null ? `${alert.num_for_sale} listed` : "Available"}
+                  </span>
+                  {alert.new_price !== null && (
+                    <span className="ml-2 text-gain">{formatUsd(alert.new_price)}</span>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissRestockToast(alert.id)}
+                aria-label={`Dismiss notification for ${alert.title}`}
+                className="rounded-[2px] p-1 text-dim transition hover:bg-surface-elevated hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="mt-2.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  dismissRestockToast(alert.id);
+                  navigate("wantlist");
+                  if (alert.release_id > 0) {
+                    setWantlistFocusReleaseId(alert.release_id);
+                  }
+                }}
+                className="rounded-[2px] bg-gain px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#97cfa8]"
+              >
+                View
+              </button>
+              {alert.release_id > 0 && (
+                <a
+                  href={`https://www.discogs.com/sell/release/${alert.release_id}?sort=price%2Casc&ev=rb`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                >
+                  Discogs <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+    </>
   );
 }
 export default App;

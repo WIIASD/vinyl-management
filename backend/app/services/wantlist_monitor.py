@@ -48,6 +48,7 @@ def evaluate_wantlist_alert(
     cooldown_hours: int,
     floor: float = 2.0,
     silent: bool = False,
+    restock_only: bool = False,
     now_dt: datetime | None = None,
 ) -> AlertDecision | None:
     """Evaluate alert triggers and anti-spam cooldown rules for a wantlist check."""
@@ -58,17 +59,25 @@ def evaluate_wantlist_alert(
     valid_new = new_price is not None and new_price > floor
     valid_old = old_price is not None and old_price > floor
 
-    if target_price_usd is not None and valid_new and new_price <= target_price_usd:
-        alert_type = "target_hit"
-    elif alert_on_back_in_stock and old_num_for_sale == 0 and (new_num_for_sale or 0) > 0:
+    is_restock = (
+        alert_on_back_in_stock
+        and old_num_for_sale == 0
+        and (new_num_for_sale or 0) > 0
+    )
+    if is_restock:
         alert_type = "back_in_stock"
+    elif restock_only:
+        return None
+    elif target_price_usd is not None and valid_new and new_price <= target_price_usd:
+        alert_type = "target_hit"
     elif valid_old and valid_new and old_price is not None and new_price is not None:
         drop_pct = ((old_price - new_price) / old_price) * 100.0
         if drop_pct >= drop_pct_threshold:
             alert_type = "price_drop"
 
     if (
-        alert_type is None
+        not restock_only
+        and alert_type is None
         and prev_all_time_low is not None
         and valid_new
         and new_price is not None
@@ -208,6 +217,7 @@ class WantlistMonitorService:
         floor = float(settings.get("price_floor_usd", 2.0))
         global_drop = float(settings.get("wantlist_drop_pct_threshold", 15.0))
         cooldown_hours = int(settings.get("wantlist_alert_cooldown_hours", 24))
+        restock_only = bool(settings.get("wantlist_restock_only_alerts", True))
 
         stats = await self.client.get_marketplace_stats(
             release_id, currency="USD", priority=priority
@@ -244,6 +254,7 @@ class WantlistMonitorService:
             cooldown_hours=cooldown_hours,
             floor=floor,
             silent=effective_silent,
+            restock_only=restock_only,
             now_dt=now_dt,
         )
 

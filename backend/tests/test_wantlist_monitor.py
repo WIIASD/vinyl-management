@@ -155,6 +155,7 @@ async def test_change_only_events_and_replace_wantlist_preserves_tracking(tmp_pa
         "formats": [],
     }
     store.replace_wantlist([base_item])
+    store.update_settings({"wantlist_restock_only_alerts": False})
     store.upsert_wantlist_watch(1001, {"priority": "high", "target_price_usd": 100.0})
 
     client = FakeStatsClient(
@@ -512,3 +513,106 @@ def test_wantlist_endpoints_expose_tracking_metadata_and_tracked_low(tmp_path: P
     assert detail["tracking_since"] == "2026-10-01T12:00:00Z"
     assert detail["is_all_time_low"] is True
     assert len(detail["price_events"]) == 2
+
+
+async def test_restock_only_alerts_default_and_priority(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    assert store.get_settings()["wantlist_restock_only_alerts"] is True
+
+    store.replace_wantlist(
+        [
+            {"want_id": 500, "release_id": 500, "title": "In Stock LP"},
+            {"want_id": 501, "release_id": 501, "title": "OOS Grail LP"},
+        ]
+    )
+    store.upsert_wantlist_watch(500, {"priority": "high", "target_price_usd": 120.0})
+    store.upsert_wantlist_watch(501, {"priority": "high", "target_price_usd": 120.0})
+
+    client = FakeStatsClient(
+        {
+            500: [
+                {"lowest_price": 150.0, "num_for_sale": 3, "blocked_from_sale": False},
+                # Price drops below target AND hits new low while staying in stock (3 -> 2)
+                {"lowest_price": 90.0, "num_for_sale": 2, "blocked_from_sale": False},
+            ],
+            501: [
+                {"lowest_price": None, "num_for_sale": 0, "blocked_from_sale": False},
+                # Restock below target price must fire back_in_stock (NOT target_hit)
+                {"lowest_price": 95.0, "num_for_sale": 1, "blocked_from_sale": False},
+                # Staying in stock (1 -> 2) must NOT re-alert
+                {"lowest_price": 95.0, "num_for_sale": 2, "blocked_from_sale": False},
+                # Selling out again (2 -> 0) produces no alert
+                {"lowest_price": None, "num_for_sale": 0, "blocked_from_sale": False},
+                # Restock (0 -> 1) with price=None bypasses cooldown and fires back_in_stock
+                {"lowest_price": None, "num_for_sale": 1, "blocked_from_sale": False},
+            ],
+        }
+    )
+    monitor = WantlistMonitorService(store, client, FakeSyncState(), enable_scheduler=False)
+
+    # 500: baseline silenced, then 3 -> 2 drop suppressed by restock-only default
+    _, a0 = await monitor.check_single(500)
+    assert a0 is None
+    _, a1 = await monitor.check_single(500)
+    assert a1 is None
+    assert store.list_wantlist_alerts(release_id=500) == []
+
+    # 501: baseline (0 copies) silenced
+    _, r0 = await monitor.check_single(501)
+    assert r0 is None
+
+    # 0 -> 1 with price <= target_price_usd emits back_in_stock
+    _, r1 = await monitor.check_single(501)
+    assert r1 is not None
+    assert r1["alert_type"] == "back_in_stock"
+    assert r1["num_for_sale"] == 1
+    assert r1["new_price"] == 95.0
+
+    # 1 -> 2 stays in stock -> no re-alert
+    _, r2 = await monitor.check_single(501)
+    assert r2 is None
+
+    # 2 -> 0 sells out -> no alert
+    _, r3 = await monitor.check_single(501)
+    assert r3 is None
+
+    # 0 -> 1 with new_price=None -> fresh back_in_stock bypassing cooldown
+    _, r4 = await monitor.check_single(501)
+    assert r4 is not None
+    assert r4["alert_type"] == "back_in_stock"
+    assert r4["num_for_sale"] == 1
+    assert r4["new_price"] is None
+
+
+def test_patch_settings_persists_wantlist_restock_only_alerts(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    store = VinylStore(tmp_path / "vinyl.db")
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="fake-token",
+        discogs_username="demo_user",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store, discogs_client=FakeStatsClient({}))
+    client = TestClient(app)
+
+    initial = client.get("/api/settings")
+    assert initial.status_code == 200
+    assert initial.json()["wantlist_restock_only_alerts"] is True
+
+    updated = client.patch("/api/settings", json={"wantlist_restock_only_alerts": False})
+    assert updated.status_code == 200
+    assert updated.json()["wantlist_restock_only_alerts"] is False
+    assert client.get("/api/settings").json()["wantlist_restock_only_alerts"] is False
+
+    reverted = client.patch("/api/settings", json={"wantlist_restock_only_alerts": True})
+    assert reverted.status_code == 200
+    assert reverted.json()["wantlist_restock_only_alerts"] is True

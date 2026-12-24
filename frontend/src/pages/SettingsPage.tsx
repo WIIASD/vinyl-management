@@ -29,7 +29,15 @@ export function SettingsPage({
   onRefreshWantlistBaseline,
   onSettingsSaved,
 }: SettingsPageProps) {
-  const [form, setForm] = useState<AppSettings | null>(syncStatus?.settings ?? null);
+  const [form, setForm] = useState<AppSettings | null>(() =>
+    syncStatus?.settings
+      ? {
+          ...syncStatus.settings,
+          wantlist_restock_only_alerts:
+            syncStatus.settings.wantlist_restock_only_alerts ?? true,
+        }
+      : null,
+  );
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +68,13 @@ export function SettingsPage({
   }, []);
 
   useEffect(() => {
-    if (syncStatus?.settings) setForm(syncStatus.settings);
+    if (syncStatus?.settings) {
+      setForm({
+        ...syncStatus.settings,
+        wantlist_restock_only_alerts:
+          syncStatus.settings.wantlist_restock_only_alerts ?? true,
+      });
+    }
   }, [syncStatus?.settings]);
 
   useEffect(() => {
@@ -421,8 +435,8 @@ export function SettingsPage({
                   Run Silent Baseline Seed
                 </button>
               </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                <label className="flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90">
+              <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-ink/[0.1] pb-3">
+                <label className="flex items-center gap-2.5 text-xs text-ink/90">
                   <input
                     type="checkbox"
                     checked={form.wantlist_monitor_enabled}
@@ -433,6 +447,19 @@ export function SettingsPage({
                   />
                   Enable monitor
                 </label>
+                <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                  <input
+                    type="checkbox"
+                    checked={form.wantlist_restock_only_alerts ?? true}
+                    onChange={(e) =>
+                      setForm({ ...form, wantlist_restock_only_alerts: e.target.checked })
+                    }
+                    className="accent-[#d6a054]"
+                  />
+                  Restock alerts only (0 → 1+)
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="block">
                   <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                     High Interval (min)
