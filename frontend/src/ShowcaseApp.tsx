@@ -108,8 +108,8 @@ export function ShowcaseApp() {
   const [groupBy, setGroupBy] = useState<CollectionGroupMode>("none");
   const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
   const [showOtherBucket, setShowOtherBucket] = useState(false);
-  const [sortBy, setSortBy] = useState<ShowcaseSortKey>("title");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [sortBy, setSortBy] = useState<ShowcaseSortKey>("purchase_date");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
@@ -493,6 +493,12 @@ export function ShowcaseApp() {
     const dir = sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
       switch (sortBy) {
+        case "purchase_date": {
+          const da = a.purchase_date || "";
+          const db = b.purchase_date || "";
+          const cmp = da.localeCompare(db) * dir;
+          return cmp !== 0 ? cmp : a.title.localeCompare(b.title);
+        }
         case "artist":
           return (a.artists[0] || "").localeCompare(b.artists[0] || "") * dir;
         case "year":
@@ -597,7 +603,7 @@ export function ShowcaseApp() {
     (seriesFilter !== "ALL" ? 1 : 0) +
     (artistFilter !== "ALL" ? 1 : 0) +
     (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0) +
-    (sortBy !== "title" || sortDir !== "asc" ? 1 : 0);
+    (sortBy !== "purchase_date" || sortDir !== "desc" ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0 || query.trim().length > 0;
 
@@ -609,8 +615,8 @@ export function ShowcaseApp() {
     setSeriesFilter("ALL");
     setArtistFilter("ALL");
     setMediaTypeFilter("ALL");
-    setSortBy("title");
-    setSortDir("asc");
+    setSortBy("purchase_date");
+    setSortDir("desc");
   };
 
   const {
@@ -816,6 +822,7 @@ export function ShowcaseApp() {
               onChange={(e) => setSortBy(e.target.value as ShowcaseSortKey)}
               className={`${selectCls} flex-1`}
             >
+              <option value="purchase_date">Recently Purchased</option>
               <option value="title">Title</option>
               <option value="artist">Artist</option>
               <option value="year">Release Year</option>

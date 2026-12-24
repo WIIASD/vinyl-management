@@ -150,10 +150,12 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
     assert payload["title"] == "My Shelf"
     assert payload["total_records"] == 2
     assert payload["total_discs"] == 3
-    assert [it["title"] for it in payload["items"]] == ["Alpha Score", "Zebra Soundtrack"]
+    assert [it["title"] for it in payload["items"]] == ["Zebra Soundtrack", "Alpha Score"]
     assert list(covers.keys()) == ["101.jpg"]
 
-    zebra = payload["items"][1]
+    zebra, alpha = payload["items"]
+    assert zebra["purchase_date"] == "2026-05-05"
+    assert alpha["purchase_date"] == "2026-01-01"
     assert zebra["cover_image"].startswith("./covers/101.jpg?v=")
     assert zebra["cover_palette"]["primary"] == "#274e6c"
     assert zebra["series"] == {"name": "Zebra Series", "media_type": "game"}
