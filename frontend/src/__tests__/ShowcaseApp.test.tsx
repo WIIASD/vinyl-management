@@ -230,6 +230,23 @@ describe("ShowcaseApp", () => {
       expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
       expect(screen.getByTestId("layout-header-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
+
+      // Clicking an Overview LP pill enters Disc-Focused Mode with zero extra API calls
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      await user.click(inlineSwitcher.querySelector('[data-tracklist-lp="1"]')!);
+      const focusedFromOverview = await screen.findByTestId("disc-focus-panel");
+      expect(focusedFromOverview).toHaveTextContent("LP 2 of 2");
+      expect(focusedFromOverview).toHaveTextContent("Canvas");
+      expect(container.querySelector<HTMLElement>('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-layer",
+        "foreground",
+      );
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
+      expect(screen.getByTestId("layout-header-shell")).toHaveAttribute("data-collapsed", "true");
+      expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "true");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
     } finally {
       vi.unstubAllGlobals();

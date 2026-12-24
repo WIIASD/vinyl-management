@@ -1010,14 +1010,7 @@ export function ShowcaseReleaseDetail({
               type="button"
               aria-pressed={selected}
               data-tracklist-lp={idx}
-              onClick={() => {
-                if (isFocusedSwitcher) {
-                  handleSelectDisc(idx);
-                } else {
-                  setPreviewDiscIdx(idx);
-                  setShowAllTracks(false);
-                }
-              }}
+              onClick={() => handleSelectDisc(idx)}
               className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
                 isFocusedSwitcher
                   ? "gap-1 px-1.5 py-1 text-[9.5px]"
@@ -1652,7 +1645,7 @@ export function ShowcaseReleaseDetail({
                       {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                         <button
                           type="button"
-                          onClick={() => setShowAllTracks(false)}
+                          onClick={() => handleSelectDisc(0)}
                           className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
                         >
                           LP {shownDiscIdx + 1} only

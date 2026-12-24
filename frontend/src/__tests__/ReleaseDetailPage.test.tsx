@@ -1672,20 +1672,19 @@ describe("ReleaseDetailPage", () => {
       expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("stage-swatch-controls")).toHaveAttribute("data-collapsed", "false");
 
-      // Inline LP switcher in Overview switches tracks without pulling disc forward
+      // Clicking an inline LP pill in Overview pulls that disc to the foreground and enters Disc-Focused Mode
       const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
       await user.click(inlineSwitcher.querySelector('[data-tracklist-lp="1"]')!);
-      expect(screen.getByText("Theme Gamma")).toBeInTheDocument();
-      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
-      expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
-
-      // On desktop/iPad landscape (>= 640px), focusing a disc keeps top chrome visible
-      await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]')!);
       const desktopPanel = await screen.findByTestId("disc-focus-panel");
       const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+      expect(container.querySelector<HTMLElement>('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-layer",
+        "foreground",
+      );
       expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
       expect(within(mobileSheet).getByRole("group", { name: "Switch active disc" })).toBeInTheDocument();
       expect(within(mobileSheet).getByRole("button", { name: "Flip to Side D" })).toBeInTheDocument();
+      // On desktop/iPad landscape (>= 640px), focusing a disc keeps top chrome visible
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "true");

@@ -116,7 +116,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 - **Discogs-derived packaging & 12 procedural finishes:** Parses real `FormatInfo[]` into `1lp`, `2lp`, `3lp`, or `boxset` (`4–8LP` slipcase with cover-matched `--pkg-dark` / `--pkg-mid` / `--pkg-lit` / `--pkg-rim` edges), supports local overrides in **Manage & Ledger** (`PressingOverrideEditor.tsx`), and renders 12 seeded finishes (`black`, `solid`, `translucent`, `splatter`, `swirl`, `striped`, `smoke`, `split`, `metallic`, `galaxy`, `liquid`, `picture`).
 
 ### Disc-Focused Mode
-Clicking a disc crescent, swatch chip, or playing a preview pulls **at most one foreground disc** at a time (Path B):
+Clicking a disc crescent, swatch chip, any `LP 1..N` pill (under the vinyl or in the Overview tracklist header, including 1LP `LP 1 only`), or playing a preview pulls **at most one foreground disc** at a time (Path B):
 - **Mobile (`< 640px`):** Collapses both the global header and detail top action bar (`grid-template-rows: 1fr → 0fr`, `260ms`) and hides duplicate `Change Cover` / swatch rows behind `.mobile-focus-collapse`, centering a coupled `20px`-gap (`gap-5`) vertical stack holding the spinning disc above the tracklist card (`.mobile-disc-sheet`, scrolling internally only when tracks overflow).
 - **Tablet portrait (`640–1023px`):** Keeps global header and detail action bar uncollapsed and renders the coupled `max-w-[560px]` tracklist card directly beneath the foreground disc (`20px` gap).
 - **Desktop / tablet landscape (`>= 1024px`):** Keeps global header and detail action bar uncollapsed (action bar scrolls naturally) and switches the right Gatefold column to `disc-focus-panel` alongside the spinning vinyl.
