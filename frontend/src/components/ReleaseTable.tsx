@@ -1,12 +1,12 @@
 import type { MouseEvent } from "react";
 import { Star } from "lucide-react";
 import { formatPct, formatUsd, valueSourceLabel } from "../lib/format";
+import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
 import type {
   FormatInfo,
   PressingOverrideRecord,
-  RectSnapshot,
   ReleaseTransitionOrigin,
   ReleaseValuation,
   SeriesMediaType,
@@ -38,10 +38,6 @@ interface ReleaseTableProps {
   showcase?: boolean;
 }
 
-function snapshotRect(rect: DOMRect): RectSnapshot {
-  return { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
-}
-
 export function ReleaseTable({
   items,
   onSelect,
@@ -51,26 +47,7 @@ export function ReleaseTable({
 }: ReleaseTableProps) {
   const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, releaseId: number) => {
     if (interactionLocked) return;
-    if (onPrepareTransition) {
-      const rowEl = e.currentTarget;
-      const coverEl = rowEl.querySelector<HTMLElement>("[data-transition-cover]");
-      const cardRect = snapshotRect(rowEl.getBoundingClientRect());
-      const coverRect = coverEl ? snapshotRect(coverEl.getBoundingClientRect()) : null;
-      if (
-        cardRect.width > 0 &&
-        cardRect.height > 0 &&
-        coverRect &&
-        coverRect.width > 0 &&
-        coverRect.height > 0
-      ) {
-        onPrepareTransition({
-          releaseId,
-          cardRect,
-          coverRect,
-        });
-      }
-    }
-    onSelect(releaseId);
+    revealAndSelectRelease(e.currentTarget, releaseId, onPrepareTransition, onSelect);
   };
 
   if (showcase) {

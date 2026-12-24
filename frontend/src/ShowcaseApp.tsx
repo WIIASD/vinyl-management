@@ -26,7 +26,10 @@ import {
   type ShelfTransitionHandle,
   type ShelfTransitionSnapshot,
 } from "./lib/shelfTransition";
-import { findVisibleReleaseOrigin } from "./lib/transitionOrigin";
+import {
+  cancelPendingReleaseReveal,
+  findVisibleReleaseOrigin,
+} from "./lib/transitionOrigin";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useSlidingPill } from "./lib/useSlidingPill";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
@@ -282,7 +285,13 @@ export function ShowcaseApp() {
     }
   }, []);
 
-  useEffect(() => () => cancelActiveShelfTransition(false), [cancelActiveShelfTransition]);
+  useEffect(
+    () => () => {
+      cancelPendingReleaseReveal();
+      cancelActiveShelfTransition(false);
+    },
+    [cancelActiveShelfTransition],
+  );
 
   useLayoutEffect(() => {
     const snap = pendingShelfTransitionRef.current;
@@ -300,6 +309,7 @@ export function ShowcaseApp() {
 
   const handleGroupSwitch = (nextGroup: CollectionGroupMode) => {
     if (nextGroup === groupBy) return;
+    cancelPendingReleaseReveal();
     if (viewMode === "grid" && shelfStageRef.current && !prefersReducedMotion()) {
       const dir = getGroupDirection(groupBy, nextGroup);
       const snap = captureShelfSnapshot(shelfStageRef.current, dir);
