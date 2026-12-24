@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { formatPct, formatUsd } from "../lib/format";
+import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import type {
   FormatInfo,
@@ -89,35 +90,17 @@ export function WalnutShelfGrid({
                   tabIndex={interactionLocked ? -1 : undefined}
                   onClick={(e) => {
                     if (interactionLocked) return;
-                    if (onPrepareTransition) {
-                      const shelfBlock = e.currentTarget.closest(".walnut-shelf-block");
-                      const cardEl = shelfBlock?.querySelector<HTMLElement>(
+                    const shelfBlock = e.currentTarget.closest(".walnut-shelf-block");
+                    const cardEl =
+                      shelfBlock?.querySelector<HTMLElement>(
                         `[data-release-card="${item.release_id}"]`,
-                      );
-                      const coverEl = cardEl?.querySelector<HTMLElement>("[data-transition-cover]");
-                      if (cardEl && coverEl) {
-                        const cr = cardEl.getBoundingClientRect();
-                        const vr = coverEl.getBoundingClientRect();
-                        if (cr.width > 0 && cr.height > 0 && vr.width > 0 && vr.height > 0) {
-                          onPrepareTransition({
-                            releaseId: item.release_id,
-                            cardRect: {
-                              top: cr.top,
-                              left: cr.left,
-                              width: cr.width,
-                              height: cr.height,
-                            },
-                            coverRect: {
-                              top: vr.top,
-                              left: vr.left,
-                              width: vr.width,
-                              height: vr.height,
-                            },
-                          });
-                        }
-                      }
-                    }
-                    onSelect(item.release_id);
+                      ) ?? null;
+                    revealAndSelectRelease(
+                      cardEl,
+                      item.release_id,
+                      onPrepareTransition,
+                      onSelect,
+                    );
                   }}
                   className="shelf-caption-btn w-full max-w-[198px] min-w-0 text-left transition hover:opacity-90"
                 >

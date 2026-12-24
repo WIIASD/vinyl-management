@@ -55,6 +55,7 @@ import {
   buildReleaseThemeColor,
   DEFAULT_ROOM_THEME_COLOR,
 } from "../lib/releaseGradient";
+import { findReleaseCardInSafeViewport } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
@@ -113,35 +114,6 @@ function setCardCoverHidden(
       }
     }
   });
-}
-
-function findReleaseCard(
-  baseScrollEl: HTMLElement | null | undefined,
-  releaseId: number,
-  scrollIntoViewIfHidden: boolean,
-): HTMLElement | null {
-  if (!baseScrollEl) return null;
-  const candidates = Array.from(
-    baseScrollEl.querySelectorAll<HTMLElement>(`[data-release-card="${releaseId}"]`),
-  );
-  if (candidates.length === 0) return null;
-  const scrollRect = baseScrollEl.getBoundingClientRect();
-  const hasViewport = scrollRect.width > 0 && scrollRect.height > 0;
-  for (const el of candidates) {
-    const r = el.getBoundingClientRect();
-    if (
-      r.width > 0 &&
-      r.height > 0 &&
-      (!hasViewport || (r.bottom > scrollRect.top && r.top < scrollRect.bottom))
-    ) {
-      return el;
-    }
-  }
-  const fallback = candidates[0];
-  if (scrollIntoViewIfHidden) {
-    fallback.scrollIntoView?.({ block: "center", behavior: "instant" as ScrollBehavior });
-  }
-  return fallback;
 }
 
 function animateThicknessChildren(
@@ -484,7 +456,7 @@ export function ReleaseDetailPage({
         origin.coverRect.width > 0 &&
         origin.coverRect.height > 0
       ) {
-        const sourceCard = findReleaseCard(baseScrollRef?.current, releaseId, false);
+        const sourceCard = findReleaseCardInSafeViewport(baseScrollRef?.current, releaseId, false);
         setCardCoverHidden(sourceCard, true);
 
         const effectiveScale = getEffectiveElementScale(coverEl, destCover);
@@ -634,7 +606,7 @@ export function ReleaseDetailPage({
     const runReverseFlip = () => {
       if (cancelled) return;
       const coverEl = heroCoverRef.current;
-      const destCard = findReleaseCard(baseScrollRef?.current, releaseId, true);
+      const destCard = findReleaseCardInSafeViewport(baseScrollRef?.current, releaseId, true);
       const destCoverEl = destCard?.querySelector<HTMLElement>("[data-transition-cover]") ?? null;
       const destCoverRect = destCoverEl?.getBoundingClientRect() ?? null;
       const fromCoverRect = coverEl?.getBoundingClientRect() ?? null;

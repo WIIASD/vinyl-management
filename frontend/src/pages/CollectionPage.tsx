@@ -37,7 +37,10 @@ import {
   type ShelfTransitionHandle,
   type ShelfTransitionSnapshot,
 } from "../lib/shelfTransition";
-import { findVisibleReleaseOrigin } from "../lib/transitionOrigin";
+import {
+  cancelPendingReleaseReveal,
+  findVisibleReleaseOrigin,
+} from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -267,6 +270,7 @@ export function CollectionPage({
 
   const handleGroupSwitch = (nextGroup: GroupMode) => {
     if (nextGroup === groupBy) return;
+    cancelPendingReleaseReveal();
     const dir = getGroupDirection(groupBy, nextGroup);
     if (viewMode === "grid" && !loading && !prefersReducedMotion() && shelfStageRef.current) {
       const snap = captureShelfSnapshot(shelfStageRef.current, dir);
@@ -289,7 +293,13 @@ export function CollectionPage({
     setShowOtherBucket(false);
   };
 
-  useEffect(() => () => cancelActiveShelfTransition(false), [cancelActiveShelfTransition]);
+  useEffect(
+    () => () => {
+      cancelPendingReleaseReveal();
+      cancelActiveShelfTransition(false);
+    },
+    [cancelActiveShelfTransition],
+  );
 
   const {
     containerRef: groupPillRef,
