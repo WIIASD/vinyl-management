@@ -10,6 +10,7 @@ interface TracklistViewProps {
   tracklist?: TrackItem[];
   preview?: TrackPreviewState;
   emptyText?: string;
+  showMatchMeta?: boolean;
   renderTrackActions?: (track: TrackItem, trackIndex: number) => ReactNode;
 }
 
@@ -23,6 +24,7 @@ export function TracklistView({
   tracklist = [],
   preview,
   emptyText = "No tracklist metadata available.",
+  showMatchMeta = false,
   renderTrackActions,
 }: TracklistViewProps) {
   const rowGridCols = renderTrackActions
@@ -35,6 +37,13 @@ export function TracklistView({
     const isPlaying = isActive && Boolean(preview?.isPlaying);
     const isLoading = isActive && Boolean(preview?.isLoading);
     const isError = Boolean(preview && preview.errorKey === key);
+    const showDiffMeta = Boolean(
+      showMatchMeta &&
+        t.preview_url &&
+        t.matched_title &&
+        t.matched_title.trim().toLowerCase() !== t.title.trim().toLowerCase(),
+    );
+    const isAiMatch = t.match_score === 0.92 || t.match_score === 0.8;
 
     return (
       <li
@@ -81,13 +90,25 @@ export function TracklistView({
         <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
           {t.position}
         </span>
-        <span
-          className={`truncate ${
-            isActive ? "font-medium text-[var(--detail-accent,var(--accent))]" : ""
-          }`}
-        >
-          {t.title}
-        </span>
+        <div className="min-w-0">
+          <div
+            className={`truncate ${
+              isActive ? "font-medium text-[var(--detail-accent,var(--accent))]" : ""
+            }`}
+          >
+            {t.title}
+          </div>
+          {showDiffMeta && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[10px] leading-tight text-[rgba(246,241,232,0.52)]">
+              <span className="truncate">→ {t.matched_title}</span>
+              {isAiMatch && (
+                <span className="shrink-0 rounded-[2px] border border-accent/45 bg-accent/15 px-1 py-px text-[9px] font-medium uppercase tracking-[0.05em] text-accent">
+                  AI
+                </span>
+              )}
+            </div>
+          )}
+        </div>
         <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
           {isActive && preview
             ? `${formatPreviewTime(preview.currentTime)} / ${formatPreviewTime(preview.duration)}`

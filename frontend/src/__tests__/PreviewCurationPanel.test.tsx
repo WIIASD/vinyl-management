@@ -725,4 +725,56 @@ describe("PreviewCurationPanel", () => {
       }),
     );
   });
+
+  it("shows matched_title sub-line and AI badge only when matched title differs", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue({
+      release_id: 201,
+      meta: {
+        release_id: 201,
+        status: "matched",
+        provider: "itunes",
+        itunes_collection_id: 123,
+        itunes_collection_name: "Your Name",
+        storefront: "jp",
+        matched_tracks: 2,
+        total_tracks: 2,
+        manual: true,
+        checked_at: "2026-12-23T00:00:00Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "夢灯籠",
+          duration: "2:10",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/dl.m4a",
+          matched_title: "Dream Lantern",
+          match_score: 0.92,
+        },
+        {
+          position: "A2",
+          title: "Zenzenzense",
+          duration: "4:45",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/zz.m4a",
+          matched_title: "zenzenzense",
+          match_score: 0.92,
+        },
+      ],
+    });
+
+    render(
+      <PreviewCurationPanel
+        status={SAMPLE_STATUS}
+        onStatusUpdated={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("→ Dream Lantern")).toBeInTheDocument());
+    expect(screen.getByText("AI")).toBeInTheDocument();
+    expect(screen.queryByText(/→ zenzenzense/i)).not.toBeInTheDocument();
+  });
 });

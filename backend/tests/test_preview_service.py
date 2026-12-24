@@ -16,6 +16,10 @@ from app.services.preview_service import (
     _combine_collection_names,
     _extract_itunes_collection_id,
     _has_noise_mismatch,
+    _is_album_relevant_to_release,
+    _is_generic_track_title,
+    _is_plausible_llm_track_pair,
+    _text_similarity,
     _title_forms,
     attach_previews_to_tracklist,
     is_valid_preview_url,
@@ -1371,7 +1375,7 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
                             {
                                 "trackId": 101,
                                 "collectionId": 8001,
-                                "collectionName": "Album A",
+                                "collectionName": "Obscure Collector Vol 1",
                                 "trackName": "Crystal Harbor",
                                 "artistName": "Various Artists",
                                 "trackTimeMillis": 200000,
@@ -1388,7 +1392,7 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
                             {
                                 "trackId": 201,
                                 "collectionId": 8002,
-                                "collectionName": "Album B",
+                                "collectionName": "Obscure Collector Vol 2",
                                 "trackName": "Snow in Summer",
                                 "artistName": "Keiichi Okabe",
                                 "trackTimeMillis": 299000,
@@ -1409,7 +1413,7 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
                             {
                                 "wrapperType": "collection",
                                 "collectionId": 8001,
-                                "collectionName": "Album A",
+                                "collectionName": "Obscure Collector Vol 1",
                             },
                             {
                                 "wrapperType": "track",
@@ -1440,7 +1444,7 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
                             {
                                 "wrapperType": "collection",
                                 "collectionId": 8002,
-                                "collectionName": "Album B",
+                                "collectionName": "Obscure Collector Vol 2",
                             },
                             {
                                 "wrapperType": "track",
@@ -1494,10 +1498,10 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
             return (
                 {
                     "matches": [
-                        {"i": 4, "tid": 201, "c": "high"},
-                        {"i": 5, "tid": 202, "c": "medium"},
+                        {"i": 4, "tid": 201, "mt": "translation", "c": "high"},
+                        {"i": 5, "tid": 202, "mt": "translation", "c": "high"},
                         # Hallucinated track id must be ignored
-                        {"i": 5, "tid": 999999, "c": "high"},
+                        {"i": 5, "tid": 999999, "mt": "translation", "c": "high"},
                     ]
                 },
                 {"cost_usd": 0.0006},
@@ -1527,9 +1531,12 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
     assert final["matched_now"] == 4
     assert final["total_tracks"] == 4
     assert final["cost_usd"] == 0.0012
-    assert final["discovered_albums"] == ["Album A", "Album B"]
+    assert final["discovered_albums"] == [
+        "Obscure Collector Vol 1",
+        "Obscure Collector Vol 2",
+    ]
     assert len(final["logs"]) >= 4
-    # Track 2 (Crimson Echoes) was swept by Album A expansion and must NOT be searched separately
+    # Track 2 (Crimson Echoes) was swept by Vol 1 expansion and must NOT be searched separately
     assert not any("Crimson Echoes" in term for term in song_search_terms)
     assert lookup_counts == {"8001": 1, "8002": 1}
 
@@ -1537,13 +1544,16 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
     assert meta is not None
     assert meta["manual"] is True
     assert meta["matched_tracks"] == 4
-    assert meta["itunes_collection_name"] == "Album A + Album B"
+    assert (
+        meta["itunes_collection_name"]
+        == "Obscure Collector Vol 1 + Obscure Collector Vol 2"
+    )
     previews = store.get_release_track_previews(4001)
     assert previews[1]["preview_url"].endswith("/a1.m4a")
     assert previews[2]["preview_url"].endswith("/a2.m4a")
     assert previews[4]["preview_url"].endswith("/b1.m4a")
     assert previews[5]["preview_url"].endswith("/b2.m4a")
-    assert previews[5]["match_score"] == 0.8
+    assert previews[5]["match_score"] == 0.92
 
 
 def test_apply_album_ai_mode_rejects_hallucinated_ids_and_unconfigured_503(tmp_path: Path) -> None:
@@ -1610,8 +1620,8 @@ def test_apply_album_ai_mode_rejects_hallucinated_ids_and_unconfigured_503(tmp_p
         return (
             {
                 "matches": [
-                    {"i": 0, "tid": 510, "c": "high"},
-                    {"i": 1, "tid": 888888, "c": "high"},
+                    {"i": 0, "tid": 510, "mt": "translation", "c": "high"},
+                    {"i": 1, "tid": 888888, "mt": "translation", "c": "high"},
                 ]
             },
             {"cost_usd": 0.0003},
@@ -1742,3 +1752,358 @@ def test_ai_assist_routes_compilation_fallback_conflict_and_cancel(tmp_path: Pat
         cancelled = client.post("/api/previews/ai-assist/cancel")
         assert cancelled.status_code == 200
         assert cancelled.json()["phase"] == "cancelled"
+
+
+def test_text_similarity_rejects_suffix_rhymes_and_keeps_typos() -> None:
+    rejected_pairs = [
+        ("Pinking", "Shining"),
+        ("More Action!", "Vacation!"),
+        ("Burning Desires", "Counting Stars"),
+        ("That's It", "The Night's Coming"),
+    ]
+    for a, b in rejected_pairs:
+        sim = _text_similarity(_title_forms(a), _title_forms(b))
+        assert sim <= 0.45, f"Expected {a!r} vs {b!r} <= 0.45, got {sim}"
+
+    # Verify match_tracks_to_itunes cannot push capped pairs over 0.55 even with duration/order
+    rel = {
+        "title": "Test OST",
+        "artists": ["Composer"],
+        "tracklist": [
+            {"position": "A1", "title": a, "duration": "3:00", "type": "track"}
+            for a, _ in rejected_pairs
+        ],
+    }
+    itunes = [
+        {
+            "trackId": 100 + i,
+            "trackName": b,
+            "trackTimeMillis": 180000,
+            "previewUrl": f"https://audio-ssl.itunes.apple.com/r{i}.m4a",
+        }
+        for i, (_, b) in enumerate(rejected_pairs)
+    ]
+    assert match_tracks_to_itunes(rel, itunes, threshold=0.55) == []
+
+    # Genuine typo variant stays strongly matched
+    typo_sim = _text_similarity(
+        _title_forms("The Raising Fight Spirit"),
+        _title_forms("The Rising Fighting Spirit"),
+    )
+    assert typo_sim >= 0.85
+
+
+def test_bilingual_generic_track_title_detection() -> None:
+    assert _is_generic_track_title("Prologue = プロローグ")
+    assert _is_generic_track_title("Foreboding = 緊張")
+    assert _is_generic_track_title("Game Over - ゲームオーバー")
+    assert _is_generic_track_title("End Credits = スタッフロール")
+    assert not _is_generic_track_title("Will Of Fire")
+    assert not _is_generic_track_title("Snow in Summer")
+
+
+def test_album_relevance_gate_and_skip_unrelated_expansion(tmp_path: Path) -> None:
+    rel_nier = {
+        "title": "NieR: Automata Original Soundtrack",
+        "artists": ["Various Artists"],
+    }
+    assert not _is_album_relevant_to_release(
+        rel_nier,
+        {
+            "collectionName": "Resident Evil Requiem Original Soundtrack",
+            "artistName": "Capcom Sound Team",
+        },
+        [],
+    )
+    assert not _is_album_relevant_to_release(
+        rel_nier,
+        {
+            "collectionName": "To Die For Love (Original Soundtrack)",
+            "artistName": "Other Artist",
+        },
+        [],
+    )
+    assert not _is_album_relevant_to_release(
+        rel_nier,
+        {"collectionName": "VGM Covers, Vol. 6", "artistName": "Cover Band"},
+        [],
+    )
+    assert not _is_album_relevant_to_release(
+        rel_nier,
+        {
+            "collectionName": "Breath of the Wild: Piano Sessions",
+            "artistName": "Pianist",
+        },
+        [],
+    )
+
+    rel_naruto = {"title": "Will Of Fire", "artists": ["Various Artists"]}
+    assert _is_album_relevant_to_release(
+        rel_naruto,
+        {
+            "collectionName": "NARUTO -ナルト- オリジナルサウンドトラック",
+            "artistName": "Toshio Masuda",
+        },
+        ["NARUTO Original Soundtrack"],
+    )
+
+    # End-to-end: _run_ai_assist skips expanding unrelated album and logs the skip
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 30,
+            "release_id": 5001,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "NieR: Automata Original Soundtrack",
+            "artists": ["Various Artists"],
+            "year": 2017,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Square Enix", "catno": "SQEX-9"}],
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {
+                    "position": "A1",
+                    "title": "Foreboding = 緊張",
+                    "duration": "2:00",
+                    "type": "track",
+                },
+                {"position": "A2", "title": "City Ruins", "duration": "4:12", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+    lookup_called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal lookup_called
+        if request.url.path == "/lookup":
+            lookup_called = True
+            return httpx.Response(200, json={"results": []})
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            term = request.url.params.get("term") or ""
+            if "Foreboding" in term:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "trackId": 301,
+                                "collectionId": 9991,
+                                "collectionName": "Resident Evil Requiem Original Soundtrack",
+                                "trackName": "Foreboding",
+                                "artistName": "Capcom Sound Team",
+                                "trackTimeMillis": 120000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/re1.m4a",
+                            }
+                        ]
+                    },
+                )
+        return httpx.Response(200, json={"results": []})
+
+    def llm_handler(system_prompt: str, _user_payload: dict):
+        if "seed_albums" in system_prompt:
+            return (
+                {"seed_albums": [], "anchor_order": [0, 1], "track_queries": []},
+                {"cost_usd": 0.0001},
+            )
+        if "Select the real original recording" in system_prompt:
+            return {"track_id": 301}, {"cost_usd": 0.0001}
+        return {"matches": []}, {"cost_usd": 0.0}
+
+    service = PreviewService(
+        store,
+        llm_client=_FakeLLMClient(llm_handler),  # type: ignore[arg-type]
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    async def _run() -> dict:
+        service.start_ai_assist(5001, merge=True, max_itunes_calls=10)
+        assert service._ai_assist_task is not None
+        await service._ai_assist_task
+        return service.get_ai_assist_status()
+
+    status = asyncio.run(_run())
+    assert lookup_called is False
+    assert status["matched_now"] == 0
+    assert any(
+        "Skipped unrelated album 'Resident Evil Requiem Original Soundtrack'" in line
+        for line in status["logs"]
+    )
+
+
+def test_plausible_llm_track_pair_and_alignment_guardrails(tmp_path: Path) -> None:
+    # Same-script hallucinations must be rejected
+    rejected = [
+        ("Snow In Summer", "Significance", 299000, 299000, "translation"),
+        ("Sexy Magic", "Wake Up", 210000, 210000, "translation"),
+        ("Cats On Mars", "Farewell Blues", 165000, 165000, "translation"),
+        ("Theme Of Gebel", "Found You", 200000, 200000, "translation"),
+        ("Unicorn", "SINANJU", 300000, 300000, "title_variant"),
+        # Duration gap > 90s without exempt keyword
+        ("夢灯籠", "Dream Lantern", 130000, 250000, "translation"),
+        # Invalid match type
+        ("夢灯籠", "Dream Lantern", 130000, 130000, "mood_match"),
+        # Noise mismatch
+        ("夢灯籠", "Dream Lantern (Karaoke Version)", 130000, 130000, "translation"),
+    ]
+    for d_t, c_t, d_d, c_d, mt in rejected:
+        assert not _is_plausible_llm_track_pair(d_t, c_t, d_d, c_d, mt), (
+            f"Expected rejection for {(d_t, c_t, mt)}"
+        )
+
+    # Genuine cross-script translations and code/typo variants pass
+    accepted = [
+        ("夢灯籠", "Dream Lantern", 130000, 132000, "translation"),
+        ("60% Daily", "60%的日常", 180000, 180000, "translation"),
+        ("看见", "I See", 200000, 202000, "translation"),
+        ("Uxo-→rx0", "5thMob. :UXO-→RX 0", 240000, 240000, "title_variant"),
+        ("魂のルフラン2010Version", "魂のルフラン", 300000, 300000, "title_variant"),
+        # Duration gap exempt when TV size / short appears
+        ("夢灯籠 (TV Size)", "Dream Lantern (Full)", 90000, 210000, "translation"),
+    ]
+    for d_t, c_t, d_d, c_d, mt in accepted:
+        assert _is_plausible_llm_track_pair(d_t, c_t, d_d, c_d, mt), (
+            f"Expected acceptance for {(d_t, c_t, mt)}"
+        )
+
+    # End-to-end _llm_align_album_tracks rejects hallucinated c="high" and all c="medium"
+    store = VinylStore(tmp_path / "vinyl.db")
+    rel = {
+        "release_id": 6001,
+        "title": "Mixed OST",
+        "artists": ["Composer"],
+        "tracklist": [
+            {"position": "A1", "title": "Snow In Summer", "duration": "4:59", "type": "track"},
+            {"position": "A2", "title": "夢灯籠", "duration": "2:10", "type": "track"},
+            {"position": "A3", "title": "看见", "duration": "3:20", "type": "track"},
+            {"position": "A4", "title": "Cats On Mars", "duration": "2:45", "type": "track"},
+        ],
+    }
+    itunes_tracks = [
+        {
+            "trackId": 1,
+            "trackNumber": 1,
+            "trackName": "Significance",
+            "trackTimeMillis": 299000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/1.m4a",
+        },
+        {
+            "trackId": 2,
+            "trackNumber": 2,
+            "trackName": "Dream Lantern",
+            "trackTimeMillis": 130000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/2.m4a",
+        },
+        {
+            "trackId": 3,
+            "trackNumber": 3,
+            "trackName": "I See",
+            "trackTimeMillis": 200000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/3.m4a",
+        },
+        {
+            "trackId": 4,
+            "trackNumber": 4,
+            "trackName": "Farewell Blues",
+            "trackTimeMillis": 165000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/4.m4a",
+        },
+    ]
+
+    def llm_handler(_system_prompt: str, _user_payload: dict):
+        return (
+            {
+                "matches": [
+                    {"i": 0, "tid": 1, "mt": "translation", "c": "high"},
+                    {"i": 1, "tid": 2, "mt": "translation", "c": "high"},
+                    {"i": 2, "tid": 3, "mt": "translation", "c": "medium"},
+                    {"i": 3, "tid": 4, "mt": "translation", "c": "high"},
+                ]
+            },
+            {"cost_usd": 0.0002},
+        )
+
+    service = PreviewService(
+        store,
+        llm_client=_FakeLLMClient(llm_handler),  # type: ignore[arg-type]
+        min_interval_seconds=0.0,
+    )
+    remaining = [(i, tr) for i, tr in enumerate(rel["tracklist"])]
+    aligned = asyncio.run(service._llm_align_album_tracks(rel, remaining, itunes_tracks))
+    assert [m["track_index"] for m in aligned] == [1]
+    assert aligned[0]["matched_title"] == "Dream Lantern"
+    assert aligned[0]["match_score"] == 0.92
+
+
+def test_match_meta_private_only_and_excluded_from_showcase(tmp_path: Path) -> None:
+    store = _seed_store(tmp_path)
+    covers_dir = tmp_path / "covers"
+    covers_dir.mkdir()
+
+    previews = {
+        1: {
+            "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/dl.m4a",
+            "matched_title": "Dream Lantern",
+            "match_score": 0.92,
+        }
+    }
+    tracklist = [
+        {"position": "", "title": "Side A", "duration": "", "type": "heading"},
+        {"position": "A1", "title": "夢灯籠", "duration": "2:10", "type": "track"},
+    ]
+
+    public_attached = attach_previews_to_tracklist(tracklist, previews)
+    assert "matched_title" not in public_attached[1]
+    assert "match_score" not in public_attached[1]
+
+    private_attached = attach_previews_to_tracklist(
+        tracklist, previews, include_match_meta=True
+    )
+    assert private_attached[1]["matched_title"] == "Dream Lantern"
+    assert private_attached[1]["match_score"] == 0.92
+    assert private_attached[0]["matched_title"] is None
+    assert private_attached[0]["match_score"] is None
+
+    # Persist on release 1001 and verify get_release_tracks includes metadata while showcase omits
+    store.replace_release_track_previews(
+        1001,
+        {
+            "release_id": 1001,
+            "status": "partial",
+            "provider": "itunes",
+            "itunes_collection_id": 555,
+            "itunes_collection_name": "Attack on Titan OST",
+            "storefront": "jp",
+            "matched_tracks": 1,
+            "total_tracks": 2,
+            "manual": True,
+            "checked_at": "2026-12-23T00:00:00Z",
+        },
+        [
+            {
+                "track_index": 1,
+                "position": "A1",
+                "track_title": "at'aek ON taitn",
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/a1.m4a",
+                "itunes_track_id": 901,
+                "matched_title": "Dream Lantern",
+                "match_score": 0.92,
+            }
+        ],
+    )
+    service = PreviewService(store, min_interval_seconds=0.0)
+    res = service.get_release_tracks(1001)
+    assert res["tracklist"][1]["matched_title"] == "Dream Lantern"
+    assert res["tracklist"][1]["match_score"] == 0.92
+
+    payload, _ = build_showcase_payload(store, covers_dir=covers_dir, title="Archive")
+    item_1001 = next(i for i in payload["items"] if i["release_id"] == 1001)
+    assert item_1001["tracklist"][1]["preview_url"].endswith("/a1.m4a")
+    assert "matched_title" not in item_1001["tracklist"][1]
+    assert "match_score" not in item_1001["tracklist"][1]
