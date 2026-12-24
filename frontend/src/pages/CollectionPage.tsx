@@ -1337,7 +1337,12 @@ export function CollectionPage({
                       interactionLocked={isShelfTransitioning}
                     />
                   ) : (
-                    <ReleaseTable items={group.items} onSelect={guardedSelectRelease} />
+                    <ReleaseTable
+                      items={group.items}
+                      onSelect={guardedSelectRelease}
+                      onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
+                      interactionLocked={isShelfTransitioning}
+                    />
                   )}
                 </section>
               );
@@ -1397,6 +1402,8 @@ export function CollectionPage({
                       <ReleaseTable
                         items={groupedSections.otherItems}
                         onSelect={guardedSelectRelease}
+                        onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
+                        interactionLocked={isShelfTransitioning}
                       />
                     )}
                   </div>
@@ -1425,7 +1432,12 @@ export function CollectionPage({
                   : ""
             }
           >
-            <ReleaseTable items={filtered} onSelect={guardedSelectRelease} />
+            <ReleaseTable
+              items={filtered}
+              onSelect={guardedSelectRelease}
+              onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
+              interactionLocked={isShelfTransitioning}
+            />
           </div>
         )}
       </div>

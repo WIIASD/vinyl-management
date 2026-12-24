@@ -1124,7 +1124,13 @@ export function ShowcaseApp() {
                               captionMode="showcase"
                             />
                           ) : (
-                            <ReleaseTable items={group.items} onSelect={guardedSelectRelease} showcase />
+                            <ReleaseTable
+                              items={group.items}
+                              onSelect={guardedSelectRelease}
+                              onPrepareTransition={guardedPrepareTransition}
+                              interactionLocked={isShelfTransitioning}
+                              showcase
+                            />
                           )}
                         </section>
                       ))}
@@ -1167,6 +1173,8 @@ export function ShowcaseApp() {
                                 <ReleaseTable
                                   items={groupedSections.otherItems}
                                   onSelect={guardedSelectRelease}
+                                  onPrepareTransition={guardedPrepareTransition}
+                                  interactionLocked={isShelfTransitioning}
                                   showcase
                                 />
                               )}
@@ -1185,7 +1193,13 @@ export function ShowcaseApp() {
                       captionMode="showcase"
                     />
                   ) : (
-                    <ReleaseTable items={filtered} onSelect={guardedSelectRelease} showcase />
+                    <ReleaseTable
+                      items={filtered}
+                      onSelect={guardedSelectRelease}
+                      onPrepareTransition={guardedPrepareTransition}
+                      interactionLocked={isShelfTransitioning}
+                      showcase
+                    />
                   )}
                 </div>
               )}

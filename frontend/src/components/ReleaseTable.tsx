@@ -1,7 +1,16 @@
+import type { MouseEvent } from "react";
 import { Star } from "lucide-react";
 import { formatPct, formatUsd, valueSourceLabel } from "../lib/format";
 import { parseVinylPressing } from "../lib/vinylPressing";
-import type { FormatInfo, ReleaseValuation, SeriesMediaType } from "../types";
+import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
+import type {
+  FormatInfo,
+  PressingOverrideRecord,
+  RectSnapshot,
+  ReleaseTransitionOrigin,
+  ReleaseValuation,
+  SeriesMediaType,
+} from "../types";
 import { CoverArt } from "./CoverArt";
 
 export interface ReleaseTableItem {
@@ -14,6 +23,7 @@ export interface ReleaseTableItem {
   formats: FormatInfo[];
   thumb: string | null;
   cover_image: string | null;
+  pressing_override?: PressingOverrideRecord | null;
   series?: { name: string; media_type: SeriesMediaType } | null;
   purchase?: { retailer: string; price_usd: number } | null;
   valuation?: ReleaseValuation;
@@ -23,10 +33,46 @@ export interface ReleaseTableItem {
 interface ReleaseTableProps {
   items: ReleaseTableItem[];
   onSelect: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
+  interactionLocked?: boolean;
   showcase?: boolean;
 }
 
-export function ReleaseTable({ items, onSelect, showcase = false }: ReleaseTableProps) {
+function snapshotRect(rect: DOMRect): RectSnapshot {
+  return { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
+}
+
+export function ReleaseTable({
+  items,
+  onSelect,
+  onPrepareTransition,
+  interactionLocked = false,
+  showcase = false,
+}: ReleaseTableProps) {
+  const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, releaseId: number) => {
+    if (interactionLocked) return;
+    if (onPrepareTransition) {
+      const rowEl = e.currentTarget;
+      const coverEl = rowEl.querySelector<HTMLElement>("[data-transition-cover]");
+      const cardRect = snapshotRect(rowEl.getBoundingClientRect());
+      const coverRect = coverEl ? snapshotRect(coverEl.getBoundingClientRect()) : null;
+      if (
+        cardRect.width > 0 &&
+        cardRect.height > 0 &&
+        coverRect &&
+        coverRect.width > 0 &&
+        coverRect.height > 0
+      ) {
+        onPrepareTransition({
+          releaseId,
+          cardRect,
+          coverRect,
+        });
+      }
+    }
+    onSelect(releaseId);
+  };
+
   if (showcase) {
     return (
       <div className="overflow-x-auto">
@@ -46,16 +92,34 @@ export function ReleaseTable({ items, onSelect, showcase = false }: ReleaseTable
               return (
                 <tr
                   key={item.instance_id ?? item.release_id}
-                  onClick={() => onSelect(item.release_id)}
+                  data-release-card={item.release_id}
+                  aria-disabled={interactionLocked || undefined}
+                  onPointerEnter={() => {
+                    if (!interactionLocked) {
+                      prefetchReleaseVinylTextures(
+                        item.formats,
+                        item.pressing_override,
+                        item.release_id,
+                      );
+                    }
+                  }}
+                  onClick={(e) => handleRowClick(e, item.release_id)}
                   className="cursor-pointer transition hover:bg-[rgba(242,236,225,0.035)]"
                 >
                   <td className="py-2.5 pl-1 pr-3">
                     <div className="flex items-center gap-3">
-                      <CoverArt
-                        src={item.thumb || item.cover_image}
-                        title={item.title}
-                        className="h-9 w-9 shrink-0 rounded-[1.5px] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
-                      />
+                      <div
+                        data-transition-cover
+                        className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[1.5px] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                      >
+                        <div data-transition-cover-media className="h-full w-full">
+                          <CoverArt
+                            src={item.thumb || item.cover_image}
+                            title={item.title}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      </div>
                       <div className="min-w-0">
                         <div className="max-w-[360px] truncate font-serif text-[15.5px] leading-snug text-[#f2ece1]">
                           {item.title}
@@ -111,16 +175,34 @@ export function ReleaseTable({ items, onSelect, showcase = false }: ReleaseTable
             return (
               <tr
                 key={item.instance_id ?? item.release_id}
-                onClick={() => onSelect(item.release_id)}
+                data-release-card={item.release_id}
+                aria-disabled={interactionLocked || undefined}
+                onPointerEnter={() => {
+                  if (!interactionLocked) {
+                    prefetchReleaseVinylTextures(
+                      item.formats,
+                      item.pressing_override,
+                      item.release_id,
+                    );
+                  }
+                }}
+                onClick={(e) => handleRowClick(e, item.release_id)}
                 className="cursor-pointer transition hover:bg-[rgba(242,236,225,0.035)]"
               >
                 <td className="py-2.5 pl-1 pr-3">
                   <div className="flex items-center gap-3">
-                    <CoverArt
-                      src={item.thumb || item.cover_image}
-                      title={item.title}
-                      className="h-9 w-9 shrink-0 rounded-[1.5px] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
-                    />
+                    <div
+                      data-transition-cover
+                      className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[1.5px] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                    >
+                      <div data-transition-cover-media className="h-full w-full">
+                        <CoverArt
+                          src={item.thumb || item.cover_image}
+                          title={item.title}
+                          className="h-full w-full"
+                        />
+                      </div>
+                    </div>
                     <div className="min-w-0">
                       <div className="max-w-[340px] truncate font-serif text-[15.5px] leading-snug text-[#f2ece1]">
                         {item.title}
