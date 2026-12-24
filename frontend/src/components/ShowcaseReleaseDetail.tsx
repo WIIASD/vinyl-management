@@ -236,6 +236,9 @@ export function ShowcaseReleaseDetail({
 
   const pageRootRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
+  const stageColumnRef = useRef<HTMLDivElement>(null);
+  const mobileSheetRef = useRef<HTMLDivElement>(null);
+  const mobileStackSnapRef = useRef<{ stageTop: number; sheetTop: number | null } | null>(null);
   const vinylStageRef = useRef<VinylStageHandle>(null);
   const prevActiveDiscIdxRef = useRef(-1);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
@@ -303,8 +306,8 @@ export function ShowcaseReleaseDetail({
     sheetOpen || (isDiscFocused && (isClosing || siblingExitDir !== null));
 
   const focusedStageClearPx = chromeCollapsed
-    ? Math.ceil(phys.baseH * stageScale) + 64
-    : Math.ceil(phys.baseH * stageScale) + (viewportWidth >= 768 ? 196 : 224);
+    ? Math.ceil(phys.baseH * stageScale) + 54
+    : Math.ceil(phys.baseH * stageScale) + (viewportWidth >= 768 ? 216 : 210);
 
   useEffect(() => {
     onDiscFocusChange?.(chromeCollapsed);
@@ -339,8 +342,75 @@ export function ShowcaseReleaseDetail({
     previewAudio.isPlaying && playingTrackLoc?.discIdx === shownDiscIdx,
   );
 
+  const captureMobileStackSnapshot = useCallback(() => {
+    if (
+      typeof window === "undefined" ||
+      window.innerWidth >= 1024 ||
+      prefersReducedMotion() ||
+      !stageColumnRef.current
+    ) {
+      return;
+    }
+    mobileStackSnapRef.current = {
+      stageTop: stageColumnRef.current.getBoundingClientRect().top,
+      sheetTop: mobileSheetRef.current ? mobileSheetRef.current.getBoundingClientRect().top : null,
+    };
+  }, []);
+
+  const handlePortalFlightChange = useCallback(
+    (active: boolean) => {
+      if (!active) {
+        captureMobileStackSnapshot();
+      }
+      setPortalFlightActive(active);
+    },
+    [captureMobileStackSnapshot],
+  );
+
+  useLayoutEffect(() => {
+    if (!sheetOpen || typeof window === "undefined" || window.innerWidth >= 1024) return;
+    const scroller = pageRootRef.current?.closest<HTMLElement>(
+      '[data-testid="layout-overlay-scroll"]',
+    );
+    if (scroller) {
+      scroller.scrollTop = 0;
+    }
+  }, [sheetOpen]);
+
+  useLayoutEffect(() => {
+    const snap = mobileStackSnapRef.current;
+    mobileStackSnapRef.current = null;
+    if (
+      !snap ||
+      typeof window === "undefined" ||
+      window.innerWidth >= 1024 ||
+      prefersReducedMotion()
+    ) {
+      return;
+    }
+    const animateFlip = (el: HTMLElement | null, prevTop: number) => {
+      if (!el || typeof el.animate !== "function") return;
+      const nextTop = el.getBoundingClientRect().top;
+      const dy = prevTop - nextTop;
+      if (Math.abs(dy) < 2 || Math.abs(dy) > 460) return;
+      el.getAnimations?.().forEach((a) => a.cancel());
+      el.animate(
+        [
+          { transform: `translate3d(0, ${dy}px, 0)` },
+          { transform: "translate3d(0, 0, 0)" },
+        ],
+        { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    };
+    animateFlip(stageColumnRef.current, snap.stageTop);
+    if (snap.sheetTop !== null && sheetOpen) {
+      animateFlip(mobileSheetRef.current, snap.sheetTop);
+    }
+  }, [sheetOpen, shownDiscIdx, showAllTracks]);
+
   const handleTrackPlay = useCallback(
     (track: TrackItem) => {
+      captureMobileStackSnapshot();
       const { discIdx, face } = resolveTrackDiscAndSide(track, pressing.discs.length);
       setPlayingTrackLoc({ discIdx, face });
       setDiscSelection({ releaseId, idx: discIdx });
@@ -348,11 +418,12 @@ export function ShowcaseReleaseDetail({
       setShowAllTracks(false);
       setDiscFace(face);
     },
-    [pressing.discs.length, releaseId],
+    [captureMobileStackSnapshot, pressing.discs.length, releaseId],
   );
 
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
+      captureMobileStackSnapshot();
       if (nextIdx === -1) {
         setDiscSelection({ releaseId, idx: -1 });
         setDiscFace("front");
@@ -373,7 +444,7 @@ export function ShowcaseReleaseDetail({
         );
       }
     },
-    [releaseId, previewAudio.playingKey, playingTrackLoc],
+    [captureMobileStackSnapshot, releaseId, previewAudio.playingKey, playingTrackLoc],
   );
 
   useEffect(() => {
@@ -864,11 +935,14 @@ export function ShowcaseReleaseDetail({
   const renderDiscSwitcher = (mode: "inline" | "focused") => {
     if (pressing.discs.length <= 1) return null;
     if (mode === "inline" && discSides.length === 0) return null;
+    const isFocusedSwitcher = mode === "focused";
     return (
       <div
         role="group"
-        aria-label={mode === "focused" ? "Switch active disc" : "Filter tracklist by disc"}
-        className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        aria-label={isFocusedSwitcher ? "Switch active disc" : "Filter tracklist by disc"}
+        className={`flex items-center overflow-x-auto pb-0.5 ${
+          isFocusedSwitcher ? "gap-1" : "gap-1.5"
+        }`}
       >
         {pressing.discs.map((disc, idx) => {
           const selected = !showAllTracks && shownDiscIdx === idx;
@@ -879,14 +953,18 @@ export function ShowcaseReleaseDetail({
               aria-pressed={selected}
               data-tracklist-lp={idx}
               onClick={() => {
-                if (mode === "focused") {
+                if (isFocusedSwitcher) {
                   handleSelectDisc(idx);
                 } else {
                   setPreviewDiscIdx(idx);
                   setShowAllTracks(false);
                 }
               }}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border px-2 py-1 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+              className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
+                isFocusedSwitcher
+                  ? "gap-1 px-1.5 py-1 text-[9.5px]"
+                  : "gap-1.5 px-2 py-1 text-[9.8px]"
+              } ${
                 selected
                   ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
                   : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
@@ -901,8 +979,15 @@ export function ShowcaseReleaseDetail({
           <button
             type="button"
             aria-pressed={showAllTracks}
-            onClick={() => setShowAllTracks(true)}
-            className={`inline-flex shrink-0 items-center rounded-[2px] border px-2 py-1 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+            onClick={() => {
+              if (isFocusedSwitcher) {
+                captureMobileStackSnapshot();
+              }
+              setShowAllTracks(true);
+            }}
+            className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
+              isFocusedSwitcher ? "px-1.5 py-1 text-[9.5px]" : "px-2 py-1 text-[9.8px]"
+            } ${
               showAllTracks
                 ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
                 : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
@@ -942,9 +1027,43 @@ export function ShowcaseReleaseDetail({
     );
   };
 
+  const mobileFlipButton = (
+    <button
+      type="button"
+      aria-label={`Flip to ${otherSideLabel}`}
+      disabled={isFocusedDiscPlaying}
+      onClick={() => {
+        if (isFocusedDiscPlaying) return;
+        setDiscFace((cur) => (cur === "front" ? "back" : "front"));
+      }}
+      title={
+        isFocusedDiscPlaying
+          ? "Pause preview before flipping disc"
+          : `Flip disc to ${otherSideLabel}`
+      }
+      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.3)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      <RotateCw className="h-3 w-3" />
+      <span>{otherSideLabel}</span>
+    </button>
+  );
+
+  const mobileCloseButton = (
+    <button
+      type="button"
+      aria-label="Close tracklist sheet"
+      onClick={() => handleSelectDisc(-1)}
+      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.35)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.85)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+    >
+      <X className="h-3 w-3" />
+      Put Back
+    </button>
+  );
+
   return (
     <div
       ref={pageRootRef}
+      data-mobile-sheet-open={sheetOpen ? "true" : undefined}
       className="relative min-h-full overflow-x-clip"
       style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
     >
@@ -981,10 +1100,14 @@ export function ShowcaseReleaseDetail({
       />
 
       <div
-        className={`relative z-10 mx-auto flex min-h-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+        className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+          sheetOpen ? "min-h-0 flex-1" : ""
+        } ${
           chromeCollapsed
-            ? "px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-6 sm:px-8 sm:pt-6 lg:pb-14"
-            : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
+            ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
+            : sheetOpen
+              ? "px-4 pb-5 pt-4 sm:px-8 sm:pt-6 lg:pb-14"
+              : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
         } ${pageExitClass}`}
       >
         <div
@@ -1047,12 +1170,17 @@ export function ShowcaseReleaseDetail({
           </div>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0">
+        <div
+          className={
+            sheetOpen
+              ? "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:grid lg:grid-cols-[47%_53%] lg:items-stretch lg:justify-start lg:gap-0"
+              : "grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0"
+          }
+        >
           <div
-            className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] lg:sticky lg:self-start lg:pr-8 ${
-              chromeCollapsed
-                ? "gap-0 pt-2 lg:top-8 lg:gap-5 lg:pt-12"
-                : "gap-5 pt-4 lg:top-8 lg:pt-12"
+            ref={stageColumnRef}
+            className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] lg:sticky lg:top-8 lg:self-start lg:pr-8 lg:pt-12 ${
+              sheetOpen ? "shrink-0 gap-0 pt-0 lg:gap-5" : "gap-5 pt-4"
             }`}
           >
             <VinylStage
@@ -1079,11 +1207,102 @@ export function ShowcaseReleaseDetail({
               animateMetaClass={metaAnimClass}
               focusedMode={sheetOpen}
               isPlayingPreview={previewAudio.isPlaying}
-              onPortalFlightChange={setPortalFlightActive}
+              onPortalFlightChange={handlePortalFlightChange}
             />
           </div>
 
-          <div className="relative flex flex-col lg:pl-12 lg:pt-6">
+          {sheetOpen && shownDisc && (
+            <div
+              ref={mobileSheetRef}
+              role="region"
+              aria-label="Focused disc tracklist"
+              data-testid="mobile-disc-tracklist-sheet"
+              style={
+                {
+                  ...mobileSheetGradientStyle,
+                  "--focused-stage-clear": `${focusedStageClearPx}px`,
+                } as CSSProperties
+              }
+              className="mobile-disc-sheet mobile-sheet-enter flex min-h-0 w-full max-w-[560px] flex-initial flex-col overflow-hidden rounded-[4px] border border-[rgba(246,241,232,0.14)] border-t-2 border-t-[var(--detail-accent)] bg-[#15120f] shadow-[0_18px_40px_rgba(0,0,0,0.52)] lg:hidden"
+            >
+              <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-3.5 pb-2.5 pt-2.5">
+                {pressing.discs.length <= 1 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                        <VinylDiscSvg
+                          disc={shownDisc}
+                          uid={`${releaseId}-${shownDiscIdx}-sheet`}
+                          coverSrc={coverSrc}
+                          mini
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--detail-accent)]">
+                          <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                          {shownSidesLabel && (
+                            <span className="shrink-0">· Side {shownSidesLabel}</span>
+                          )}
+                        </div>
+                        <div className="truncate font-serif text-[14.5px] leading-tight text-[#f6f1e8]">
+                          {shownDisc.label}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {mobileFlipButton}
+                      {mobileCloseButton}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                          <VinylDiscSvg
+                            disc={shownDisc}
+                            uid={`${releaseId}-${shownDiscIdx}-sheet`}
+                            coverSrc={coverSrc}
+                            mini
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                            <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                            {shownSidesLabel && (
+                              <span className="shrink-0">· Side {shownSidesLabel}</span>
+                            )}
+                            <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
+                              · {release.title}
+                            </span>
+                          </div>
+                          <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
+                            {shownDisc.label}
+                          </div>
+                        </div>
+                      </div>
+                      {mobileCloseButton}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
+                      {mobileFlipButton}
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4 pt-2.5">
+                {renderTracklistBody()}
+              </div>
+            </div>
+          )}
+
+          <div
+            className={
+              hideOverviewForFocus
+                ? "hidden lg:relative lg:flex lg:flex-col lg:pl-12 lg:pt-6"
+                : "relative flex flex-col lg:pl-12 lg:pt-6"
+            }
+          >
             <span
               key={`divider-${releaseId}`}
               aria-hidden="true"
@@ -1354,79 +1573,6 @@ export function ShowcaseReleaseDetail({
         </div>
       </div>
 
-      {sheetOpen && shownDisc && (
-        <div
-          role="region"
-          aria-label="Focused disc tracklist"
-          data-testid="mobile-disc-tracklist-sheet"
-          style={
-            {
-              ...mobileSheetGradientStyle,
-              "--focused-stage-clear": `${focusedStageClearPx}px`,
-            } as CSSProperties
-          }
-          className="mobile-disc-sheet mobile-sheet-enter fixed inset-x-0 bottom-0 z-[60] flex flex-col rounded-t-[4px] border-t-2 border-t-[var(--detail-accent)] bg-[#15120f] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-14px_36px_rgba(0,0,0,0.52)] lg:hidden"
-        >
-          <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-4 pb-2.5 pt-2.5">
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
-                  <VinylDiscSvg
-                    disc={shownDisc}
-                    uid={`${releaseId}-${shownDiscIdx}-sheet`}
-                    coverSrc={coverSrc}
-                    mini
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                    <span className="shrink-0">LP {shownDiscIdx + 1}</span>
-                    {shownSidesLabel && <span className="shrink-0">· Side {shownSidesLabel}</span>}
-                    <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
-                      · {release.title}
-                    </span>
-                  </div>
-                  <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
-                    {shownDisc.label}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Close tracklist sheet"
-                onClick={() => handleSelectDisc(-1)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.35)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.85)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-              >
-                <X className="h-3 w-3" />
-                Put Back
-              </button>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
-              <button
-                type="button"
-                disabled={isFocusedDiscPlaying}
-                onClick={() => {
-                  if (isFocusedDiscPlaying) return;
-                  setDiscFace((cur) => (cur === "front" ? "back" : "front"));
-                }}
-                title={
-                  isFocusedDiscPlaying
-                    ? "Pause preview before flipping disc"
-                    : `Flip disc to ${otherSideLabel}`
-                }
-                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.3)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <RotateCw className="h-3 w-3" />
-                Flip to {otherSideLabel}
-              </button>
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-3">
-            {renderTracklistBody()}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
