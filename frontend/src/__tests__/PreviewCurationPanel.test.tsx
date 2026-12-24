@@ -470,6 +470,7 @@ describe("PreviewCurationPanel", () => {
     await user.click(screen.getByRole("button", { name: /Search Songs/i }));
     await waitFor(() => expect(searchSongsSpy).toHaveBeenCalledTimes(1));
     expect(screen.getByText("Track Alpha (Single)")).toBeInTheDocument();
+    expect(screen.getByText("Artist X")).toBeInTheDocument();
 
     // Preview candidate inline with distinct key, then click Use
     await user.click(screen.getByRole("button", { name: "Preview Track Alpha (Single)" }));
@@ -481,6 +482,7 @@ describe("PreviewCurationPanel", () => {
         preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/alpha.m4a",
         itunes_track_id: 9001,
         matched_title: "Track Alpha (Single)",
+        matched_artist: "Artist X",
       }),
     );
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
@@ -750,6 +752,8 @@ describe("PreviewCurationPanel", () => {
     expect(getTracksSpy).toHaveBeenCalledTimes(callsAfterSelect);
     expect(screen.getByText("Bonus OST · Composer A · JP")).toBeInTheDocument();
     expect(screen.getByText("→ Track Two Digital")).toBeInTheDocument();
+    expect(screen.getByText("→ Track Three")).toBeInTheDocument();
+    expect(screen.getAllByText("by Composer A")).toHaveLength(2);
     expect(screen.getByText("AI")).toBeInTheDocument();
     expect(screen.getByText("$0.0012")).toBeInTheDocument();
     expect(onToast).toHaveBeenCalledWith("AI draft ready: 2 proposed matches to review");
@@ -1059,5 +1063,135 @@ describe("PreviewCurationPanel", () => {
     await waitFor(() => expect(screen.getByText("→ Dream Lantern")).toBeInTheDocument());
     expect(screen.getByText("AI")).toBeInTheDocument();
     expect(screen.queryByText(/→ zenzenzense/i)).not.toBeInTheDocument();
+  });
+
+  it("strips Various / Various Artists from default search query and shows matched_artist in Track Tryout and draft report", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const compStatus: PreviewStatusResponse = {
+      ...SAMPLE_STATUS,
+      total_releases: 2,
+      unmatched_releases: 2,
+      partial_releases: 0,
+      matched_releases: 0,
+      ai_assist: {
+        running: false,
+        release_id: 301,
+        release_title: "Compilation Vol. 1",
+        phase: "done",
+        step_message: "Ready to review: 1 proposed match(es)",
+        merge: false,
+        matched_before: 0,
+        matched_now: 1,
+        total_tracks: 1,
+        itunes_calls: 1,
+        max_itunes_calls: 28,
+        llm_calls: 0,
+        cost_usd: 0,
+        discovered_albums: ["Compilation Vol. 1"],
+        proposed_matches: [
+          {
+            track_index: 0,
+            position: "A1",
+            track_title: "Opening Cut",
+            preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/open.m4a",
+            itunes_track_id: 501,
+            matched_title: "Opening Cut",
+            matched_artist: "Guest Performer",
+            match_score: 0.95,
+            source_album_id: 801,
+            source_album_name: "Compilation Vol. 1",
+            source_artist_name: "Various Artists",
+            storefront: "us",
+            match_source: "deterministic",
+          },
+        ],
+        logs: [],
+        last_error: null,
+        started_at: "2026-12-23T02:00:00Z",
+        finished_at: "2026-12-23T02:00:02Z",
+      },
+      releases: [
+        {
+          release_id: 301,
+          title: "Compilation Vol. 1",
+          artists: ["Various Artists"],
+          track_count: 1,
+          matched_tracks: 1,
+          status: "unmatched",
+          itunes_collection_id: null,
+          itunes_collection_name: null,
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: null,
+        },
+        {
+          release_id: 302,
+          title: "Anthology Two",
+          artists: ["Various"],
+          track_count: 1,
+          matched_tracks: 0,
+          status: "unmatched",
+          itunes_collection_id: null,
+          itunes_collection_name: null,
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: null,
+        },
+      ],
+    };
+
+    vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue({
+      release_id: 301,
+      meta: {
+        release_id: 301,
+        status: "matched",
+        provider: "itunes",
+        itunes_collection_id: 801,
+        itunes_collection_name: "Compilation Vol. 1",
+        storefront: "us",
+        matched_tracks: 1,
+        total_tracks: 1,
+        manual: true,
+        checked_at: "2026-12-23T02:00:00Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "Opening Cut",
+          duration: "2:55",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/open.m4a",
+          matched_title: "Opening Cut",
+          matched_artist: "Track Tryout Artist",
+          match_score: 0.99,
+        },
+      ],
+    });
+
+    const user = userEvent.setup();
+    render(
+      <PreviewCurationPanel
+        status={compStatus}
+        onStatusUpdated={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    const searchInput = screen.getByPlaceholderText(
+      "Search iTunes or paste Apple Music album URL / ID...",
+    );
+    await waitFor(() => expect(searchInput).toHaveValue("Compilation Vol. 1"));
+
+    // Draft report prefers matched_artist over source_artist_name
+    expect(screen.getByText("by Guest Performer")).toBeInTheDocument();
+    // Track Tryout displays matched_artist even when titles match
+    expect(screen.getByText("by Track Tryout Artist")).toBeInTheDocument();
+
+    // Switching to "Various" release strips "Various" too
+    await user.click(screen.getByText("Anthology Two"));
+    await waitFor(() => expect(searchInput).toHaveValue("Anthology Two"));
   });
 });

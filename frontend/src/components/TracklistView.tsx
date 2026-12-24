@@ -1,8 +1,10 @@
 import { Loader2, Pause, Play } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { DiscSideGroup } from "../lib/vinylPressing";
 import { formatPreviewTime, type TrackPreviewState } from "../lib/useTrackPreviewAudio";
 import type { TrackItem } from "../types";
+
+const UNAVAILABLE_TIP_TIMEOUT_MS = 2800;
 
 interface TracklistViewProps {
   mode: "sides" | "flat";
@@ -27,21 +29,67 @@ export function TracklistView({
   showMatchMeta = false,
   renderTrackActions,
 }: TracklistViewProps) {
+  const [unavailableTipKey, setUnavailableTipKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (preview?.playingKey) {
+      setUnavailableTipKey(null);
+    }
+  }, [preview?.playingKey]);
+
+  useEffect(() => {
+    if (unavailableTipKey === null) return;
+    const timer = window.setTimeout(() => {
+      setUnavailableTipKey(null);
+    }, UNAVAILABLE_TIP_TIMEOUT_MS);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setUnavailableTipKey(null);
+      }
+    };
+    const onOutside = (e: Event) => {
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        (target.closest("[data-preview-unavailable]") ||
+          target.closest("[data-preview-unavailable-tip]"))
+      ) {
+        return;
+      }
+      setUnavailableTipKey(null);
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("click", onOutside);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("click", onOutside);
+    };
+  }, [unavailableTipKey]);
+
   const rowGridCols = renderTrackActions
     ? "grid-cols-[26px_28px_minmax(0,1fr)_auto_auto]"
     : "grid-cols-[26px_28px_minmax(0,1fr)_auto]";
 
   const renderRow = (t: TrackItem, key: string, trackIndex: number) => {
     const hasPreview = Boolean(preview && t.preview_url);
+    const isUnavailable = Boolean(preview && t.type !== "heading" && !t.preview_url);
+    const showUnavailableTip = isUnavailable && unavailableTipKey === key;
     const isActive = Boolean(preview && preview.playingKey === key);
     const isPlaying = isActive && Boolean(preview?.isPlaying);
     const isLoading = isActive && Boolean(preview?.isLoading);
     const isError = Boolean(preview && preview.errorKey === key);
-    const showDiffMeta = Boolean(
-      showMatchMeta &&
-        t.preview_url &&
-        t.matched_title &&
+    const titleDiffers = Boolean(
+      t.matched_title &&
         t.matched_title.trim().toLowerCase() !== t.title.trim().toLowerCase(),
+    );
+    const matchedArtist = t.matched_artist?.trim() || "";
+    const showAttribution = Boolean(
+      showMatchMeta && t.preview_url && (matchedArtist || titleDiffers),
     );
     const isAiMatch = t.match_score === 0.92 || t.match_score === 0.8;
 
@@ -56,7 +104,7 @@ export function TracklistView({
             : "text-[rgba(246,241,232,0.92)]"
         }`}
       >
-        <div className="flex h-6 w-6 items-center justify-center">
+        <div className="relative flex h-6 w-6 items-center justify-center">
           {hasPreview && preview && t.preview_url ? (
             <button
               type="button"
@@ -70,7 +118,10 @@ export function TracklistView({
                     ? "Pause 30s preview"
                     : "Play 30s preview"
               }
-              onClick={() => preview.toggleTrack(key, t.preview_url!, t.title)}
+              onClick={() => {
+                setUnavailableTipKey(null);
+                preview.toggleTrack(key, t.preview_url!, t.title);
+              }}
               className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.94] ${
                 isActive
                   ? "border-[var(--detail-accent,var(--accent))] bg-[var(--detail-accent,var(--accent))] text-[#15120f]"
@@ -85,6 +136,29 @@ export function TracklistView({
                 <Play className="ml-0.5 h-3 w-3 fill-current" />
               )}
             </button>
+          ) : isUnavailable ? (
+            <>
+              <button
+                type="button"
+                aria-disabled="true"
+                data-preview-unavailable="true"
+                aria-label={`${t.title} — preview not available`}
+                title="Preview not available"
+                onClick={() => setUnavailableTipKey((prev) => (prev === key ? null : key))}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[rgba(246,241,232,0.10)] bg-[rgba(15,12,10,0.18)] text-[rgba(246,241,232,0.24)] transition hover:border-[rgba(246,241,232,0.22)] hover:text-[rgba(246,241,232,0.45)]"
+              >
+                <Play className="ml-0.5 h-3 w-3 fill-current" />
+              </button>
+              {showUnavailableTip && (
+                <div
+                  role="status"
+                  data-preview-unavailable-tip
+                  className="pointer-events-none absolute left-7 top-1/2 z-30 -translate-y-1/2 whitespace-nowrap rounded-[3px] border border-[rgba(246,241,232,0.22)] bg-[#1c1815] px-2.5 py-1 font-mono text-[10.5px] text-[rgba(246,241,232,0.88)] shadow-[0_6px_18px_rgba(0,0,0,0.55)]"
+                >
+                  Preview not available
+                </div>
+              )}
+            </>
           ) : null}
         </div>
         <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
@@ -98,9 +172,14 @@ export function TracklistView({
           >
             {t.title}
           </div>
-          {showDiffMeta && (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[10px] leading-tight text-[rgba(246,241,232,0.52)]">
-              <span className="truncate">→ {t.matched_title}</span>
+          {showAttribution && (
+            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] leading-tight text-[rgba(246,241,232,0.52)]">
+              {titleDiffers && <span className="truncate">→ {t.matched_title}</span>}
+              {matchedArtist && (
+                <span className="truncate text-[rgba(246,241,232,0.74)]">
+                  by {matchedArtist}
+                </span>
+              )}
               {isAiMatch && (
                 <span className="shrink-0 rounded-[2px] border border-accent/45 bg-accent/15 px-1 py-px text-[9px] font-medium uppercase tracking-[0.05em] text-accent">
                   AI

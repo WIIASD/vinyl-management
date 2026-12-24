@@ -15,10 +15,12 @@ export interface TrackPreviewState {
 
 const FADE_IN_MS = 420;
 const FADE_RESUME_MS = 300;
-const FADE_OUT_PAUSE_MS = 260;
-const FADE_OUT_SWITCH_MS = 220;
-const FADE_OUT_STOP_MS = 200;
+const FADE_OUT_PAUSE_MS = 280;
+const FADE_OUT_SWITCH_MS = 260;
+const FADE_OUT_STOP_MS = 320;
 const END_TAIL_FADE_SECONDS = 1.2;
+
+const detachedFadeCleanups = new Map<HTMLAudioElement, () => void>();
 
 function nowMs(): number {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -119,6 +121,41 @@ function animateAudioVolume(
   };
 }
 
+function detachAndFadeOutAudio(audio: HTMLAudioElement, durationMs: number): void {
+  if (audio.paused) {
+    hardDiscardAudio(audio);
+    return;
+  }
+  if (detachedFadeCleanups.has(audio)) return;
+
+  let finished = false;
+  let cancelFade: (() => void) | null = null;
+  let fallbackTimer: number | null = null;
+
+  const cleanup = () => {
+    if (finished) return;
+    finished = true;
+    if (fallbackTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+    cancelFade?.();
+    cancelFade = null;
+    detachedFadeCleanups.delete(audio);
+    hardDiscardAudio(audio);
+  };
+
+  detachedFadeCleanups.set(audio, cleanup);
+  const startVol = getSafeVolume(audio);
+  cancelFade = animateAudioVolume(audio, startVol, 0, durationMs, {
+    easeOut: false,
+    onDone: cleanup,
+  });
+  if (!finished && typeof window !== "undefined") {
+    fallbackTimer = window.setTimeout(cleanup, durationMs + 250);
+  }
+}
+
 export function formatPreviewTime(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
   const mins = Math.floor(safe / 60);
@@ -135,7 +172,6 @@ export function useTrackPreviewAudio(
   const cancelActiveFadeRef = useRef<(() => void) | null>(null);
   const fadeTokenRef = useRef(0);
   const isFadingOutRef = useRef(false);
-  const outgoingCleanupsRef = useRef<Set<() => void>>(new Set());
 
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [playingTitle, setPlayingTitle] = useState<string | null>(null);
@@ -152,29 +188,6 @@ export function useTrackPreviewAudio(
     isFadingOutRef.current = false;
   }, []);
 
-  const fadeOutAndDiscard = useCallback((audio: HTMLAudioElement, durationMs: number) => {
-    if (audio.paused) {
-      hardDiscardAudio(audio);
-      return;
-    }
-    let finished = false;
-    let cancelFade: (() => void) | null = null;
-    const cleanup = () => {
-      if (finished) return;
-      finished = true;
-      cancelFade?.();
-      cancelFade = null;
-      outgoingCleanupsRef.current.delete(cleanup);
-      hardDiscardAudio(audio);
-    };
-    outgoingCleanupsRef.current.add(cleanup);
-    const startVol = getSafeVolume(audio);
-    cancelFade = animateAudioVolume(audio, startVol, 0, durationMs, {
-      easeOut: false,
-      onDone: cleanup,
-    });
-  }, []);
-
   const stop = useCallback(
     (immediate = false) => {
       cancelActiveFade();
@@ -182,13 +195,13 @@ export function useTrackPreviewAudio(
       if (audio) {
         if (!immediate && !audio.paused) {
           audioRef.current = null;
-          fadeOutAndDiscard(audio, FADE_OUT_STOP_MS);
+          detachAndFadeOutAudio(audio, FADE_OUT_STOP_MS);
         } else {
           hardDiscardAudio(audio);
         }
       }
       if (immediate) {
-        for (const cleanup of Array.from(outgoingCleanupsRef.current)) {
+        for (const cleanup of Array.from(detachedFadeCleanups.values())) {
           cleanup();
         }
       }
@@ -200,7 +213,7 @@ export function useTrackPreviewAudio(
       setCurrentTime(0);
       setDuration(30);
     },
-    [cancelActiveFade, fadeOutAndDiscard],
+    [cancelActiveFade],
   );
 
   const createAudio = useCallback((): HTMLAudioElement | null => {
@@ -213,7 +226,12 @@ export function useTrackPreviewAudio(
       if (activeKeyRef.current !== null) setIsLoading(true);
     });
     audio.addEventListener("playing", () => {
-      if (audioRef.current !== audio) return;
+      if (audioRef.current !== audio) {
+        if (!detachedFadeCleanups.has(audio)) {
+          hardDiscardAudio(audio);
+        }
+        return;
+      }
       if (activeKeyRef.current === null || isFadingOutRef.current) return;
       setIsLoading(false);
       setIsPlaying(true);
@@ -362,7 +380,7 @@ export function useTrackPreviewAudio(
       let audio: HTMLAudioElement | null = null;
       if (prev && !prev.paused) {
         audioRef.current = null;
-        fadeOutAndDiscard(prev, FADE_OUT_SWITCH_MS);
+        detachAndFadeOutAudio(prev, FADE_OUT_SWITCH_MS);
         audio = createAudio();
       } else if (prev) {
         audio = prev;
@@ -396,7 +414,7 @@ export function useTrackPreviewAudio(
         });
       }
     },
-    [cancelActiveFade, createAudio, fadeOutAndDiscard],
+    [cancelActiveFade, createAudio],
   );
 
   // Fade out playback when switching releases or closing overlay
@@ -410,21 +428,17 @@ export function useTrackPreviewAudio(
   }, [isClosing, stop]);
 
   useEffect(() => {
-    const outgoingSet = outgoingCleanupsRef.current;
     return () => {
       fadeTokenRef.current += 1;
       cancelActiveFadeRef.current?.();
       cancelActiveFadeRef.current = null;
       isFadingOutRef.current = false;
-      for (const cleanup of Array.from(outgoingSet)) {
-        cleanup();
-      }
       const audio = audioRef.current;
-      if (audio) {
-        hardDiscardAudio(audio);
-      }
       audioRef.current = null;
       activeKeyRef.current = null;
+      if (audio) {
+        detachAndFadeOutAudio(audio, FADE_OUT_STOP_MS);
+      }
     };
   }, []);
 

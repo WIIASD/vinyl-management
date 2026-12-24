@@ -67,10 +67,13 @@ function defaultStorefrontFor(rel: PreviewReleaseOverview): PreviewStorefront {
   return "us";
 }
 
+const GENERIC_ARTIST_RE = /^various(?:\s+artists)?$/i;
+
 function defaultSearchQueryFor(rel: PreviewReleaseOverview): string {
   const cleanTitle = rel.title.split(" = ")[0].trim();
   const rawArtist = rel.artists[0] ?? "";
-  const cleanArtist = rawArtist.replace(/\s*\(\d+\)\s*$/, "").trim();
+  const strippedArtist = rawArtist.replace(/\s*\(\d+\)\s*$/, "").trim();
+  const cleanArtist = GENERIC_ARTIST_RE.test(strippedArtist) ? "" : strippedArtist;
   return [cleanTitle, cleanArtist].filter(Boolean).join(" ").trim();
 }
 
@@ -627,6 +630,7 @@ export function PreviewCurationPanel({
           preview_url: cand.preview_url,
           itunes_track_id: cand.track_id,
           matched_title: cand.track_name,
+          matched_artist: cand.artist_name,
         },
       );
       setSelectedMeta(res.meta);
@@ -1367,21 +1371,35 @@ export function PreviewCurationPanel({
                                 <span className="w-7 shrink-0 font-mono text-[10px] text-dim tabular-nums">
                                   {item.position || `#${item.track_index + 1}`}
                                 </span>
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate text-xs text-ink">
-                                    {item.track_title}
-                                  </div>
-                                  {item.matched_title && (
-                                    <div className="flex items-center gap-1.5 truncate font-mono text-[10px] text-muted">
-                                      <span className="truncate">→ {item.matched_title}</span>
-                                      {item.match_source === "ai" && (
-                                        <span className="shrink-0 rounded-[2px] border border-accent/45 bg-accent/10 px-1 py-px text-[8.5px] uppercase tracking-[0.06em] text-accent">
-                                          AI
+                                {(() => {
+                                  const draftArtist = (
+                                    item.matched_artist ||
+                                    item.source_artist_name ||
+                                    ""
+                                  ).trim();
+                                  return (
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate text-xs text-ink">
+                                        {item.track_title}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] leading-tight text-muted">
+                                        <span className="truncate">
+                                          → {item.matched_title || item.track_title}
                                         </span>
-                                      )}
+                                        {draftArtist && (
+                                          <span className="truncate font-medium text-ink/90">
+                                            by {draftArtist}
+                                          </span>
+                                        )}
+                                        {item.match_source === "ai" && (
+                                          <span className="shrink-0 rounded-[2px] border border-accent/45 bg-accent/10 px-1 py-px text-[8.5px] uppercase tracking-[0.06em] text-accent">
+                                            AI
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
-                                  )}
-                                </div>
+                                  );
+                                })()}
                               </li>
                             );
                           })}
@@ -1524,13 +1542,14 @@ export function PreviewCurationPanel({
                                 <div className="truncate text-xs font-medium text-ink">
                                   {cand.track_name}
                                 </div>
-                                <div className="truncate font-mono text-[10px] text-dim tabular-nums">
+                                <div className="truncate font-mono text-[10.5px] font-medium text-accent/90">
                                   {cand.artist_name}
-                                  {cand.collection_name ? ` · ${cand.collection_name}` : ""}
+                                </div>
+                                <div className="truncate font-mono text-[10px] text-dim tabular-nums">
+                                  {cand.collection_name ? `${cand.collection_name} · ` : ""}
                                   {cand.duration_ms
-                                    ? ` · ${formatPreviewTime(cand.duration_ms / 1000)}`
+                                    ? `${formatPreviewTime(cand.duration_ms / 1000)} · `
                                     : ""}
-                                  {" · "}
                                   {cand.storefront.toUpperCase()}
                                 </div>
                               </div>
