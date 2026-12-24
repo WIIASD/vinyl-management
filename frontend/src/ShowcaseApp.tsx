@@ -14,10 +14,9 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  captureVisibleNowPlayingRect,
-  type NowPlayingBarProps,
-  NowPlayingSlot,
-} from "./components/NowPlayingBar";
+  capturePlayingDiscCircleRect,
+  FloatingVinylPuck,
+} from "./components/FloatingVinylPuck";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
@@ -38,7 +37,6 @@ import {
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useSlidingPill } from "./lib/useSlidingPill";
 import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
-import type { DiscFace } from "./lib/vinylPressing";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
 import type {
   ShowcaseCollectionData,
@@ -129,13 +127,6 @@ export function ShowcaseApp() {
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
   const [discFocused, setDiscFocused] = useState(false);
   const globalPreview = useGlobalTrackPreview();
-  const [pendingDiscFocus, setPendingDiscFocus] = useState<{
-    releaseId: number;
-    discIdx: number;
-    face: DiscFace;
-    nonce: number;
-  } | null>(null);
-  const consumePendingDiscFocus = useCallback(() => setPendingDiscFocus(null), []);
   const globalPreviewMetaRef = useRef(globalPreview.meta);
   globalPreviewMetaRef.current = globalPreview.meta;
 
@@ -236,26 +227,9 @@ export function ShowcaseApp() {
       const origin = pendingOriginRef.current;
       pendingOriginRef.current = null;
       const isAlreadyOpen = selectedReleaseIdRef.current !== null;
-      if (!isAlreadyOpen && globalPreviewMetaRef.current !== null && !prefersReducedMotion()) {
-        const handoff = captureVisibleNowPlayingRect(document);
-        globalPreview.captureFloatingToDetail?.(handoff);
-      }
       setTransitionOrigin(
         !isAlreadyOpen && origin && origin.releaseId === releaseId ? origin : null,
       );
-      setHashSilently(`#/release/${releaseId}`);
-      setOverlayState(isAlreadyOpen ? "open" : "opening");
-      setSelectedReleaseId(releaseId);
-    },
-    [setHashSilently, globalPreview.captureFloatingToDetail],
-  );
-
-  const handleOpenPlayingRelease = useCallback(
-    (releaseId: number, discIdx: number, face: DiscFace) => {
-      pendingOriginRef.current = null;
-      setTransitionOrigin(null);
-      setPendingDiscFocus({ releaseId, discIdx, face, nonce: Date.now() });
-      const isAlreadyOpen = selectedReleaseIdRef.current !== null;
       setHashSilently(`#/release/${releaseId}`);
       setOverlayState(isAlreadyOpen ? "open" : "opening");
       setSelectedReleaseId(releaseId);
@@ -265,14 +239,17 @@ export function ShowcaseApp() {
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
-    if (globalPreviewMetaRef.current !== null && !prefersReducedMotion()) {
-      const handoff = captureVisibleNowPlayingRect(
+    if (
+      globalPreviewMetaRef.current !== null &&
+      selectedReleaseIdRef.current === globalPreviewMetaRef.current.releaseId &&
+      !prefersReducedMotion()
+    ) {
+      const handoff = capturePlayingDiscCircleRect(
         overlayScrollRef.current,
         globalPreviewMetaRef.current.discIdx,
       );
       globalPreview.captureDetailToFloating?.(handoff);
     }
-    setPendingDiscFocus(null);
     setOverlayState("closing");
     setHashSilently("#/");
   }, [setHashSilently, globalPreview.captureDetailToFloating]);
@@ -680,39 +657,16 @@ export function ShowcaseApp() {
   }, [filtered, openRelease]);
 
   const backToTopVisible = showBackToTop && overlayState === "closed";
-  const showFloatingNowPlaying = Boolean(
+  const isViewingPlayingAlbum = Boolean(
+    globalPreview.meta !== null &&
+      selectedReleaseId === globalPreview.meta.releaseId &&
+      (overlayState === "opening" || overlayState === "open"),
+  );
+  const showFloatingVinylPuck = Boolean(
     globalPreview.meta !== null &&
       globalPreview.preview.playingKey !== null &&
-      (overlayState === "closed" || overlayState === "closing"),
+      !isViewingPlayingAlbum,
   );
-  const floatingBarProps: NowPlayingBarProps | null =
-    globalPreview.meta !== null && globalPreview.preview.playingKey !== null
-      ? {
-          releaseId: globalPreview.meta.releaseId,
-          discIdx: globalPreview.meta.discIdx,
-          disc: globalPreview.meta.disc,
-          sideLabel: globalPreview.meta.sideLabel,
-          coverSrc: globalPreview.meta.coverSrc,
-          preview: globalPreview.preview,
-          trackTitle:
-            globalPreview.meta.title ||
-            globalPreview.preview.playingTitle ||
-            globalPreview.meta.disc.label,
-          trackPosition: globalPreview.meta.position,
-          albumTitle: globalPreview.meta.releaseTitle,
-          accentColor: globalPreview.meta.accentColor,
-          onFocusPlayingDisc: () => {
-            if (!globalPreview.meta) return;
-            handleOpenPlayingRelease(
-              globalPreview.meta.releaseId,
-              globalPreview.meta.discIdx,
-              globalPreview.meta.face,
-            );
-          },
-          onDismiss: globalPreview.clear,
-          variant: "floating",
-        }
-      : null;
   const selectCls =
     "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
 
@@ -1391,25 +1345,18 @@ export function ShowcaseApp() {
                   setGroupBy("none");
                 }}
                 globalPreview={globalPreview}
-                initialDiscFocus={pendingDiscFocus}
-                onConsumeInitialDiscFocus={consumePendingDiscFocus}
-                onOpenPlayingRelease={handleOpenPlayingRelease}
               />
             </main>
           </div>
         )}
 
-        <div className="pointer-events-none fixed inset-x-3 bottom-[calc(14px+env(safe-area-inset-bottom,0px))] z-[28] flex justify-center sm:inset-x-4 sm:bottom-6">
-          <div className="w-full max-w-[452px]">
-            <NowPlayingSlot
-              open={showFloatingNowPlaying}
-              skipExit={overlayState === "opening" || overlayState === "open"}
-              consumeHandoff={globalPreview.consumeDetailToFloating}
-              className="pointer-events-auto"
-              barProps={floatingBarProps}
-            />
-          </div>
-        </div>
+        <FloatingVinylPuck
+          open={showFloatingVinylPuck}
+          meta={globalPreview.meta}
+          preview={globalPreview.preview}
+          onDismiss={globalPreview.clear}
+          consumeHandoff={globalPreview.consumeDetailToFloating}
+        />
 
         <button
           type="button"
@@ -1426,10 +1373,10 @@ export function ShowcaseApp() {
               el.scrollTop = 0;
             }
           }}
-          className={`back-to-top-btn fixed right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-7 ${
-            showFloatingNowPlaying
-              ? "bottom-[calc(88px+env(safe-area-inset-bottom,0px))]"
-              : "bottom-[calc(20px+env(safe-area-inset-bottom,0px))]"
+          className={`back-to-top-btn fixed right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:right-7 ${
+            showFloatingVinylPuck
+              ? "bottom-[calc(82px+env(safe-area-inset-bottom,0px))] sm:bottom-[92px]"
+              : "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] sm:bottom-7"
           } ${
             backToTopVisible
               ? "translate-y-0 opacity-100"

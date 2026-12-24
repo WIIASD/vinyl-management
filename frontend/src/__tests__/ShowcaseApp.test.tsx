@@ -841,7 +841,7 @@ describe("ShowcaseApp", () => {
     await waitFor(() => expect(backdropSlot).toBeEmptyDOMElement());
   });
 
-  it("persists playback into main-screen floating widget, docks cross-album bar on another release, jumps back, and dismisses cleanly", async () => {
+  it("persists playback into bottom-right FloatingVinylPuck across main screen and other albums, toggles pause/resume, and dismisses cleanly", async () => {
     class MockAudio {
       static instances: MockAudio[] = [];
       src = "";
@@ -898,52 +898,52 @@ describe("ShowcaseApp", () => {
       const audio = MockAudio.instances[0];
       expect(audio.paused).toBe(false);
 
-      // Close back to main screen -> audio keeps playing, floating widget appears
+      // Close back to main screen -> audio keeps playing, floating vinyl puck appears without dismiss ×
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
       await waitFor(() =>
         expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
       );
       expect(audio.paused).toBe(false);
-      const floatingBar = await screen.findByTestId("now-playing-bar-floating");
-      expect(floatingBar).toHaveAttribute("data-now-playing-release", "301");
-      expect(floatingBar).toHaveAttribute("data-now-playing-state", "playing");
-      expect(floatingBar).toHaveTextContent("Clair Obscur OST");
-      expect(floatingBar).toHaveTextContent("A1 · Lumiere");
-      expect(within(floatingBar).getByTestId("now-playing-dismiss-btn")).toBeInTheDocument();
+      const puck = await screen.findByTestId("floating-vinyl-puck");
+      expect(puck).toHaveAttribute("data-playing-release", "301");
+      expect(puck).toHaveAttribute("data-playing-disc", "0");
+      expect(puck).toHaveAttribute("data-puck-state", "playing");
+      expect(within(puck).queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
 
-      // Open Album B -> floating bar hides immediately, cross-album stage bar appears
+      // Open Album B -> Album B has NO NowPlayingBar, disc stays idle, and puck stays visible
       await user.click(screen.getByRole("button", { name: "Nier Automata" }));
       expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
-      expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument();
       expect(audio.paused).toBe(false);
-
-      const otherBar = await screen.findByTestId("now-playing-bar-stage");
-      expect(otherBar).toHaveAttribute("data-now-playing-other-album", "true");
-      expect(otherBar).toHaveAttribute("data-now-playing-release", "301");
-      expect(otherBar).toHaveTextContent("Playing · Other Album · LP 1 · Side A");
-      expect(otherBar).toHaveTextContent("Clair Obscur OST");
       expect(container.querySelector('[data-disc-idx="0"]')).toHaveAttribute(
         "data-disc-spinning",
         "idle",
       );
+      const puckOnOtherAlbum = screen.getByTestId("floating-vinyl-puck");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Click focus on cross-album bar -> jumps back to Album A & focuses LP 1
-      await user.click(within(otherBar).getByTestId("now-playing-focus-btn"));
-      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
-      await waitFor(() => expect(screen.getByTestId("disc-focus-panel")).toBeInTheDocument());
-      expect(screen.getByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2");
-
-      // Back to main screen, click Dismiss × -> stops audio and squeezes bar away
-      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
-      await waitFor(() =>
-        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
-      );
-      const floatingAgain = await screen.findByTestId("now-playing-bar-floating");
-      await user.click(within(floatingAgain).getByTestId("now-playing-dismiss-btn"));
+      // Click puck to pause -> freezes spin and shows top-right dismiss × badge
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
-      expect(floatingAgain.parentElement).toHaveAttribute("data-state", "exiting");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "paused");
+      expect(within(puckOnOtherAlbum).getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
+
+      // Click puck to resume -> hides dismiss × badge
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
+      await waitFor(() => expect(audio.paused).toBe(false));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
+      expect(
+        within(puckOnOtherAlbum).queryByTestId("floating-puck-dismiss-btn"),
+      ).not.toBeInTheDocument();
+
+      // Pause again and click dismiss × -> stops audio and squeezes puck out
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
+      await waitFor(() => expect(audio.paused).toBe(true));
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-dismiss-btn"));
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-state", "exiting");
       await waitFor(() =>
-        expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument(),
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
       );
     } finally {
       vi.unstubAllGlobals();
