@@ -41,8 +41,11 @@ import {
 import { findReleaseCardInSafeViewport } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import {
+  type AutoAdvanceEvent,
+  buildAlbumPreviewQueue,
   type GlobalTrackPreviewController,
   type NowPlayingMeta,
+  type PreviewQueueItem,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
@@ -274,14 +277,66 @@ export function ShowcaseReleaseDetail({
   }, [pressing.packaging]);
 
   const isMobileViewport = viewportWidth < 640;
+  const localQueueRef = useRef<PreviewQueueItem[]>([]);
+  const localPlayingTrackLocRef = useRef<{
+    discIdx: number;
+    face: DiscFace;
+    sideLabel: string;
+    position: string;
+    title: string;
+  } | null>(null);
+  const [localLastAutoAdvance, setLocalLastAutoAdvance] = useState<AutoAdvanceEvent | null>(null);
+  const localAutoAdvanceSeqRef = useRef(0);
+  const lastHandledAutoSeqRef = useRef(0);
+
+  const handleLocalTrackEnded = useCallback((endedKey: string) => {
+    const queue = localQueueRef.current;
+    const idx = queue.findIndex((item) => item.key === endedKey);
+    if (idx >= 0 && idx + 1 < queue.length) {
+      const nextItem = queue[idx + 1];
+      return { key: nextItem.key, url: nextItem.url, title: nextItem.title };
+    }
+    return null;
+  }, []);
+
+  const handleLocalAutoAdvanceStart = useCallback((nextKey: string) => {
+    const nextItem = localQueueRef.current.find((item) => item.key === nextKey);
+    if (!nextItem) return;
+    const prevDiscIdx = localPlayingTrackLocRef.current?.discIdx ?? null;
+    const nextLoc = {
+      discIdx: nextItem.meta.discIdx,
+      face: nextItem.meta.face,
+      sideLabel: nextItem.meta.sideLabel,
+      position: nextItem.meta.position,
+      title: nextItem.meta.title,
+    };
+    localPlayingTrackLocRef.current = nextLoc;
+    setPlayingTrackLoc(nextLoc);
+    localAutoAdvanceSeqRef.current += 1;
+    setLocalLastAutoAdvance({
+      seq: localAutoAdvanceSeqRef.current,
+      prevDiscIdx,
+      next: nextItem.meta,
+    });
+  }, []);
+
   const localPreviewAudio = useTrackPreviewAudio(
     globalPreview ? "__disabled__" : releaseId,
     globalPreview ? false : isClosing,
+    globalPreview
+      ? undefined
+      : {
+          onTrackEnded: handleLocalTrackEnded,
+          onAutoAdvanceStart: handleLocalAutoAdvanceStart,
+        },
   );
   const previewAudio = globalPreview ? globalPreview.preview : localPreviewAudio;
   useEffect(() => {
     if (!globalPreview && localPreviewAudio.playingKey === null) {
       setPlayingTrackLoc(null);
+      localPlayingTrackLocRef.current = null;
+      localQueueRef.current = [];
+      setLocalLastAutoAdvance(null);
     }
   }, [globalPreview, localPreviewAudio.playingKey]);
   const hasAnyPreview = useMemo(
@@ -442,6 +497,29 @@ export function ShowcaseReleaseDetail({
     }
   }, [sheetOpen, shownDiscIdx, showAllTracks]);
 
+  const albumPreviewQueue = useMemo(
+    () =>
+      buildAlbumPreviewQueue({
+        releaseId,
+        releaseTitle: release.title,
+        sides: allSides,
+        tracklist: release.tracklist,
+        discs: pressing.discs,
+        coverSrc: earlyCoverSrc,
+        accentColor: earlyAccentColor,
+        keyScope: releaseId,
+      }),
+    [
+      releaseId,
+      release.title,
+      allSides,
+      release.tracklist,
+      pressing.discs,
+      earlyCoverSrc,
+      earlyAccentColor,
+    ],
+  );
+
   const handleTrackPlay = useCallback(
     (track: TrackItem) => {
       captureMobileStackSnapshot();
@@ -461,15 +539,19 @@ export function ShowcaseReleaseDetail({
         accentColor: earlyAccentColor,
       };
       if (globalPreview) {
+        globalPreview.setQueue?.(albumPreviewQueue);
         globalPreview.setMeta(nextMeta);
       } else {
-        setPlayingTrackLoc({
+        localQueueRef.current = albumPreviewQueue;
+        const nextLoc = {
           discIdx,
           face,
           sideLabel,
           position: nextMeta.position,
           title: nextMeta.title,
-        });
+        };
+        localPlayingTrackLocRef.current = nextLoc;
+        setPlayingTrackLoc(nextLoc);
       }
       setDiscSelection({ releaseId, idx: discIdx });
       setPreviewDiscIdx(discIdx);
@@ -484,8 +566,42 @@ export function ShowcaseReleaseDetail({
       earlyCoverSrc,
       earlyAccentColor,
       globalPreview,
+      albumPreviewQueue,
     ],
   );
+
+  const activeAutoAdvance = globalPreview ? globalPreview.lastAutoAdvance : localLastAutoAdvance;
+  useEffect(() => {
+    const evt = activeAutoAdvance;
+    if (!evt || evt.next.releaseId !== releaseId || isClosing || siblingExitDir !== null) return;
+    if (lastHandledAutoSeqRef.current === evt.seq) return;
+    lastHandledAutoSeqRef.current = evt.seq;
+    if (activeDiscIdx === -1) return;
+
+    if (activeDiscIdx === evt.prevDiscIdx) {
+      if (evt.next.discIdx === activeDiscIdx) {
+        if (evt.next.face !== discFace) {
+          setDiscFace(evt.next.face);
+        }
+      } else {
+        captureMobileStackSnapshot();
+        setDiscSelection({ releaseId, idx: evt.next.discIdx });
+        setPreviewDiscIdx(evt.next.discIdx);
+        setShowAllTracks(false);
+        setDiscFace(evt.next.face);
+      }
+    } else if (activeDiscIdx === evt.next.discIdx && evt.next.face !== discFace) {
+      setDiscFace(evt.next.face);
+    }
+  }, [
+    activeAutoAdvance,
+    releaseId,
+    isClosing,
+    siblingExitDir,
+    activeDiscIdx,
+    discFace,
+    captureMobileStackSnapshot,
+  ]);
 
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
@@ -596,6 +712,10 @@ export function ShowcaseReleaseDetail({
     setShowAllTracks(true);
     setDiscFace("front");
     setPlayingTrackLoc(null);
+    localPlayingTrackLocRef.current = null;
+    localQueueRef.current = [];
+    setLocalLastAutoAdvance(null);
+    lastHandledAutoSeqRef.current = 0;
     setVideosOpen(false);
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) scrollEl.scrollTop = 0;
@@ -978,6 +1098,9 @@ export function ShowcaseReleaseDetail({
       setDiscFace("front");
       if (!globalPreview) {
         setPlayingTrackLoc(null);
+        localPlayingTrackLocRef.current = null;
+        localQueueRef.current = [];
+        setLocalLastAutoAdvance(null);
       }
       setVideosOpen(false);
       setCoverFlightActive(true);

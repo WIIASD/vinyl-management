@@ -1914,6 +1914,7 @@ describe("ReleaseDetailPage", () => {
         (this.listeners[event] ??= []).push(cb);
       }
       emit(event: string) {
+        if (event === "ended") this.paused = true;
         for (const cb of this.listeners[event] ?? []) cb();
       }
       play() {
@@ -2086,12 +2087,13 @@ describe("ReleaseDetailPage", () => {
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-      // Natural track ended while LP 1 is in sleeve -> silently resets LP 1 to front
+      // Natural track ended on B1 while LP 1 is in sleeve -> auto-advances to C1 (LP 2 front) and resets LP 1 to front
       act(() => {
         noonAudio.emit("ended");
       });
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "front"));
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(noonAudio.src).toContain("/c1.m4a");
 
       // Open LP 1, play Side B, pause, then verify Flip button becomes enabled and toggles cleanly
       await user.click(container.querySelector('[data-swatch-idx="0"]')!);
@@ -2113,7 +2115,7 @@ describe("ReleaseDetailPage", () => {
       await user.click(within(panelBack).getByRole("button", { name: "Flip to Side B" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-      // Natural track ended while LP 1 IS foreground -> leaves LP 1 foreground (idle)
+      // Natural track ended on B1 while LP 1 IS foreground -> auto-advances to LP 2 (C1)
       act(() => {
         noonAudio2.play();
       });
@@ -2121,13 +2123,14 @@ describe("ReleaseDetailPage", () => {
       act(() => {
         noonAudio2.emit("ended");
       });
-      await waitFor(() => expect(disc0).toHaveAttribute("data-disc-spinning", "idle"));
-      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
-
-      // Switch view to LP 2, then start LP 2 Side D -> LP 2 foreground fast on back, LP 1 sleeve idle on front
-      const mobileSheetRestored = screen.getByTestId("mobile-disc-tracklist-sheet");
-      await user.click(panelBack.querySelector('[data-tracklist-lp="1"]')!);
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-layer", "foreground"));
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"), {
+        timeout: 1500,
+      });
+
+      // Start LP 2 Side D -> LP 2 foreground fast on back, LP 1 sleeve idle on front
+      const mobileSheetRestored = screen.getByTestId("mobile-disc-tracklist-sheet");
       await user.click(within(panelBack).getByRole("button", { name: "Preview Midnight" }));
       const midnightAudio = FakeAudio.instances[FakeAudio.instances.length - 1];
       expect(midnightAudio.src).toContain("/d1.m4a");
@@ -2141,7 +2144,16 @@ describe("ReleaseDetailPage", () => {
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
       expect(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" })).toBeDisabled();
 
-      // Pause LP 2 so manual flip inside mobile sheet works cleanly
+      // Natural track ended on final track (D1) while LP 2 IS foreground -> leaves LP 2 foreground (idle)
+      act(() => {
+        midnightAudio.emit("ended");
+      });
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "idle"));
+      expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+
+      // Replay LP 2 Side D and pause so manual flip inside mobile sheet works cleanly
+      await user.click(within(panelBack).getByRole("button", { name: "Preview Midnight" }));
+      await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"));
       act(() => {
         midnightAudio.pause();
       });
@@ -2217,6 +2229,7 @@ describe("ReleaseDetailPage", () => {
         (this.listeners[event] ??= []).push(cb);
       }
       emit(event: string) {
+        if (event === "ended") this.paused = true;
         for (const cb of this.listeners[event] ?? []) cb();
       }
       play() {
@@ -2429,6 +2442,7 @@ describe("ReleaseDetailPage", () => {
         (this.listeners[event] ??= []).push(cb);
       }
       emit(event: string) {
+        if (event === "ended") this.paused = true;
         for (const cb of this.listeners[event] ?? []) cb();
       }
       play() {
@@ -2564,6 +2578,7 @@ describe("ReleaseDetailPage", () => {
         (this.listeners[event] ??= []).push(cb);
       }
       emit(event: string) {
+        if (event === "ended") this.paused = true;
         for (const cb of this.listeners[event] ?? []) cb();
       }
       play() {
@@ -2676,6 +2691,225 @@ describe("ReleaseDetailPage", () => {
         "idle",
       );
     } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("auto-advances across sides and discs (skipping unavailable tracks) when focused on playing disc, and does not hijack Overview or another LP", async () => {
+    class FakeAudio {
+      static instances: FakeAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        FakeAudio.instances.push(this);
+      }
+      addEventListener(event: string, cb: () => void) {
+        (this.listeners[event] ??= []).push(cb);
+      }
+      emit(event: string) {
+        if (event === "ended") this.paused = true;
+        for (const cb of this.listeners[event] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    vi.stubGlobal("Audio", FakeAudio);
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    const album: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 930,
+      title: "Journey 2LP",
+      cover_image: null,
+      thumb: null,
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Ruby Red", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "Cobalt Blue", descriptions: ["LP"] },
+      ],
+      tracklist: [
+        {
+          position: "A1",
+          title: "Dawn",
+          duration: "2:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/a1.m4a",
+        },
+        {
+          position: "A2",
+          title: "Silent Gap",
+          duration: "1:30",
+          type: "track",
+        },
+        {
+          position: "A3",
+          title: "Morning",
+          duration: "2:15",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/a3.m4a",
+        },
+        {
+          position: "B1",
+          title: "Noon",
+          duration: "3:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/b1.m4a",
+        },
+        {
+          position: "C1",
+          title: "Twilight",
+          duration: "3:30",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/c1.m4a",
+        },
+      ],
+      price_history: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(album), { status: 200 })),
+    );
+
+    function Wrapper() {
+      const globalPreview = useGlobalTrackPreview();
+      return (
+        <ReleaseDetailPage
+          releaseId={930}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+          globalPreview={globalPreview}
+        />
+      );
+    }
+
+    try {
+      const { container } = render(<Wrapper />);
+      expect(await screen.findByRole("heading", { name: "Journey 2LP" })).toBeInTheDocument();
+
+      // Play A1 -> focuses LP 1 front
+      fireEvent.click(screen.getByRole("button", { name: "Preview Dawn" }));
+      const desktopPanel = await screen.findByTestId("disc-focus-panel");
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      const audio = FakeAudio.instances[0];
+      const flipper0 = container.querySelector<HTMLElement>(
+        '[data-disc-idx="0"] .vinyl-disc-flipper',
+      )!;
+      expect(flipper0).toHaveAttribute("data-disc-face", "front");
+
+      // Switch to fake timers only after initial async fetch/render settles
+      vi.useFakeTimers();
+
+      // A1 ends -> skips Silent Gap (A2), advances to Morning (A3) on LP 1 front
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(audio.src).toContain("/a3.m4a");
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(audio.paused).toBe(false);
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(flipper0).toHaveAttribute("data-disc-face", "front");
+
+      // A3 ends -> advances to Noon (B1), auto-flips LP 1 to back!
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(audio.src).toContain("/b1.m4a");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(audio.paused).toBe(false);
+
+      // B1 ends while focused on LP 1 -> switches focus to LP 2 (Twilight C1)
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(audio.src).toContain("/c1.m4a");
+      expect(desktopPanel).toHaveTextContent("LP 2 of 2");
+      expect(desktopPanel).toHaveTextContent("Twilight");
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(audio.paused).toBe(false);
+
+      // C1 (last track) ends -> stops cleanly
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(container.querySelector('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-spinning",
+        "idle",
+      );
+
+      // Return to Overview, start A1, return to Overview -> auto-advance must NOT hijack Overview
+      fireEvent.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      fireEvent.click(screen.getByRole("button", { name: "Preview Dawn" }));
+      const panelAgain = screen.getByTestId("disc-focus-panel");
+      fireEvent.click(within(panelAgain).getByRole("button", { name: "Put Disc Back" }));
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      const stageBar = screen.getByTestId("now-playing-bar-stage");
+      expect(stageBar).toHaveTextContent("A1 · Dawn");
+
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("A3 · Morning");
+
+      // Inspect LP 2 while LP 1 plays -> advancing to B1 must NOT hijack LP 2 focus
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      fireEvent.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]')!);
+      const inspectingLp2 = screen.getByTestId("disc-focus-panel");
+      expect(inspectingLp2).toHaveTextContent("LP 2 of 2");
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(inspectingLp2).toHaveTextContent("LP 2 of 2");
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("B1 · Noon");
+
+      // Now advancing from B1 onto C1 (the LP user is already inspecting) squeezes NowPlayingBar away
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(inspectingLp2).toHaveTextContent("LP 2 of 2");
+      expect(
+        screen.getByTestId("now-playing-bar-stage").closest(".now-playing-collapse"),
+      ).toHaveAttribute("data-state", "exiting");
+    } finally {
+      vi.useRealTimers();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();
     }

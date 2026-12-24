@@ -1,16 +1,18 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TracklistView } from "../components/TracklistView";
+import { makeTrackPreviewKey, TracklistView } from "../components/TracklistView";
 import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
 import { NowPlayingBar, NowPlayingSlot } from "../components/NowPlayingBar";
 import {
+  AUTO_ADVANCE_GAP_MS,
+  buildAlbumPreviewQueue,
   formatPreviewTime,
   isExtendedPreviewUrl,
   type TrackPreviewState,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
-import type { VinylDiscSpec } from "../lib/vinylPressing";
+import { partitionTracksByDisc, type VinylDiscSpec } from "../lib/vinylPressing";
 import type { TrackItem } from "../types";
 
 class FakeAudio {
@@ -33,6 +35,7 @@ class FakeAudio {
   }
 
   emit(event: string) {
+    if (event === "ended") this.paused = true;
     for (const cb of this.listeners[event] ?? []) cb();
   }
 
@@ -1243,5 +1246,234 @@ describe("TrackPreview", () => {
     expect(settledBar.parentElement).not.toHaveClass("now-playing-dock-in");
     expect(settledBar.parentElement).not.toHaveClass("now-playing-pop-in");
     expect(settledBar.parentElement!.className).toBe("");
+  });
+
+  it("buildAlbumPreviewQueue skips headings and unavailable/non-https tracks and matches makeTrackPreviewKey", () => {
+    const discs: VinylDiscSpec[] = [
+      {
+        label: "Ruby Red",
+        finish: "solid",
+        base: "#8a1f24",
+        secondary: "#541115",
+        labelColor: "#d4b47c",
+      },
+      {
+        label: "Cobalt Blue",
+        finish: "solid",
+        base: "#244a8c",
+        secondary: "#628fd4",
+        labelColor: "#8eaec9",
+      },
+    ];
+    const sidedTracks: TrackItem[] = [
+      { position: "", title: "Disc 1", duration: "", type: "heading" },
+      {
+        position: "A1",
+        title: "Opening",
+        duration: "2:00",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/a1.m4a",
+      },
+      {
+        position: "A2",
+        title: "Silent Cut",
+        duration: "2:30",
+        type: "track",
+      },
+      {
+        position: "A3",
+        title: "Insecure Cut",
+        duration: "2:10",
+        type: "track",
+        preview_url: "http://audio-ssl.itunes.apple.com/a3.m4a",
+      },
+      {
+        position: "B1",
+        title: "Flip Side",
+        duration: "3:00",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/b1.ep.m4a",
+      },
+      {
+        position: "C1",
+        title: "Disc Two",
+        duration: "4:00",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/c1.m4a",
+      },
+    ];
+    const sides = partitionTracksByDisc(sidedTracks, discs.length).flat();
+    const queue = buildAlbumPreviewQueue({
+      releaseId: 777,
+      releaseTitle: "Test LP",
+      sides,
+      tracklist: sidedTracks,
+      discs,
+      coverSrc: "https://example.invalid/cover.jpg",
+      accentColor: "#d6a054",
+      keyScope: 777,
+    });
+
+    expect(queue.map((q) => q.title)).toEqual(["Opening", "Flip Side", "Disc Two"]);
+    expect(queue[0].key).toBe(makeTrackPreviewKey("Side A", sidedTracks[1], 0, 777));
+    expect(queue[1].key).toBe(makeTrackPreviewKey("Side B", sidedTracks[4], 0, 777));
+    expect(queue[1].meta).toMatchObject({ discIdx: 0, face: "back", sideLabel: "Side B" });
+    expect(queue[2].key).toBe(makeTrackPreviewKey("Side C", sidedTracks[5], 0, 777));
+    expect(queue[2].meta).toMatchObject({ discIdx: 1, face: "front", sideLabel: "Side C" });
+
+    // Flat mode preserves original tracklist index across headings and unplayable tracks
+    const flatTracks: TrackItem[] = [
+      { position: "", title: "Act I", duration: "", type: "heading" },
+      {
+        position: "1",
+        title: "Track One",
+        duration: "2:00",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/1.m4a",
+      },
+      { position: "2", title: "Track Two", duration: "2:00", type: "track" },
+      {
+        position: "3",
+        title: "Track Three",
+        duration: "2:00",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/3.m4a",
+      },
+    ];
+    const flatQueue = buildAlbumPreviewQueue({
+      releaseId: 888,
+      releaseTitle: "Flat Album",
+      sides: [],
+      tracklist: flatTracks,
+      discs: [discs[0]],
+      coverSrc: null,
+      accentColor: "#d6a054",
+      keyScope: 888,
+    });
+    expect(flatQueue.map((q) => q.key)).toEqual([
+      makeTrackPreviewKey("flat", flatTracks[1], 1, 888),
+      makeTrackPreviewKey("flat", flatTracks[3], 3, 888),
+    ]);
+  });
+
+  it("auto-advances on ended reusing the same HTMLAudioElement, stops after last track, cancels on pause during gap, and ignores play rejection", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("Audio", FakeAudio);
+    const onAutoAdvanceStart = vi.fn();
+    const items = [
+      { key: "k1", url: "https://audio-ssl.itunes.apple.com/k1.m4a", title: "Track 1" },
+      { key: "k2", url: "https://audio-ssl.itunes.apple.com/k2.ep.m4a", title: "Track 2" },
+    ];
+
+    function QueueHarness({ enableQueue }: { enableQueue: boolean }) {
+      const preview = useTrackPreviewAudio(
+        "q-test",
+        false,
+        enableQueue
+          ? {
+              onTrackEnded: (endedKey) => {
+                const idx = items.findIndex((x) => x.key === endedKey);
+                return idx >= 0 && idx + 1 < items.length ? items[idx + 1] : null;
+              },
+              onAutoAdvanceStart,
+            }
+          : undefined,
+      );
+      return (
+        <div>
+          <button type="button" onClick={() => preview.toggleTrack("k1", items[0].url, "Track 1")}>
+            Start
+          </button>
+          <button type="button" onClick={() => preview.toggleCurrent()}>
+            Toggle
+          </button>
+          <button type="button" onClick={() => preview.stop()}>
+            Stop
+          </button>
+          <span data-testid="key">{preview.playingKey ?? "none"}</span>
+          <span data-testid="title">{preview.playingTitle ?? "none"}</span>
+          <span data-testid="playing">{String(preview.isPlaying)}</span>
+          <span data-testid="loading">{String(preview.isLoading)}</span>
+          <span data-testid="duration">{preview.duration}</span>
+          <span data-testid="error">{preview.errorKey ?? "none"}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<QueueHarness enableQueue />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(FakeAudio.instances).toHaveLength(1);
+    const audio = FakeAudio.instances[0];
+    expect(screen.getByTestId("key")).toHaveTextContent("k1");
+    expect(screen.getByTestId("playing")).toHaveTextContent("true");
+
+    // End Track 1 -> keeps same HTMLAudioElement, updates UI state immediately during 500ms groove gap
+    act(() => {
+      audio.emit("ended");
+    });
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(onAutoAdvanceStart).toHaveBeenCalledWith("k2");
+    expect(screen.getByTestId("key")).toHaveTextContent("k2");
+    expect(screen.getByTestId("title")).toHaveTextContent("Track 2");
+    expect(screen.getByTestId("loading")).toHaveTextContent("true");
+    expect(screen.getByTestId("playing")).toHaveTextContent("false");
+    expect(screen.getByTestId("duration")).toHaveTextContent("90");
+    expect(audio.src).toBe(items[1].url);
+    expect(audio.volume).toBe(0);
+
+    // Pause during the 500ms groove gap cancels auto-advance and leaves audio.src loaded
+    act(() => {
+      vi.advanceTimersByTime(AUTO_ADVANCE_GAP_MS - 200);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
+    expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    expect(screen.getByTestId("playing")).toHaveTextContent("false");
+    expect(audio.src).toBe(items[1].url);
+    act(() => {
+      vi.advanceTimersByTime(AUTO_ADVANCE_GAP_MS);
+    });
+    expect(audio.paused).toBe(true);
+
+    // Resume manually plays loaded k2; ending final track stops cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
+    expect(screen.getByTestId("playing")).toHaveTextContent("true");
+    act(() => {
+      audio.emit("ended");
+    });
+    expect(screen.getByTestId("key")).toHaveTextContent("none");
+    expect(screen.getByTestId("playing")).toHaveTextContent("false");
+    expect(screen.getByTestId("loading")).toHaveTextContent("false");
+
+    // Rejected play() after auto-advance stops cleanly without setting errorKey
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const playSpy = vi.spyOn(audio, "play").mockRejectedValueOnce(new Error("Autoplay blocked"));
+    act(() => {
+      audio.emit("ended");
+    });
+    expect(screen.getByTestId("key")).toHaveTextContent("k2");
+    act(() => {
+      vi.advanceTimersByTime(AUTO_ADVANCE_GAP_MS);
+    });
+    return Promise.resolve().then(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    }).then(() => {
+      // Flush microtask catch handler
+      return act(async () => {
+        await Promise.resolve();
+      });
+    }).then(() => {
+      expect(screen.getByTestId("key")).toHaveTextContent("none");
+      expect(screen.getByTestId("error")).toHaveTextContent("none");
+
+      // Standalone instance without onTrackEnded (Settings behavior) stops after 1 track
+      rerender(<QueueHarness enableQueue={false} />);
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      expect(screen.getByTestId("key")).toHaveTextContent("k1");
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(screen.getByTestId("key")).toHaveTextContent("none");
+      expect(screen.getByTestId("playing")).toHaveTextContent("false");
+    });
   });
 });
