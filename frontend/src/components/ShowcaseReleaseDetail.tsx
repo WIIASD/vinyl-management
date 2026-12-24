@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { extractCleanArtists, extractFormatTags } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
 import {
@@ -30,9 +31,12 @@ import {
   rememberRandomPick,
 } from "../lib/randomSpin";
 import {
+  applyDocumentThemeColor,
   buildMobileSheetGradientStyle,
   buildPackagingThemeVars,
   buildReleaseGradientStyle,
+  buildReleaseThemeColor,
+  DEFAULT_ROOM_THEME_COLOR,
 } from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
@@ -947,6 +951,16 @@ export function ShowcaseReleaseDetail({
   const mobileSheetGradientStyle = buildMobileSheetGradientStyle(palette);
   const packagingThemeVars = buildPackagingThemeVars(palette);
   const accentColor = palette?.accent || "#d6a054";
+  const themeColor = buildReleaseThemeColor(palette);
+
+  useEffect(() => {
+    if (isClosing) {
+      applyDocumentThemeColor(DEFAULT_ROOM_THEME_COLOR);
+      return;
+    }
+    applyDocumentThemeColor(themeColor);
+  }, [isClosing, themeColor]);
+  useEffect(() => () => applyDocumentThemeColor(DEFAULT_ROOM_THEME_COLOR), []);
   const coverSrc = release.cover_image || release.thumb;
   const cleanArtists = extractCleanArtists(release.artists);
   const formatTags = extractFormatTags(release.formats);
@@ -1135,16 +1149,16 @@ export function ShowcaseReleaseDetail({
     </button>
   );
 
-  return (
-    <div
-      ref={pageRootRef}
-      data-mobile-sheet-open={sheetOpen ? "true" : undefined}
-      className="relative min-h-full overflow-x-clip"
-      style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
-    >
+  const backdropSlot =
+    typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>('[data-testid="detail-backdrop-slot"]')
+      : null;
+
+  const backdropNodes = (
+    <>
       <div
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-0 z-0 bg-[#15120f] transition-opacity ${
+        className={`detail-scrim pointer-events-none fixed inset-0 z-0 bg-[#15120f] transition-opacity ${
           isClosing
             ? "duration-[360ms] ease-out opacity-0"
             : gradientVisible
@@ -1173,6 +1187,17 @@ export function ShowcaseReleaseDetail({
               : `${phys.bgMs}ms`,
         }}
       />
+    </>
+  );
+
+  return (
+    <div
+      ref={pageRootRef}
+      data-mobile-sheet-open={sheetOpen ? "true" : undefined}
+      className="relative min-h-full overflow-x-clip"
+      style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
+    >
+      {backdropSlot ? createPortal(backdropNodes, backdropSlot) : backdropNodes}
 
       <div
         className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${

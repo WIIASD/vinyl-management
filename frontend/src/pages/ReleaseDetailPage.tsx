@@ -27,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
@@ -47,9 +48,12 @@ import {
   valueSourceLabel,
 } from "../lib/format";
 import {
+  applyDocumentThemeColor,
   buildMobileSheetGradientStyle,
   buildPackagingThemeVars,
   buildReleaseGradientStyle,
+  buildReleaseThemeColor,
+  DEFAULT_ROOM_THEME_COLOR,
 } from "../lib/releaseGradient";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
@@ -1156,6 +1160,16 @@ export function ReleaseDetailPage({
   const mobileSheetGradientStyle = buildMobileSheetGradientStyle(palette);
   const packagingThemeVars = buildPackagingThemeVars(palette);
   const accentColor = palette?.accent || "#d6a054";
+  const themeColor = buildReleaseThemeColor(palette);
+
+  useEffect(() => {
+    if (isClosing) {
+      applyDocumentThemeColor(DEFAULT_ROOM_THEME_COLOR);
+      return;
+    }
+    applyDocumentThemeColor(themeColor);
+  }, [isClosing, themeColor]);
+  useEffect(() => () => applyDocumentThemeColor(DEFAULT_ROOM_THEME_COLOR), []);
 
   const handleSavePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1486,17 +1500,17 @@ export function ReleaseDetailPage({
     </button>
   );
 
-  return (
-    <div
-      ref={pageRootRef}
-      data-mobile-sheet-open={sheetOpen ? "true" : undefined}
-      className="relative min-h-full overflow-x-clip"
-      style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
-    >
+  const backdropSlot =
+    typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>('[data-testid="detail-backdrop-slot"]')
+      : null;
+
+  const backdropNodes = (
+    <>
       {/* Solid dark scrim behind expanding album-world bloom */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-0 z-0 bg-[#15120f] transition-opacity ${
+        className={`detail-scrim pointer-events-none fixed inset-0 z-0 bg-[#15120f] transition-opacity ${
           isClosing
             ? "duration-[360ms] ease-out opacity-0"
             : gradientVisible
@@ -1527,6 +1541,17 @@ export function ReleaseDetailPage({
               : `${phys.bgMs}ms`,
         }}
       />
+    </>
+  );
+
+  return (
+    <div
+      ref={pageRootRef}
+      data-mobile-sheet-open={sheetOpen ? "true" : undefined}
+      className="relative min-h-full overflow-x-clip"
+      style={{ ["--detail-accent" as string]: accentColor, ...packagingThemeVars }}
+    >
+      {backdropSlot ? createPortal(backdropNodes, backdropSlot) : backdropNodes}
 
       <div
         className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${

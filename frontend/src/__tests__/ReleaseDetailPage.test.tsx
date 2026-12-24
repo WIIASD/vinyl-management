@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Layout } from "../components/Layout";
+import { buildReleaseThemeColor, DEFAULT_ROOM_THEME_COLOR } from "../lib/releaseGradient";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 
@@ -2306,6 +2308,101 @@ describe("ReleaseDetailPage", () => {
       expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("portals album backdrop into Layout detail-backdrop-slot, marks header immersive, and syncs/restores theme-color", async () => {
+    const palette = {
+      primary: "#1e4b6b",
+      secondary: "#192842",
+      accent: "#60b8e6",
+      is_monochrome: false,
+    };
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ ...DETAIL, cover_palette: palette }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const { rerender, unmount } = render(
+        <Layout
+          activeTab="collection"
+          onNavigate={vi.fn()}
+          inboxCount={0}
+          wantlistAlertCount={0}
+          syncStatus={null}
+          onQuickSync={vi.fn()}
+          overlayState="open"
+          overlay={
+            <ReleaseDetailPage
+              releaseId={500}
+              backLabel="Collection"
+              folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+              fields={[]}
+              retailers={["HMV Japan"]}
+              fxRates={{ USD: 1 }}
+              discogsConfigured
+              onBack={vi.fn()}
+              onSelectRelease={vi.fn()}
+              onChanged={vi.fn()}
+            />
+          }
+        >
+          <div>Shelf</div>
+        </Layout>,
+      );
+
+      expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+      const backdropSlot = screen.getByTestId("detail-backdrop-slot");
+      const heroGradient = screen.getByTestId("release-hero-gradient");
+      const overlayScroll = screen.getByTestId("layout-overlay-scroll");
+      const header = document.querySelector("header")!;
+      const themeMeta = document.querySelector('meta[name="theme-color"]')!;
+
+      expect(backdropSlot).toContainElement(heroGradient);
+      expect(overlayScroll).not.toContainElement(heroGradient);
+      expect(backdropSlot.querySelector(".detail-scrim")).not.toBeNull();
+      expect(header).toHaveAttribute("data-immersive", "true");
+      expect(screen.getByTestId("layout-header-shell").className).toContain("z-30");
+      expect(themeMeta).toHaveAttribute("content", buildReleaseThemeColor(palette));
+      expect(themeMeta).toHaveAttribute("content", "#1c3d55");
+
+      // Closing state drops immersive header and restores room default theme-color
+      rerender(
+        <Layout
+          activeTab="collection"
+          onNavigate={vi.fn()}
+          inboxCount={0}
+          wantlistAlertCount={0}
+          syncStatus={null}
+          onQuickSync={vi.fn()}
+          overlayState="closing"
+          overlay={
+            <ReleaseDetailPage
+              releaseId={500}
+              backLabel="Collection"
+              folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+              fields={[]}
+              retailers={["HMV Japan"]}
+              fxRates={{ USD: 1 }}
+              discogsConfigured
+              isClosing
+              onBack={vi.fn()}
+              onSelectRelease={vi.fn()}
+              onChanged={vi.fn()}
+            />
+          }
+        >
+          <div>Shelf</div>
+        </Layout>,
+      );
+
+      expect(header).toHaveAttribute("data-immersive", "false");
+      await waitFor(() => expect(themeMeta).toHaveAttribute("content", DEFAULT_ROOM_THEME_COLOR));
+      unmount();
+      expect(themeMeta).toHaveAttribute("content", DEFAULT_ROOM_THEME_COLOR);
+    } finally {
       vi.unstubAllGlobals();
     }
   });

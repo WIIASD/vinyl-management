@@ -80,8 +80,9 @@ All stacking layers follow one explicit scale across full-app and showcase views
 | `2–5` | Shelf sleeves/captions/hover elevation (`.sleeve-art-clip` `2`, lighting pseudo-elements `2–3`, hovered `.sleeve-frame` `4`, shelf transition masks `5`, active `shelfTransition.ts` row `3`) |
 | `14 - i` | Fanned/tucked vinyl discs behind `#heroCover` (DOM ordered `n-1` down to `0`) |
 | `15` | Floating `↑ Top` button (`> 320px` scroll; hidden while detail overlay is open) |
+| `18` | Root viewport `detail-backdrop-slot` (`position: fixed; inset: 0; overflow: hidden`) hosting the portaled Gatefold `.detail-scrim` and `.detail-ambient` bloom across the entire viewport, including behind the header |
 | `20` | `Layout` overlay scroll container & `#heroCover` |
-| `30` | Global header, active foreground vinyl disc, unavailable-preview tooltip |
+| `30` | Global header (`layout-header-shell`), active foreground vinyl disc, unavailable-preview tooltip |
 | `35` | In-app website restock notification toast stack |
 | `40` | `WantlistDrawer` slide-over |
 | `50` | Modals (`ConfirmDialog`, `CoverAuditModal`, `CoverPickerModal`, `ReleasePickerModal`, `SeriesManagerModal`) |

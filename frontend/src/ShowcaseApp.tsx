@@ -825,6 +825,7 @@ export function ShowcaseApp() {
   );
 
   const hideHeader = discFocused && selectedRelease !== null && overlayState !== "closing";
+  const immersiveHeader = overlayState === "opening" || overlayState === "open";
   const rawGithubUrl = data?.github_url?.trim() || "";
   const safeGithubUrl =
     rawGithubUrl.startsWith("https://") || rawGithubUrl.startsWith("http://")
@@ -832,15 +833,28 @@ export function ShowcaseApp() {
       : null;
 
   return (
-    <div className="listening-stage flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
+    <div className="listening-stage relative flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
+      <div
+        data-testid="detail-backdrop-slot"
+        aria-hidden="true"
+        className="detail-backdrop-slot pointer-events-none fixed inset-0 z-[18] overflow-hidden"
+      />
       <div
         data-testid="layout-header-shell"
         data-collapsed={hideHeader ? "true" : "false"}
-        className="layout-header-collapse shrink-0"
+        className="layout-header-collapse relative z-30 shrink-0"
       >
         <div className="collapse-inner">
-          <header aria-hidden={hideHeader || undefined} className="relative z-30 px-4 sm:px-9">
-            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-4 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 md:pb-3.5 md:pt-5">
+          <header
+            aria-hidden={hideHeader || undefined}
+            data-immersive={immersiveHeader ? "true" : "false"}
+            className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
+          >
+            <div
+              className={`mx-auto flex max-w-[1160px] items-baseline justify-between gap-4 border-b pb-3 pt-4 transition-colors duration-300 md:pb-3.5 md:pt-5 ${
+                immersiveHeader ? "border-transparent" : "border-[rgba(242,236,225,0.13)]"
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -855,7 +869,11 @@ export function ShowcaseApp() {
               </button>
               <div className="flex min-w-0 items-center gap-3 sm:gap-4">
                 {data && (
-                  <div className="truncate font-mono text-[10.5px] tracking-[0.05em] text-[#a39686] tabular-nums">
+                  <div
+                    className={`truncate font-mono text-[10.5px] tracking-[0.05em] tabular-nums transition-colors duration-300 ${
+                      immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
+                    }`}
+                  >
                     {data.total_records} Records · {data.total_discs} LPs
                   </div>
                 )}
@@ -866,7 +884,11 @@ export function ShowcaseApp() {
                     rel="noopener noreferrer"
                     aria-label="View source on GitHub"
                     title="View source on GitHub"
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/55 hover:text-[#f2ece1]"
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors duration-300 hover:border-[#d6a054]/55 hover:text-[#f2ece1] ${
+                      immersiveHeader
+                        ? "border-[rgba(246,241,232,0.22)] text-[rgba(246,241,232,0.72)]"
+                        : "border-[rgba(242,236,225,0.14)] text-[#a39686]"
+                    }`}
                   >
                     <svg
                       aria-hidden="true"

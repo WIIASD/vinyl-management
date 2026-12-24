@@ -45,8 +45,10 @@ This companion reference to [DESIGN.md](../DESIGN.md) records the low-level rend
 
 ---
 
-## 5. Cover FLIP, Scale Compensation & Swipe-Back Detection
+## 5. Cover FLIP, Scale Compensation, Root Backdrop Portal & Swipe-Back Detection
 
+- **Root viewport backdrop portal (`detail-backdrop-slot`, `z-[18]`):** Both `Layout.tsx` and `ShowcaseApp.tsx` mount a fixed root backdrop slot directly inside `.listening-stage` (between the base shelf/`back-to-top-btn` and `layout-overlay-scroll` at `z-20`, beneath `layout-header-shell` at `z-30`). `ReleaseDetailPage` and `ShowcaseReleaseDetail` portal `.detail-scrim` and `.detail-ambient` into it with `position: absolute` so iOS/iPadOS WebKit never clips `position: fixed` backdrops inside overflow-scroll containers. While a Gatefold detail overlay is `opening` or `open`, `<header data-immersive="true">` drops its bottom hairline divider and lifts muted text/icon contrast (`rgba(246, 241, 232, 0.72)`) so the album world continues seamlessly behind the top bar.
+- **Dynamic `<meta name="theme-color">`:** Both `index.html` and `showcase.html` declare `<meta name="theme-color" content="#171411" />`. `buildReleaseThemeColor` blends the album's `primary` color toward `#15120f` by `24%` (falling back to `#221b14`), and `applyDocumentThemeColor` updates `<meta name="theme-color">`, `documentElement.style.backgroundColor`, and `body.style.backgroundColor`, restoring `#171411` immediately on close or unmount.
 - **Clean shelf vacancy:** During open and close FLIP, `setCardCoverHidden` hides the entire `.sleeve-frame` wrapper (`[data-transition-cover]`, media, and badges) so no empty box, border, or shadow lingers on the walnut plank.
 - **Scale compensation:** Both FLIP directions divide viewport `dx` / `dy` deltas by the sleeve's effective CSS transform scale (`rect.width / el.offsetWidth`) so mobile scaled stages (`--s < 1`) land pixel-accurately with zero end-of-flight snap.
 - **Animatable packaging thickness:** Physical edges (`.pkg-edge-right`, `.pkg-spine`, `.pkg-top-lid`) are shared real DOM children on `#heroCover` and flying `.flip-clone` nodes (`z-index: 160`, `--edge-s` keeping mobile scaling exact). Thickness extrudes over `22% → 94%` of open FLIP and flattens over `0% → 72%` of close FLIP.

@@ -84,6 +84,33 @@ function clampLightness(rgb: Rgb, minL: number, maxL: number): Rgb {
   return hslToRgb([h, s, Math.max(minL, Math.min(maxL, l))]);
 }
 
+export const DEFAULT_ROOM_THEME_COLOR = "#171411";
+
+export function buildReleaseThemeColor(palette: CoverPaletteInfo | null): string {
+  const primary = palette ? parseHex(palette.primary) : null;
+  if (!primary) return "#221b14";
+  return toHex(mixRgb(primary, [0x15, 0x12, 0x0f], 0.24));
+}
+
+export function applyDocumentThemeColor(color: string): void {
+  if (typeof document === "undefined") return;
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta && document.head) {
+    meta = document.createElement("meta");
+    meta.setAttribute("name", "theme-color");
+    document.head.appendChild(meta);
+  }
+  if (meta) {
+    meta.setAttribute("content", color);
+  }
+  if (document.documentElement) {
+    document.documentElement.style.backgroundColor = color;
+  }
+  if (document.body) {
+    document.body.style.backgroundColor = color;
+  }
+}
+
 export function buildReleaseGradientStyle(palette: CoverPaletteInfo | null): CSSProperties {
   if (palette) {
     return {
