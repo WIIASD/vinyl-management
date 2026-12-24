@@ -45,8 +45,17 @@ _NOISE_KEYWORDS = (
     "ガイド",
     "カバー",
     "cover version",
+    "covers",
+    "vgm covers",
     "piano collection",
     "piano collections",
+    "piano sessions",
+    "piano arrangement",
+    "chill-synth",
+    "lofi",
+    "lo-fi",
+    "synthwave",
+    "orchestral tribute",
     "netflix",
     "8-bit",
     "8bit",
@@ -56,6 +65,45 @@ _NOISE_KEYWORDS = (
     "originally performed by",
     "ringtone",
     "in the style of",
+)
+_GENERIC_ALBUM_STOPWORDS = frozenset(
+    {
+        "original",
+        "soundtrack",
+        "music",
+        "album",
+        "vinyl",
+        "edition",
+        "collection",
+        "single",
+        "score",
+        "series",
+        "volume",
+        "vol",
+        "disc",
+        "complete",
+        "definitive",
+        "selected",
+        "selection",
+        "the",
+        "and",
+        "from",
+        "for",
+        "of",
+        "with",
+        "ost",
+        "ep",
+        "lp",
+        "best",
+    }
+)
+_VARIOUS_ARTISTS = frozenset({"various", "various artists"})
+_ALLOWED_LLM_MATCH_TYPES = frozenset({"translation", "romanization", "title_variant"})
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+_BILINGUAL_SPLIT_RE = re.compile(r"\s+(?:=|-)\s+")
+_DURATION_EXEMPT_RE = re.compile(
+    r"(?<![a-z])(?:tv|short|movie|full|extended|mix|medley)(?![a-z])|tvサイズ|ショート",
+    re.I,
 )
 _BACKOFF_DELAYS = (12.0, 25.0, 45.0)
 _ALBUM_TRACK_THRESHOLD = 0.62
@@ -107,6 +155,9 @@ _GENERIC_TRACK_TITLES = frozenset(
         "postlude",
         "reprise",
         "instrumental",
+        "game over",
+        "foreboding",
+        "fear",
         "プロローグ",
         "エピローグ",
         "オープニング",
@@ -114,6 +165,9 @@ _GENERIC_TRACK_TITLES = frozenset(
         "イントロ",
         "アウトロ",
         "メインテーマ",
+        "スタッフロール",
+        "緊張",
+        "ゲームオーバー",
         "間奏",
         "序曲",
     }
@@ -121,6 +175,7 @@ _GENERIC_TRACK_TITLES = frozenset(
 _GENERIC_TRACK_RE = re.compile(
     r"^(?:intro|outro|prologue|epilogue|interlude|overture|opening|ending|"
     r"credits|end credits|main theme|theme|title|title theme|menu|finale|"
+    r"game over|foreboding|fear|"
     r"skit|prelude|postlude|reprise|untitled|bonus track|hidden track)"
     r"(?:\s*(?:i{1,3}|iv|v|vi{0,3}|\d+))?$",
     re.I,
@@ -284,10 +339,87 @@ def _parse_duration_ms(raw: str | None) -> int | None:
     return None
 
 
+def _has_latin_words(text: str) -> bool:
+    return bool(_LATIN_WORD_RE.search(text or ""))
+
+
+def _has_cjk(text: str) -> bool:
+    return bool(_CJK_RE.search(text or ""))
+
+
+def _is_various_artist(name: str) -> bool:
+    return clean_artist_name(name).lower() in _VARIOUS_ARTISTS
+
+
+def _non_various_artists(artists: list[Any] | None) -> list[str]:
+    out: list[str] = []
+    for raw in artists or []:
+        cleaned = clean_artist_name(str(raw)).strip()
+        if cleaned and cleaned.lower() not in _VARIOUS_ARTISTS:
+            out.append(cleaned)
+    return out
+
+
+def _is_various_release(rel: dict[str, Any]) -> bool:
+    raw_artists = [str(a).strip() for a in (rel.get("artists") or []) if str(a).strip()]
+    return bool(raw_artists) and all(_is_various_artist(a) for a in raw_artists)
+
+
+def _meaningful_tokens(tokens: set[str]) -> set[str]:
+    sig = {t for t in tokens if len(t) >= 2}
+    return sig if sig else tokens
+
+
+def _has_token_typo_match(ta: set[str], tb: set[str], *, min_ratio: float = 0.78) -> bool:
+    if not ta or not tb or len(ta) != len(tb):
+        return False
+    matched_b: set[str] = set()
+    for a_tok in ta:
+        best_tok: str | None = None
+        best_ratio = 0.0
+        for b_tok in tb:
+            if b_tok in matched_b:
+                continue
+            r = difflib.SequenceMatcher(None, a_tok, b_tok).ratio()
+            if r > best_ratio:
+                best_ratio = r
+                best_tok = b_tok
+        if best_tok is None or best_ratio < min_ratio:
+            return False
+        matched_b.add(best_tok)
+    return True
+
+
+def _distinctive_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for tok in _tokens(unicodedata.normalize("NFKC", text or "")):
+        if tok in _GENERIC_ALBUM_STOPWORDS or tok in _VARIOUS_ARTISTS:
+            continue
+        if _CJK_RE.search(tok):
+            if len(tok) >= 2:
+                out.add(tok)
+        elif len(tok) >= 4:
+            out.add(tok)
+    return out
+
+
+def _strip_album_stopwords(text: str) -> str:
+    norm = unicodedata.normalize("NFKC", text or "").lower()
+    raw_tokens = re.findall(r"[\w\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]+", norm, re.U)
+    kept = [
+        tok
+        for tok in raw_tokens
+        if tok not in _GENERIC_ALBUM_STOPWORDS and tok not in _VARIOUS_ARTISTS
+    ]
+    return " ".join(kept)
+
+
 def _text_similarity(a_forms: list[str], b_forms: list[str]) -> float:
     best = 0.0
     for a in a_forms:
         ta = _tokens(a)
+        a_cjk = _has_cjk(a)
+        ta_sig = _meaningful_tokens(ta)
         for b in b_forms:
             seq = difflib.SequenceMatcher(None, a, b).ratio()
             tb = _tokens(b)
@@ -299,9 +431,140 @@ def _text_similarity(a_forms: list[str], b_forms: list[str]) -> float:
             else:
                 tok_score = 0.0
             score = max(seq, tok_score * 0.96)
+            if (
+                not a_cjk
+                and not _has_cjk(b)
+                and ta_sig
+                and tb
+            ):
+                tb_sig = _meaningful_tokens(tb)
+                if tb_sig and len(ta_sig & tb_sig) == 0:
+                    if not _has_token_typo_match(ta_sig, tb_sig) and seq < 0.82:
+                        score = min(score, 0.45)
             if score > best:
                 best = score
     return best
+
+
+def _is_album_relevant_to_release(
+    rel: dict[str, Any],
+    album_row: dict[str, Any],
+    seed_queries: list[str] | tuple[str, ...] = (),
+) -> bool:
+    rel_title = str(rel.get("title") or "")
+    coll_name = str(album_row.get("collectionName") or "")
+    coll_artist = str(album_row.get("artistName") or "")
+    if _has_noise_mismatch(coll_name, rel_title) or _has_noise_mismatch(coll_artist, rel_title):
+        return False
+
+    non_various_rel_artists = _non_various_artists(rel.get("artists"))
+    clean_coll_artist = "" if _is_various_artist(coll_artist) else coll_artist
+    cand_tokens = _distinctive_tokens(coll_name) | _distinctive_tokens(clean_coll_artist)
+    ref_texts = [rel_title, *non_various_rel_artists, *(seed_queries or ())]
+    ref_tokens: set[str] = set()
+    for text in ref_texts:
+        ref_tokens.update(_distinctive_tokens(text))
+    if cand_tokens and ref_tokens and (cand_tokens & ref_tokens):
+        return True
+
+    stripped_rel_title = _strip_album_stopwords(rel_title)
+    stripped_coll_name = _strip_album_stopwords(coll_name)
+    if not stripped_rel_title or not stripped_coll_name:
+        return False
+    if not non_various_rel_artists:
+        return (
+            _text_similarity(
+                _title_forms(stripped_rel_title),
+                _title_forms(stripped_coll_name),
+            )
+            >= 0.62
+        )
+    rel_for_score = {
+        **rel,
+        "title": stripped_rel_title,
+        "artists": non_various_rel_artists,
+    }
+    alb_for_score = {
+        **album_row,
+        "collectionName": stripped_coll_name,
+        "artistName": clean_coll_artist,
+    }
+    return _score_album_candidate(rel_for_score, alb_for_score) >= 0.45
+
+
+def _is_plausible_llm_track_pair(
+    discogs_title: str,
+    itunes_title: str,
+    d_dur_ms: int | None,
+    c_dur_ms: int | None,
+    match_type: str,
+) -> bool:
+    mt = str(match_type or "").strip().lower()
+    if mt not in _ALLOWED_LLM_MATCH_TYPES:
+        return False
+    if _has_noise_mismatch(itunes_title, discogs_title):
+        return False
+    if (
+        d_dur_ms
+        and c_dur_ms
+        and d_dur_ms > 0
+        and c_dur_ms > 0
+        and abs(d_dur_ms - c_dur_ms) > 90000
+    ):
+        combined_titles = f"{discogs_title} {itunes_title}"
+        if not _DURATION_EXEMPT_RE.search(combined_titles):
+            return False
+
+    d_parts = [discogs_title, *(p.strip() for p in _BILINGUAL_SPLIT_RE.split(discogs_title or ""))]
+    d_latin_parts = [
+        _strip_variant_suffix(p) or p
+        for p in d_parts
+        if p and _has_latin_words(_strip_variant_suffix(p))
+    ]
+    c_stripped = _strip_variant_suffix(itunes_title)
+    c_has_latin = _has_latin_words(c_stripped)
+
+    if d_latin_parts and c_has_latin:
+        c_forms = _title_forms(itunes_title)
+        c_toks: set[str] = set()
+        for form in c_forms:
+            c_toks.update(_tokens(form))
+        c_sig = _meaningful_tokens(c_toks)
+        c_dist = _distinctive_tokens(" ".join(c_forms))
+        for part in d_latin_parts:
+            d_forms = _title_forms(part)
+            # Use strict > 0.45 so capped zero-overlap pairs (0.45) cannot pass
+            if _text_similarity(d_forms, c_forms) > 0.45:
+                return True
+            d_toks: set[str] = set()
+            for form in d_forms:
+                d_toks.update(_tokens(form))
+            d_dist = _distinctive_tokens(" ".join(d_forms))
+            if d_dist & c_dist:
+                return True
+            if any(
+                len(tok) >= 2
+                and any(ch.isdigit() for ch in tok)
+                and any(ch.isalpha() for ch in tok)
+                for tok in (d_toks & c_toks)
+            ):
+                return True
+            d_sig = _meaningful_tokens(d_toks)
+            if _has_token_typo_match(d_sig, c_sig):
+                return True
+        return False
+
+    if not d_latin_parts and not c_has_latin and _has_cjk(discogs_title) and _has_cjk(itunes_title):
+        d_forms = _title_forms(discogs_title)
+        c_forms = _title_forms(itunes_title)
+        if _text_similarity(d_forms, c_forms) >= 0.40:
+            return True
+        d_cjk = set(_CJK_RE.findall(unicodedata.normalize("NFKC", discogs_title or "")))
+        c_cjk = set(_CJK_RE.findall(unicodedata.normalize("NFKC", itunes_title or "")))
+        min_needed = 1 if min(len(d_cjk), len(c_cjk)) <= 2 else 2
+        return len(d_cjk & c_cjk) >= min_needed
+
+    return True
 
 
 def _score_album_candidate(rel: dict[str, Any], album: dict[str, Any]) -> float:
@@ -436,20 +699,21 @@ def match_tracks_to_itunes(
             c_forms = _title_forms(c_title)
             score = _text_similarity(d_forms, c_forms)
 
-            # Duration match bonus (within ±8s)
-            c_dur_raw = cand.get("trackTimeMillis")
-            if d_dur_ms and isinstance(c_dur_raw, (int, float)) and c_dur_raw > 0:
-                if abs(d_dur_ms - c_dur_raw) <= 8000:
-                    score += 0.08
-                elif abs(d_dur_ms - c_dur_raw) > 90000:
-                    score -= 0.12
+            # Duration match bonus (within ±8s); only boost non-capped pairs
+            if score > 0.45:
+                c_dur_raw = cand.get("trackTimeMillis")
+                if d_dur_ms and isinstance(c_dur_raw, (int, float)) and c_dur_raw > 0:
+                    if abs(d_dur_ms - c_dur_raw) <= 8000:
+                        score += 0.08
+                    elif abs(d_dur_ms - c_dur_raw) > 90000:
+                        score -= 0.12
 
-            # Slight ordering proximity bonus within album lookup
-            if total_cand > 1 and total_playable > 1:
-                rel_pos = order_idx / (total_playable - 1)
-                cand_pos = cand_idx / (total_cand - 1)
-                if abs(rel_pos - cand_pos) <= 0.12:
-                    score += 0.04
+                # Slight ordering proximity bonus within album lookup
+                if total_cand > 1 and total_playable > 1:
+                    rel_pos = order_idx / (total_playable - 1)
+                    cand_pos = cand_idx / (total_cand - 1)
+                    if abs(rel_pos - cand_pos) <= 0.12:
+                        score += 0.04
 
             if score > best_score:
                 best_score = score
@@ -595,17 +859,22 @@ def match_tracks_smart_manual(
 
 
 def _is_generic_track_title(title: str) -> bool:
-    norm = _normalize_text(title)
-    if not norm:
+    raw = title or ""
+    if not _normalize_text(raw):
         return True
-    stripped = _strip_variant_suffix(norm)
-    for form in (norm, stripped):
-        if not form:
+    parts = [raw, *(p.strip() for p in _BILINGUAL_SPLIT_RE.split(raw) if p.strip())]
+    for part in parts:
+        norm = _normalize_text(part)
+        if not norm:
             continue
-        if form in _GENERIC_TRACK_TITLES:
-            return True
-        if _GENERIC_TRACK_RE.match(form) or _NUMERIC_TITLE_RE.match(form):
-            return True
+        stripped = _strip_variant_suffix(norm)
+        for form in (norm, stripped):
+            if not form:
+                continue
+            if form in _GENERIC_TRACK_TITLES:
+                return True
+            if _GENERIC_TRACK_RE.match(form) or _NUMERIC_TITLE_RE.match(form):
+                return True
     return False
 
 
@@ -777,6 +1046,8 @@ class AIAssistProgressData:
 def attach_previews_to_tracklist(
     tracklist: list[dict[str, Any]],
     previews_by_index: dict[int, dict[str, Any]],
+    *,
+    include_match_meta: bool = False,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for idx, tr in enumerate(tracklist):
@@ -785,7 +1056,21 @@ def attach_previews_to_tracklist(
         item = dict(tr)
         pv = previews_by_index.get(idx)
         url = pv.get("preview_url") if pv else None
-        item["preview_url"] = str(url) if is_valid_preview_url(url) else None
+        valid_url = is_valid_preview_url(url)
+        item["preview_url"] = str(url) if valid_url else None
+        if include_match_meta:
+            if valid_url and pv:
+                mt_raw = pv.get("matched_title")
+                item["matched_title"] = (
+                    str(mt_raw).strip() or None if mt_raw is not None else None
+                )
+                ms_raw = pv.get("match_score")
+                item["match_score"] = (
+                    round(float(ms_raw), 3) if isinstance(ms_raw, (int, float)) else None
+                )
+            else:
+                item["matched_title"] = None
+                item["match_score"] = None
         out.append(item)
     return out
 
@@ -1093,11 +1378,18 @@ class PreviewService:
                     "role": "system",
                     "content": (
                         "Align Discogs vinyl tracks to real iTunes album tracks. "
-                        "Use title meaning (including JP/EN/romaji cross-script), "
-                        "duration (ms vs mm:ss), and track ordering. "
-                        "Only pair genuine matches; skip uncertain or non-album tracks. "
+                        "Only pair exact translations, romanizations, or title variants. "
+                        "Use duration (ms vs mm:ss) as a sanity check, NOT sole proof. "
+                        "Bad examples to NEVER pair: "
+                        "Snow in Summer != Significance, Cats On Mars != Farewell Blues, "
+                        "Sexy Magic != Wake Up, Theme of Gebel != Found You, "
+                        "Kaine / Salvation != Birth of a Wish. "
+                        "NEVER pair by mood, theme, or list order; "
+                        'return {"matches": []} if none truly match. '
                         "NEVER invent track IDs or URLs. Return strict JSON: "
-                        '{"matches": [{"i": int, "tid": int, "c": "high"|"medium"|"low"}]}.'
+                        '{"matches": [{"i": int, "tid": int, '
+                        '"mt": "translation"|"romanization"|"title_variant", '
+                        '"c": "high"|"medium"}]}.'
                     ),
                 },
                 {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
@@ -1116,17 +1408,19 @@ class PreviewService:
                 self._append_ai_log(f"AI alignment skipped: {str(exc)[:100]}")
                 continue
 
+            rejected_hallucinations = 0
             for item in parsed.get("matches") or []:
                 if not isinstance(item, dict):
                     continue
                 idx = item.get("i")
                 tid = item.get("tid")
                 conf = str(item.get("c") or "").strip().lower()
+                match_type = str(item.get("mt") or "").strip().lower()
                 if isinstance(idx, bool) or not isinstance(idx, int):
                     continue
                 if isinstance(tid, bool) or not isinstance(tid, int):
                     continue
-                if conf not in _AI_CONFIDENCE_SCORES:
+                if conf != "high":
                     continue
                 if idx not in chunk_map or idx in used_indices:
                     continue
@@ -1137,18 +1431,36 @@ class PreviewService:
                 if not is_valid_preview_url(preview_url):
                     continue
                 tr = chunk_map[idx]
+                d_title = str(tr.get("title") or "").strip()
+                c_title = str(cand.get("trackName") or "").strip()
+                d_dur_ms = _parse_duration_ms(tr.get("duration"))
+                c_dur_raw = cand.get("trackTimeMillis")
+                c_dur_ms = (
+                    int(c_dur_raw)
+                    if isinstance(c_dur_raw, (int, float)) and c_dur_raw > 0
+                    else None
+                )
+                if not _is_plausible_llm_track_pair(
+                    d_title, c_title, d_dur_ms, c_dur_ms, match_type
+                ):
+                    rejected_hallucinations += 1
+                    continue
                 used_indices.add(idx)
                 used_tids.add(tid)
                 aligned.append(
                     {
                         "track_index": idx,
                         "position": str(tr.get("position") or "").strip(),
-                        "track_title": str(tr.get("title") or "").strip(),
+                        "track_title": d_title,
                         "preview_url": preview_url,
                         "itunes_track_id": tid,
-                        "matched_title": str(cand.get("trackName") or "").strip() or None,
+                        "matched_title": c_title or None,
                         "match_score": _AI_CONFIDENCE_SCORES[conf],
                     }
+                )
+            if rejected_hallucinations > 0:
+                self._append_ai_log(
+                    f"Filtered {rejected_hallucinations} implausible AI pair(s)"
                 )
 
         aligned.sort(key=lambda m: int(m["track_index"]))
@@ -1410,7 +1722,9 @@ class PreviewService:
         return {
             "release_id": release_id,
             "meta": meta,
-            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
         }
 
     async def search_albums(
@@ -1697,7 +2011,9 @@ class PreviewService:
         return {
             "release_id": release_id,
             "meta": meta,
-            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
         }
 
     def set_track_preview(
@@ -1765,7 +2081,9 @@ class PreviewService:
         return {
             "release_id": int(release_id),
             "meta": meta,
-            "tracklist": attach_previews_to_tracklist(tracklist, previews),
+            "tracklist": attach_previews_to_tracklist(
+                tracklist, previews, include_match_meta=True
+            ),
         }
 
     def clear_track_preview(self, release_id: int, track_index: int) -> dict[str, Any]:
@@ -1803,7 +2121,9 @@ class PreviewService:
         return {
             "release_id": int(release_id),
             "meta": meta,
-            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
         }
 
     def get_release_tracks(self, release_id: int) -> dict[str, Any]:
@@ -1828,7 +2148,9 @@ class PreviewService:
         return {
             "release_id": int(release_id),
             "meta": meta,
-            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], previews),
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
         }
 
     def clear_release_previews(self, release_id: int) -> dict[str, Any]:
@@ -1853,7 +2175,9 @@ class PreviewService:
         return {
             "release_id": int(release_id),
             "meta": meta,
-            "tracklist": attach_previews_to_tracklist(rel.get("tracklist") or [], {}),
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], {}, include_match_meta=True
+            ),
         }
 
     def get_status(self) -> dict[str, Any]:
@@ -2000,6 +2324,7 @@ class PreviewService:
         *,
         fallback_name: str | None = None,
         allow_llm: bool = True,
+        is_relevant: bool = True,
     ) -> tuple[str | None, list[dict[str, Any]]]:
         self.ai_assist.itunes_calls += 1
         data = await self._itunes_get_json(
@@ -2040,7 +2365,13 @@ class PreviewService:
         still_remaining = [(idx, tr) for idx, tr in remaining if idx not in matched_indices]
 
         combined = list(det_matches)
-        if allow_llm and self._llm_configured and still_remaining:
+        can_run_llm = (
+            allow_llm
+            and self._llm_configured
+            and still_remaining
+            and (not _is_various_release(rel) or is_relevant or len(det_matches) >= 2)
+        )
+        if can_run_llm:
             ai_matches = await self._llm_align_album_tracks(
                 rel,
                 still_remaining,
@@ -2082,6 +2413,7 @@ class PreviewService:
             else (default_sfs[0] if default_sfs else "us")
         )
         visited_collections: set[int] = set()
+        skipped_collections: set[int] = set()
         discovered_albums: list[str] = []
         discovered_low: set[str] = set()
 
@@ -2149,8 +2481,10 @@ class PreviewService:
                 seed_albums, planned_anchors, track_queries = [], [], {}
                 self._append_ai_log("LLM not configured; using deterministic anchor search")
 
+            seed_queries = [s["query"] for s in seed_albums]
             artists = [clean_artist_name(str(a)) for a in (rel.get("artists") or [])]
             first_artist = next((a for a in artists if a), "")
+            non_various_artists = _non_various_artists(rel.get("artists"))
             rel_title_ctx = str(rel.get("title") or "")
 
             async with httpx.AsyncClient(
@@ -2213,6 +2547,11 @@ class PreviewService:
 
                         cid = int(best_alb["collectionId"])
                         visited_collections.add(cid)
+                        if not _is_album_relevant_to_release(rel, best_alb, seed_queries):
+                            self._append_ai_log(
+                                f"Skipped unrelated album '{best_alb.get('collectionName') or cid}'"
+                            )
+                            continue
                         self.ai_assist.step_message = (
                             f"Expanding seed album: {best_alb.get('collectionName') or cid}"
                         )
@@ -2226,6 +2565,7 @@ class PreviewService:
                                 _used_tids(),
                                 fallback_name=best_alb.get("collectionName"),
                                 allow_llm=self._llm_configured,
+                                is_relevant=True,
                             )
                         except httpx.HTTPError as exc:
                             self._append_ai_log(f"Seed lookup failed ({cid}): {exc}")
@@ -2323,7 +2663,11 @@ class PreviewService:
                                 continue
                             if not is_valid_preview_url(row.get("previewUrl")):
                                 continue
-                            label = f"{row.get('trackName') or ''} {row.get('artistName') or ''}"
+                            label = (
+                                f"{row.get('trackName') or ''} "
+                                f"{row.get('artistName') or ''} "
+                                f"{row.get('collectionName') or ''}"
+                            )
                             if _has_noise_mismatch(label, ref_ctx):
                                 continue
                             filtered.append(row)
@@ -2398,6 +2742,10 @@ class PreviewService:
                     }
                     cid_raw = chosen_song.get("collectionId")
                     cid = int(cid_raw) if cid_raw is not None else None
+                    coll_name = str(chosen_song.get("collectionName") or "").strip()
+                    coll_artist = str(chosen_song.get("artistName") or "").strip()
+                    album_info = {"collectionName": coll_name, "artistName": coll_artist}
+                    is_generic_anchor = _is_generic_track_title(d_title)
 
                     if (
                         cid is not None
@@ -2406,6 +2754,57 @@ class PreviewService:
                         and self.ai_assist.itunes_calls < max_itunes_calls
                     ):
                         visited_collections.add(cid)
+                        is_relevant = _is_album_relevant_to_release(
+                            rel, album_info, seed_queries
+                        )
+                        if not is_relevant:
+                            skipped_collections.add(cid)
+                            self._append_ai_log(
+                                f"Skipped unrelated album '{coll_name or cid}'"
+                            )
+                            song_not_noise = not _has_noise_mismatch(
+                                f"{coll_name} {coll_artist} {anchor_row['matched_title'] or ''}",
+                                ref_ctx,
+                            )
+                            keep_anchor = False
+                            if song_not_noise and not is_generic_anchor:
+                                rel_title_toks = _distinctive_tokens(rel_title_ctx)
+                                song_toks = _distinctive_tokens(
+                                    f"{coll_name} {coll_artist} "
+                                    f"{anchor_row['matched_title'] or ''}"
+                                )
+                                if rel_title_toks & song_toks:
+                                    keep_anchor = True
+                                elif (
+                                    non_various_artists
+                                    and coll_artist
+                                    and not _is_various_artist(coll_artist)
+                                ):
+                                    c_art_low = clean_artist_name(coll_artist).lower()
+                                    keep_anchor = any(
+                                        ra.lower() in c_art_low
+                                        or c_art_low in ra.lower()
+                                        or difflib.SequenceMatcher(
+                                            None, ra.lower(), c_art_low
+                                        ).ratio()
+                                        >= 0.82
+                                        for ra in non_various_artists
+                                    )
+                            if keep_anchor and (
+                                chosen_tid is None or chosen_tid not in _used_tids()
+                            ):
+                                matched_by_index[anchor_idx] = _normalize_preview_row(
+                                    anchor_row
+                                )
+                                last_storefront = sf
+                                _save_snapshot()
+                                self._append_ai_log(
+                                    f"Anchor '{d_title}' -> single "
+                                    f"'{anchor_row['matched_title']}' "
+                                    f"({len(matched_by_index)}/{total_tracks})"
+                                )
+                            continue
+
                         self.ai_assist.step_message = f"Expanding album from '{d_title}'..."
                         try:
                             album_name, expanded = await self._expand_collection(
@@ -2415,8 +2814,9 @@ class PreviewService:
                                 sf,
                                 _remaining(),
                                 _used_tids(),
-                                fallback_name=chosen_song.get("collectionName"),
+                                fallback_name=coll_name or None,
                                 allow_llm=self._llm_configured,
+                                is_relevant=True,
                             )
                         except httpx.HTTPError as exc:
                             self._append_ai_log(f"Album lookup failed ({cid}): {exc}")
@@ -2442,15 +2842,15 @@ class PreviewService:
                         if added > 0:
                             last_collection_id = cid
                             last_storefront = sf
-                            _record_album_name(
-                                album_name or chosen_song.get("collectionName")
-                            )
+                            _record_album_name(album_name or coll_name or None)
                             _save_snapshot()
                         self._append_ai_log(
                             f"Anchor '{d_title}' -> '{album_name or cid}': "
                             f"+{added} track(s) ({len(matched_by_index)}/{total_tracks})"
                         )
                     else:
+                        if cid is not None and cid in skipped_collections:
+                            continue
                         if chosen_tid is None or chosen_tid not in _used_tids():
                             matched_by_index[anchor_idx] = _normalize_preview_row(anchor_row)
                             last_storefront = sf

@@ -73,6 +73,8 @@ export interface TrackItem {
   duration: string;
   type: string;
   preview_url?: string | null;
+  matched_title?: string | null;
+  match_score?: number | null;
 }
 
 export interface IdentifierItem {

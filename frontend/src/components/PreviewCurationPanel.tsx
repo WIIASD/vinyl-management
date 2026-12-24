@@ -1134,6 +1134,7 @@ export function PreviewCurationPanel({
                     mode="flat"
                     tracklist={selectedTracklist}
                     preview={preview}
+                    showMatchMeta
                     emptyText="No playable tracks on this release."
                     renderTrackActions={(track, trackIndex) => (
                       <>

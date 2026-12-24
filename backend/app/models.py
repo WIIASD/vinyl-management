@@ -152,6 +152,8 @@ class TrackItem(BaseModel):
     duration: str = ""
     type: str = "track"
     preview_url: str | None = None
+    matched_title: str | None = None
+    match_score: float | None = None
 
 
 class IdentifierItem(BaseModel):
