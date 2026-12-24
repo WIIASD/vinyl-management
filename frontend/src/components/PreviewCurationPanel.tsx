@@ -1458,7 +1458,7 @@ export function PreviewCurationPanel({
                       aria-label="Song search query"
                       value={songQuery}
                       onChange={(e) => setSongQuery(e.target.value)}
-                      placeholder="Search song title or artist..."
+                      placeholder="Search song title, artist, or Apple Music song URL..."
                       className="min-w-[180px] flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas px-2.5 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
                     />
                     <select

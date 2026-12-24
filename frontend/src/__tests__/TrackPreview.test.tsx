@@ -6,6 +6,7 @@ import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
 import { NowPlayingBar, NowPlayingSlot } from "../components/NowPlayingBar";
 import {
   formatPreviewTime,
+  isExtendedPreviewUrl,
   type TrackPreviewState,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
@@ -144,6 +145,47 @@ describe("TrackPreview", () => {
     expect(formatPreviewTime(0)).toBe("0:00");
     expect(formatPreviewTime(12.9)).toBe("0:12");
     expect(formatPreviewTime(30)).toBe("0:30");
+    expect(formatPreviewTime(90)).toBe("1:30");
+  });
+
+  it("detects extended 90s .ep.m4a preview URLs and initializes duration to 90s", async () => {
+    expect(
+      isExtendedPreviewUrl("https://audio-ssl.itunes.apple.com/itunes-assets/clip.ep.m4a"),
+    ).toBe(true);
+    expect(
+      isExtendedPreviewUrl("https://audio-ssl.itunes.apple.com/itunes-assets/clip.ep.m4a?t=1"),
+    ).toBe(true);
+    expect(
+      isExtendedPreviewUrl("https://audio-ssl.itunes.apple.com/itunes-assets/clip.p.m4a"),
+    ).toBe(false);
+    expect(isExtendedPreviewUrl("http://audio-ssl.itunes.apple.com/clip.ep.m4a")).toBe(false);
+    expect(isExtendedPreviewUrl(null)).toBe(false);
+
+    vi.stubGlobal("Audio", FakeAudio);
+    const user = userEvent.setup();
+    const extTracks: TrackItem[] = [
+      {
+        position: "A1",
+        title: "Extended Cut",
+        duration: "3:40",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/ext.ep.m4a",
+      },
+      {
+        position: "A2",
+        title: "Standard Cut",
+        duration: "2:55",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/std.p.m4a",
+      },
+    ];
+    render(<Harness releaseKey={99} tracks={extTracks} />);
+
+    await user.click(screen.getByRole("button", { name: "Preview Extended Cut" }));
+    expect(screen.getByText("0:00 / 1:30")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Preview Standard Cut" }));
+    expect(screen.getByText("0:00 / 0:30")).toBeInTheDocument();
   });
 
   it("fades in on start, crossfades on switch, fades out on pause/release change, and tapers tail", async () => {

@@ -2082,7 +2082,7 @@ export function ReleaseDetailPage({
 
                   {hasAnyPreview && (
                     <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                      30s Preview
+                      Audio Preview
                     </div>
                   )}
 
@@ -2416,7 +2416,7 @@ export function ReleaseDetailPage({
                         <div className="flex flex-wrap items-center gap-2">
                           {hasAnyPreview && (
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
-                              30s Preview
+                              Audio Preview
                             </span>
                           )}
                           {activeDetail.external_listen_url && (

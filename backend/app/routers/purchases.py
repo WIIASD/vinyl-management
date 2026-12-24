@@ -155,6 +155,7 @@ async def apply_triage_matches(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    request.app.state.showcase_exporter.schedule_export()
     return TriageQueueStateResponse(**state)
 
 
@@ -377,6 +378,7 @@ async def arrive_preorder(
             preorder_id,
             {"status": "arrived", "linked_release_id": payload.release_id},
         )
+    request.app.state.showcase_exporter.schedule_export()
     return PurchaseRecord(**purchase)
 
 
@@ -446,4 +448,5 @@ async def assign_unassigned(
         notes=payload.notes if payload.notes is not None else item.get("notes"),
     )
     store.delete_unassigned(item_id)
+    request.app.state.showcase_exporter.schedule_export()
     return PurchaseRecord(**purchase)

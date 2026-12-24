@@ -1101,6 +1101,14 @@ class PreviewStatusResponse(BaseModel):
     releases: list[PreviewReleaseOverview] = Field(default_factory=list)
 
 
+class PreviewUpgradeExtendedResponse(BaseModel):
+    checked: int = 0
+    already_extended: int = 0
+    upgraded: int = 0
+    unchanged: int = 0
+    albums_fetched: int = 0
+
+
 class ResolvePreviewResponse(BaseModel):
     release_id: int
     meta: ReleasePreviewMeta

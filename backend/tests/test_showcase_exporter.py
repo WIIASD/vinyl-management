@@ -286,7 +286,7 @@ def test_showcase_release_stubs_with_public_url_and_pruning(tmp_path: Path) -> N
     stub_202 = (export_dir / "release" / "202" / "index.html").read_text("utf-8")
 
     assert 'property="og:title" content="Zebra Soundtrack — Composer A"' in stub_101
-    assert "2×LP · 2024 · Zebra Series · Video Game Music · 2 tracks · 30s previews" in stub_101
+    assert "2×LP · 2024 · Zebra Series · Video Game Music · 2 tracks · audio previews" in stub_101
     assert (
         'property="og:image" content="https://showcase.example.com/covers/101.jpg?v=' in stub_101
     )
@@ -305,7 +305,7 @@ def test_showcase_release_stubs_with_public_url_and_pruning(tmp_path: Path) -> N
     assert 'property="og:url" content="https://showcase.example.com/release/202/"' in stub_202
     assert 'name="theme-color" content="#171411"' in stub_202
     assert "LP · 2021 · Soundtrack · 1 track" in stub_202
-    assert "30s previews" not in stub_202
+    assert "audio previews" not in stub_202
 
     for stub_html in (stub_101, stub_202):
         assert "/api/" not in stub_html
