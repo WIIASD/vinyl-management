@@ -27,6 +27,14 @@ logger = logging.getLogger(__name__)
 
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup"
+APPLE_MUSIC_WEB_BASE_URL = "https://music.apple.com"
+
+_SERIALIZED_SERVER_DATA_RE = re.compile(
+    r"""<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>(.*?)</script>""",
+    re.DOTALL | re.IGNORECASE,
+)
+_TRAILING_INT_RE = re.compile(r"(\d+)\s*$")
+_TRACK_LOCKUP_ID_RE = re.compile(r"^track-lockup\s*-\s*(\d+)\s*-\s*(\d+)\s*$", re.I)
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
@@ -716,6 +724,342 @@ def _aggregate_song_collections(
     return out
 
 
+def _parse_positive_int(raw: Any) -> int | None:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned.isdigit():
+            val = int(cleaned)
+            return val if val > 0 else None
+    return None
+
+
+def _resolve_apple_artwork_url(artwork: Any) -> str | None:
+    raw: Any = None
+    if isinstance(artwork, dict):
+        raw = artwork.get("url") or artwork.get("template")
+        if not raw and isinstance(artwork.get("dictionary"), dict):
+            inner = artwork["dictionary"]
+            raw = inner.get("url") or inner.get("template")
+    elif isinstance(artwork, str):
+        raw = artwork
+    if not isinstance(raw, str):
+        return None
+    url = raw.strip()
+    if not url:
+        return None
+    url = (
+        url.replace("{w}", "100")
+        .replace("{h}", "100")
+        .replace("{c}", "bb")
+        .replace("{f}", "jpg")
+    )
+    if url.endswith("100x100bb"):
+        url = f"{url}.jpg"
+    return url if _is_https_url(url) else None
+
+
+def _extract_apple_title(node: dict[str, Any]) -> str:
+    raw = node.get("title")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    title_links = node.get("titleLinks")
+    if isinstance(title_links, list) and title_links:
+        first = title_links[0]
+        if isinstance(first, dict):
+            link_title = first.get("title")
+            if isinstance(link_title, str) and link_title.strip():
+                return link_title.strip()
+    return ""
+
+
+def _extract_apple_artist(node: dict[str, Any]) -> str:
+    subtitle_links = node.get("subtitleLinks")
+    if isinstance(subtitle_links, list) and subtitle_links:
+        first = subtitle_links[0]
+        if isinstance(first, dict):
+            link_title = first.get("title")
+            if isinstance(link_title, str) and link_title.strip():
+                return link_title.strip()
+    raw_artist = node.get("artistName")
+    if isinstance(raw_artist, str) and raw_artist.strip():
+        return raw_artist.strip()
+    return ""
+
+
+def _extract_apple_track_id(node: dict[str, Any]) -> int | None:
+    raw_id = node.get("id")
+    if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+        return raw_id
+    if isinstance(raw_id, str):
+        m = _TRAILING_INT_RE.search(raw_id)
+        if m:
+            val = int(m.group(1))
+            if val > 0:
+                return val
+    cd = node.get("contentDescriptor")
+    if isinstance(cd, dict):
+        idents = cd.get("identifiers")
+        if isinstance(idents, dict):
+            adam = _parse_positive_int(idents.get("storeAdamID"))
+            if adam is not None:
+                return adam
+    return None
+
+
+def _parse_apple_music_serialized_data(html: str) -> Any | None:
+    if not html or not isinstance(html, str):
+        return None
+    match = _SERIALIZED_SERVER_DATA_RE.search(html)
+    if not match:
+        return None
+    raw_json = match.group(1).strip()
+    if not raw_json:
+        return None
+    try:
+        return json.loads(raw_json)
+    except (ValueError, TypeError):
+        return None
+
+
+def _extract_apple_music_album_tracks(
+    data: Any,
+    collection_id: int,
+    storefront: str,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    if data is None:
+        return None, []
+    target_cid = int(collection_id)
+    sf = _normalize_storefront(storefront)
+    album_name = ""
+    artist_name = ""
+    artwork_url: str | None = None
+    view_url: str | None = None
+    header_track_count = 0
+    saw_album_header = False
+
+    raw_tracks: list[dict[str, Any]] = []
+    seen_track_keys: set[tuple[Any, ...]] = set()
+
+    stack: list[Any] = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            cd = node.get("contentDescriptor")
+            if isinstance(cd, dict) and str(cd.get("kind") or "").strip().lower() == "album":
+                idents = cd.get("identifiers")
+                adam_id = (
+                    _parse_positive_int(idents.get("storeAdamID"))
+                    if isinstance(idents, dict)
+                    else None
+                )
+                if adam_id == target_cid:
+                    cand_title = _extract_apple_title(node)
+                    cand_artist = _extract_apple_artist(node)
+                    cand_art = _resolve_apple_artwork_url(node.get("artwork"))
+                    raw_url = cd.get("url") or node.get("url")
+                    cand_url = raw_url.strip() if _is_https_url(raw_url) else None
+                    cand_tc = _parse_positive_int(node.get("trackCount")) or 0
+                    if cand_title or cand_artist or cand_art or cand_url or cand_tc:
+                        saw_album_header = True
+                        if not album_name and cand_title:
+                            album_name = cand_title
+                        if not artist_name and cand_artist:
+                            artist_name = cand_artist
+                        if artwork_url is None and cand_art is not None:
+                            artwork_url = cand_art
+                        if view_url is None and cand_url is not None:
+                            view_url = cand_url
+                        if cand_tc > header_track_count:
+                            header_track_count = cand_tc
+
+            preview_url = node.get("previewUrl")
+            if isinstance(preview_url, str) and is_valid_preview_url(preview_url):
+                raw_id = node.get("id")
+                lockup_match = (
+                    _TRACK_LOCKUP_ID_RE.match(raw_id.strip())
+                    if isinstance(raw_id, str)
+                    else None
+                )
+                if lockup_match is None or int(lockup_match.group(1)) == target_cid:
+                    track_name = str(node.get("title") or node.get("trackName") or "").strip()
+                    if track_name:
+                        track_id = _extract_apple_track_id(node)
+                        disc_num = _parse_positive_int(node.get("discNumber")) or 1
+                        track_num = _parse_positive_int(node.get("trackNumber"))
+                        dur_raw = node.get("duration")
+                        if dur_raw is None:
+                            dur_raw = node.get("trackTimeMillis")
+                        duration_ms = (
+                            int(dur_raw)
+                            if isinstance(dur_raw, (int, float))
+                            and not isinstance(dur_raw, bool)
+                            and dur_raw > 0
+                            else None
+                        )
+                        t_artist = str(node.get("artistName") or "").strip()
+                        if not t_artist:
+                            t_artist = _extract_apple_artist(node)
+                        t_coll = str(
+                            node.get("collectionName") or node.get("albumName") or ""
+                        ).strip()
+                        dedup_key: tuple[Any, ...] = (
+                            ("id", track_id)
+                            if track_id is not None
+                            else ("pos", disc_num, track_num, track_name.casefold())
+                        )
+                        if dedup_key not in seen_track_keys:
+                            seen_track_keys.add(dedup_key)
+                            raw_tracks.append(
+                                {
+                                    "track_id": track_id,
+                                    "collection_name": t_coll,
+                                    "artist_name": t_artist,
+                                    "track_name": track_name,
+                                    "track_number": track_num,
+                                    "disc_number": disc_num,
+                                    "duration_ms": duration_ms,
+                                    "preview_url": preview_url.strip(),
+                                }
+                            )
+
+            values = list(node.values())
+            for item in reversed(values):
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+        elif isinstance(node, list):
+            for item in reversed(node):
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+
+    if not saw_album_header and not raw_tracks:
+        return None, []
+
+    if not album_name:
+        album_name = next((t["collection_name"] for t in raw_tracks if t["collection_name"]), "")
+    if not artist_name:
+        distinct_artists: list[str] = []
+        seen_artists_low: set[str] = set()
+        for t in raw_tracks:
+            art = t["artist_name"]
+            low = art.casefold()
+            if art and low not in seen_artists_low:
+                seen_artists_low.add(low)
+                distinct_artists.append(art)
+        if len(distinct_artists) > 1:
+            artist_name = "Various Artists"
+        elif distinct_artists:
+            artist_name = distinct_artists[0]
+
+    tracks = [
+        {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": t["track_id"],
+            "collectionId": target_cid,
+            "collectionName": album_name or t["collection_name"],
+            "artistName": t["artist_name"] or artist_name,
+            "trackName": t["track_name"],
+            "trackNumber": t["track_number"],
+            "discNumber": t["disc_number"],
+            "trackTimeMillis": t["duration_ms"],
+            "previewUrl": t["preview_url"],
+        }
+        for t in raw_tracks
+    ]
+    tracks = _sort_itunes_tracks(tracks)
+
+    album_meta = {
+        "wrapperType": "collection",
+        "collectionId": target_cid,
+        "collectionName": album_name,
+        "artistName": artist_name,
+        "trackCount": max(header_track_count, len(tracks)),
+        "artworkUrl100": artwork_url,
+        "collectionViewUrl": view_url or f"{APPLE_MUSIC_WEB_BASE_URL}/{sf}/album/_/{target_cid}",
+    }
+    return album_meta, tracks
+
+
+def _extract_apple_music_search_albums(
+    data: Any,
+    storefront: str,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    if data is None:
+        return []
+    sf = _normalize_storefront(storefront)
+    safe_limit = max(1, int(limit))
+    by_cid: dict[int, dict[str, Any]] = {}
+    explicit_urls: set[int] = set()
+    order: list[int] = []
+
+    stack: list[Any] = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            cd = node.get("contentDescriptor")
+            if isinstance(cd, dict) and str(cd.get("kind") or "").strip().lower() == "album":
+                idents = cd.get("identifiers")
+                row_cid = (
+                    _parse_positive_int(idents.get("storeAdamID"))
+                    if isinstance(idents, dict)
+                    else None
+                )
+                if row_cid is not None:
+                    title = _extract_apple_title(node)
+                    if title:
+                        artist = _extract_apple_artist(node)
+                        artwork_url = _resolve_apple_artwork_url(node.get("artwork"))
+                        raw_url = cd.get("url") or node.get("url")
+                        has_explicit_url = _is_https_url(raw_url)
+                        view_url = (
+                            raw_url.strip()
+                            if has_explicit_url
+                            else f"{APPLE_MUSIC_WEB_BASE_URL}/{sf}/album/_/{row_cid}"
+                        )
+                        track_count = _parse_positive_int(node.get("trackCount")) or 0
+                        existing = by_cid.get(row_cid)
+                        if existing is None:
+                            by_cid[row_cid] = {
+                                "collection_id": row_cid,
+                                "collection_name": title,
+                                "artist_name": artist,
+                                "track_count": track_count,
+                                "artwork_url": artwork_url,
+                                "release_date": None,
+                                "storefront": sf,
+                                "collection_view_url": view_url,
+                            }
+                            if has_explicit_url:
+                                explicit_urls.add(row_cid)
+                            order.append(row_cid)
+                        else:
+                            if not existing["artist_name"] and artist:
+                                existing["artist_name"] = artist
+                            if existing["artwork_url"] is None and artwork_url is not None:
+                                existing["artwork_url"] = artwork_url
+                            if track_count > existing["track_count"]:
+                                existing["track_count"] = track_count
+                            if row_cid not in explicit_urls and has_explicit_url:
+                                existing["collection_view_url"] = view_url
+                                explicit_urls.add(row_cid)
+
+            values = list(node.values())
+            for item in reversed(values):
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+        elif isinstance(node, list):
+            for item in reversed(node):
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+
+    return [by_cid[cid] for cid in order[:safe_limit]]
+
+
 def _search_album_rank_key(
     query: str,
     cand: dict[str, Any],
@@ -724,7 +1068,8 @@ def _search_album_rank_key(
 ) -> tuple[int, float, int, int, int, int, int]:
     q_clean = _clean_title_for_search(query) or query
     q_tokens = _distinctive_tokens(q_clean)
-    cand_text = f"{cand.get('collection_name') or ''} {cand.get('artist_name') or ''}"
+    cand_name = str(cand.get("collection_name") or "")
+    cand_text = f"{cand_name} {cand.get('artist_name') or ''}"
     if q_tokens:
         c_tokens = _distinctive_tokens(cand_text)
     else:
@@ -733,14 +1078,20 @@ def _search_album_rank_key(
     tok_overlap = (len(q_tokens & c_tokens) / max(1, len(q_tokens))) if q_tokens else 0.0
     title_sim = _text_similarity(
         _title_forms(q_clean),
-        _title_forms(str(cand.get("collection_name") or "")),
+        _title_forms(cand_name),
     )
     track_count = int(cand.get("track_count") or 0)
+    cand_name_low = cand_name.strip().lower()
     is_multi_album = 1 if (track_count >= 4 or song_hits >= 2) else 0
-    is_not_single = 1 if (track_count >= 2 or song_hits >= 2) else 0
+    is_unknown_non_single = (
+        track_count == 0
+        and not cand_name_low.endswith(" - single")
+        and not cand_name_low.endswith(" (single)")
+    )
+    is_not_single = 1 if (track_count >= 2 or song_hits >= 2 or is_unknown_non_single) else 0
     strong_match = 1 if (tok_overlap >= 0.5 or title_sim >= 0.65) else 0
     return (
-        1 if (strong_match and is_multi_album) else 0,
+        1 if (strong_match and (is_multi_album or is_unknown_non_single)) else 0,
         round(max(tok_overlap, title_sim), 3),
         is_multi_album,
         is_not_single,
@@ -1817,6 +2168,78 @@ class PreviewService:
             data = resp.json()
             return data if isinstance(data, dict) else {}
 
+    async def _apple_music_web_get_html(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        params: dict[str, Any] | None = None,
+    ) -> str | None:
+        try:
+            async with self._rate_lock:
+                if self._min_interval > 0:
+                    elapsed = time.monotonic() - self._last_request_at
+                    wait_for = self._min_interval - elapsed
+                    if wait_for > 0:
+                        await asyncio.sleep(wait_for)
+                self._last_request_at = time.monotonic()
+            resp = await client.get(
+                url,
+                params=params,
+                headers={"Accept": "text/html,application/xhtml+xml"},
+                follow_redirects=True,
+            )
+            if resp.status_code != 200:
+                logger.debug("Apple Music web returned %d for %s", resp.status_code, url)
+                return None
+            return resp.text
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.debug("Apple Music web request failed for %s: %s", url, exc)
+            return None
+
+    async def _fetch_apple_music_album_tracks(
+        self,
+        client: httpx.AsyncClient,
+        collection_id: int,
+        storefront: str,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        sf = _normalize_storefront(storefront)
+        url = f"{APPLE_MUSIC_WEB_BASE_URL}/{sf}/album/_/{int(collection_id)}"
+        html = await self._apple_music_web_get_html(client, url)
+        if not html:
+            return None, []
+        data = _parse_apple_music_serialized_data(html)
+        if data is None:
+            return None, []
+        try:
+            return _extract_apple_music_album_tracks(data, int(collection_id), sf)
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.debug("Apple Music album parse failed for %s (%s): %s", collection_id, sf, exc)
+            return None, []
+
+    async def _search_apple_music_web_albums(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        storefront: str,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        clean_query = (query or "").strip()
+        if not clean_query:
+            return []
+        sf = _normalize_storefront(storefront)
+        url = f"{APPLE_MUSIC_WEB_BASE_URL}/{sf}/search"
+        html = await self._apple_music_web_get_html(client, url, params={"term": clean_query})
+        if not html:
+            return []
+        data = _parse_apple_music_serialized_data(html)
+        if data is None:
+            return []
+        try:
+            return _extract_apple_music_search_albums(data, sf, limit=limit)
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.debug("Apple Music search parse failed for %r (%s): %s", clean_query, sf, exc)
+            return []
+
     async def _find_best_previews(
         self,
         client: httpx.AsyncClient,
@@ -1944,6 +2367,18 @@ class PreviewService:
                 for r in (data.get("results") or [])
                 if r.get("wrapperType") == "track" or r.get("kind") == "song"
             ]
+            if not any(is_valid_preview_url(t.get("previewUrl")) for t in tracks):
+                web_album, web_tracks = await self._fetch_apple_music_album_tracks(
+                    client, cid, sf
+                )
+                if web_tracks:
+                    tracks = web_tracks
+                if web_album and not str(alb.get("collectionName") or "").strip():
+                    alb = {
+                        **alb,
+                        "collectionName": web_album.get("collectionName"),
+                        "artistName": alb.get("artistName") or web_album.get("artistName"),
+                    }
             matched = match_tracks_to_itunes(rel, tracks)
             entry = (score, sf, alb, matched)
             evaluated.append(entry)
@@ -2104,6 +2539,9 @@ class PreviewService:
 
         cid, url_sf = _extract_itunes_collection_id(clean_query)
         effective_sf = url_sf or sf
+        web_albums: list[dict[str, Any]] = []
+        web_lookup_meta: dict[str, Any] | None = None
+        web_lookup_tracks: list[dict[str, Any]] = []
 
         async with httpx.AsyncClient(
             transport=self._transport,
@@ -2117,6 +2555,18 @@ class PreviewService:
                     {"id": cid, "entity": "album", "country": effective_sf},
                 )
                 song_results: list[Any] = []
+                lookup_rows = [
+                    r
+                    for r in (data.get("results") or [])
+                    if isinstance(r, dict)
+                    and (not r.get("wrapperType") or r.get("wrapperType") == "collection")
+                    and r.get("collectionId") is not None
+                    and str(r.get("collectionName") or "").strip()
+                ]
+                if not lookup_rows or int(lookup_rows[0].get("trackCount") or 0) == 0:
+                    web_lookup_meta, web_lookup_tracks = (
+                        await self._fetch_apple_music_album_tracks(client, cid, effective_sf)
+                    )
             else:
                 search_limit = max(safe_limit * 3, 25)
                 data = await self._itunes_get_json(
@@ -2142,11 +2592,18 @@ class PreviewService:
                     },
                 )
                 song_results = list(song_data.get("results") or [])
+                web_albums = await self._search_apple_music_web_albums(
+                    client,
+                    clean_query,
+                    effective_sf,
+                    limit=max(safe_limit, 8),
+                )
 
         agg_by_cid = (
             _aggregate_song_collections(song_results, effective_sf) if song_results else {}
         )
         seen: set[int] = set()
+        cand_by_cid: dict[int, dict[str, Any]] = {}
         ranked_entries: list[tuple[tuple[int, float, int, int, int, int, int], dict[str, Any]]] = []
         orig_idx = 0
         for row in data.get("results") or []:
@@ -2169,20 +2626,68 @@ class PreviewService:
             if agg and agg["track_count"] > track_count:
                 track_count = agg["track_count"]
             art = str(row.get("artworkUrl100") or row.get("artworkUrl60") or "").strip()
+            artist_name = str(row.get("artistName") or "").strip()
             view_url = str(row.get("collectionViewUrl") or "").strip()
+            art_url = art if _is_https_url(art) else None
+            cview_url = view_url if _is_https_url(view_url) else None
+            if cid is not None and row_cid == cid and (web_lookup_meta or web_lookup_tracks):
+                web_tc = max(
+                    int((web_lookup_meta or {}).get("trackCount") or 0),
+                    len(web_lookup_tracks),
+                )
+                if web_tc > track_count:
+                    track_count = web_tc
+                if web_lookup_meta is not None:
+                    if not artist_name:
+                        artist_name = str(web_lookup_meta.get("artistName") or "").strip()
+                    if art_url is None and _is_https_url(web_lookup_meta.get("artworkUrl100")):
+                        art_url = str(web_lookup_meta["artworkUrl100"]).strip()
+                    if cview_url is None and _is_https_url(
+                        web_lookup_meta.get("collectionViewUrl")
+                    ):
+                        cview_url = str(web_lookup_meta["collectionViewUrl"]).strip()
             cand = {
                 "collection_id": row_cid,
                 "collection_name": name,
-                "artist_name": str(row.get("artistName") or "").strip(),
+                "artist_name": artist_name,
                 "track_count": track_count,
-                "artwork_url": art if _is_https_url(art) else None,
+                "artwork_url": art_url,
                 "release_date": str(row.get("releaseDate") or "").strip() or None,
                 "storefront": effective_sf,
-                "collection_view_url": view_url if _is_https_url(view_url) else None,
+                "collection_view_url": cview_url,
             }
+            cand_by_cid[row_cid] = cand
             ranked_entries.append(
                 (_search_album_rank_key(clean_query, cand, song_hits, orig_idx), cand)
             )
+            orig_idx += 1
+
+        if (
+            cid is not None
+            and cid not in seen
+            and web_lookup_meta is not None
+            and str(web_lookup_meta.get("collectionName") or "").strip()
+        ):
+            seen.add(cid)
+            art_raw = web_lookup_meta.get("artworkUrl100")
+            view_raw = web_lookup_meta.get("collectionViewUrl")
+            cand = {
+                "collection_id": cid,
+                "collection_name": str(web_lookup_meta["collectionName"]).strip(),
+                "artist_name": str(web_lookup_meta.get("artistName") or "").strip(),
+                "track_count": max(
+                    int(web_lookup_meta.get("trackCount") or 0),
+                    len(web_lookup_tracks),
+                ),
+                "artwork_url": str(art_raw).strip() if _is_https_url(art_raw) else None,
+                "release_date": None,
+                "storefront": effective_sf,
+                "collection_view_url": (
+                    str(view_raw).strip() if _is_https_url(view_raw) else None
+                ),
+            }
+            cand_by_cid[cid] = cand
+            ranked_entries.append((_search_album_rank_key(clean_query, cand, 0, orig_idx), cand))
             orig_idx += 1
 
         for agg_cid, agg in agg_by_cid.items():
@@ -2199,9 +2704,29 @@ class PreviewService:
                 "storefront": effective_sf,
                 "collection_view_url": agg["collection_view_url"],
             }
+            cand_by_cid[agg_cid] = cand
             ranked_entries.append(
                 (_search_album_rank_key(clean_query, cand, agg["song_hits"], orig_idx), cand)
             )
+            orig_idx += 1
+
+        for web_alb in web_albums:
+            web_cid = int(web_alb["collection_id"])
+            existing = cand_by_cid.get(web_cid)
+            if existing is not None:
+                if not existing["artist_name"] and web_alb.get("artist_name"):
+                    existing["artist_name"] = web_alb["artist_name"]
+                if existing["artwork_url"] is None and web_alb.get("artwork_url"):
+                    existing["artwork_url"] = web_alb["artwork_url"]
+                if existing["collection_view_url"] is None and web_alb.get("collection_view_url"):
+                    existing["collection_view_url"] = web_alb["collection_view_url"]
+                if existing["track_count"] == 0 and int(web_alb.get("track_count") or 0) > 0:
+                    existing["track_count"] = int(web_alb["track_count"])
+                continue
+            seen.add(web_cid)
+            cand = dict(web_alb)
+            cand_by_cid[web_cid] = cand
+            ranked_entries.append((_search_album_rank_key(clean_query, cand, 0, orig_idx), cand))
             orig_idx += 1
 
         if cid is None:
@@ -2316,17 +2841,36 @@ class PreviewService:
                     "limit": 200,
                 },
             )
+            results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
+            album_row = next(
+                (r for r in results if r.get("wrapperType") == "collection"),
+                None,
+            )
+            tracks = [
+                r
+                for r in results
+                if r.get("wrapperType") == "track" or r.get("kind") == "song"
+            ]
+            if not any(is_valid_preview_url(t.get("previewUrl")) for t in tracks):
+                web_album, web_tracks = await self._fetch_apple_music_album_tracks(
+                    client, int(itunes_collection_id), sf
+                )
+                if web_tracks:
+                    tracks = web_tracks
+                if album_row is None and web_album is not None:
+                    album_row = web_album
+                elif album_row is not None and web_album is not None:
+                    if not str(album_row.get("collectionName") or "").strip():
+                        album_row = {
+                            **album_row,
+                            "collectionName": web_album.get("collectionName"),
+                        }
+                    if not str(album_row.get("artistName") or "").strip():
+                        album_row = {
+                            **album_row,
+                            "artistName": web_album.get("artistName"),
+                        }
 
-        results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
-        album_row = next(
-            (r for r in results if r.get("wrapperType") == "collection"),
-            None,
-        )
-        tracks = [
-            r
-            for r in results
-            if r.get("wrapperType") == "track" or r.get("kind") == "song"
-        ]
         if album_row is None and not tracks:
             raise ValueError(
                 f"iTunes album {itunes_collection_id} not found in storefront '{sf}'"
@@ -3001,6 +3545,21 @@ class PreviewService:
         tracks = [
             r for r in results if r.get("wrapperType") == "track" or r.get("kind") == "song"
         ]
+        if remaining and not any(is_valid_preview_url(t.get("previewUrl")) for t in tracks):
+            web_album, web_tracks = await self._fetch_apple_music_album_tracks(
+                client, int(collection_id), storefront
+            )
+            if web_tracks:
+                tracks = web_tracks
+            if web_album is not None:
+                if not str((album_row or {}).get("collectionName") or "").strip():
+                    album_name = (
+                        str(web_album.get("collectionName") or "").strip() or album_name
+                    )
+                if not str((album_row or {}).get("artistName") or "").strip():
+                    album_artist = (
+                        str(web_album.get("artistName") or "").strip() or album_artist
+                    )
         if not tracks or not remaining:
             return album_name, album_artist, []
 
