@@ -502,6 +502,11 @@
   will-change: opacity, transform;
 }
 
+.detail-backdrop-slot > .detail-ambient,
+.detail-backdrop-slot > .detail-scrim {
+  position: absolute;
+}
+
 .sleeve-stage-sizer {
   position: relative;
   width: calc(var(--base-w, 416px) * var(--s, 1));

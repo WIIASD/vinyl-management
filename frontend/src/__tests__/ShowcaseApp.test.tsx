@@ -2,6 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShowcaseApp } from "../ShowcaseApp";
+import {
+  applyDocumentThemeColor,
+  buildReleaseThemeColor,
+  DEFAULT_ROOM_THEME_COLOR,
+} from "../lib/releaseGradient";
 import type { ShowcaseCollectionData } from "../showcaseTypes";
 
 const MOCK_DATA: ShowcaseCollectionData = {
@@ -754,5 +759,63 @@ describe("ShowcaseApp", () => {
     await user.click(within(detailTopBar).getByRole("button", { name: "Random spin" }));
     expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("portals album backdrop into root detail-backdrop-slot, lifts immersive header, and syncs theme-color", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    const header = document.querySelector("header")!;
+    const backdropSlot = screen.getByTestId("detail-backdrop-slot");
+    expect(header).toHaveAttribute("data-immersive", "false");
+    expect(backdropSlot).toBeEmptyDOMElement();
+
+    // Helper assertions
+    expect(DEFAULT_ROOM_THEME_COLOR).toBe("#171411");
+    expect(buildReleaseThemeColor(null)).toBe("#221b14");
+    expect(buildReleaseThemeColor(MOCK_DATA.items[0].cover_palette)).toBe("#492a36");
+    expect(
+      buildReleaseThemeColor({
+        primary: "not-a-hex",
+        secondary: "#000000",
+        accent: "#d6a054",
+        is_monochrome: false,
+      }),
+    ).toBe("#221b14");
+    applyDocumentThemeColor("#171411");
+    const themeMeta = document.querySelector('meta[name="theme-color"]')!;
+    expect(themeMeta).toHaveAttribute("content", "#171411");
+    expect(document.documentElement.style.backgroundColor).toBe("rgb(23, 20, 17)");
+    expect(document.body.style.backgroundColor).toBe("rgb(23, 20, 17)");
+
+    // Open release -> backdrop portaled into root slot outside overlay scroll, header immersive, theme-color synced
+    await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+
+    const heroGradient = screen.getByTestId("release-hero-gradient");
+    const overlayScroll = screen.getByTestId("layout-overlay-scroll");
+    expect(backdropSlot).toContainElement(heroGradient);
+    expect(overlayScroll).not.toContainElement(heroGradient);
+    expect(backdropSlot.querySelector(".detail-scrim")).not.toBeNull();
+    expect(header).toHaveAttribute("data-immersive", "true");
+    expect(themeMeta).toHaveAttribute("content", "#492a36");
+    expect(document.documentElement.style.backgroundColor).toBe("rgb(73, 42, 54)");
+    expect(document.body.style.backgroundColor).toBe("rgb(73, 42, 54)");
+
+    // Close release -> header exits immersive mode and theme-color restores to room default
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await waitFor(() => {
+      expect(header).toHaveAttribute("data-immersive", "false");
+      expect(themeMeta).toHaveAttribute("content", "#171411");
+    });
+    expect(document.documentElement.style.backgroundColor).toBe("rgb(23, 20, 17)");
+    expect(document.body.style.backgroundColor).toBe("rgb(23, 20, 17)");
+    await waitFor(() => expect(backdropSlot).toBeEmptyDOMElement());
   });
 });

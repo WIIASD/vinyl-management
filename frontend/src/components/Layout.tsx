@@ -80,17 +80,34 @@ export function Layout({
   }, [scrollContainerRef, activeTab, overlayState]);
 
   const backToTopVisible = showBackToTop && overlayState === "closed";
+  const immersiveHeader = overlayState === "opening" || overlayState === "open";
+  const mutedChromeText = immersiveHeader
+    ? "text-[rgba(246,241,232,0.72)]"
+    : "text-[#796d5e]";
 
   return (
-    <div className="listening-stage flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
+    <div className="listening-stage relative flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
+      <div
+        data-testid="detail-backdrop-slot"
+        aria-hidden="true"
+        className="detail-backdrop-slot pointer-events-none fixed inset-0 z-[18] overflow-hidden"
+      />
       <div
         data-testid="layout-header-shell"
         data-collapsed={hideHeader ? "true" : "false"}
-        className="layout-header-collapse shrink-0"
+        className="layout-header-collapse relative z-30 shrink-0"
       >
         <div className="collapse-inner">
-          <header aria-hidden={hideHeader || undefined} className="relative z-30 px-4 sm:px-9">
-        <div className="mx-auto flex max-w-[1160px] flex-col gap-3 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5">
+          <header
+            aria-hidden={hideHeader || undefined}
+            data-immersive={immersiveHeader ? "true" : "false"}
+            className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
+          >
+        <div
+          className={`mx-auto flex max-w-[1160px] flex-col gap-3 border-b pb-3 pt-4 transition-colors duration-300 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5 ${
+            immersiveHeader ? "border-transparent" : "border-[rgba(242,236,225,0.13)]"
+          }`}
+        >
           <div className="flex min-w-0 items-baseline justify-between gap-4 md:justify-start">
             <button
               type="button"
@@ -114,7 +131,7 @@ export function Layout({
                     ? syncStatus?.progress.message || "Syncing..."
                     : `Synced ${formatRelativeTime(lastFinished)} — click to run quick sync`
                 }
-                className="flex items-center gap-1.5 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] text-[#796d5e] transition hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-50"
+                className={`flex items-center gap-1.5 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] transition-colors duration-300 hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-50 ${mutedChromeText}`}
               >
                 <RefreshCw className={`h-3 w-3 ${running ? "animate-spin text-[#d6a054]" : ""}`} />
                 <span>
@@ -127,14 +144,18 @@ export function Layout({
                   onClick={onLogout}
                   title={authUsername ? `Sign out (${authUsername})` : "Sign out"}
                   aria-label="Sign out"
-                  className="flex items-center gap-1 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] text-[#796d5e] transition hover:text-[#d98276]"
+                  className={`flex items-center gap-1 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] transition-colors duration-300 hover:text-[#d98276] ${mutedChromeText}`}
                 >
                   <LogOut className="h-3 w-3" />
                 </button>
               )}
             </div>
             {collectionSummary && (
-              <div className="hidden truncate font-mono text-[10.5px] tracking-[0.05em] text-[#a39686] tabular-nums lg:block">
+              <div
+                className={`hidden truncate font-mono text-[10.5px] tracking-[0.05em] tabular-nums transition-colors duration-300 lg:block ${
+                  immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
+                }`}
+              >
                 <span>{collectionSummary}</span>
                 {collectionGainPct !== null && (
                   <>
@@ -177,10 +198,12 @@ export function Layout({
                     ref={setNavItemRef(item.id)}
                     type="button"
                     onClick={() => onNavigate(item.id)}
-                    className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-1.5 pt-0.5 text-[12.5px] transition sm:text-[13.5px] ${
+                    className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-1.5 pt-0.5 text-[12.5px] transition-colors duration-300 sm:text-[13.5px] ${
                       active
                         ? "font-medium text-[#f2ece1]"
-                        : "text-[#9e9181] hover:text-[#e2d9c8]"
+                        : immersiveHeader
+                          ? "text-[rgba(246,241,232,0.72)] hover:text-[#f6f1e8]"
+                          : "text-[#9e9181] hover:text-[#e2d9c8]"
                     }`}
                   >
                     <span>{item.label}</span>
@@ -214,7 +237,7 @@ export function Layout({
                     ? syncStatus?.progress.message || "Syncing..."
                     : `Synced ${formatRelativeTime(lastFinished)} — click to run quick sync`
                 }
-                className="flex items-center gap-1.5 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] text-[#796d5e] transition hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-50"
+                className={`flex items-center gap-1.5 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] transition-colors duration-300 hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-50 ${mutedChromeText}`}
               >
                 <RefreshCw className={`h-3 w-3 ${running ? "animate-spin text-[#d6a054]" : ""}`} />
                 <span>
@@ -227,7 +250,7 @@ export function Layout({
                   onClick={onLogout}
                   title={authUsername ? `Sign out (${authUsername})` : "Sign out"}
                   aria-label="Sign out"
-                  className="flex items-center gap-1 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] text-[#796d5e] transition hover:text-[#d98276]"
+                  className={`flex items-center gap-1 whitespace-nowrap py-1 font-mono text-[10.5px] uppercase tracking-[0.07em] transition-colors duration-300 hover:text-[#d98276] ${mutedChromeText}`}
                 >
                   <LogOut className="h-3 w-3" />
                 </button>
