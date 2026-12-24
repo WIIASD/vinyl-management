@@ -603,6 +603,11 @@ describe("MotionPrimitives", () => {
     );
 
     const btn = screen.getByTestId("back-to-top-btn");
+    expect(btn).toHaveTextContent("");
+    expect(btn).toHaveAttribute("aria-label", "Back to top");
+    expect(btn).toHaveAttribute("title", "Back to top");
+    expect(btn).toHaveAttribute("data-visible", "false");
+    expect(btn).toHaveAttribute("data-lifted", "false");
     expect(btn).toHaveAttribute("aria-hidden", "true");
     expect(btn).toHaveAttribute("tabIndex", "-1");
 
@@ -612,8 +617,26 @@ describe("MotionPrimitives", () => {
     Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 500 });
     fireEvent.scroll(scroller);
 
+    expect(btn).toHaveAttribute("data-visible", "true");
     expect(btn).not.toHaveAttribute("aria-hidden");
     expect(btn).toHaveAttribute("tabIndex", "0");
+
+    rerender(
+      <Layout
+        activeTab="collection"
+        onNavigate={vi.fn()}
+        inboxCount={0}
+        wantlistAlertCount={0}
+        syncStatus={null}
+        onQuickSync={vi.fn()}
+        scrollContainerRef={scrollRef}
+        overlayState="closed"
+        floatingPlayerVisible
+      >
+        <div>Collection content</div>
+      </Layout>,
+    );
+    expect(btn).toHaveAttribute("data-lifted", "true");
 
     await user.click(btn);
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: expect.any(String) });
@@ -628,10 +651,12 @@ describe("MotionPrimitives", () => {
         onQuickSync={vi.fn()}
         scrollContainerRef={scrollRef}
         overlayState="open"
+        floatingPlayerVisible
       >
         <div>Collection content</div>
       </Layout>,
     );
+    expect(btn).toHaveAttribute("data-visible", "false");
     expect(btn).toHaveAttribute("aria-hidden", "true");
   });
 });

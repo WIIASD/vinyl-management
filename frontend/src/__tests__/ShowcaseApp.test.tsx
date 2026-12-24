@@ -937,11 +937,14 @@ describe("ShowcaseApp", () => {
         within(puckOnOtherAlbum).queryByTestId("floating-puck-dismiss-btn"),
       ).not.toBeInTheDocument();
 
-      // Pause again and click dismiss × -> stops audio and squeezes puck out
+      // Pause again and click dismiss × -> stops audio and slides puck out with × latched
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-dismiss-btn"));
-      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-state", "exiting");
+      const exitingPuck = screen.getByTestId("floating-vinyl-puck");
+      expect(exitingPuck).toHaveAttribute("data-state", "exiting");
+      expect(exitingPuck).toHaveClass("floating-puck-slide-out");
+      expect(within(exitingPuck).getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
       await waitFor(() =>
         expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
       );
