@@ -1050,40 +1050,37 @@ body.is-vinyl-dragging * {
 }
 @keyframes nowPlayingDockUnfurl {
   0%,
-  46% {
+  52% {
     opacity: 0;
-    clip-path: inset(0 88% 0 0 round 3px);
-    transform: translate3d(-6px, 0, 0);
+    clip-path: inset(0 90% 0 0 round 3px);
   }
-  56% {
+  64% {
     opacity: 1;
     clip-path: inset(0 78% 0 0 round 3px);
-    transform: translate3d(-3px, 0, 0);
   }
   100% {
     opacity: 1;
     clip-path: inset(0 0% 0 0 round 3px);
-    transform: translate3d(0, 0, 0);
   }
 }
 @keyframes nowPlayingDockDiscReveal {
   0%,
-  72% {
+  78% {
     opacity: 0;
   }
-  92%,
+  94%,
   100% {
     opacity: 1;
   }
 }
 .now-playing-dock-in {
   transform-origin: left center;
-  animation: nowPlayingDockUnfurl 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nowPlayingDockUnfurl 440ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 .now-playing-dock-in [data-now-playing-mini-disc="true"] {
   animation:
     vinylSpin 3.2s linear infinite,
-    nowPlayingDockDiscReveal 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    nowPlayingDockDiscReveal 440ms linear both;
 }
 .now-playing-dock-in [data-now-playing-mini-disc="true"][data-spin-state="paused"] {
   animation-play-state: paused, running;

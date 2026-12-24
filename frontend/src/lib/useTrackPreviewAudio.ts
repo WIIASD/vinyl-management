@@ -785,7 +785,7 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       returnSafetyTimerRef.current = window.setTimeout(() => {
         returnSafetyTimerRef.current = null;
         setReturningToReleaseId(null);
-      }, 550);
+      }, 680);
     }
   }, []);
 

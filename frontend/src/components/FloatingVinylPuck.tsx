@@ -247,11 +247,12 @@ export function FloatingVinylPuck({
     }
 
     el.classList.remove("floating-puck-pop-in", "floating-puck-slide-out");
+    el.style.opacity = "";
+    el.style.visibility = "";
     el.style.transform = "translate3d(0, 0, 0)";
 
     let cancelled = false;
-    let raf1 = 0;
-    let raf2 = 0;
+    let retryRaf = 0;
     const discIdx = activeDiscIdxRef.current;
 
     const launchFlight = (attempt: number) => {
@@ -264,7 +265,7 @@ export function FloatingVinylPuck({
       const toRect = findDetailReturnTargetRect(discIdx);
       if (!toRect) {
         if (attempt < 2) {
-          raf2 = window.requestAnimationFrame(() => launchFlight(attempt + 1));
+          retryRaf = window.requestAnimationFrame(() => launchFlight(attempt + 1));
           return;
         }
         onReturnCompleteRef.current?.();
@@ -291,12 +292,12 @@ export function FloatingVinylPuck({
             transform: "translate3d(0, 0, 0) scale(1)",
             opacity: 1,
             offset: 0,
-            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            easing: "cubic-bezier(0.32, 0.72, 0, 1)",
           },
           {
             transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`,
             opacity: 1,
-            offset: 0.82,
+            offset: 0.86,
             easing: "linear",
           },
           {
@@ -306,30 +307,31 @@ export function FloatingVinylPuck({
           },
         ],
         {
-          duration: 380,
+          duration: 440,
           easing: "linear",
           fill: "forwards",
         },
       );
       handoffAnimRef.current = anim;
       anim.onfinish = () => {
-        if (handoffAnimRef.current === anim) {
-          handoffAnimRef.current = null;
-        }
-        anim.cancel();
+        // Keep fill: "forwards" active and hide inline so the puck never snaps
+        // back to bottom-right before React unmounts the DOM node.
+        node.style.opacity = "0";
+        node.style.visibility = "hidden";
         if (!cancelled) {
           onReturnCompleteRef.current?.();
         }
       };
     };
 
-    raf1 = window.requestAnimationFrame(() => launchFlight(0));
+    launchFlight(0);
 
     return () => {
       cancelled = true;
-      if (raf1) window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
+      if (retryRaf) window.cancelAnimationFrame(retryRaf);
       el.style.transform = "";
+      el.style.opacity = "";
+      el.style.visibility = "";
       handoffAnimRef.current?.cancel();
       handoffAnimRef.current = null;
     };
