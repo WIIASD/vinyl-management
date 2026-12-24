@@ -41,6 +41,9 @@ export interface GlobalTrackPreviewController {
   clear: () => void;
   captureDetailToFloating?: (handoff: NowPlayingHandoff | null) => void;
   consumeDetailToFloating?: () => NowPlayingHandoff | null;
+  returningToReleaseId?: number | null;
+  startFloatingToDetail?: (releaseId: number) => void;
+  endFloatingToDetail?: () => void;
 }
 
 const FADE_IN_MS = 420;
@@ -559,19 +562,55 @@ export function useTrackPreviewAudio(
 export function useGlobalTrackPreview(): GlobalTrackPreviewController {
   const preview = useTrackPreviewAudio("global", false);
   const [meta, setMeta] = useState<NowPlayingMeta | null>(null);
+  const [returningToReleaseId, setReturningToReleaseId] = useState<number | null>(null);
   const detailToFloatingRef = useRef<NowPlayingHandoff | null>(null);
+  const returnSafetyTimerRef = useRef<number | null>(null);
+
+  const endFloatingToDetail = useCallback(() => {
+    if (returnSafetyTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(returnSafetyTimerRef.current);
+      returnSafetyTimerRef.current = null;
+    }
+    setReturningToReleaseId(null);
+  }, []);
+
+  const startFloatingToDetail = useCallback((releaseId: number) => {
+    if (returnSafetyTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(returnSafetyTimerRef.current);
+      returnSafetyTimerRef.current = null;
+    }
+    setReturningToReleaseId(releaseId);
+    if (typeof window !== "undefined") {
+      returnSafetyTimerRef.current = window.setTimeout(() => {
+        returnSafetyTimerRef.current = null;
+        setReturningToReleaseId(null);
+      }, 550);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (returnSafetyTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(returnSafetyTimerRef.current);
+        returnSafetyTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (preview.playingKey === null) {
       setMeta(null);
+      endFloatingToDetail();
     }
-  }, [preview.playingKey]);
+  }, [preview.playingKey, endFloatingToDetail]);
 
   const clear = useCallback(() => {
     preview.stop();
     setMeta(null);
     detailToFloatingRef.current = null;
-  }, [preview.stop]);
+    endFloatingToDetail();
+  }, [preview.stop, endFloatingToDetail]);
 
   const captureDetailToFloating = useCallback((handoff: NowPlayingHandoff | null) => {
     detailToFloatingRef.current = handoff;
@@ -591,7 +630,19 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       clear,
       captureDetailToFloating,
       consumeDetailToFloating,
+      returningToReleaseId,
+      startFloatingToDetail,
+      endFloatingToDetail,
     }),
-    [preview, meta, clear, captureDetailToFloating, consumeDetailToFloating],
+    [
+      preview,
+      meta,
+      clear,
+      captureDetailToFloating,
+      consumeDetailToFloating,
+      returningToReleaseId,
+      startFloatingToDetail,
+      endFloatingToDetail,
+    ],
   );
 }

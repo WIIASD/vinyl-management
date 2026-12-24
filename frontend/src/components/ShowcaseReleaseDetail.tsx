@@ -369,6 +369,9 @@ export function ShowcaseReleaseDetail({
       activeNowPlayingMeta !== null &&
       playingDiscIdx !== activeDiscIdx,
   );
+  const receivingPuckHandoff = Boolean(
+    globalPreview?.returningToReleaseId === releaseId && showDetailNowPlaying,
+  );
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && isPlayingThisRelease && activeNowPlayingMeta?.discIdx === shownDiscIdx,
   );
@@ -487,6 +490,9 @@ export function ShowcaseReleaseDetail({
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
       captureMobileStackSnapshot();
+      if (playingDiscIdx === nextIdx && globalPreview?.returningToReleaseId === releaseId) {
+        globalPreview?.endFloatingToDetail?.();
+      }
       if (nextIdx === -1) {
         setDiscSelection({ releaseId, idx: -1 });
         setDiscFace("front");
@@ -511,6 +517,8 @@ export function ShowcaseReleaseDetail({
     },
     [
       captureMobileStackSnapshot,
+      playingDiscIdx,
+      globalPreview,
       releaseId,
       previewAudio.playingKey,
       isPlayingThisRelease,
@@ -1475,6 +1483,7 @@ export function ShowcaseReleaseDetail({
             <NowPlayingSlot
               open={showDetailNowPlaying}
               skipExit={isClosing || siblingExitDir !== null}
+              receivingHandoff={receivingPuckHandoff}
               className={`w-full max-w-[492px] ${sheetOpen ? "stage-slot-hide-mobile" : ""}`}
               barProps={buildDetailBarProps("stage")}
             />
@@ -1581,6 +1590,7 @@ export function ShowcaseReleaseDetail({
               <NowPlayingSlot
                 open={showDetailNowPlaying}
                 skipExit={isClosing || siblingExitDir !== null}
+                receivingHandoff={receivingPuckHandoff}
                 barProps={buildDetailBarProps("sheet")}
               />
             </div>
