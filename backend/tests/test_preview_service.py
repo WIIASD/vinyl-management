@@ -20,6 +20,8 @@ from app.services.preview_service import (
     _is_album_relevant_to_release,
     _is_generic_track_title,
     _is_plausible_llm_track_pair,
+    _is_single_song_artist_or_album_plausible,
+    _match_single_song_candidate_with_item,
     _text_similarity,
     _title_forms,
     attach_previews_to_tracklist,
@@ -287,6 +289,9 @@ def test_extract_itunes_collection_id() -> None:
     assert _extract_itunes_collection_id(
         "https://music.apple.com/us/album/some-ost/id987654321"
     ) == (987654321, "us")
+    assert _extract_itunes_collection_id(
+        "https://music.apple.com/us/album/grand-theft-auto-vi-the-album/6812476961?l=zh-Hans-CN"
+    ) == (6812476961, "us")
     assert _extract_itunes_collection_id("Kessoku Band") == (None, None)
 
 
@@ -1989,8 +1994,7 @@ def test_album_relevance_gate_and_skip_unrelated_expansion(tmp_path: Path) -> No
     assert lookup_called is False
     assert status["matched_now"] == 0
     assert any(
-        "Skipped unrelated album 'Resident Evil Requiem Original Soundtrack'" in line
-        for line in status["logs"]
+        "Rejected implausible AI anchor" in line for line in status["logs"]
     )
 
 
@@ -2529,4 +2533,557 @@ def test_unavailable_release_blocks_resolve_and_ai_assist(tmp_path: Path) -> Non
     ai_status = asyncio.run(_run_ai_after_restore())
     assert ai_status["phase"] == "done"
     assert ai_status["last_error"] is None
+
+
+def test_matched_artist_persistence_privacy_manual_put_and_backfill(tmp_path: Path) -> None:
+    import sqlite3
+
+    # Verify idempotent ALTER TABLE migration for legacy DBs missing matched_artist
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.execute(
+        """
+        CREATE TABLE track_previews (
+            release_id INTEGER NOT NULL,
+            track_index INTEGER NOT NULL,
+            position TEXT NOT NULL DEFAULT '',
+            track_title TEXT NOT NULL,
+            preview_url TEXT NOT NULL,
+            itunes_track_id INTEGER,
+            matched_title TEXT,
+            match_score REAL NOT NULL DEFAULT 0.0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (release_id, track_index)
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO track_previews (
+            release_id, track_index, position, track_title, preview_url,
+            itunes_track_id, matched_title, match_score, updated_at
+        ) VALUES (1001, 1, 'A1', 'Track', 'https://audio-ssl.itunes.apple.com/a1.m4a',
+                  901, 'Track', 0.9, '2026-12-01T00:00:00Z')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    migrated = VinylStore(legacy_db)
+    assert migrated.get_release_track_previews(1001)[1]["matched_artist"] is None
+    assert migrated.update_missing_matched_artists([("Artist A", 1001, 1)]) == 1
+    assert migrated.get_release_track_previews(1001)[1]["matched_artist"] == "Artist A"
+    # Existing matched_artist must NOT be overwritten
+    assert migrated.update_missing_matched_artists([("Wrong Artist", 1001, 1)]) == 0
+    assert migrated.get_release_track_previews(1001)[1]["matched_artist"] == "Artist A"
+
+    store = _seed_store(tmp_path)
+    covers_dir = tmp_path / "covers"
+    covers_dir.mkdir()
+
+    # attach_previews_to_tracklist privacy check
+    sample_tl = [
+        {"position": "", "title": "Side A", "duration": "", "type": "heading"},
+        {"position": "A1", "title": "Track A", "duration": "3:00", "type": "track"},
+    ]
+    sample_pv = {
+        1: {
+            "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/a1.m4a",
+            "matched_title": "Track A",
+            "matched_artist": "Hiroyuki Sawano",
+            "match_score": 0.95,
+        }
+    }
+    pub = attach_previews_to_tracklist(sample_tl, sample_pv)
+    assert "matched_artist" not in pub[1]
+    assert "matched_title" not in pub[1]
+    priv = attach_previews_to_tracklist(sample_tl, sample_pv, include_match_meta=True)
+    assert priv[1]["matched_artist"] == "Hiroyuki Sawano"
+    assert priv[0]["matched_artist"] is None
+
+    # Seed pre-existing rows missing matched_artist across jp, us fallback, and NULL track id
+    store.replace_release_track_previews(
+        1001,
+        {
+            "release_id": 1001,
+            "status": "matched",
+            "provider": "itunes",
+            "itunes_collection_id": 555,
+            "itunes_collection_name": "Attack on Titan OST",
+            "storefront": "jp",
+            "matched_tracks": 2,
+            "total_tracks": 2,
+            "manual": True,
+            "checked_at": "2026-12-23T00:00:00Z",
+        },
+        [
+            {
+                "track_index": 1,
+                "position": "A1",
+                "track_title": "at'aek ON taitn",
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/a1.m4a",
+                "itunes_track_id": 901,
+                "matched_title": "at'aek ON taitn",
+                "matched_artist": None,
+                "match_score": 0.95,
+            },
+            {
+                "track_index": 2,
+                "position": "A2",
+                "track_title": "Guren no Yumiya",
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/a2.m4a",
+                "itunes_track_id": 902,
+                "matched_title": "Guren no Yumiya",
+                "matched_artist": None,
+                "match_score": 0.95,
+            },
+        ],
+    )
+    store.replace_release_track_previews(
+        1002,
+        {
+            "release_id": 1002,
+            "status": "matched",
+            "provider": "itunes",
+            "itunes_collection_id": None,
+            "itunes_collection_name": None,
+            "storefront": "us",
+            "matched_tracks": 1,
+            "total_tracks": 1,
+            "manual": False,
+            "checked_at": "2026-12-23T00:00:00Z",
+        },
+        [
+            {
+                "track_index": 0,
+                "position": "A1",
+                "track_title": "Hidden Track",
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/h1.m4a",
+                "itunes_track_id": None,
+                "matched_title": "Hidden Track",
+                "matched_artist": None,
+                "match_score": 0.85,
+            }
+        ],
+    )
+
+    lookup_calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/lookup":
+            ids = request.url.params.get("id") or ""
+            sf = request.url.params.get("country") or ""
+            lookup_calls.append((sf, ids))
+            results = []
+            id_list = [x for x in ids.split(",") if x]
+            if sf == "jp" and "901" in id_list:
+                results.append({"trackId": 901, "artistName": "澤野弘之"})
+            if sf == "us" and "902" in id_list:
+                results.append({"trackId": 902, "artistName": "Linked Horizon"})
+            return httpx.Response(200, json={"results": results})
+        return httpx.Response(200, json={"results": []})
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    app.state.preview_service = service
+
+    with TestClient(app) as client:
+        bf = client.post("/api/previews/backfill-artists")
+        assert bf.status_code == 200
+        assert bf.json() == {
+            "missing": 3,
+            "checked": 2,
+            "updated": 2,
+            "skipped": 1,
+            "unresolved": 0,
+            "requests": 2,
+        }
+        assert ("jp", "901,902") in lookup_calls
+        assert ("us", "902") in lookup_calls
+
+        # Status/manual/preview_url untouched by backfill
+        meta_1001 = store.get_release_preview_meta(1001)
+        assert meta_1001["status"] == "matched"
+        assert meta_1001["manual"] is True
+        pv_1001 = store.get_release_track_previews(1001)
+        assert pv_1001[1]["matched_artist"] == "澤野弘之"
+        assert pv_1001[1]["preview_url"].endswith("/a1.m4a")
+        assert pv_1001[2]["matched_artist"] == "Linked Horizon"
+
+        # Private previews API returns matched_artist
+        priv_tracks = client.get("/api/previews/1001/tracks").json()["tracklist"]
+        assert priv_tracks[1]["matched_artist"] == "澤野弘之"
+        assert priv_tracks[2]["matched_artist"] == "Linked Horizon"
+
+        # Public collection detail exposes None (never populated) and showcase omits key
+        detail = client.get("/api/collection/1001").json()
+        assert detail["tracklist"][1]["matched_artist"] is None
+        assert detail["tracklist"][1]["matched_title"] is None
+        payload, _ = build_showcase_payload(store, covers_dir=covers_dir, title="Archive")
+        item_1001 = next(i for i in payload["items"] if i["release_id"] == 1001)
+        assert "matched_artist" not in item_1001["tracklist"][1]
+        assert "matched_artist" not in json.dumps(payload)
+
+        # Manual PUT /tracks/{idx} persists matched_artist
+        put_resp = client.put(
+            "/api/previews/1002/tracks/0",
+            json={
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/manual.m4a",
+                "itunes_track_id": 777,
+                "matched_title": "Hidden Track",
+                "matched_artist": "Obscure Composer",
+            },
+        )
+        assert put_resp.status_code == 200
+        assert put_resp.json()["tracklist"][0]["matched_artist"] == "Obscure Composer"
+        assert store.get_release_track_previews(1002)[0]["matched_artist"] == "Obscure Composer"
+
+
+def test_single_song_identity_gate_deterministic_and_ai(tmp_path: Path) -> None:
+    rel_zzz = {
+        "release_id": 38688525,
+        "title": "Zenless Zone Zero Original Soundtrack: Hyper Commission",
+        "artists": ["Sān-Z", "HOYO-MiX"],
+    }
+    homonym_cand = {
+        "trackId": 282960980,
+        "trackName": "Underground",
+        "artistName": "Men At Work",
+        "collectionId": 282960900,
+        "collectionName": "Business As Usual",
+        "trackTimeMillis": 210000,
+        "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/maw.m4a",
+    }
+    same_artist_cand = {
+        "trackId": 1813571540,
+        "trackName": "My Curse, My Fate",
+        "artistName": "Sān-Z, HOYO-MiX & David Briand",
+        "collectionId": 1813571194,
+        "collectionName": "My Curse, My Fate - Single",
+        "trackTimeMillis": 210000,
+        "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/zzz.m4a",
+    }
+    same_album_cand = {
+        "trackId": 199999,
+        "trackName": "Underground Beats",
+        "artistName": "Guest Vocalist",
+        "collectionId": 1787713985,
+        "collectionName": "Zenless Zone Zero Original Soundtrack",
+        "trackTimeMillis": 210000,
+        "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/zzz2.m4a",
+    }
+    assert not _is_single_song_artist_or_album_plausible(rel_zzz, homonym_cand)
+    assert _is_single_song_artist_or_album_plausible(rel_zzz, same_artist_cand)
+    assert _is_single_song_artist_or_album_plausible(rel_zzz, same_album_cand)
+
+    rel_va = {
+        "release_id": 9000,
+        "title": "Bloodstained: Ritual of the Night",
+        "artists": ["Various Artists"],
+    }
+    assert not _is_single_song_artist_or_album_plausible(rel_va, homonym_cand)
+    assert _is_single_song_artist_or_album_plausible(
+        rel_va,
+        {
+            "trackName": "Theme of Bloodstained",
+            "artistName": "Michiru Yamane",
+            "collectionName": "Bloodstained: Ritual of the Night OST",
+        },
+    )
+
+    # Deterministic matcher rejects exact-title + exact-duration homonym from unrelated artist/album
+    tr_homonym = {"position": "E7", "title": "Underground", "duration": "3:30", "type": "track"}
+    assert _match_single_song_candidate_with_item(rel_zzz, 0, tr_homonym, [homonym_cand]) is None
+
+    # Same-artist and same-soundtrack-album pass and populate matched_artist
+    tr_ok = {"position": "C5", "title": "My Curse, My Fate", "duration": "3:30", "type": "track"}
+    hit = _match_single_song_candidate_with_item(rel_zzz, 1, tr_ok, [same_artist_cand])
+    assert hit is not None
+    assert hit[1]["matched_artist"] == "Sān-Z, HOYO-MiX & David Briand"
+
+    tr_album = {"position": "E7", "title": "Underground Beats", "duration": "3:30", "type": "track"}
+    hit_album = _match_single_song_candidate_with_item(rel_zzz, 2, tr_album, [same_album_cand])
+    assert hit_album is not None
+    assert hit_album[1]["matched_artist"] == "Guest Vocalist"
+
+    # AI _llm_pick_anchor_song enforces prompt + Python hard gate
+    store = VinylStore(tmp_path / "gate.db")
+    store.upsert_release(
+        {
+            "instance_id": 40,
+            "release_id": 7002,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "Zenless Zone Zero Original Soundtrack: Hyper Commission",
+            "artists": ["Sān-Z", "HOYO-MiX"],
+            "year": 2026,
+            "genres": ["Electronic"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "HOYO-MiX", "catno": "HM-1"}],
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "E7", "title": "Underground", "duration": "3:30", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+
+    def llm_pick_homonym(_system: str, _user: dict):
+        return {"track_id": 282960980}, {"cost_usd": 0.0001}
+
+    fake_llm = _FakeLLMClient(llm_pick_homonym)
+
+    def search_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            return httpx.Response(200, json={"results": [homonym_cand]})
+        return httpx.Response(200, json={"results": []})
+
+    service = PreviewService(
+        store,
+        llm_client=fake_llm,  # type: ignore[arg-type]
+        transport=httpx.MockTransport(search_handler),
+        min_interval_seconds=0.0,
+    )
+    picked = asyncio.run(service._llm_pick_anchor_song(rel_zzz, tr_homonym, [homonym_cand]))
+    assert picked is None
+    assert "matching artist/composer OR a matching soundtrack/album" in fake_llm.calls[0]["system"]
+
+    # End-to-end single-track _run_ai_assist rejects homonym in standalone single path
+    async def _run_ai() -> dict:
+        service.start_ai_assist(7002, merge=True, max_itunes_calls=10)
+        assert service._ai_assist_task is not None
+        await service._ai_assist_task
+        return service.get_ai_assist_status()
+
+    ai_done = asyncio.run(_run_ai())
+    assert ai_done["matched_now"] == 0
+    assert ai_done["proposed_matches"] == []
+    assert any("Rejected implausible AI anchor" in line for line in ai_done["logs"])
+
+    # Fuzzy-matched concrete artist on an unrelated album still skips album lookup cleanly
+    store.upsert_release(
+        {
+            "instance_id": 41,
+            "release_id": 7003,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "NieR: Automata Original Soundtrack",
+            "artists": ["Hiroyuki Sawano"],
+            "year": 2017,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Square Enix", "catno": "SQEX-10"}],
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "Foreboding", "duration": "2:00", "type": "track"},
+                {"position": "A2", "title": "City Ruins", "duration": "4:12", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+    lookup_hit = False
+
+    def handler_skip(request: httpx.Request) -> httpx.Response:
+        nonlocal lookup_hit
+        if request.url.path == "/lookup":
+            lookup_hit = True
+            return httpx.Response(200, json={"results": []})
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            if "Foreboding" in (request.url.params.get("term") or ""):
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "trackId": 505,
+                                "collectionId": 9995,
+                                "collectionName": "Resident Evil Requiem Original Soundtrack",
+                                "trackName": "Foreboding",
+                                "artistName": "Hiroy Sawa",
+                                "trackTimeMillis": 120000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/re.m4a",
+                            }
+                        ]
+                    },
+                )
+        return httpx.Response(200, json={"results": []})
+
+    def llm_pick_sawano(_system: str, _user: dict):
+        return {"track_id": 505}, {"cost_usd": 0.0001}
+
+    service_skip = PreviewService(
+        store,
+        llm_client=_FakeLLMClient(llm_pick_sawano),  # type: ignore[arg-type]
+        transport=httpx.MockTransport(handler_skip),
+        min_interval_seconds=0.0,
+    )
+
+    async def _run_skip() -> dict:
+        service_skip.start_ai_assist(7003, merge=True, max_itunes_calls=10)
+        assert service_skip._ai_assist_task is not None
+        await service_skip._ai_assist_task
+        return service_skip.get_ai_assist_status()
+
+    skip_done = asyncio.run(_run_skip())
+    assert lookup_hit is False
+    assert any(
+        "Skipped unrelated album 'Resident Evil Requiem Original Soundtrack'" in line
+        for line in skip_done["logs"]
+    )
+
+
+def test_search_albums_and_find_best_previews_surface_compilation_via_songs(
+    tmp_path: Path,
+) -> None:
+    store = VinylStore(tmp_path / "comp.db")
+    store.upsert_release(
+        {
+            "instance_id": 50,
+            "release_id": 8001,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "Grand Theft Auto VI: The Album",
+            "artists": ["Various Artists"],
+            "year": 2026,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Rockstar", "catno": "RS-6"}],
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "Neon Vice", "duration": "3:10", "type": "track"},
+                {"position": "A2", "title": "Palm Drive", "duration": "3:20", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+
+    seen_limits: dict[str, int] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search":
+            entity = request.url.params.get("entity") or ""
+            limit = int(request.url.params.get("limit") or 0)
+            seen_limits[entity] = limit
+            if entity == "album":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "collection",
+                                "collectionId": 111001,
+                                "collectionName": "Grand Theft Auto VI: The Album - Single",
+                                "artistName": "One Artist",
+                                "trackCount": 1,
+                            }
+                        ]
+                    },
+                )
+            if entity == "song":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 1001,
+                                "collectionId": 6812476961,
+                                "collectionName": "Grand Theft Auto VI: The Album",
+                                "artistName": "Artist One",
+                                "trackName": "Neon Vice",
+                                "trackCount": 18,
+                                "artworkUrl100": "https://is1-ssl.mzstatic.com/gta/100x100.jpg",
+                            },
+                            {
+                                "wrapperType": "track",
+                                "kind": "song",
+                                "trackId": 1002,
+                                "collectionId": 6812476961,
+                                "collectionName": "Grand Theft Auto VI: The Album",
+                                "artistName": "Artist Two",
+                                "trackName": "Palm Drive",
+                                "trackCount": 18,
+                            },
+                        ]
+                    },
+                )
+        if request.url.path == "/lookup" and request.url.params.get("id") == "6812476961":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 6812476961,
+                            "collectionName": "Grand Theft Auto VI: The Album",
+                            "artistName": "Various Artists",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "trackId": 1001,
+                            "trackNumber": 1,
+                            "trackName": "Neon Vice",
+                            "artistName": "Artist One",
+                            "trackTimeMillis": 190000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/gta1.m4a",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "trackId": 1002,
+                            "trackNumber": 2,
+                            "trackName": "Palm Drive",
+                            "artistName": "Artist Two",
+                            "trackTimeMillis": 200000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/gta2.m4a",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    service = PreviewService(
+        store, transport=httpx.MockTransport(handler), min_interval_seconds=0.0
+    )
+    res = asyncio.run(
+        service.search_albums("Grand Theft Auto VI The Album", storefront="us", limit=5)
+    )
+    assert seen_limits["album"] >= 25
+    assert seen_limits["song"] >= 25
+    assert len(res["candidates"]) == 2
+    assert res["candidates"][0]["collection_id"] == 6812476961
+    assert res["candidates"][0]["artist_name"] == "Various Artists"
+    assert res["candidates"][0]["track_count"] == 18
+    assert res["candidates"][1]["collection_id"] == 111001
+
+    resolved = asyncio.run(service.resolve_release(8001))
+    assert resolved["meta"]["status"] == "matched"
+    assert resolved["meta"]["itunes_collection_id"] == 6812476961
+    assert resolved["tracklist"][0]["matched_artist"] == "Artist One"
+    assert resolved["tracklist"][1]["matched_artist"] == "Artist Two"
 

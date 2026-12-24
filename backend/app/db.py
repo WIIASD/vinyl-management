@@ -411,6 +411,7 @@ CREATE TABLE IF NOT EXISTS track_previews (
     preview_url TEXT NOT NULL,
     itunes_track_id INTEGER,
     matched_title TEXT,
+    matched_artist TEXT,
     match_score REAL NOT NULL DEFAULT 0.0,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (release_id, track_index)
@@ -613,6 +614,13 @@ class VinylStore:
                     conn.execute(
                         f"ALTER TABLE release_preview_meta ADD COLUMN {col_name} {col_def}"
                     )
+            # Idempotent migration for pre-existing track_previews tables
+            tp_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(track_previews)").fetchall()
+            }
+            if "matched_artist" not in tp_cols:
+                conn.execute("ALTER TABLE track_previews ADD COLUMN matched_artist TEXT")
             field_count = conn.execute("SELECT COUNT(*) FROM collection_fields").fetchone()[0]
             if field_count == 0:
                 conn.executemany(
@@ -3102,7 +3110,7 @@ class VinylStore:
             rows = conn.execute(
                 """
                 SELECT release_id, track_index, position, track_title, preview_url,
-                       itunes_track_id, matched_title, match_score, updated_at
+                       itunes_track_id, matched_title, matched_artist, match_score, updated_at
                 FROM track_previews
                 WHERE release_id = ?
                 ORDER BY track_index ASC
@@ -3116,7 +3124,7 @@ class VinylStore:
             rows = conn.execute(
                 """
                 SELECT release_id, track_index, position, track_title, preview_url,
-                       itunes_track_id, matched_title, match_score, updated_at
+                       itunes_track_id, matched_title, matched_artist, match_score, updated_at
                 FROM track_previews
                 ORDER BY release_id ASC, track_index ASC
                 """
@@ -3207,8 +3215,8 @@ class VinylStore:
                     """
                     INSERT INTO track_previews (
                         release_id, track_index, position, track_title, preview_url,
-                        itunes_track_id, matched_title, match_score, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        itunes_track_id, matched_title, matched_artist, match_score, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rid,
@@ -3221,6 +3229,9 @@ class VinylStore:
                         else None,
                         str(tr["matched_title"])
                         if tr.get("matched_title") is not None
+                        else None,
+                        (str(tr["matched_artist"]).strip()[:240] or None)
+                        if tr.get("matched_artist") is not None
                         else None,
                         float(tr.get("match_score") or 0.0),
                         str(tr.get("updated_at") or now),
@@ -3272,3 +3283,39 @@ class VinylStore:
         with self.connect() as conn:
             conn.execute("DELETE FROM track_previews WHERE release_id = ?", (rid,))
             conn.execute("DELETE FROM release_preview_meta WHERE release_id = ?", (rid,))
+
+    def list_track_previews_missing_artist(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT tp.release_id, tp.track_index, tp.itunes_track_id, rpm.storefront
+                FROM track_previews tp
+                LEFT JOIN release_preview_meta rpm
+                    ON rpm.release_id = tp.release_id
+                WHERE tp.matched_artist IS NULL OR TRIM(tp.matched_artist) = ''
+                ORDER BY tp.release_id ASC, tp.track_index ASC
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_missing_matched_artists(self, updates: list[tuple[str, int, int]]) -> int:
+        if not updates:
+            return 0
+        updated = 0
+        with self.connect() as conn:
+            for artist, release_id, track_index in updates:
+                cleaned = str(artist or "").strip()[:240]
+                if not cleaned:
+                    continue
+                cur = conn.execute(
+                    """
+                    UPDATE track_previews
+                    SET matched_artist = ?
+                    WHERE release_id = ?
+                      AND track_index = ?
+                      AND (matched_artist IS NULL OR matched_artist = '')
+                    """,
+                    (cleaned, int(release_id), int(track_index)),
+                )
+                updated += int(cur.rowcount or 0)
+        return updated

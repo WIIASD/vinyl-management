@@ -71,6 +71,14 @@ async def start_preview_backfill(
     return PreviewStatusResponse(**request.app.state.preview_service.start_backfill(force=force))
 
 
+@router.post("/backfill-artists")
+async def backfill_preview_matched_artists(request: Request) -> dict[str, int]:
+    try:
+        return await request.app.state.preview_service.backfill_matched_artists()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"iTunes lookup failed: {exc}") from exc
+
+
 @router.get("/ai-assist/status", response_model=AIAssistProgress)
 async def get_ai_assist_status(request: Request) -> AIAssistProgress:
     return AIAssistProgress(**request.app.state.preview_service.get_ai_assist_status())
@@ -224,6 +232,7 @@ async def set_release_track_preview(
             payload.preview_url,
             itunes_track_id=payload.itunes_track_id,
             matched_title=payload.matched_title,
+            matched_artist=payload.matched_artist,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc

@@ -153,6 +153,7 @@ class TrackItem(BaseModel):
     type: str = "track"
     preview_url: str | None = None
     matched_title: str | None = None
+    matched_artist: str | None = None
     match_score: float | None = None
 
 
@@ -1001,6 +1002,7 @@ class SetTrackPreviewInput(BaseModel):
     preview_url: str = Field(min_length=12, max_length=600)
     itunes_track_id: int | None = None
     matched_title: str | None = Field(default=None, max_length=240)
+    matched_artist: str | None = Field(default=None, max_length=240)
 
 
 class ApplyPreviewAlbumInput(BaseModel):
@@ -1035,6 +1037,7 @@ class AIAssistProposalItem(BaseModel):
     preview_url: str
     itunes_track_id: int | None = None
     matched_title: str | None = None
+    matched_artist: str | None = None
     match_score: float = 0.0
     source_album_id: int | None = None
     source_album_name: str | None = None
