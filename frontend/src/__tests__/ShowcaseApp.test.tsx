@@ -330,15 +330,18 @@ describe("ShowcaseApp", () => {
       addEventListener(evt: string, cb: () => void) {
         (this.listeners[evt] ??= []).push(cb);
       }
+      emit(evt: string) {
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
       play() {
         this.paused = false;
-        for (const cb of this.listeners.playing ?? []) cb();
+        this.emit("playing");
         return Promise.resolve();
       }
       pause() {
         if (!this.paused) {
           this.paused = true;
-          for (const cb of this.listeners.pause ?? []) cb();
+          this.emit("pause");
         }
       }
       removeAttribute(name: string) {
@@ -415,47 +418,102 @@ describe("ShowcaseApp", () => {
         "true",
       );
 
+      const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+      const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
       const flipper0 = container.querySelector<HTMLElement>(
         '[data-disc-idx="0"] .vinyl-disc-flipper',
       )!;
       const flipper1 = container.querySelector<HTMLElement>(
         '[data-disc-idx="1"] .vinyl-disc-flipper',
       )!;
+      expect(container.querySelectorAll(".vinyl-disc-face-front")).toHaveLength(0);
+      expect(container.querySelectorAll(".vinyl-disc-face-back")).toHaveLength(0);
 
-      // Play Side B -> pulls LP 1 and flips to back face
+      // Play Side B -> pulls LP 1 foreground fast, flips to back, Flip disabled while playing
       await user.click(screen.getByRole("button", { name: "Preview Noon" }));
       const desktopPanel = await screen.findByTestId("disc-focus-panel");
       expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "back"), {
         timeout: 1500,
       });
+      expect(within(desktopPanel).getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
 
-      // Manual flip inside focused panel toggles Side B -> Side A -> Side B
+      // Switch to LP 2 chip while LP 1 plays -> LP 2 foreground idle (Flip enabled), LP 1 playing-behind fast on back
+      await user.click(desktopPanel.querySelector('[data-tracklist-lp="1"]')!);
+      expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc1).toHaveAttribute("data-disc-spinning", "idle");
+      expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+      expect(within(desktopPanel).getByRole("button", { name: "Flip to Side D" })).toBeEnabled();
+
+      // Pausing LP 1 while behind LP 2 does NOT slide LP 1 back
+      const noonAudio = MockAudio.instances[MockAudio.instances.length - 1];
+      act(() => {
+        noonAudio.pause();
+      });
+      await waitFor(() => expect(disc0).toHaveAttribute("data-disc-spinning", "idle"));
+      expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
+
+      // Natural ended while behind LP 2 slides LP 1 back, leaving LP 2 foreground
+      act(() => {
+        noonAudio.emit("ended");
+      });
+      await waitFor(() => expect(disc0).toHaveAttribute("data-disc-layer", "sleeve"));
+      expect(flipper0).toHaveAttribute("data-disc-face", "front");
+      expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+
+      // Switch back to LP 1, play Side B, pause, manual flip works when paused
+      await user.click(desktopPanel.querySelector('[data-tracklist-lp="0"]')!);
+      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Noon" }));
+      await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "back"));
+      expect(within(desktopPanel).getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
+      const noonAudio2 = MockAudio.instances[MockAudio.instances.length - 1];
+      act(() => {
+        noonAudio2.pause();
+      });
+      await waitFor(() =>
+        expect(within(desktopPanel).getByRole("button", { name: "Flip to Side A" })).toBeEnabled(),
+      );
       await user.click(within(desktopPanel).getByRole("button", { name: "Flip to Side A" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
       await user.click(within(desktopPanel).getByRole("button", { name: "Flip to Side B" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-      // Show All in focused panel and jump to Side C -> pulls LP 2 front
-      await user.click(within(desktopPanel).getByRole("button", { name: "All" }));
-      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Dusk" }));
-      expect(desktopPanel).toHaveTextContent("LP 2 of 2");
-      expect(flipper0).toHaveAttribute("data-disc-face", "front");
-      expect(flipper1).toHaveAttribute("data-disc-face", "front");
+      // Natural ended while LP 1 IS foreground keeps LP 1 foreground (idle)
+      act(() => {
+        noonAudio2.play();
+      });
+      await waitFor(() => expect(disc0).toHaveAttribute("data-disc-spinning", "fast"));
+      act(() => {
+        noonAudio2.emit("ended");
+      });
+      await waitFor(() => expect(disc0).toHaveAttribute("data-disc-spinning", "idle"));
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
 
-      // Jump to Side D -> flips LP 2 to back
+      // Switch audio to LP 2 Side D -> slides LP 1 back and speeds LP 2 up
+      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Noon" }));
+      await user.click(within(desktopPanel).getByRole("button", { name: "All" }));
       await user.click(within(desktopPanel).getByRole("button", { name: "Preview Midnight" }));
       const midnightAudio = MockAudio.instances[MockAudio.instances.length - 1];
       expect(midnightAudio.src).toContain("/d1.m4a");
       expect(midnightAudio.paused).toBe(false);
       await waitFor(() => expect(flipper1).toHaveAttribute("data-disc-face", "back"));
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
+      expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
 
-      // Put Disc Back -> keeps playback alive, resets face to front, overview stays on LP 2
+      // Put Disc Back -> tucks LP 2 into sleeve keeping playback alive, fast spin & back face, overview stays on LP 2
       await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(midnightAudio.paused).toBe(false);
       expect(midnightAudio.src).toContain("/d1.m4a");
-      expect(flipper1).toHaveAttribute("data-disc-face", "front");
+      expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
+      expect(flipper1).toHaveAttribute("data-disc-face", "back");
       expect(screen.getByRole("button", { name: "Pause Midnight" })).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -477,6 +535,10 @@ describe("ShowcaseApp", () => {
       await user.click(screen.getByRole("button", { name: "Preview Dawn" }));
       const panelAgain = await screen.findByTestId("disc-focus-panel");
       expect(panelAgain).toHaveTextContent("LP 1 of 2");
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc1).toHaveAttribute("data-disc-spinning", "idle");
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
       expect(flipper1).toHaveAttribute("data-disc-face", "front");
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();

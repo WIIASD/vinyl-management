@@ -217,6 +217,7 @@ export function ShowcaseReleaseDetail({
     discIdx: number;
     face: DiscFace;
   } | null>(null);
+  const [userTuckedPlayingDisc, setUserTuckedPlayingDisc] = useState(false);
   const [videosOpen, setVideosOpen] = useState(false);
   const [enterMode, setEnterMode] = useState<
     "none" | "morph" | "soft" | "slide-next" | "slide-prev"
@@ -280,6 +281,7 @@ export function ShowcaseReleaseDetail({
   useEffect(() => {
     if (previewAudio.playingKey === null) {
       setPlayingTrackLoc(null);
+      setUserTuckedPlayingDisc(false);
     }
   }, [previewAudio.playingKey]);
   const hasAnyPreview = useMemo(
@@ -330,10 +332,22 @@ export function ShowcaseReleaseDetail({
   const otherSideLabel =
     otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
 
+  const playingDiscIdx =
+    previewAudio.playingKey !== null && playingTrackLoc !== null
+      ? playingTrackLoc.discIdx
+      : null;
+  const playingDiscFace: DiscFace = playingTrackLoc?.face ?? "front";
+  const holdOutDiscIdx =
+    playingDiscIdx !== null && !userTuckedPlayingDisc ? playingDiscIdx : null;
+  const isFocusedDiscPlaying = Boolean(
+    previewAudio.isPlaying && playingTrackLoc?.discIdx === shownDiscIdx,
+  );
+
   const handleTrackPlay = useCallback(
     (track: TrackItem) => {
       const { discIdx, face } = resolveTrackDiscAndSide(track, pressing.discs.length);
       setPlayingTrackLoc({ discIdx, face });
+      setUserTuckedPlayingDisc(false);
       setDiscSelection({ releaseId, idx: discIdx });
       setPreviewDiscIdx(discIdx);
       setShowAllTracks(false);
@@ -348,12 +362,16 @@ export function ShowcaseReleaseDetail({
       if (nextIdx === -1) {
         setDiscFace("front");
         if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
+          setUserTuckedPlayingDisc(true);
           setPreviewDiscIdx(playingTrackLoc.discIdx);
           setShowAllTracks(false);
         } else {
           setShowAllTracks(true);
         }
       } else {
+        if (playingTrackLoc?.discIdx === nextIdx) {
+          setUserTuckedPlayingDisc(false);
+        }
         setPreviewDiscIdx(nextIdx);
         setShowAllTracks(false);
         setDiscFace(
@@ -401,6 +419,7 @@ export function ShowcaseReleaseDetail({
     setShowAllTracks(true);
     setDiscFace("front");
     setPlayingTrackLoc(null);
+    setUserTuckedPlayingDisc(false);
     setVideosOpen(false);
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) scrollEl.scrollTop = 0;
@@ -755,6 +774,7 @@ export function ShowcaseReleaseDetail({
       setShowAllTracks(true);
       setDiscFace("front");
       setPlayingTrackLoc(null);
+      setUserTuckedPlayingDisc(false);
       setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
@@ -1053,6 +1073,9 @@ export function ShowcaseReleaseDetail({
               pressing={pressing}
               activeDiscIdx={activeDiscIdx}
               activeDiscFace={discFace}
+              playingDiscIdx={playingDiscIdx}
+              playingDiscFace={playingDiscFace}
+              holdOutDiscIdx={holdOutDiscIdx}
               discSides={discSides}
               onSelectDisc={handleSelectDisc}
               heroCoverRef={heroCoverRef}
@@ -1093,9 +1116,17 @@ export function ShowcaseReleaseDetail({
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setDiscFace((cur) => (cur === "front" ? "back" : "front"))}
-                      title={`Flip disc to ${otherSideLabel}`}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.28)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                      disabled={isFocusedDiscPlaying}
+                      onClick={() => {
+                        if (isFocusedDiscPlaying) return;
+                        setDiscFace((cur) => (cur === "front" ? "back" : "front"));
+                      }}
+                      title={
+                        isFocusedDiscPlaying
+                          ? "Pause preview before flipping disc"
+                          : `Flip disc to ${otherSideLabel}`
+                      }
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.28)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RotateCw className="h-3 w-3" />
                       Flip to {otherSideLabel}
@@ -1385,9 +1416,17 @@ export function ShowcaseReleaseDetail({
               <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
               <button
                 type="button"
-                onClick={() => setDiscFace((cur) => (cur === "front" ? "back" : "front"))}
-                title={`Flip disc to ${otherSideLabel}`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.3)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                disabled={isFocusedDiscPlaying}
+                onClick={() => {
+                  if (isFocusedDiscPlaying) return;
+                  setDiscFace((cur) => (cur === "front" ? "back" : "front"));
+                }}
+                title={
+                  isFocusedDiscPlaying
+                    ? "Pause preview before flipping disc"
+                    : `Flip disc to ${otherSideLabel}`
+                }
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.3)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RotateCw className="h-3 w-3" />
                 Flip to {otherSideLabel}
