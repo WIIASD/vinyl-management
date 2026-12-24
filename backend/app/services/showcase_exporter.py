@@ -372,6 +372,7 @@ def build_showcase_payload(
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     """Build a strict allowlist public showcase JSON payload and cover file mapping."""
     releases = store.list_releases()
+    purchases = store.list_purchases()
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
     series_map = store.list_release_series()
@@ -476,8 +477,20 @@ def build_showcase_payload(
             else None
         )
 
-        # Strict allowlist: zero financial, pricing, rating, date_added, condition, note,
-        # receipt, folder, instance, community, wantlist, or preorder fields.
+        purchase_row = purchases.get(rid)
+        raw_pdate = str(purchase_row.get("purchase_date") or "").strip() if purchase_row else ""
+        if not raw_pdate:
+            raw_added = str(rel.get("date_added") or "").strip()
+            raw_pdate = (
+                raw_added[:10]
+                if len(raw_added) >= 10 and raw_added[4:5] == "-" and raw_added[7:8] == "-"
+                else ""
+            )
+        purchase_date = raw_pdate or None
+
+        # Strict allowlist: purchase_date (YYYY-MM-DD) is included strictly for chronological
+        # sort; financial, pricing, retailer, rating, date_added, condition, note, receipt,
+        # folder, instance, community, wantlist, and preorder fields remain excluded.
         items.append(
             {
                 "release_id": rid,
@@ -499,6 +512,7 @@ def build_showcase_payload(
                 "disc_count": disc_count,
                 "external_listen_url": ext_url,
                 "external_listen_label": ext_label,
+                "purchase_date": purchase_date,
             }
         )
 
@@ -509,6 +523,7 @@ def build_showcase_payload(
             artists_by_lower.setdefault(artist.casefold(), artist)
 
     items.sort(key=lambda r: (r["title"].casefold(), r["release_id"]))
+    items.sort(key=lambda r: r["purchase_date"] or "", reverse=True)
     payload = {
         "title": title.strip() or "Vinyl Archive",
         "github_url": _sanitize_public_url(github_url),

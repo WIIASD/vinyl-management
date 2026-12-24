@@ -52,6 +52,7 @@ const MOCK_DATA: ShowcaseCollectionData = {
       disc_count: 2,
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
+      purchase_date: "2026-02-10",
     },
     {
       release_id: 302,
@@ -80,6 +81,7 @@ const MOCK_DATA: ShowcaseCollectionData = {
       ],
       videos: [],
       disc_count: 2,
+      purchase_date: "2026-08-20",
     },
   ],
   facets: {
@@ -353,7 +355,7 @@ describe("ShowcaseApp", () => {
     await user.click(toggle1);
     expect(screen.getByRole("link", { name: "Lumiere Trailer" })).toBeInTheDocument();
 
-    await user.click(screen.getByLabelText("Next release"));
+    await user.click(screen.getByLabelText("Previous release"));
     expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
 
     const toggle2 = screen.getByRole("button", { name: "Videos (1)" });
@@ -952,5 +954,58 @@ describe("ShowcaseApp", () => {
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
+  });
+
+  it("defaults to Recently Purchased (purchase_date desc) and switches to Title sort asc/desc", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    const getOrderedReleaseIds = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-release-card]")).map((el) =>
+        el.getAttribute("data-release-card"),
+      );
+
+    // Default order: purchase_date DESC -> 302 (2026-08-20) before 301 (2026-02-10)
+    expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
+    // Purchase dates remain strictly hidden from shelf captions
+    expect(screen.queryByText(/2026-08-20|2026-02-10/)).not.toBeInTheDocument();
+
+    // Default sort does not trigger an active filter count badge
+    const filtersBtn = screen.getByRole("button", { name: /^Filters$/i });
+    expect(filtersBtn).toHaveTextContent("Filters");
+    expect(filtersBtn).not.toHaveTextContent("1");
+
+    await user.click(filtersBtn);
+    const sortSelect = screen.getByLabelText("Sort by") as HTMLSelectElement;
+    expect(sortSelect.value).toBe("purchase_date");
+    expect(
+      within(sortSelect)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Recently Purchased", "Title", "Artist", "Release Year", "Disc Count"]);
+
+    // Switch to Title (direction remains desc -> 302 Nier Automata, 301 Clair Obscur OST)
+    await user.selectOptions(sortSelect, "title");
+    expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
+
+    // Toggle to asc -> 301 Clair Obscur OST, 302 Nier Automata
+    await user.click(screen.getByRole("button", { name: "Toggle sort direction" }));
+    expect(getOrderedReleaseIds()).toEqual(["301", "302"]);
+
+    // Toggle back to desc -> 302 Nier Automata, 301 Clair Obscur OST
+    await user.click(screen.getByRole("button", { name: "Toggle sort direction" }));
+    expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
+
+    // Clear filters resets sort back to Recently Purchased (desc)
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(sortSelect.value).toBe("purchase_date");
+    expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 });
