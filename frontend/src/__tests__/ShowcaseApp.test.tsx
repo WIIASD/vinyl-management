@@ -192,6 +192,34 @@ describe("ShowcaseApp", () => {
       expect(screen.getByTestId("layout-header-shell")).toHaveAttribute("data-collapsed", "true");
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "true");
 
+      // Clicking All inside the focused switcher updates both headers to album title while keeping LP 1 pulled out
+      const desktopPanel = screen.getByTestId("disc-focus-panel");
+      const disc0El = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+      expect(disc0El).toHaveAttribute("data-disc-layer", "foreground");
+      await user.click(within(desktopPanel).getByRole("button", { name: "All" }));
+      expect(desktopPanel).toHaveTextContent("All 2 LPs");
+      expect(desktopPanel).toHaveTextContent("Inspecting LP 1");
+      expect(within(desktopPanel).getByRole("heading", { level: 2 })).toHaveTextContent(
+        "Clair Obscur OST",
+      );
+      expect(within(desktopPanel).getByRole("heading", { level: 2 })).not.toHaveTextContent(
+        "Pink Galaxy",
+      );
+      expect(mobileSheet).toHaveTextContent("All 2 LPs");
+      expect(mobileSheet).toHaveTextContent("Inspecting LP 1");
+      expect(mobileSheet).toHaveTextContent("Clair Obscur OST");
+      expect(mobileSheet).not.toHaveTextContent("Pink Galaxy");
+      expect(disc0El).toHaveAttribute("data-disc-layer", "foreground");
+
+      // Clicking LP 1 pill restores individual disc header on both desktop and mobile
+      await user.click(mobileSheet.querySelector('[data-tracklist-lp="0"]')!);
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(within(desktopPanel).getByRole("heading", { level: 2 })).toHaveTextContent(
+        "Pink Galaxy",
+      );
+      expect(mobileSheet).toHaveTextContent("LP 1");
+      expect(mobileSheet).toHaveTextContent("Pink Galaxy");
+
       // Escape tucks disc back and restores chrome
       fireEvent.keyDown(window, { key: "Escape" });
       expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();

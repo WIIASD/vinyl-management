@@ -1,0 +1,84 @@
+# Vinyl Archive — Motion & Rendering Architecture
+
+This companion reference to [DESIGN.md](../DESIGN.md) records the low-level rendering, animation, physics, pointer-capture, and static-export invariants that keep transitions glitch-free across Chromium, WebKit, desktop, and mobile touch viewports.
+
+---
+
+## 1. Web Worker Procedural Texture Pool (`vinylTexture*.ts`)
+
+- **Off-main-thread synthesis:** `vinylTexture.ts`, `vinylTextureCore.ts`, and `vinylTexture.worker.ts` synthesize seeded vinyl disc textures (`DEFAULT_FULL_SIZE = 384`, `DEFAULT_MINI_SIZE = 64`) off the main thread in a priority Web Worker pool using `OffscreenCanvas.convertToBlob({ type: "image/png" })` into `blob:` URLs (with deterministic SVG fallbacks when Canvas 2D is unavailable, e.g., jsdom).
+- **Shared groove LUT & prefetching:** A shared cached groove lookup table, idle overlay warming, and card hover prefetching (`prefetchReleaseVinylTextures`) keep album-open FLIP transitions immediate even on multi-LP sets and table rows.
+- **Grooves & sheen composition:** Non-liquid discs composite 4× supersampled concentric micro-grooves (`140+` grooves, dead-wax runout, glossy track gaps) rotating inside `.disc-rotor` underneath a stationary anisotropic double-bowtie specular sheen (`getVinylSheenOverlayUrl`). Picture discs skip the opaque paper label for full-bleed laminated artwork with a bare recessed spindle bore.
+- **Zero-blur invariant:** All texture compositing, lighting gradients, and shadows forbid `ctx.filter`, `shadowBlur`, `backdrop-filter`, `filter: blur(...)`, and `<feGaussianBlur>`.
+
+---
+
+## 2. Live Liquid Vinyl Simulation (`liquidSim.ts`)
+
+- **Physics & field rendering:** On full-size `liquid` pressings (`!mini`), a `60fps` Canvas 2D spatial-hash fluid simulation (`12×12` grid, 2 substeps/frame, `192×192` smoothstep metaball field upscaled onto `.vinyl-liquid-canvas`) renders inside `.vinyl-disc-surface` beneath rotating grooves (`opacity: 0.36`).
+- **Two physical regimes:**
+  - *Half-fill liquid:* Climbs the rising left wall under clockwise turntable drag, crests over the center label, and pinches off rising air pockets.
+  - *Oil effect (`[Oil Effect]` / `oil` or dark liquid on a light shell):* Forms cohesive tumbling oil droplets and pockets.
+- **Shared seed registry:** Simulation state lives in a shared per-seed registry (`400ms` grace period) so lifting a disc into the `document.body` drag portal or landing it back preserves exact fluid state with zero jump while pausing the source `<canvas>` to avoid double-stepping.
+- **Motion injection:** `pushLiquidMotion` feeds drag acceleration inertia, tilt gravity, and hover brush kicks. Disabled under `prefers-reduced-motion` via `renderStaticLiquidFrame`; rendered static in `mini` swatches.
+
+---
+
+## 3. `VinylStage` Stacking, Blink Prevention & Single-Foreground Disc
+
+- **Back-to-front DOM order & isolation:** Discs render `n-1` down to `0` inside an isolated `.sleeve-stage` (`isolation: isolate`) ahead of a permanently GPU-composited `#heroCover` (`z-index: 20`). Fanned/tucked discs sit at `z-index: 14 - i`; only the active foreground disc promotes to `z-index: 30`.
+- **Anti-blink WAAPI contract:** Delayed WAAPI animations use `fill: "both"`, resting transforms/styles are committed synchronously *before* cancelling animations, and `opacity` transitions stay disabled during retract (`.vinyl-disc.is-retracting`) so neither Chromium nor WebKit flashes opacity or swaps stacking order during open, close, or sibling switches.
+- **Zero-overlap covered-disc pull-out:** Blocking discs remain `100%` opaque (`opacity: 1`) and tuck gently behind the jacket while `#heroCover` recoils `-22px`. The selected disc travels strictly behind blocking discs (`14 - i`) until clearing both sleeve and blocking discs at its apex (`0px` overlap), then promotes to `z-index: 30` and swings forward.
+- **Path B — single foreground disc at a time:** Selecting another disc or starting a preview on a different LP returns the previous foreground disc behind the sleeve first (dropping to `14 - prevIdx` on Beat 1) before promoting the incoming disc to `z-index: 30`. Playing audio keeps the tucked disc spinning fast (`playbackRate = 9.5` over `38s` → `4s/rev`) on its active face without leaving an extra foreground disc floating in front.
+- **2-phase `820ms` single-face flip:** Each flip animates `.vinyl-disc-flipper` in two `410ms` phases (`rotateY(0 → 90deg)`, synchronous face/label swap and rotor time restoration, `rotateY(-90deg → 0)`), avoiding dual-face DOM rendering and mid-flip specular flashes. `Flip` buttons stay disabled while the focused disc is playing a preview.
+- **Close safety:** Closing a Gatefold detail overlay while any disc is pulled out awaits `retractDiscs()` to tuck every disc behind the sleeve before running the reverse sleeve FLIP.
+
+---
+
+## 4. `document.body` Drag Portal & Android Chrome Touch Lock
+
+- **Touch lock:** `.vinyl-disc`, `.vinyl-disc-surface`, `.vinyl-disc svg`, and `.disc-hit` declare `touch-action: none` so Android Chrome never steals horizontal or vertical drags for page scrolling. Pointer capture lives on the always-visible `.sleeve-stage` container (avoiding Chromium `pointercancel` when the source disc hides during portal handoff) paired with an immediate `{ passive: false }` `touchmove` `preventDefault()` lock attached on touch `pointerdown` (`> 3px` slop or active drag).
+- **Two-phase drag:**
+  - *Phase A (`< 28px` travel, after `> 8px` slop):* Slides the disc gently behind the sleeve (`310ms` spring-back on release).
+  - *Phase B (`>= 28px` travel, or immediately from `is-front`):* Promotes the disc to an unclipped `position: fixed; z-index: 200` `document.body` portal preserving exact rendered diameter, procedural `patternSeed`, live fluid sim seed, `.disc-rotor` animation phase, and `playbackRate`.
+- **Drop & return choreography:** Releasing a pulled disc springs it onto the front inspection slot (`380–520ms`, `< 1px` alignment) while interpolating its drop-shadow to match `.is-front`. Dragging a foreground disc onto the right side of the album returns it via a 2-beat apex arc (`290–400ms` Beat 1 + `280ms` cover/tuck, `420ms` Beat 2 right-side return + matching cover/un-tuck). Click pull-out/return/switch mirror the same physical mass (`290/390ms` pull-out, `270/380ms` return, `230/260ms` out & `280ms + 90ms/390ms` in direct switch). Hidden target discs pre-warm with `transition: none` and swap visibility synchronously before cancelling WAAPI.
+
+---
+
+## 5. Cover FLIP, Scale Compensation & Swipe-Back Detection
+
+- **Clean shelf vacancy:** During open and close FLIP, `setCardCoverHidden` hides the entire `.sleeve-frame` wrapper (`[data-transition-cover]`, media, and badges) so no empty box, border, or shadow lingers on the walnut plank.
+- **Scale compensation:** Both FLIP directions divide viewport `dx` / `dy` deltas by the sleeve's effective CSS transform scale (`rect.width / el.offsetWidth`) so mobile scaled stages (`--s < 1`) land pixel-accurately with zero end-of-flight snap.
+- **Animatable packaging thickness:** Physical edges (`.pkg-edge-right`, `.pkg-spine`, `.pkg-top-lid`) are shared real DOM children on `#heroCover` and flying `.flip-clone` nodes (`z-index: 160`, `--edge-s` keeping mobile scaling exact). Thickness extrudes over `22% → 94%` of open FLIP and flattens over `0% → 72%` of close FLIP.
+- **Sleeve-first reveal & 4-beat sibling switch:** Discs stay hidden (`visibility: hidden`, `opacity: 0`) behind the jacket until `openMs` settles. Prev/Next sibling switches retract discs, sweep the outgoing sleeve offscreen while fading metadata (`release-exit-sibling-*`) and shrinking `[data-testid="gatefold-divider"]`, glide the incoming sleeve in with discs held tucked (`holdForFlight`), then fan discs out.
+- **Browser swipe-back (`hashchange`):** Clicking `Back`, pressing `Escape`, or clicking the active nav tab runs the full reverse FLIP. External browser Back / mobile swipe-back (`hashchange` not initiated by the app) closes the overlay immediately with zero close animation so it never fights native OS swipe transitions.
+- **Shared origins:** Collection shelf cards, Collection table rows, Portfolio Top Winners & Losers, and Purchases rows share `transitionOrigin.ts`. Wantlist stays excluded because it opens the slide-over Watch Drawer.
+
+---
+
+## 6. Coupled Mobile/Tablet Focus Stack (`< 1024px`)
+
+- **Scroll locking & flex stack:** CSS `:has([data-mobile-sheet-open="true"])` locks `[data-testid="layout-overlay-scroll"]` vertical scroll and converts the detail container into a `100dvh` flex column centering the vinyl stage above `.mobile-disc-sheet` with a `20px` gap (`gap-5`). Only the tracklist body inside `.mobile-disc-sheet` scrolls when content overflows.
+- **Chrome collapse safety:** Mobile (`< 640px`) collapses `.layout-header-collapse` and `.focus-chrome-collapse` via `grid-template-rows: 1fr → 0fr` (`260ms`, `visibility: hidden` after transition), but freezes collapse updates while a `position: fixed` drag portal is mid-flight so landing coordinates never drift.
+- **Height FLIP:** Switching between discs or `All` in focused mode runs a `280ms` (`cubic-bezier(0.22, 1, 0.36, 1)`) WAAPI transition on the coupled stack so height changes glide without snapping.
+
+---
+
+## 7. Directional Shelf Carousel (`shelfTransition.ts`)
+
+- **Coupled wave & plank FLIP:** Grouping switches (`All` | `By Franchise` | `By Artist`) slide outgoing and incoming sleeves as a coupled carousel (`520ms`, `cubic-bezier(0.32, 0.72, 0, 1)`) with a guaranteed `56–96px` air gap clamped to stage width. `.shelf-track-masked` clips horizontally with zero blur while preserving vertical shadow bleed.
+- **Vertical plank continuity:** Up to `8` matched `.walnut-shelf-block` rows (within `0.85 × viewportHeight`) vertically FLIP on the same `520ms` curve so planks carry exiting and entering sleeves together on the GPU compositor. Captions perform a non-overlapping handoff (`130ms` exit before `210ms` delayed entrance); section headers settle after `165ms`.
+- **Interaction lock & cancellation:** While `data-shelf-transitioning="true"`, sleeves and captions disable pointer interaction (`pointer-events: none`, `tabIndex={-1}`, `aria-disabled="true"`, hover suppression) without dimming artwork, unlocking on completion (or a `740ms` fallback). Rapid re-clicks capture live transforms/plank rects, cancel superseded animations without ghost leaks, and reverse cleanly. Filtering, resizing, or switching to Table mode mid-flight cancels cleanly.
+
+---
+
+## 8. Directional Page & Sub-Tab Handoff (`pageTransition.ts`)
+
+- Top-level tabs (`Collection | Portfolio | Purchases | Wantlist | Settings`) and Purchases sub-tabs (`Receipt Intake | Pre-Orders & Unassigned | Triage`) capture an inert sanitized ghost slice of the outgoing DOM (no live React tree duplication, charts, or active inputs), slide it out (`220ms`, `cubic-bezier(0.4, 0, 0.2, 1)`, `48–84px` clamped to stage width), and glide the live incoming view in from the opposite side (`360ms`, `cubic-bezier(0.32, 0.72, 0, 1)`, `25ms` delay). Rapid clicks cancel superseded transitions cleanly, and `prefers-reduced-motion` skips motion entirely.
+
+---
+
+## 9. Static Showcase Export (`showcase_exporter.py`)
+
+- **Allowlisted atomic output:** When `SHOWCASE_EXPORT_DIR` is configured, `backend/app/services/showcase_exporter.py` atomically syncs the Vite `dist-showcase/` bundle, copies cached HD covers into `./covers/`, and writes `./data/collection.json` strictly from public allowlist fields (excluding all purchases, valuations, prices, history, receipts, personal notes, conditions, wantlist, preorders, ratings, and `date_added`).
+- **Zero-API bundle guarantee:** CI asserts zero `/api/` strings exist inside `frontend/dist-showcase/assets/*.js`, and static showcase modules (`ShowcaseApp.tsx`, `ShowcaseReleaseDetail.tsx`, `TracklistView.tsx`, `useTrackPreviewAudio.ts`) never import `api.ts`.
