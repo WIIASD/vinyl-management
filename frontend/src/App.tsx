@@ -2,6 +2,11 @@ import { ExternalLink, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
+import {
+  captureVisibleNowPlayingRect,
+  type NowPlayingBarProps,
+  NowPlayingSlot,
+} from "./components/NowPlayingBar";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
@@ -18,6 +23,8 @@ import {
   runPageTransition,
 } from "./lib/pageTransition";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
+import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
+import type { DiscFace } from "./lib/vinylPressing";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
@@ -151,6 +158,17 @@ export function App() {
     initialRoute.releaseId !== null ? "open" : "closed",
   );
   const [discFocused, setDiscFocused] = useState(false);
+  const globalPreview = useGlobalTrackPreview();
+  const [pendingDiscFocus, setPendingDiscFocus] = useState<{
+    releaseId: number;
+    discIdx: number;
+    face: DiscFace;
+    nonce: number;
+  } | null>(null);
+  const consumePendingDiscFocus = useCallback(() => setPendingDiscFocus(null), []);
+  const clearGlobalPreview = globalPreview.clear;
+  const globalPreviewMetaRef = useRef(globalPreview.meta);
+  globalPreviewMetaRef.current = globalPreview.meta;
   const overlayStateRef = useRef(overlayState);
   overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
@@ -181,12 +199,13 @@ export function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      clearGlobalPreview();
       setAuthStatus((cur) =>
         cur ? { ...cur, authenticated: false, username: null, auth_method: null, csrf_token: null } : cur,
       );
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [clearGlobalPreview]);
 
   const checkAuth = useCallback(async () => {
     try {
@@ -252,6 +271,14 @@ export function App() {
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
+    if (globalPreviewMetaRef.current !== null && !prefersReducedMotion()) {
+      const handoff = captureVisibleNowPlayingRect(
+        overlayScrollRef.current,
+        globalPreviewMetaRef.current.discIdx,
+      );
+      globalPreview.captureDetailToFloating?.(handoff);
+    }
+    setPendingDiscFocus(null);
     setPageDirection("none");
     setOverlayState("closing");
     const targetPath =
@@ -261,7 +288,7 @@ export function App() {
           ? `#/purchases/${purchasesSubTab}`
           : "#/";
     setHashSilently(targetPath);
-  }, [returnTab, purchasesSubTab, setHashSilently]);
+  }, [returnTab, purchasesSubTab, setHashSilently, globalPreview.captureDetailToFloating]);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -394,12 +421,37 @@ export function App() {
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
       if (selectedReleaseIdRef.current === null) {
+        if (globalPreviewMetaRef.current !== null && !prefersReducedMotion()) {
+          const handoff = captureVisibleNowPlayingRect(document);
+          globalPreview.captureFloatingToDetail?.(handoff);
+        }
         const resolvedReturn =
           fromTab ?? (activeTabRef.current === "stats" || activeTabRef.current === "purchases" ? activeTabRef.current : "collection");
         setReturnTab(resolvedReturn);
         setOverlayState("opening");
       } else {
         setOverlayState("open");
+      }
+      setHashSilently(`#/release/${releaseId}`);
+      setSelectedReleaseId(releaseId);
+    },
+    [setHashSilently, globalPreview.captureFloatingToDetail],
+  );
+
+  const handleOpenPlayingRelease = useCallback(
+    (releaseId: number, discIdx: number, face: DiscFace) => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      setPendingDiscFocus({ releaseId, discIdx, face, nonce: Date.now() });
+      if (selectedReleaseIdRef.current !== null) {
+        setOverlayState("open");
+      } else {
+        const resolvedReturn =
+          activeTabRef.current === "stats" || activeTabRef.current === "purchases"
+            ? activeTabRef.current
+            : "collection";
+        setReturnTab(resolvedReturn);
+        setOverlayState("opening");
       }
       setHashSilently(`#/release/${releaseId}`);
       setSelectedReleaseId(releaseId);
@@ -598,13 +650,14 @@ export function App() {
   }, [items.length]);
 
   const handleLogout = useCallback(async () => {
+    clearGlobalPreview();
     try {
       await api.logout();
     } catch {
       // still re-check auth state below
     }
     await checkAuth();
-  }, [checkAuth]);
+  }, [clearGlobalPreview, checkAuth]);
 
   // Poll sync progress while a sync job is active
   useEffect(() => {
@@ -746,6 +799,41 @@ export function App() {
           ? "page-enter"
           : "";
 
+  const showFloatingNowPlaying = Boolean(
+    globalPreview.meta !== null &&
+      globalPreview.preview.playingKey !== null &&
+      (overlayState === "closed" || overlayState === "closing"),
+  );
+
+  const floatingBarProps: NowPlayingBarProps | null =
+    globalPreview.meta !== null && globalPreview.preview.playingKey !== null
+      ? {
+          releaseId: globalPreview.meta.releaseId,
+          discIdx: globalPreview.meta.discIdx,
+          disc: globalPreview.meta.disc,
+          sideLabel: globalPreview.meta.sideLabel,
+          coverSrc: globalPreview.meta.coverSrc,
+          preview: globalPreview.preview,
+          trackTitle:
+            globalPreview.meta.title ||
+            globalPreview.preview.playingTitle ||
+            globalPreview.meta.disc.label,
+          trackPosition: globalPreview.meta.position,
+          albumTitle: globalPreview.meta.releaseTitle,
+          accentColor: globalPreview.meta.accentColor,
+          onFocusPlayingDisc: () => {
+            if (!globalPreview.meta) return;
+            handleOpenPlayingRelease(
+              globalPreview.meta.releaseId,
+              globalPreview.meta.discIdx,
+              globalPreview.meta.face,
+            );
+          },
+          onDismiss: globalPreview.clear,
+          variant: "floating",
+        }
+      : null;
+
   const releaseOverlay =
     selectedReleaseId !== null ? (
       <ReleaseDetailPage
@@ -776,6 +864,10 @@ export function App() {
         onChanged={loadAll}
         onFilterSeries={handleFilterSeries}
         onFilterArtist={handleFilterArtist}
+        globalPreview={globalPreview}
+        initialDiscFocus={pendingDiscFocus}
+        onConsumeInitialDiscFocus={consumePendingDiscFocus}
+        onOpenPlayingRelease={handleOpenPlayingRelease}
       />
     ) : null;
 
@@ -795,6 +887,7 @@ export function App() {
       overlayScrollRef={overlayScrollRef}
       overlayState={overlayState}
       hideHeader={discFocused && selectedReleaseId !== null && overlayState !== "closing"}
+      floatingPlayerVisible={showFloatingNowPlaying}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}
@@ -880,6 +973,17 @@ export function App() {
         </div>
       </div>
     </Layout>
+    <div className="pointer-events-none fixed inset-x-3 bottom-[calc(14px+env(safe-area-inset-bottom,0px))] z-[28] flex justify-center sm:inset-x-4 sm:bottom-6">
+      <div className="w-full max-w-[452px]">
+        <NowPlayingSlot
+          open={showFloatingNowPlaying}
+          skipExit={overlayState === "opening" || overlayState === "open"}
+          consumeHandoff={globalPreview.consumeDetailToFloating}
+          className="pointer-events-auto"
+          barProps={floatingBarProps}
+        />
+      </div>
+    </div>
     {restockToasts.length > 0 && (
       <div
         role="region"

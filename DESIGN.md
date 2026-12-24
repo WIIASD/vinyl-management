@@ -82,6 +82,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 | `15` | Floating `↑ Top` button (`> 320px` scroll; hidden while detail overlay is open) |
 | `18` | Root viewport `detail-backdrop-slot` (`position: fixed; inset: 0; overflow: hidden`) hosting the portaled Gatefold `.detail-scrim` and `.detail-ambient` bloom across the entire viewport, including behind the header |
 | `20` | `Layout` overlay scroll container & `#heroCover` |
+| `28` | Main-screen floating `NowPlayingBar` (`variant="floating"`) |
 | `30` | Global header (`layout-header-shell`), active foreground vinyl disc, unavailable-preview tooltip |
 | `35` | In-app website restock notification toast stack |
 | `40` | `WantlistDrawer` slide-over |
@@ -131,7 +132,7 @@ Clicking a disc crescent, swatch chip, any `LP 1..N` pill (under the vinyl or in
 - Circular `999px` play/pause/loading buttons (`24px`), active brass row highlight with `elapsed / total` timer and `1.5px` progress rule, and muted `aria-disabled` unavailable tracks with zero-blur callout (`Preview not available`).
 - Consistent fade envelopes (`420ms` fade-in, `280ms` pause fade-out, `260ms` track-switch fade-out, `320ms` stop/unmount fade-out, `1.2s` end-tail fade).
 - **Spin speed:** Only the actively playing disc spins fast (`playbackRate = 9.5` over `38s` → **`4s/rev`**); all idle discs spin gently at **`38s/rev`**. Clicking `Put Disc Back` keeps playback alive uninterrupted on the tucked playing disc (still spinning fast on its playing face).
-- **Docked Now Playing mini-turntable strip (`NowPlayingBar.tsx`):** Whenever a track is loaded on a background disc (`playingDiscIdx !== activeDiscIdx`, including when another LP is inspected or after `Put Disc Back` returns to Overview), a zero-blur mini-turntable strip appears with a spinning miniature pressing, pulsing dot, `Playing`/`Paused · LP K · Side X` eyebrow, track line, tabular `elapsed / total` timer, `2px` progress rule, focus-disc button, and sibling play/pause button (`toggleCurrent()`). It sits below the stage on desktop/Overview (`variant="stage"`) and docks as the footer inside `.mobile-disc-sheet` on `< 1024px` (`variant="sheet"`). Stage swatch pills and tracklist LP switcher pills also swap to spinning mini-pressing indicators (plus a pulsing dot on background stage pills) to surface which disc is loaded.
+- **Persistent global playback & docked Now Playing mini-turntable strip (`NowPlayingBar.tsx`):** Preview audio lives at the root via `useGlobalTrackPreview()` so playback persists across closing back to the main screen, switching main tabs, opening other albums, and Prev/Next/Random Spin (stopping cleanly on Pause/Dismiss `×`, natural track end, starting a new track, or logout; a module-level single-active-player guard fades out any other hook instance such as Settings curation). `TracklistView` scopes row keys by `releaseId` (`keyScope`) so cross-album browsing never falsely highlights tracks. Whenever playback is loaded on a background disc or another album (`isOtherAlbum`), a zero-blur mini-turntable strip appears via `NowPlayingSlot` with bottom-to-top pop-in (`280ms`), collapsible squeeze-out exit (`210–220ms`), spinning miniature pressing, pulsing dot, `Playing`/`Paused · [Other Album ·] LP K · Side X` eyebrow, track line, optional muted italic serif album subtitle, responsive tabular timer (`elapsed / total` at `>= 420px`, compact `elapsed` below), `2px` progress rule, focus/jump button, circular play/pause button, and quiet sibling Dismiss `×` button. It docks below the stage (`variant="stage"`), as the footer inside `.mobile-disc-sheet` on `< 1024px` (`variant="sheet"`), or bottom-center on the main screen (`variant="floating"`, `#191512`, `z-[28]`, shifting mobile `↑ Top` to `bottom-[calc(88px+env(safe-area-inset-bottom,0px))]`). Closing/opening between detail and main screen hands off rects via one-shot WAAPI FLIP. Stage swatch pills and tracklist LP switcher pills also swap to spinning mini-pressing indicators (plus a pulsing dot on background stage pills) to surface which disc is loaded.
 - **Collapsible `Videos (N)`:** Placed below the tracklist and collapsed by default.
 
 ---
@@ -150,6 +151,8 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 | Page & sub-tab handoff | `220ms` ghost exit (`cubic-bezier(0.4, 0, 0.2, 1)`) + `360ms` incoming glide (`25ms` delay) |
 | 2-phase single-face disc flip | `820ms` total (`410ms` edge-on + `410ms` opposite face reveal) |
 | Coupled mobile/tablet stack FLIP | `280ms` `cubic-bezier(0.22, 1, 0.36, 1)` |
+| `NowPlayingSlot` pop-in / squeeze-out | `280ms` pop-up / `210ms` squeeze-out (`240ms`/`210ms` grid-row collapse) |
+| `NowPlayingSlot` detail ↔ floating FLIP | `400ms` bar-to-bar (`cubic-bezier(0.22, 1, 0.36, 1)`), `430ms` (`50ms` delay) disc-to-bar |
 | Reduced motion | `@media (prefers-reduced-motion: reduce)` and `prefersReducedMotion()` bypass non-essential transforms, flips, liquid slosh, and disc spin |
 
 ---

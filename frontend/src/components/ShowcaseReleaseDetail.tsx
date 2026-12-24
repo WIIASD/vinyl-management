@@ -40,7 +40,11 @@ import {
 } from "../lib/releaseGradient";
 import { findReleaseCardInSafeViewport } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
-import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
+import {
+  type GlobalTrackPreviewController,
+  type NowPlayingMeta,
+  useTrackPreviewAudio,
+} from "../lib/useTrackPreviewAudio";
 import {
   type DiscFace,
   getDiscSideLabels,
@@ -52,7 +56,7 @@ import {
 } from "../lib/vinylPressing";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin, TrackItem } from "../types";
-import { NowPlayingBar } from "./NowPlayingBar";
+import { type NowPlayingBarProps, NowPlayingSlot } from "./NowPlayingBar";
 import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
@@ -170,6 +174,10 @@ interface ShowcaseReleaseDetailProps {
   onSelectRelease: (releaseId: number) => void;
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
+  globalPreview?: GlobalTrackPreviewController;
+  initialDiscFocus?: { releaseId: number; discIdx: number; face: DiscFace; nonce: number } | null;
+  onConsumeInitialDiscFocus?: () => void;
+  onOpenPlayingRelease?: (releaseId: number, discIdx: number, face: DiscFace) => void;
 }
 
 export function ShowcaseReleaseDetail({
@@ -185,6 +193,10 @@ export function ShowcaseReleaseDetail({
   onSelectRelease,
   onFilterSeries,
   onFilterArtist,
+  globalPreview,
+  initialDiscFocus = null,
+  onConsumeInitialDiscFocus,
+  onOpenPlayingRelease,
 }: ShowcaseReleaseDetailProps) {
   const releaseId = release.release_id;
   const [discSelection, setDiscSelection] = useState<{ releaseId: number; idx: number }>({
@@ -267,12 +279,16 @@ export function ShowcaseReleaseDetail({
   }, [pressing.packaging]);
 
   const isMobileViewport = viewportWidth < 640;
-  const previewAudio = useTrackPreviewAudio(releaseId, isClosing);
+  const localPreviewAudio = useTrackPreviewAudio(
+    globalPreview ? "__disabled__" : releaseId,
+    globalPreview ? false : isClosing,
+  );
+  const previewAudio = globalPreview ? globalPreview.preview : localPreviewAudio;
   useEffect(() => {
-    if (previewAudio.playingKey === null) {
+    if (!globalPreview && localPreviewAudio.playingKey === null) {
       setPlayingTrackLoc(null);
     }
-  }, [previewAudio.playingKey]);
+  }, [globalPreview, localPreviewAudio.playingKey]);
   const hasAnyPreview = useMemo(
     () => release.tracklist.some((t) => Boolean(t.preview_url)),
     [release.tracklist],
@@ -321,24 +337,69 @@ export function ShowcaseReleaseDetail({
   const otherSideLabel =
     otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
 
-  const playingDiscIdx =
-    previewAudio.playingKey !== null && playingTrackLoc !== null
-      ? playingTrackLoc.discIdx
+  const earlyCoverSrc = release.cover_image || release.thumb;
+  const earlyAccentColor = release.cover_palette?.accent || "#d6a054";
+  const activeNowPlayingMeta: NowPlayingMeta | null = globalPreview
+    ? globalPreview.meta
+    : playingTrackLoc && pressing.discs[playingTrackLoc.discIdx]
+      ? {
+          releaseId,
+          releaseTitle: release.title,
+          discIdx: playingTrackLoc.discIdx,
+          discCount: pressing.discs.length,
+          disc: pressing.discs[playingTrackLoc.discIdx],
+          face: playingTrackLoc.face,
+          sideLabel: playingTrackLoc.sideLabel,
+          position: playingTrackLoc.position,
+          title: playingTrackLoc.title,
+          coverSrc: earlyCoverSrc,
+          accentColor: earlyAccentColor,
+        }
       : null;
-  const playingDiscFace: DiscFace = playingTrackLoc?.face ?? "front";
-  const playingDisc =
-    playingDiscIdx !== null ? pressing.discs[playingDiscIdx] ?? null : null;
-  const showBackgroundNowPlaying = Boolean(
+
+  const isPlayingThisRelease = Boolean(
+    activeNowPlayingMeta && activeNowPlayingMeta.releaseId === releaseId,
+  );
+  const playingDiscIdx =
+    previewAudio.playingKey !== null && isPlayingThisRelease && activeNowPlayingMeta !== null
+      ? activeNowPlayingMeta.discIdx
+      : null;
+  const playingDiscFace: DiscFace =
+    isPlayingThisRelease && activeNowPlayingMeta ? activeNowPlayingMeta.face : "front";
+  const isOtherAlbumPlaying = Boolean(
+    activeNowPlayingMeta && activeNowPlayingMeta.releaseId !== releaseId,
+  );
+  const pendingFocusForThisRelease = Boolean(
+    initialDiscFocus && initialDiscFocus.releaseId === releaseId,
+  );
+  const showDetailNowPlaying = Boolean(
     !isClosing &&
       siblingExitDir === null &&
       previewAudio.playingKey !== null &&
-      playingTrackLoc !== null &&
-      playingDisc !== null &&
-      playingDiscIdx !== activeDiscIdx,
+      activeNowPlayingMeta !== null &&
+      (isOtherAlbumPlaying || playingDiscIdx !== activeDiscIdx) &&
+      !pendingFocusForThisRelease,
   );
   const isFocusedDiscPlaying = Boolean(
-    previewAudio.isPlaying && playingTrackLoc?.discIdx === shownDiscIdx,
+    previewAudio.isPlaying && isPlayingThisRelease && activeNowPlayingMeta?.discIdx === shownDiscIdx,
   );
+
+  const onConsumeInitialDiscFocusRef = useRef(onConsumeInitialDiscFocus);
+  onConsumeInitialDiscFocusRef.current = onConsumeInitialDiscFocus;
+
+  useEffect(() => {
+    if (!initialDiscFocus || initialDiscFocus.releaseId !== releaseId) return;
+    if (coverFlightActive || isClosing) return;
+    setPreviewDiscIdx(initialDiscFocus.discIdx);
+    setShowAllTracks(false);
+    setDiscFace(initialDiscFocus.face);
+    const delayMs = prefersReducedMotion() ? 0 : 280;
+    const timer = window.setTimeout(() => {
+      setDiscSelection({ releaseId, idx: initialDiscFocus.discIdx });
+      onConsumeInitialDiscFocusRef.current?.();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [releaseId, initialDiscFocus, coverFlightActive, isClosing]);
 
   const captureMobileStackSnapshot = useCallback(() => {
     if (
@@ -410,19 +471,45 @@ export function ShowcaseReleaseDetail({
     (track: TrackItem) => {
       captureMobileStackSnapshot();
       const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(track, pressing.discs.length);
-      setPlayingTrackLoc({
+      const disc = pressing.discs[discIdx] ?? pressing.discs[0];
+      const nextMeta: NowPlayingMeta = {
+        releaseId,
+        releaseTitle: release.title,
         discIdx,
+        discCount: pressing.discs.length,
+        disc,
         face,
         sideLabel,
         position: (track.position || "").trim(),
         title: track.title,
-      });
+        coverSrc: earlyCoverSrc,
+        accentColor: earlyAccentColor,
+      };
+      if (globalPreview) {
+        globalPreview.setMeta(nextMeta);
+      } else {
+        setPlayingTrackLoc({
+          discIdx,
+          face,
+          sideLabel,
+          position: nextMeta.position,
+          title: nextMeta.title,
+        });
+      }
       setDiscSelection({ releaseId, idx: discIdx });
       setPreviewDiscIdx(discIdx);
       setShowAllTracks(false);
       setDiscFace(face);
     },
-    [captureMobileStackSnapshot, pressing.discs.length, releaseId],
+    [
+      captureMobileStackSnapshot,
+      pressing.discs,
+      releaseId,
+      release.title,
+      earlyCoverSrc,
+      earlyAccentColor,
+      globalPreview,
+    ],
   );
 
   const handleSelectDisc = useCallback(
@@ -431,8 +518,8 @@ export function ShowcaseReleaseDetail({
       if (nextIdx === -1) {
         setDiscSelection({ releaseId, idx: -1 });
         setDiscFace("front");
-        if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
-          setPreviewDiscIdx(playingTrackLoc.discIdx);
+        if (previewAudio.playingKey !== null && isPlayingThisRelease && activeNowPlayingMeta !== null) {
+          setPreviewDiscIdx(activeNowPlayingMeta.discIdx);
           setShowAllTracks(false);
         } else {
           setShowAllTracks(true);
@@ -442,19 +529,73 @@ export function ShowcaseReleaseDetail({
         setPreviewDiscIdx(nextIdx);
         setShowAllTracks(false);
         setDiscFace(
-          previewAudio.playingKey !== null && playingTrackLoc?.discIdx === nextIdx
-            ? playingTrackLoc.face
+          previewAudio.playingKey !== null &&
+            isPlayingThisRelease &&
+            activeNowPlayingMeta?.discIdx === nextIdx
+            ? activeNowPlayingMeta.face
             : "front",
         );
       }
     },
-    [captureMobileStackSnapshot, releaseId, previewAudio.playingKey, playingTrackLoc],
+    [
+      captureMobileStackSnapshot,
+      releaseId,
+      previewAudio.playingKey,
+      isPlayingThisRelease,
+      activeNowPlayingMeta,
+    ],
   );
 
   const handleFocusPlayingDisc = useCallback(() => {
-    if (isClosing || siblingExitDir !== null || playingDiscIdx === null) return;
-    handleSelectDisc(playingDiscIdx);
-  }, [isClosing, siblingExitDir, playingDiscIdx, handleSelectDisc]);
+    if (isClosing || siblingExitDir !== null || !activeNowPlayingMeta) return;
+    if (isOtherAlbumPlaying) {
+      onOpenPlayingRelease?.(
+        activeNowPlayingMeta.releaseId,
+        activeNowPlayingMeta.discIdx,
+        activeNowPlayingMeta.face,
+      );
+      return;
+    }
+    handleSelectDisc(activeNowPlayingMeta.discIdx);
+  }, [
+    isClosing,
+    siblingExitDir,
+    activeNowPlayingMeta,
+    isOtherAlbumPlaying,
+    onOpenPlayingRelease,
+    handleSelectDisc,
+  ]);
+
+  const handleDismissNowPlaying = useCallback(() => {
+    if (globalPreview) {
+      globalPreview.clear();
+    } else {
+      previewAudio.stop();
+    }
+  }, [globalPreview, previewAudio]);
+
+  const buildDetailBarProps = (variant: "stage" | "sheet"): NowPlayingBarProps | null =>
+    activeNowPlayingMeta
+      ? {
+          releaseId: activeNowPlayingMeta.releaseId,
+          discIdx: activeNowPlayingMeta.discIdx,
+          disc: activeNowPlayingMeta.disc,
+          sideLabel: activeNowPlayingMeta.sideLabel,
+          coverSrc: activeNowPlayingMeta.coverSrc,
+          preview: previewAudio,
+          trackTitle:
+            activeNowPlayingMeta.title ||
+            previewAudio.playingTitle ||
+            activeNowPlayingMeta.disc.label,
+          trackPosition: activeNowPlayingMeta.position,
+          albumTitle: activeNowPlayingMeta.releaseTitle,
+          isOtherAlbum: isOtherAlbumPlaying,
+          accentColor: activeNowPlayingMeta.accentColor,
+          onFocusPlayingDisc: handleFocusPlayingDisc,
+          onDismiss: handleDismissNowPlaying,
+          variant,
+        }
+      : null;
 
   useEffect(() => {
     const prevIdx = prevActiveDiscIdxRef.current;
@@ -782,7 +923,9 @@ export function ShowcaseReleaseDetail({
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
       if (isClosing || siblingExitDir !== null) return;
-      previewAudio.stop();
+      if (!globalPreview) {
+        localPreviewAudio.stop();
+      }
       if (
         prefersReducedMotion() ||
         typeof Element === "undefined" ||
@@ -858,13 +1001,15 @@ export function ShowcaseReleaseDetail({
       setPreviewDiscIdx(0);
       setShowAllTracks(true);
       setDiscFace("front");
-      setPlayingTrackLoc(null);
+      if (!globalPreview) {
+        setPlayingTrackLoc(null);
+      }
       setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
       onSelectRelease(id);
     },
-    [isClosing, siblingExitDir, onSelectRelease, previewAudio.stop],
+    [isClosing, siblingExitDir, onSelectRelease, globalPreview, localPreviewAudio.stop],
   );
 
   const handleRandomSibling = useCallback(() => {
@@ -1117,6 +1262,7 @@ export function ShowcaseReleaseDetail({
     return (
       <TracklistView
         mode={activeSides.length > 0 ? "sides" : "flat"}
+        keyScope={releaseId}
         sides={activeSides}
         tracklist={release.tracklist}
         preview={previewAudio}
@@ -1352,26 +1498,13 @@ export function ShowcaseReleaseDetail({
               onPortalFlightChange={handlePortalFlightChange}
             />
 
-            {showBackgroundNowPlaying && playingDisc && playingTrackLoc && (
-              <div
-                className={`w-full max-w-[492px] ${sheetOpen ? "hidden lg:block" : "block"} ${metaAnimClass}`}
-              >
-                <NowPlayingBar
-                  releaseId={releaseId}
-                  discIdx={playingTrackLoc.discIdx}
-                  disc={playingDisc}
-                  sideLabel={playingTrackLoc.sideLabel}
-                  coverSrc={coverSrc}
-                  preview={previewAudio}
-                  trackTitle={
-                    playingTrackLoc.title || previewAudio.playingTitle || playingDisc.label
-                  }
-                  trackPosition={playingTrackLoc.position}
-                  onFocusPlayingDisc={handleFocusPlayingDisc}
-                  variant="stage"
-                />
-              </div>
-            )}
+            <NowPlayingSlot
+              open={showDetailNowPlaying}
+              skipExit={isClosing || siblingExitDir !== null}
+              consumeHandoff={globalPreview?.consumeFloatingToDetail}
+              className={`w-full max-w-[492px] ${sheetOpen ? "stage-slot-hide-mobile" : ""}`}
+              barProps={buildDetailBarProps("stage")}
+            />
           </div>
 
           {sheetOpen && shownDisc && (
@@ -1472,22 +1605,11 @@ export function ShowcaseReleaseDetail({
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4 pt-2.5">
                 {renderTracklistBody()}
               </div>
-              {showBackgroundNowPlaying && playingDisc && playingTrackLoc && (
-                <NowPlayingBar
-                  releaseId={releaseId}
-                  discIdx={playingTrackLoc.discIdx}
-                  disc={playingDisc}
-                  sideLabel={playingTrackLoc.sideLabel}
-                  coverSrc={coverSrc}
-                  preview={previewAudio}
-                  trackTitle={
-                    playingTrackLoc.title || previewAudio.playingTitle || playingDisc.label
-                  }
-                  trackPosition={playingTrackLoc.position}
-                  onFocusPlayingDisc={handleFocusPlayingDisc}
-                  variant="sheet"
-                />
-              )}
+              <NowPlayingSlot
+                open={showDetailNowPlaying}
+                skipExit={isClosing || siblingExitDir !== null}
+                barProps={buildDetailBarProps("sheet")}
+              />
             </div>
           )}
 

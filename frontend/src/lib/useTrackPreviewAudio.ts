@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DiscFace, VinylDiscSpec } from "./vinylPressing";
 
 export interface TrackPreviewState {
   playingKey: string | null;
@@ -14,6 +15,36 @@ export interface TrackPreviewState {
   stop: () => void;
 }
 
+export interface NowPlayingMeta {
+  releaseId: number;
+  releaseTitle: string;
+  discIdx: number;
+  discCount: number;
+  disc: VinylDiscSpec;
+  face: DiscFace;
+  sideLabel: string;
+  position: string;
+  title: string;
+  coverSrc: string | null;
+  accentColor: string;
+}
+
+export interface NowPlayingHandoff {
+  rect: { left: number; top: number; width: number; height: number };
+  kind: "bar" | "disc";
+}
+
+export interface GlobalTrackPreviewController {
+  preview: TrackPreviewState;
+  meta: NowPlayingMeta | null;
+  setMeta: (meta: NowPlayingMeta | null) => void;
+  clear: () => void;
+  captureDetailToFloating?: (handoff: NowPlayingHandoff | null) => void;
+  consumeDetailToFloating?: () => NowPlayingHandoff | null;
+  captureFloatingToDetail?: (handoff: NowPlayingHandoff | null) => void;
+  consumeFloatingToDetail?: () => NowPlayingHandoff | null;
+}
+
 const FADE_IN_MS = 420;
 const FADE_RESUME_MS = 300;
 const FADE_OUT_PAUSE_MS = 280;
@@ -22,6 +53,7 @@ const FADE_OUT_STOP_MS = 320;
 const END_TAIL_FADE_SECONDS = 1.2;
 
 const detachedFadeCleanups = new Map<HTMLAudioElement, () => void>();
+let activeInstanceStop: (() => void) | null = null;
 
 function nowMs(): number {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -191,8 +223,16 @@ export function useTrackPreviewAudio(
     isFadingOutRef.current = false;
   }, []);
 
+  const stopRef = useRef<(immediate?: boolean) => void>(() => {});
+  const selfStop = useCallback(() => {
+    stopRef.current(false);
+  }, []);
+
   const stop = useCallback(
     (immediate = false) => {
+      if (activeInstanceStop === selfStop) {
+        activeInstanceStop = null;
+      }
       cancelActiveFade();
       const audio = audioRef.current;
       if (audio) {
@@ -218,8 +258,9 @@ export function useTrackPreviewAudio(
       setCurrentTime(0);
       setDuration(30);
     },
-    [cancelActiveFade],
+    [cancelActiveFade, selfStop],
   );
+  stopRef.current = stop;
 
   const createAudio = useCallback((): HTMLAudioElement | null => {
     if (typeof Audio === "undefined") return null;
@@ -289,6 +330,9 @@ export function useTrackPreviewAudio(
     });
     audio.addEventListener("ended", () => {
       if (audioRef.current !== audio) return;
+      if (activeInstanceStop === selfStop) {
+        activeInstanceStop = null;
+      }
       cancelActiveFade();
       activeKeyRef.current = null;
       activeUrlRef.current = null;
@@ -301,6 +345,9 @@ export function useTrackPreviewAudio(
     });
     audio.addEventListener("error", () => {
       if (audioRef.current !== audio) return;
+      if (activeInstanceStop === selfStop) {
+        activeInstanceStop = null;
+      }
       cancelActiveFade();
       const failedKey = activeKeyRef.current;
       activeKeyRef.current = null;
@@ -316,7 +363,7 @@ export function useTrackPreviewAudio(
 
     audioRef.current = audio;
     return audio;
-  }, [cancelActiveFade]);
+  }, [cancelActiveFade, selfStop]);
 
   const toggleTrack = useCallback(
     (key: string, url: string, title?: string) => {
@@ -349,6 +396,12 @@ export function useTrackPreviewAudio(
           );
           return;
         }
+        if (activeInstanceStop && activeInstanceStop !== selfStop) {
+          const prevStop = activeInstanceStop;
+          activeInstanceStop = null;
+          prevStop();
+        }
+        activeInstanceStop = selfStop;
         if (!audio.paused && isFadingOutRef.current) {
           cancelActiveFade();
           setIsPlaying(true);
@@ -374,6 +427,9 @@ export function useTrackPreviewAudio(
         if (p && typeof p.catch === "function") {
           p.catch(() => {
             if (audioRef.current === audio && activeKeyRef.current === key) {
+              if (activeInstanceStop === selfStop) {
+                activeInstanceStop = null;
+              }
               cancelActiveFade();
               setIsLoading(false);
               setIsPlaying(false);
@@ -383,6 +439,13 @@ export function useTrackPreviewAudio(
         }
         return;
       }
+
+      if (activeInstanceStop && activeInstanceStop !== selfStop) {
+        const prevStop = activeInstanceStop;
+        activeInstanceStop = null;
+        prevStop();
+      }
+      activeInstanceStop = selfStop;
 
       cancelActiveFade();
       const prev = audioRef.current;
@@ -414,6 +477,9 @@ export function useTrackPreviewAudio(
       if (p && typeof p.catch === "function") {
         p.catch(() => {
           if (audioRef.current === audio && activeKeyRef.current === key) {
+            if (activeInstanceStop === selfStop) {
+              activeInstanceStop = null;
+            }
             cancelActiveFade();
             activeKeyRef.current = null;
             activeUrlRef.current = null;
@@ -427,7 +493,7 @@ export function useTrackPreviewAudio(
         });
       }
     },
-    [cancelActiveFade, createAudio],
+    [cancelActiveFade, createAudio, selfStop],
   );
 
   const toggleCurrent = useCallback(() => {
@@ -447,6 +513,9 @@ export function useTrackPreviewAudio(
 
   useEffect(() => {
     return () => {
+      if (activeInstanceStop === selfStop) {
+        activeInstanceStop = null;
+      }
       fadeTokenRef.current += 1;
       cancelActiveFadeRef.current?.();
       cancelActiveFadeRef.current = null;
@@ -460,7 +529,7 @@ export function useTrackPreviewAudio(
         detachAndFadeOutAudio(audio, FADE_OUT_STOP_MS);
       }
     };
-  }, []);
+  }, [selfStop]);
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
@@ -477,4 +546,66 @@ export function useTrackPreviewAudio(
     toggleCurrent,
     stop,
   };
+}
+
+export function useGlobalTrackPreview(): GlobalTrackPreviewController {
+  const preview = useTrackPreviewAudio("global", false);
+  const [meta, setMeta] = useState<NowPlayingMeta | null>(null);
+  const detailToFloatingRef = useRef<NowPlayingHandoff | null>(null);
+  const floatingToDetailRef = useRef<NowPlayingHandoff | null>(null);
+
+  useEffect(() => {
+    if (preview.playingKey === null) {
+      setMeta(null);
+    }
+  }, [preview.playingKey]);
+
+  const clear = useCallback(() => {
+    preview.stop();
+    setMeta(null);
+    detailToFloatingRef.current = null;
+    floatingToDetailRef.current = null;
+  }, [preview.stop]);
+
+  const captureDetailToFloating = useCallback((handoff: NowPlayingHandoff | null) => {
+    detailToFloatingRef.current = handoff;
+  }, []);
+
+  const consumeDetailToFloating = useCallback((): NowPlayingHandoff | null => {
+    const next = detailToFloatingRef.current;
+    detailToFloatingRef.current = null;
+    return next;
+  }, []);
+
+  const captureFloatingToDetail = useCallback((handoff: NowPlayingHandoff | null) => {
+    floatingToDetailRef.current = handoff;
+  }, []);
+
+  const consumeFloatingToDetail = useCallback((): NowPlayingHandoff | null => {
+    const next = floatingToDetailRef.current;
+    floatingToDetailRef.current = null;
+    return next;
+  }, []);
+
+  return useMemo(
+    () => ({
+      preview,
+      meta,
+      setMeta,
+      clear,
+      captureDetailToFloating,
+      consumeDetailToFloating,
+      captureFloatingToDetail,
+      consumeFloatingToDetail,
+    }),
+    [
+      preview,
+      meta,
+      clear,
+      captureDetailToFloating,
+      consumeDetailToFloating,
+      captureFloatingToDetail,
+      consumeFloatingToDetail,
+    ],
+  );
 }

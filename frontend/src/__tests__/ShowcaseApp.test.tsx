@@ -840,4 +840,114 @@ describe("ShowcaseApp", () => {
     expect(document.body.style.backgroundColor).toBe("rgb(23, 20, 17)");
     await waitFor(() => expect(backdropSlot).toBeEmptyDOMElement());
   });
+
+  it("persists playback into main-screen floating widget, docks cross-album bar on another release, jumps back, and dismisses cleanly", async () => {
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        MockAudio.instances.push(this);
+      }
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      emit(evt: string) {
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      // Open Album A and start playing LP 1 (Lumiere)
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+      const audio = MockAudio.instances[0];
+      expect(audio.paused).toBe(false);
+
+      // Close back to main screen -> audio keeps playing, floating widget appears
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      expect(audio.paused).toBe(false);
+      const floatingBar = await screen.findByTestId("now-playing-bar-floating");
+      expect(floatingBar).toHaveAttribute("data-now-playing-release", "301");
+      expect(floatingBar).toHaveAttribute("data-now-playing-state", "playing");
+      expect(floatingBar).toHaveTextContent("Clair Obscur OST");
+      expect(floatingBar).toHaveTextContent("A1 · Lumiere");
+      expect(within(floatingBar).getByTestId("now-playing-dismiss-btn")).toBeInTheDocument();
+
+      // Open Album B -> floating bar hides immediately, cross-album stage bar appears
+      await user.click(screen.getByRole("button", { name: "Nier Automata" }));
+      expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument();
+      expect(audio.paused).toBe(false);
+
+      const otherBar = await screen.findByTestId("now-playing-bar-stage");
+      expect(otherBar).toHaveAttribute("data-now-playing-other-album", "true");
+      expect(otherBar).toHaveAttribute("data-now-playing-release", "301");
+      expect(otherBar).toHaveTextContent("Playing · Other Album · LP 1 · Side A");
+      expect(otherBar).toHaveTextContent("Clair Obscur OST");
+      expect(container.querySelector('[data-disc-idx="0"]')).toHaveAttribute(
+        "data-disc-spinning",
+        "idle",
+      );
+
+      // Click focus on cross-album bar -> jumps back to Album A & focuses LP 1
+      await user.click(within(otherBar).getByTestId("now-playing-focus-btn"));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId("disc-focus-panel")).toBeInTheDocument());
+      expect(screen.getByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2");
+
+      // Back to main screen, click Dismiss × -> stops audio and squeezes bar away
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      const floatingAgain = await screen.findByTestId("now-playing-bar-floating");
+      await user.click(within(floatingAgain).getByTestId("now-playing-dismiss-btn"));
+      await waitFor(() => expect(audio.paused).toBe(true));
+      expect(floatingAgain.parentElement).toHaveAttribute("data-state", "exiting");
+      await waitFor(() =>
+        expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument(),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
 });
