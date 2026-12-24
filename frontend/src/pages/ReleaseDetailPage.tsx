@@ -11,6 +11,7 @@ import {
   Pencil,
   RotateCw,
   Save,
+  Shuffle,
   Star,
   Trash2,
   Video,
@@ -33,6 +34,7 @@ import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
@@ -317,6 +319,7 @@ export function ReleaseDetailPage({
   const vinylStageRef = useRef<VinylStageHandle>(null);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
   const siblingNavSeqRef = useRef(0);
+  const recentRandomIdsRef = useRef<number[]>([]);
   const prevActiveDiscIdxRef = useRef(-1);
   const preservePaletteOnSwitchRef = useRef(false);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
@@ -903,6 +906,18 @@ export function ReleaseDetailPage({
     },
     [isClosing, siblingExitDir, onSelectRelease, previewAudio.stop],
   );
+
+  const handleRandomSibling = useCallback(() => {
+    if (navReleaseIds.length <= 1 || siblingExitDir !== null || isClosing) return;
+    const nextId = pickRandomReleaseId(
+      navReleaseIds,
+      recentRandomIdsRef.current,
+      { excludeId: releaseId },
+    );
+    if (nextId === null || nextId === releaseId) return;
+    recentRandomIdsRef.current = rememberRandomPick(recentRandomIdsRef.current, nextId);
+    void navigateSibling(nextId, "next");
+  }, [navReleaseIds, siblingExitDir, isClosing, releaseId, navigateSibling]);
 
   const [portalFlightActive, setPortalFlightActive] = useState(false);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -1580,6 +1595,16 @@ export function ReleaseDetailPage({
                       className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-30"
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Random spin"
+                      title="Spin another random record"
+                      disabled={navReleaseIds.length <= 1 || siblingExitDir !== null || isClosing}
+                      onClick={handleRandomSibling}
+                      className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] active:scale-[0.97] disabled:opacity-30"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}

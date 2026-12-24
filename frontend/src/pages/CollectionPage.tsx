@@ -9,6 +9,7 @@ import {
   Layers,
   List,
   Search,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -28,6 +29,7 @@ import { SeriesManagerModal } from "../components/SeriesManagerModal";
 import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
 import { extractCleanArtists, extractFormatTags, formatUsd } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -35,6 +37,7 @@ import {
   type ShelfTransitionHandle,
   type ShelfTransitionSnapshot,
 } from "../lib/shelfTransition";
+import { findVisibleReleaseOrigin } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -230,6 +233,7 @@ export function CollectionPage({
   const activeShelfTransitionRef = useRef<ShelfTransitionHandle | null>(null);
   const transitionSeqRef = useRef(0);
   const isShelfTransitioningRef = useRef(false);
+  const recentRandomIdsRef = useRef<number[]>([]);
 
   const cancelActiveShelfTransition = useCallback((unlock = true) => {
     transitionSeqRef.current += 1;
@@ -535,6 +539,24 @@ export function CollectionPage({
     sortBy,
     sortDir,
   ]);
+
+  const handleRandomSpin = useCallback(() => {
+    if (isShelfTransitioningRef.current || filtered.length === 0) return;
+    const pickedId = pickRandomReleaseId(
+      filtered.map((r) => r.release_id),
+      recentRandomIdsRef.current,
+    );
+    if (pickedId === null) return;
+    recentRandomIdsRef.current = rememberRandomPick(recentRandomIdsRef.current, pickedId);
+    if (onPrepareTransition) {
+      const scrollEl = shelfStageRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
+      const origin = findVisibleReleaseOrigin(pickedId, shelfStageRef.current, scrollEl);
+      if (origin) {
+        onPrepareTransition(origin);
+      }
+    }
+    onSelectRelease(pickedId);
+  }, [filtered, onPrepareTransition, onSelectRelease]);
 
   const groupedSections = useMemo(() => {
     if (groupBy === "none") {
@@ -1076,6 +1098,19 @@ export function CollectionPage({
                 <List className="h-3.5 w-3.5" />
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={filtered.length === 0 || isShelfTransitioning}
+              onClick={handleRandomSpin}
+              aria-label="Random spin"
+              title={hasActiveFilters ? "Random spin from filtered records" : "Random spin"}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5"
+            >
+              <Shuffle className="h-3 w-3" />
+              <span className="hidden sm:inline lg:hidden">Spin</span>
+              <span className="hidden lg:inline">Random Spin</span>
+            </button>
 
             <button
               type="button"

@@ -708,4 +708,51 @@ describe("ShowcaseApp", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it("supports filter-aware Random Spin, Gatefold shuffle nav, and Share link copy with zero extra fetches", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    if (!navigator.clipboard) {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async () => undefined },
+      });
+    }
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Filter down to Nier Automata only, then Random Spin must open 302
+    const search = screen.getByPlaceholderText(/Search title/i);
+    await user.type(search, "Weight of the World");
+    await user.click(screen.getByRole("button", { name: "Random spin" }));
+    expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/release/302");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Copy Share link builds /release/302/ and transitions label to Copied
+    const shareBtn = screen.getByRole("button", { name: "Copy share link" });
+    expect(shareBtn).toHaveTextContent("Share");
+    await user.click(shareBtn);
+    await waitFor(() => expect(shareBtn).toHaveTextContent("Copied"));
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/release/302/`);
+
+    // Back, wait for close animation, clear filter, open 301, then Gatefold Random Spin jumps to 302 (only other record)
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Nier Automata" })).not.toBeInTheDocument(),
+    );
+    await user.clear(search);
+    await user.click(await screen.findByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+
+    const detailTopBar = screen.getByTestId("detail-top-bar-shell");
+    await user.click(within(detailTopBar).getByRole("button", { name: "Random spin" }));
+    expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });

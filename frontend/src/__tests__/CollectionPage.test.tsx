@@ -645,4 +645,35 @@ describe("CollectionPage", () => {
       Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
     }
   });
+
+  it("picks a random release respecting active filters and disables Random Spin when empty", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+
+    render(
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={onSelect}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    const spinBtn = screen.getByRole("button", { name: "Random spin" });
+    expect(spinBtn).toBeEnabled();
+
+    const search = screen.getByPlaceholderText(/Search title/i);
+    await user.type(search, "City Ruins");
+    expect(spinBtn).toHaveAttribute("title", "Random spin from filtered records");
+    await user.click(spinBtn);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(202);
+
+    await user.clear(search);
+    await user.type(search, "no-such-pressing-xyz");
+    expect(spinBtn).toBeDisabled();
+  });
 });

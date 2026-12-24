@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -213,6 +214,155 @@ def _sanitize_public_url(raw: str | None) -> str | None:
     return cleaned if cleaned.startswith(("https://", "http://")) else None
 
 
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_VARIOUS_ARTIST_NAMES = frozenset({"various", "various artists"})
+
+
+def _resolve_stub_image_url(cover_url: str | None, public_url: str | None) -> str | None:
+    if not cover_url:
+        return None
+    cleaned = cover_url.strip()
+    if cleaned.startswith(("https://", "http://")):
+        return cleaned
+    if cleaned.startswith("./covers/"):
+        rel = cleaned[2:]
+        return f"{public_url}/{rel}" if public_url else f"/{rel}"
+    return None
+
+
+def _format_stub_pkg_summary(formats: list[dict[str, Any]], disc_count: int) -> str:
+    tags = extract_format_tags(formats)
+    is_box = "Box Set" in tags
+    base = f"{disc_count}×LP" if disc_count > 1 else "LP"
+    return f"{base} Box Set" if is_box else base
+
+
+def _build_release_stub_html(
+    item: dict[str, Any],
+    *,
+    site_title: str,
+    public_url: str | None,
+) -> bytes:
+    """Render a minimal static HTML page with Open Graph tags and SPA hash redirect."""
+    rid = int(item["release_id"])
+    raw_title = str(item.get("title") or "").strip() or f"Release {rid}"
+    artists = [
+        a
+        for a in extract_clean_artists(item.get("artists"))
+        if a.casefold() not in _VARIOUS_ARTIST_NAMES
+    ]
+    artist_str = ", ".join(artists)
+    og_title = f"{raw_title} — {artist_str}" if artist_str else raw_title
+
+    formats = item.get("formats") if isinstance(item.get("formats"), list) else []
+    disc_count = max(1, int(item.get("disc_count") or 1))
+    desc_parts = [_format_stub_pkg_summary(formats, disc_count)]
+
+    raw_year = item.get("year")
+    if isinstance(raw_year, int) and raw_year > 0:
+        desc_parts.append(str(raw_year))
+
+    series_obj = item.get("series") if isinstance(item.get("series"), dict) else None
+    series_name = str(series_obj.get("name") or "").strip() if series_obj else ""
+    if series_name:
+        desc_parts.append(series_name)
+
+    styles = [str(s).strip() for s in (item.get("styles") or []) if str(s).strip()][:2]
+    desc_parts.extend(styles)
+
+    raw_tracks = item.get("tracklist") if isinstance(item.get("tracklist"), list) else []
+    playable_tracks = [
+        t for t in raw_tracks if isinstance(t, dict) and str(t.get("type") or "track") != "heading"
+    ]
+    track_count = len(playable_tracks)
+    if track_count > 0:
+        desc_parts.append("1 track" if track_count == 1 else f"{track_count} tracks")
+
+    has_previews = any(
+        isinstance(t.get("preview_url"), str) and is_valid_preview_url(t["preview_url"])
+        for t in playable_tracks
+    )
+    if has_previews:
+        desc_parts.append("30s previews")
+
+    og_desc = " · ".join(desc_parts)
+
+    palette = item.get("cover_palette") if isinstance(item.get("cover_palette"), dict) else None
+    raw_primary = str(palette.get("primary") or "").strip() if palette else ""
+    theme_color = raw_primary if _HEX_COLOR_RE.match(raw_primary) else "#171411"
+
+    image_url = _resolve_stub_image_url(
+        str(item.get("cover_image") or "").strip() or None,
+        public_url,
+    )
+    clean_site_title = site_title.strip() or "Vinyl Archive"
+
+    esc_title = html.escape(og_title, quote=True)
+    esc_site = html.escape(clean_site_title, quote=True)
+    esc_desc = html.escape(og_desc, quote=True)
+    target_hash = f"../../#/release/{rid}"
+
+    head_lines = [
+        "<!doctype html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8" />',
+        '<meta name="viewport" content="width=device-width, initial-scale=1" />',
+        f"<title>{esc_title} | {esc_site}</title>",
+        f'<meta name="description" content="{esc_desc}" />',
+        f'<meta name="theme-color" content="{theme_color}" />',
+        '<meta name="referrer" content="no-referrer" />',
+        '<meta property="og:type" content="music.album" />',
+        f'<meta property="og:site_name" content="{esc_site}" />',
+        f'<meta property="og:title" content="{esc_title}" />',
+        f'<meta property="og:description" content="{esc_desc}" />',
+    ]
+    if public_url:
+        canonical = html.escape(f"{public_url}/release/{rid}/", quote=True)
+        head_lines.append(f'<link rel="canonical" href="{canonical}" />')
+        head_lines.append(f'<meta property="og:url" content="{canonical}" />')
+
+    if image_url:
+        esc_image = html.escape(image_url, quote=True)
+        head_lines.extend(
+            [
+                f'<meta property="og:image" content="{esc_image}" />',
+                f'<meta property="og:image:alt" content="{esc_title}" />',
+                '<meta name="twitter:card" content="summary_large_image" />',
+                f'<meta name="twitter:image" content="{esc_image}" />',
+            ]
+        )
+    else:
+        head_lines.append('<meta name="twitter:card" content="summary" />')
+
+    head_lines.extend(
+        [
+            f'<meta name="twitter:title" content="{esc_title}" />',
+            f'<meta name="twitter:description" content="{esc_desc}" />',
+            f'<meta http-equiv="refresh" content="0;url={target_hash}" />',
+            (
+                '<script>(function(){var p=location.pathname.replace('
+                r'/\/release\/\d+\/?(?:index\.html)?$/,"/");'
+                f'location.replace(p+"#/release/{rid}");}})();</script>'
+            ),
+            "</head>",
+            (
+                '<body style="margin:0;min-height:100vh;display:flex;align-items:center;'
+                'justify-content:center;background:#171411;color:#f2ece1;'
+                'font-family:Georgia,serif;padding:24px;text-align:center;">'
+                "<main>"
+                f'<h1 style="margin:0 0 8px;font-size:22px;font-weight:500;">{esc_title}</h1>'
+                f'<p style="margin:0 0 18px;font-size:13px;color:#a39686;">{esc_desc}</p>'
+                f'<a href="{target_hash}" style="color:#d6a054;text-decoration:none;'
+                'border-bottom:1px solid #d6a054;font-size:12px;letter-spacing:0.08em;'
+                'text-transform:uppercase;">Open in archive</a>'
+                "</main></body></html>"
+            ),
+        ]
+    )
+    return "\n".join(head_lines).encode("utf-8")
+
+
 def build_showcase_payload(
     store: VinylStore,
     *,
@@ -389,6 +539,7 @@ class ShowcaseExporter:
         export_dir: Path | None,
         title: str = "Vinyl Archive",
         github_url: str | None = None,
+        public_url: str | None = None,
     ) -> None:
         self.store = store
         self.covers_dir = covers_dir
@@ -396,11 +547,14 @@ class ShowcaseExporter:
         self.export_dir = export_dir
         self.title = title.strip() or "Vinyl Archive"
         self.github_url = _sanitize_public_url(github_url)
+        cleaned_public = _sanitize_public_url(public_url)
+        self.public_url = cleaned_public.rstrip("/") if cleaned_public else None
         self._lock = threading.Lock()
         self._debounce_task: asyncio.Task[None] | None = None
         self._last_exported_at: str | None = None
         self._record_count = 0
         self._cover_count = 0
+        self._stub_count = 0
         self._bundle_synced = False
         self._last_error: str | None = None
 
@@ -414,6 +568,7 @@ class ShowcaseExporter:
             "bundle_synced": self._bundle_synced,
             "record_count": self._record_count,
             "cover_count": self._cover_count,
+            "stub_count": self._stub_count,
             "last_exported_at": self._last_exported_at,
             "last_error": self._last_error,
         }
@@ -465,6 +620,35 @@ class ShowcaseExporter:
                     pass
         return len(covers_to_sync)
 
+    def _sync_release_stubs(self, target_dir: Path, payload: dict[str, Any]) -> int:
+        release_root = target_dir / "release"
+        release_root.mkdir(parents=True, exist_ok=True)
+        expected_ids: set[str] = set()
+        for item in payload.get("items") or []:
+            rid = int(item["release_id"])
+            rid_key = str(rid)
+            expected_ids.add(rid_key)
+            stub_bytes = _build_release_stub_html(
+                item,
+                site_title=self.title,
+                public_url=self.public_url,
+            )
+            dest = release_root / rid_key / "index.html"
+            if not dest.is_file() or dest.read_bytes() != stub_bytes:
+                _atomic_write_bytes(dest, stub_bytes)
+
+        for existing in list(release_root.iterdir()):
+            if existing.name in expected_ids:
+                continue
+            try:
+                if existing.is_dir() and not existing.is_symlink():
+                    shutil.rmtree(existing)
+                else:
+                    existing.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return len(expected_ids)
+
     def export_now(self) -> dict[str, Any]:
         if self.export_dir is None:
             return self.status()
@@ -483,6 +667,7 @@ class ShowcaseExporter:
                     github_url=self.github_url,
                 )
                 cover_count = self._sync_covers(target_dir, covers_to_sync)
+                stub_count = self._sync_release_stubs(target_dir, payload)
                 encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
                     "utf-8"
                 )
@@ -491,12 +676,14 @@ class ShowcaseExporter:
                 self._bundle_synced = bundle_synced
                 self._record_count = int(payload["total_records"])
                 self._cover_count = cover_count
+                self._stub_count = stub_count
                 self._last_exported_at = str(payload["generated_at"])
                 self._last_error = None
                 logger.info(
-                    "Exported static showcase: %d records, %d covers, bundle_synced=%s",
+                    "Exported static showcase: %d records, %d covers, %d stubs, bundle_synced=%s",
                     self._record_count,
                     self._cover_count,
+                    self._stub_count,
                     self._bundle_synced,
                 )
             except Exception as exc:

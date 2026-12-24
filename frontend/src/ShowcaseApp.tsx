@@ -7,6 +7,7 @@ import {
   Grid3x3,
   List,
   Search,
+  Shuffle,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
 import { extractCleanArtists, extractFormatTags } from "./lib/format";
 import { mediaTypeLabel } from "./lib/mediaType";
+import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -24,6 +26,7 @@ import {
   type ShelfTransitionHandle,
   type ShelfTransitionSnapshot,
 } from "./lib/shelfTransition";
+import { findVisibleReleaseOrigin } from "./lib/transitionOrigin";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useSlidingPill } from "./lib/useSlidingPill";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
@@ -133,6 +136,7 @@ export function ShowcaseApp() {
   overlayStateRef.current = overlayState;
   const transitionSeqRef = useRef(0);
   const isShelfTransitioningRef = useRef(false);
+  const recentRandomIdsRef = useRef<number[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -607,6 +611,22 @@ export function ShowcaseApp() {
     pendingOriginRef.current = origin;
   }, []);
 
+  const handleRandomSpin = useCallback(() => {
+    if (isShelfTransitioningRef.current || filtered.length === 0) return;
+    const pickedId = pickRandomReleaseId(
+      filtered.map((r) => r.release_id),
+      recentRandomIdsRef.current,
+    );
+    if (pickedId === null) return;
+    recentRandomIdsRef.current = rememberRandomPick(recentRandomIdsRef.current, pickedId);
+    pendingOriginRef.current = findVisibleReleaseOrigin(
+      pickedId,
+      shelfStageRef.current,
+      scrollContainerRef.current,
+    );
+    openRelease(pickedId);
+  }, [filtered, openRelease]);
+
   const backToTopVisible = showBackToTop && overlayState === "closed";
   const selectCls =
     "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
@@ -980,6 +1000,19 @@ export function ShowcaseApp() {
                         <List className="h-3.5 w-3.5" />
                       </button>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={filtered.length === 0 || isShelfTransitioning}
+                      onClick={handleRandomSpin}
+                      aria-label="Random spin"
+                      title={hasActiveFilters ? "Random spin from filtered records" : "Random spin"}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Shuffle className="h-3 w-3" />
+                      <span className="sm:hidden">Spin</span>
+                      <span className="hidden sm:inline">Random Spin</span>
+                    </button>
 
                     <div ref={filterAnchorRef} className="relative">
                       <button

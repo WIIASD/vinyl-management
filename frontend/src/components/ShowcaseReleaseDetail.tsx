@@ -1,11 +1,14 @@
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Link2,
   Music2,
   RotateCw,
+  Shuffle,
   Video,
   X,
 } from "lucide-react";
@@ -21,6 +24,11 @@ import {
 } from "react";
 import { extractCleanArtists, extractFormatTags } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
+import {
+  buildShowcaseShareUrl,
+  pickRandomReleaseId,
+  rememberRandomPick,
+} from "../lib/randomSpin";
 import {
   buildMobileSheetGradientStyle,
   buildPackagingThemeVars,
@@ -233,6 +241,7 @@ export function ShowcaseReleaseDetail({
   const [closeKind, setCloseKind] = useState<"none" | "morph" | "fade">("none");
   const [siblingExitDir, setSiblingExitDir] = useState<"prev" | "next" | null>(null);
   const [portalFlightActive, setPortalFlightActive] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
 
   const pageRootRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
@@ -243,6 +252,8 @@ export function ShowcaseReleaseDetail({
   const prevActiveDiscIdxRef = useRef(-1);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
   const siblingNavSeqRef = useRef(0);
+  const recentRandomIdsRef = useRef<number[]>([]);
+  const shareTimerRef = useRef<number | null>(null);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
   const onCloseAnimationEndRef = useRef(onCloseAnimationEnd);
@@ -752,9 +763,23 @@ export function ShowcaseReleaseDetail({
     return () => window.clearTimeout(timer);
   }, [releaseId, release.cover_palette, enterMode]);
 
-  useEffect(() => () => {
-    siblingNavSeqRef.current += 1;
-  }, []);
+  useEffect(() => {
+    setShareCopied(false);
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = null;
+    }
+  }, [releaseId]);
+
+  useEffect(
+    () => () => {
+      siblingNavSeqRef.current += 1;
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
@@ -843,6 +868,56 @@ export function ShowcaseReleaseDetail({
     },
     [isClosing, siblingExitDir, onSelectRelease, previewAudio.stop],
   );
+
+  const handleRandomSibling = useCallback(() => {
+    if (navReleases.length <= 1 || siblingExitDir !== null || isClosing) return;
+    const nextId = pickRandomReleaseId(
+      navReleases.map((r) => r.release_id),
+      recentRandomIdsRef.current,
+      { excludeId: releaseId },
+    );
+    if (nextId === null || nextId === releaseId) return;
+    recentRandomIdsRef.current = rememberRandomPick(recentRandomIdsRef.current, nextId);
+    void navigateSibling(nextId, "next");
+  }, [navReleases, siblingExitDir, isClosing, releaseId, navigateSibling]);
+
+  const handleCopyShareLink = useCallback(async () => {
+    const url = buildShowcaseShareUrl(releaseId);
+    let copied = false;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && typeof document !== "undefined") {
+      const ta = document.createElement("textarea");
+      ta.value = url;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        copied = false;
+      }
+      document.body.removeChild(ta);
+    }
+    if (copied) {
+      setShareCopied(true);
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+      shareTimerRef.current = window.setTimeout(() => {
+        setShareCopied(false);
+        shareTimerRef.current = null;
+      }, 1800);
+    }
+  }, [releaseId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1155,8 +1230,41 @@ export function ShowcaseReleaseDetail({
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
+                    <button
+                      type="button"
+                      aria-label="Random spin"
+                      title="Spin another random record"
+                      disabled={navReleases.length <= 1 || siblingExitDir !== null || isClosing}
+                      onClick={handleRandomSibling}
+                      className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.18)] px-1.5 py-1 text-[rgba(246,241,232,0.76)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] active:scale-[0.97] disabled:opacity-30"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 )}
+                <button
+                  type="button"
+                  aria-label="Copy share link"
+                  title="Copy share link"
+                  onClick={() => void handleCopyShareLink()}
+                  className={`inline-flex items-center gap-1 border-b py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] transition ${
+                    shareCopied
+                      ? "border-[var(--detail-accent)] text-[#f6f1e8]"
+                      : "border-transparent text-[rgba(246,241,232,0.72)] hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                  }`}
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="h-3 w-3 text-[var(--detail-accent)]" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="h-3 w-3" />
+                      <span>Share</span>
+                    </>
+                  )}
+                </button>
                 <a
                   href={`https://www.discogs.com/release/${release.release_id}`}
                   target="_blank"
