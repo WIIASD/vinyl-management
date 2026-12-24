@@ -243,6 +243,8 @@ export interface DiscSideGroup {
   tracks: TrackItem[];
 }
 
+export type DiscFace = "front" | "back";
+
 export const PKG_PHYSICS: Record<VinylPackaging, PackagingPhysics> = {
   "1lp": {
     label: "Single LP",
@@ -890,4 +892,32 @@ export function partitionTracksByDisc(
   return sideBuckets.map((map) =>
     Array.from(map.entries()).map(([side, tracks]) => ({ side, tracks })),
   );
+}
+
+export function getDiscSideLabels(
+  discSides: DiscSideGroup[][],
+  discIdx: number,
+): { front: string; back: string } {
+  const safeIdx = Math.max(0, discIdx);
+  const fallbackFront = `Side ${String.fromCharCode(65 + safeIdx * 2)}`;
+  const fallbackBack = `Side ${String.fromCharCode(66 + safeIdx * 2)}`;
+  const groups = discSides[safeIdx];
+  const front = groups?.[0]?.side?.trim() || fallbackFront;
+  const back = groups?.[1]?.side?.trim() || fallbackBack;
+  return { front, back };
+}
+
+export function resolveTrackDiscAndSide(
+  track: TrackItem,
+  discCount: number,
+): { discIdx: number; face: DiscFace; sideLabel: string } {
+  const pos = (track.position || "").trim().toUpperCase();
+  const m = pos.match(/^([A-P])\d*/);
+  if (!m) {
+    return { discIdx: 0, face: "front", sideLabel: "Side A" };
+  }
+  const letterIdx = m[1].charCodeAt(0) - 65; // A=0, B=1, C=2, ...
+  const discIdx = Math.min(Math.max(1, discCount) - 1, Math.floor(letterIdx / 2));
+  const face: DiscFace = letterIdx % 2 === 0 ? "front" : "back";
+  return { discIdx, face, sideLabel: `Side ${m[1]}` };
 }

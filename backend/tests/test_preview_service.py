@@ -22,6 +22,7 @@ from app.services.preview_service import (
     _is_plausible_llm_track_pair,
     _is_single_song_artist_or_album_plausible,
     _match_single_song_candidate_with_item,
+    _parse_apple_music_serialized_data,
     _text_similarity,
     _title_forms,
     attach_previews_to_tracklist,
@@ -3086,4 +3087,517 @@ def test_search_albums_and_find_best_previews_surface_compilation_via_songs(
     assert resolved["meta"]["itunes_collection_id"] == 6812476961
     assert resolved["tracklist"][0]["matched_artist"] == "Artist One"
     assert resolved["tracklist"][1]["matched_artist"] == "Artist Two"
+
+
+def _apple_ssr_html(payload: object) -> str:
+    return (
+        "<!doctype html><html><head></head><body>"
+        f'<script type="application/json" id="serialized-server-data">'
+        f"{json.dumps(payload, ensure_ascii=False)}"
+        "</script></body></html>"
+    )
+
+
+def _gundam_uc_search_html() -> str:
+    return _apple_ssr_html(
+        [
+            {
+                "data": {
+                    "sections": [
+                        {
+                            "items": [
+                                {
+                                    "contentDescriptor": {
+                                        "kind": "album",
+                                        "identifiers": {"storeAdamID": "1524639586"},
+                                        "url": (
+                                            "https://music.apple.com/us/album/"
+                                            "mobile-suit-gundam-unicorn-original-motion-picture/"
+                                            "1524639586"
+                                        ),
+                                    },
+                                    "titleLinks": [
+                                        {
+                                            "title": (
+                                                "MOBILE SUIT GUNDAM UNICORN "
+                                                "Original Motion Picture Soundtrack 1"
+                                            )
+                                        }
+                                    ],
+                                    "subtitleLinks": [{"title": "Hiroyuki Sawano"}],
+                                    "artwork": {
+                                        "dictionary": {
+                                            "url": (
+                                                "https://is1-ssl.mzstatic.com/image/thumb/"
+                                                "Music124/v4/aa/bb/cc/{w}x{h}bb.{f}"
+                                            )
+                                        }
+                                    },
+                                },
+                                {
+                                    # Duplicate minimal lockup must be deduped
+                                    "contentDescriptor": {
+                                        "kind": "album",
+                                        "identifiers": {"storeAdamID": "1524639586"},
+                                    },
+                                    "title": (
+                                        "MOBILE SUIT GUNDAM UNICORN "
+                                        "Original Motion Picture Soundtrack 1"
+                                    ),
+                                },
+                                {
+                                    # Web single with track_count=0 must not outrank full album
+                                    "contentDescriptor": {
+                                        "kind": "album",
+                                        "identifiers": {"storeAdamID": "999111222"},
+                                    },
+                                    "title": "MOBILE SUIT GUNDAM UNICORN - Single",
+                                    "subtitleLinks": [{"title": "Cover Artist"}],
+                                },
+                                {
+                                    # Non-album descriptor ignored
+                                    "contentDescriptor": {
+                                        "kind": "song",
+                                        "identifiers": {"storeAdamID": "1524639593"},
+                                    },
+                                    "title": "U.C.0096",
+                                },
+                            ]
+                        }
+                    ]
+                }
+            }
+        ]
+    )
+
+
+def _gundam_uc_album_html() -> str:
+    return _apple_ssr_html(
+        [
+            {
+                "data": {
+                    "albumHeader": {
+                        "contentDescriptor": {
+                            "kind": "album",
+                            "identifiers": {"storeAdamID": "1524639586"},
+                            "url": (
+                                "https://music.apple.com/us/album/"
+                                "mobile-suit-gundam-unicorn-original-motion-picture/1524639586"
+                            ),
+                        },
+                        "title": (
+                            "MOBILE SUIT GUNDAM UNICORN Original Motion Picture Soundtrack 1"
+                        ),
+                        "subtitleLinks": [{"title": "Hiroyuki Sawano"}],
+                        "artwork": {
+                            "url": (
+                                "https://is1-ssl.mzstatic.com/image/thumb/"
+                                "Music124/v4/aa/bb/cc/{w}x{h}bb"
+                            )
+                        },
+                        "trackCount": 3,
+                    },
+                    "tracks": [
+                        {
+                            "id": "track-lockup - 1524639586 - 1524639593",
+                            "title": "U.C.0096",
+                            "artistName": "Hiroyuki Sawano",
+                            "trackNumber": 1,
+                            "discNumber": 1,
+                            "duration": 225000,
+                            "previewUrl": (
+                                "https://audio-ssl.itunes.apple.com/itunes-assets/uc0096.m4a"
+                            ),
+                        },
+                        {
+                            # Duplicate track lockup should be deduplicated
+                            "id": "track-lockup - 1524639586 - 1524639593",
+                            "title": "U.C.0096",
+                            "artistName": "Hiroyuki Sawano",
+                            "trackNumber": 1,
+                            "discNumber": 1,
+                            "duration": 225000,
+                            "previewUrl": (
+                                "https://audio-ssl.itunes.apple.com/itunes-assets/uc0096.m4a"
+                            ),
+                        },
+                        {
+                            # Missing id falls back to contentDescriptor.identifiers.storeAdamID
+                            "contentDescriptor": {
+                                "kind": "song",
+                                "identifiers": {"storeAdamID": "1524639595"},
+                            },
+                            "title": "Unicorn",
+                            "artistName": "Hiroyuki Sawano",
+                            "trackNumber": 2,
+                            "discNumber": 1,
+                            "duration": 304000,
+                            "previewUrl": (
+                                "https://audio-ssl.itunes.apple.com/itunes-assets/unicorn.m4a"
+                            ),
+                        },
+                        {
+                            "id": "track-lockup - 1524639586 - 1524639597",
+                            "title": "RX-0",
+                            "artistName": "Hiroyuki Sawano",
+                            "trackNumber": 3,
+                            "discNumber": 1,
+                            "duration": 241000,
+                            "previewUrl": (
+                                "https://audio-ssl.itunes.apple.com/itunes-assets/rx0.m4a"
+                            ),
+                        },
+                        {
+                            # Track from another album lockup must be ignored
+                            "id": "track-lockup - 520758314 - 520758399",
+                            "title": "Wrong Album Track",
+                            "artistName": "Other Artist",
+                            "trackNumber": 4,
+                            "discNumber": 1,
+                            "duration": 180000,
+                            "previewUrl": (
+                                "https://audio-ssl.itunes.apple.com/itunes-assets/wrong.m4a"
+                            ),
+                        },
+                        {
+                            # Untrusted preview host must be ignored
+                            "id": "track-lockup - 1524639586 - 1524639599",
+                            "title": "Untrusted Preview",
+                            "artistName": "Hiroyuki Sawano",
+                            "trackNumber": 5,
+                            "discNumber": 1,
+                            "duration": 180000,
+                            "previewUrl": "https://evil.example/bad.m4a",
+                        },
+                    ],
+                }
+            }
+        ]
+    )
+
+
+def _seed_gundam_store(tmp_path: Path) -> VinylStore:
+    store = VinylStore(tmp_path / "gundam.db")
+    store.upsert_release(
+        {
+            "instance_id": 60,
+            "release_id": 33410291,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 5,
+            "title": "MOBILE SUIT GUNDAM UNICORN Original Motion Picture Soundtrack 1",
+            "artists": ["Hiroyuki Sawano"],
+            "year": 2010,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack", "Anime"],
+            "labels": [{"name": "Sony", "catno": "SMCL-20004"}],
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "U.C.0096", "duration": "3:45", "type": "track"},
+                {"position": "A2", "title": "Unicorn", "duration": "5:04", "type": "track"},
+                {"position": "A3", "title": "RX-0", "duration": "4:01", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+    return store
+
+
+def test_apple_music_web_ssr_search_pasted_url_and_apply_fallback(tmp_path: Path) -> None:
+    store = _seed_gundam_store(tmp_path)
+    pasted_url = (
+        "https://music.apple.com/us/album/"
+        "mobile-suit-gundam-unicorn-original-motion-picture/1524639586?l=zh-Hans-CN"
+    )
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        if request.url.host == "itunes.apple.com" and request.url.path == "/search":
+            if request.url.params.get("entity") == "album":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "collection",
+                                "collectionId": 777001,
+                                "collectionName": (
+                                    "MOBILE SUIT GUNDAM UNICORN "
+                                    "Original Motion Picture Soundtrack 1 - Single"
+                                ),
+                                "artistName": "Hiroyuki Sawano",
+                                "trackCount": 1,
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "trackId": 777002,
+                            "collectionId": 777001,
+                            "collectionName": (
+                                "MOBILE SUIT GUNDAM UNICORN "
+                                "Original Motion Picture Soundtrack 1 - Single"
+                            ),
+                            "artistName": "Hiroyuki Sawano",
+                            "trackName": "Theme Single",
+                            "trackCount": 1,
+                        }
+                    ]
+                },
+            )
+        if request.url.host == "itunes.apple.com" and request.url.path == "/lookup":
+            if request.url.params.get("entity") == "album":
+                # Simulate streaming-only release omitted from iTunes lookup
+                return httpx.Response(200, json={"resultCount": 0, "results": []})
+            # Simulate header-only collection response (0 tracks)
+            return httpx.Response(
+                200,
+                json={
+                    "resultCount": 1,
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 1524639586,
+                            "collectionName": (
+                                "MOBILE SUIT GUNDAM UNICORN "
+                                "Original Motion Picture Soundtrack 1"
+                            ),
+                            "artistName": "Hiroyuki Sawano",
+                            "trackCount": 3,
+                        }
+                    ],
+                },
+            )
+        if request.url.host == "music.apple.com" and request.url.path == "/us/search":
+            return httpx.Response(200, text=_gundam_uc_search_html())
+        if (
+            request.url.host == "music.apple.com"
+            and request.url.path == "/us/album/_/1524639586"
+        ):
+            return httpx.Response(200, text=_gundam_uc_album_html())
+        return httpx.Response(404, text="not found")
+
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    # 1. Text search surfaces 1524639586 (track_count=0) ahead of 1-track singles
+    sr = asyncio.run(
+        service.search_albums(
+            "MOBILE SUIT GUNDAM UNICORN Original Motion Picture Soundtrack 1",
+            storefront="us",
+            limit=5,
+        )
+    )
+    cids = [c["collection_id"] for c in sr["candidates"]]
+    assert cids[0] == 1524639586
+    assert cids.count(1524639586) == 1
+    assert cids.index(1524639586) < cids.index(777001)
+    assert cids.index(1524639586) < cids.index(999111222)
+    top = sr["candidates"][0]
+    assert top["artist_name"] == "Hiroyuki Sawano"
+    assert top["artwork_url"] == (
+        "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/100x100bb.jpg"
+    )
+    assert top["collection_view_url"] == (
+        "https://music.apple.com/us/album/"
+        "mobile-suit-gundam-unicorn-original-motion-picture/1524639586"
+    )
+
+    # 2. Pasted Apple Music URL falls back to SSR album page when iTunes lookup has 0 results
+    sr_url = asyncio.run(service.search_albums(pasted_url, storefront="jp", limit=5))
+    assert sr_url["storefront"] == "us"
+    assert len(sr_url["candidates"]) == 1
+    url_cand = sr_url["candidates"][0]
+    assert url_cand["collection_id"] == 1524639586
+    assert url_cand["artist_name"] == "Hiroyuki Sawano"
+    assert url_cand["track_count"] == 3
+    assert url_cand["artwork_url"] == (
+        "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/aa/bb/cc/100x100bb.jpg"
+    )
+
+    # 3. apply_album falls back to SSR album tracks when iTunes lookup returns header only
+    applied = asyncio.run(
+        service.apply_album(33410291, 1524639586, storefront="us", match_mode="smart")
+    )
+    assert applied["meta"]["status"] == "matched"
+    assert applied["meta"]["matched_tracks"] == 3
+    by_title = {t["title"]: t for t in applied["tracklist"]}
+    assert by_title["U.C.0096"]["preview_url"].endswith("/uc0096.m4a")
+    assert by_title["Unicorn"]["preview_url"].endswith("/unicorn.m4a")
+    assert by_title["RX-0"]["preview_url"].endswith("/rx0.m4a")
+    for title in ("U.C.0096", "Unicorn", "RX-0"):
+        assert by_title[title]["matched_artist"] == "Hiroyuki Sawano"
+
+    # 4. _expand_collection and _find_best_previews also fall back to SSR album tracks
+    async def _check_expand_and_auto() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=10.0,
+        ) as client:
+            rel = store.get_release_by_id(33410291)
+            assert rel is not None
+            alb_name, alb_artist, expanded = await service._expand_collection(
+                client,
+                rel,
+                1524639586,
+                "us",
+                [(0, rel["tracklist"][0]), (1, rel["tracklist"][1]), (2, rel["tracklist"][2])],
+                set(),
+            )
+            assert alb_name == (
+                "MOBILE SUIT GUNDAM UNICORN Original Motion Picture Soundtrack 1"
+            )
+            assert alb_artist == "Hiroyuki Sawano"
+            assert [m["itunes_track_id"] for m in expanded] == [
+                1524639593,
+                1524639595,
+                1524639597,
+            ]
+            assert all(m["matched_artist"] == "Hiroyuki Sawano" for m in expanded)
+
+    # Provide 1524639586 from /search during auto-match check too
+    def handler_auto(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "itunes.apple.com" and request.url.path == "/search":
+            if request.url.params.get("entity") == "album":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "wrapperType": "collection",
+                                "collectionId": 1524639586,
+                                "collectionName": (
+                                    "MOBILE SUIT GUNDAM UNICORN "
+                                    "Original Motion Picture Soundtrack 1"
+                                ),
+                                "artistName": "Hiroyuki Sawano",
+                                "trackCount": 3,
+                            }
+                        ]
+                    },
+                )
+        return handler(request)
+
+    service_auto = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler_auto),
+        min_interval_seconds=0.0,
+    )
+
+    async def _run_auto() -> tuple[dict, list[dict]]:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler_auto),
+            timeout=10.0,
+        ) as client:
+            rel = store.get_release_by_id(33410291)
+            assert rel is not None
+            return await service_auto._find_best_previews(client, rel)
+
+    asyncio.run(_check_expand_and_auto())
+    meta_auto, auto_matches = asyncio.run(_run_auto())
+    assert meta_auto["status"] == "matched"
+    assert meta_auto["matched_tracks"] == 3
+    assert [m["itunes_track_id"] for m in auto_matches] == [
+        1524639593,
+        1524639595,
+        1524639597,
+    ]
+    assert all(m["matched_artist"] == "Hiroyuki Sawano" for m in auto_matches)
+    assert any("https://music.apple.com/us/search" in u for u in requested_urls)
+    assert any("https://music.apple.com/us/album/_/1524639586" in u for u in requested_urls)
+
+
+def test_apple_music_web_ssr_graceful_errors(tmp_path: Path) -> None:
+    assert _parse_apple_music_serialized_data("<html>no script</html>") is None
+    assert (
+        _parse_apple_music_serialized_data(
+            '<script id="serialized-server-data">{invalid json</script>'
+        )
+        is None
+    )
+    assert _parse_apple_music_serialized_data(
+        '<script id="serialized-server-data">[{"ok": true}]</script>'
+    ) == [{"ok": True}]
+
+    store = _seed_gundam_store(tmp_path)
+
+    for status_code, body in (
+        (500, "internal error"),
+        (403, "forbidden"),
+        (200, "<html><script id='serialized-server-data'>broken{</script></html>"),
+    ):
+
+        def err_handler(
+            request: httpx.Request,
+            _code: int = status_code,
+            _body: str = body,
+        ) -> httpx.Response:
+            if request.url.host == "music.apple.com":
+                return httpx.Response(_code, text=_body)
+            if request.url.path == "/lookup" and request.url.params.get("id") == "1524639586":
+                return httpx.Response(
+                    200,
+                    json={
+                        "resultCount": 1,
+                        "results": [
+                            {
+                                "wrapperType": "collection",
+                                "collectionId": 1524639586,
+                                "collectionName": "Gundam UC OST 1",
+                                "artistName": "Hiroyuki Sawano",
+                                "trackCount": 0,
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(200, json={"results": []})
+
+        service = PreviewService(
+            store,
+            transport=httpx.MockTransport(err_handler),
+            min_interval_seconds=0.0,
+        )
+        sr = asyncio.run(service.search_albums("Gundam UC OST 1", storefront="us", limit=5))
+        assert sr["candidates"] == []
+
+        sr_url = asyncio.run(
+            service.search_albums(
+                "https://music.apple.com/us/album/gundam/1524639586",
+                storefront="us",
+                limit=5,
+            )
+        )
+        assert sr_url["candidates"][0]["collection_id"] == 1524639586
+        assert sr_url["candidates"][0]["track_count"] == 0
+
+        applied = asyncio.run(
+            service.apply_album(33410291, 1524639586, storefront="us", match_mode="smart")
+        )
+        assert applied["meta"]["status"] == "unmatched"
+        assert applied["meta"]["matched_tracks"] == 0
+
+    def connect_err_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "music.apple.com":
+            raise httpx.ConnectError("connection reset", request=request)
+        return httpx.Response(200, json={"results": []})
+
+    service_err = PreviewService(
+        store,
+        transport=httpx.MockTransport(connect_err_handler),
+        min_interval_seconds=0.0,
+    )
+    sr_conn = asyncio.run(service_err.search_albums("Gundam UC", storefront="us", limit=5))
+    assert sr_conn["candidates"] == []
 

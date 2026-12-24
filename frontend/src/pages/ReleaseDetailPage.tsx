@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Music2,
   Pencil,
+  RotateCw,
   Save,
   Star,
   Trash2,
@@ -52,8 +53,11 @@ import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import { useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
 import {
+  type DiscFace,
+  getDiscSideLabels,
   partitionTracksByDisc,
   PKG_PHYSICS,
+  resolveTrackDiscAndSide,
   resolveVinylPressing,
   type VinylPackaging,
 } from "../lib/vinylPressing";
@@ -66,6 +70,7 @@ import type {
   ReleaseSummary,
   ReleaseTransitionOrigin,
   SeriesMediaType,
+  TrackItem,
 } from "../types";
 
 const LIFTED_COVER_SHADOW =
@@ -262,7 +267,12 @@ export function ReleaseDetailPage({
     useState<PressingOverrideRecord | null>(null);
   const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
-  const [showAllTracks, setShowAllTracks] = useState(false);
+  const [showAllTracks, setShowAllTracks] = useState(true);
+  const [discFace, setDiscFace] = useState<DiscFace>("front");
+  const [playingTrackLoc, setPlayingTrackLoc] = useState<{
+    discIdx: number;
+    face: DiscFace;
+  } | null>(null);
   const [videosOpen, setVideosOpen] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
     tab: "overview" | "manage";
@@ -344,6 +354,13 @@ export function ReleaseDetailPage({
     () => partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length),
     [activeDetail?.tracklist, pressing.discs.length],
   );
+  const allSides = useMemo(() => discSides.flat(), [discSides]);
+
+  useEffect(() => {
+    if (previewAudio.playingKey === null) {
+      setPlayingTrackLoc(null);
+    }
+  }, [previewAudio.playingKey]);
 
   // Purchase form
   const [paidUsd, setPaidUsd] = useState("");
@@ -408,7 +425,9 @@ export function ReleaseDetailPage({
     setDiscSelection({ releaseId, idx: -1 });
     setPreviewDiscIdx(0);
     setDraftPressingOverride(null);
-    setShowAllTracks(false);
+    setShowAllTracks(true);
+    setDiscFace("front");
+    setPlayingTrackLoc(null);
     setVideosOpen(false);
 
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
@@ -871,7 +890,9 @@ export function ReleaseDetailPage({
       setDiscSelection({ releaseId: id, idx: -1 });
       setPreviewDiscIdx(0);
       setDraftPressingOverride(null);
-      setShowAllTracks(false);
+      setShowAllTracks(true);
+      setDiscFace("front");
+      setPlayingTrackLoc(null);
       setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
@@ -925,20 +946,55 @@ export function ReleaseDetailPage({
       ? Math.min(activeDiscIdx, pressing.discs.length - 1)
       : Math.min(previewDiscIdx, pressing.discs.length - 1);
   const shownDisc = pressing.discs[shownDiscIdx];
+  const activeSides =
+    discSides.length > 0
+      ? showAllTracks
+        ? allSides
+        : discSides[shownDiscIdx] ?? []
+      : [];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
   const shownSidesLabel =
     shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
+  const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx);
+  const otherFace: DiscFace = discFace === "front" ? "back" : "front";
+  const otherSideLabel =
+    otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
+
+  const handleTrackPlay = useCallback(
+    (track: TrackItem) => {
+      const { discIdx, face } = resolveTrackDiscAndSide(track, pressing.discs.length);
+      setPlayingTrackLoc({ discIdx, face });
+      setDiscSelection({ releaseId, idx: discIdx });
+      setPreviewDiscIdx(discIdx);
+      setShowAllTracks(false);
+      setDiscFace(face);
+    },
+    [pressing.discs.length, releaseId],
+  );
 
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
       setDiscSelection({ releaseId, idx: nextIdx });
-      if (nextIdx >= 0) {
+      if (nextIdx === -1) {
+        setDiscFace("front");
+        if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
+          setPreviewDiscIdx(playingTrackLoc.discIdx);
+          setShowAllTracks(false);
+        } else {
+          setShowAllTracks(true);
+        }
+      } else {
         setPreviewDiscIdx(nextIdx);
+        setShowAllTracks(false);
+        setDiscFace(
+          previewAudio.playingKey !== null && playingTrackLoc?.discIdx === nextIdx
+            ? playingTrackLoc.face
+            : "front",
+        );
       }
-      setShowAllTracks(false);
       setActiveTab("overview");
     },
-    [releaseId],
+    [releaseId, previewAudio.playingKey, playingTrackLoc],
   );
 
   // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet
@@ -1260,10 +1316,8 @@ export function ReleaseDetailPage({
 
   const renderTracklistBody = () => {
     if (!activeDetail) return null;
-    if (discSides.length > 0 && shownDisc && !showAllTracks) {
-      return shownSides.length > 0 ? (
-        <TracklistView mode="sides" sides={shownSides} preview={previewAudio} />
-      ) : (
+    if (discSides.length > 0 && shownDisc && !showAllTracks && activeSides.length === 0) {
+      return (
         <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
           No tracks mapped to LP {shownDiscIdx + 1}.{" "}
           <button
@@ -1279,9 +1333,11 @@ export function ReleaseDetailPage({
 
     return (
       <TracklistView
-        mode="flat"
+        mode={activeSides.length > 0 ? "sides" : "flat"}
+        sides={activeSides}
         tracklist={activeDetail.tracklist}
         preview={previewAudio}
+        onTrackPlay={handleTrackPlay}
         emptyText="No tracklist metadata synced yet."
       />
     );
@@ -1438,6 +1494,8 @@ export function ReleaseDetailPage({
                 coverSrc={heroItem.cover_image || heroItem.thumb}
                 pressing={pressing}
                 activeDiscIdx={activeDiscIdx}
+                activeDiscFace={discFace}
+                discSides={discSides}
                 onSelectDisc={handleSelectDisc}
                 heroCoverRef={heroCoverRef}
                 enterDelayMs={
@@ -1507,14 +1565,25 @@ export function ReleaseDetailPage({
                     <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
                       {heroItem.title}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectDisc(-1)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
-                    >
-                      <X className="h-3 w-3" />
-                      Put Disc Back
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDiscFace((cur) => (cur === "front" ? "back" : "front"))}
+                        title={`Flip disc to ${otherSideLabel}`}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.28)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                      >
+                        <RotateCw className="h-3 w-3" />
+                        Flip to {otherSideLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDisc(-1)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                      >
+                        <X className="h-3 w-3" />
+                        Put Disc Back
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-3.5">
@@ -2797,7 +2866,18 @@ export function ReleaseDetailPage({
                 Put Back
               </button>
             </div>
-            {renderDiscSwitcher("focused")}
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
+              <button
+                type="button"
+                onClick={() => setDiscFace((cur) => (cur === "front" ? "back" : "front"))}
+                title={`Flip disc to ${otherSideLabel}`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.3)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+              >
+                <RotateCw className="h-3 w-3" />
+                Flip to {otherSideLabel}
+              </button>
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-3">
             {renderTracklistBody()}

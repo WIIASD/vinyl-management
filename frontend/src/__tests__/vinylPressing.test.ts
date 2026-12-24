@@ -6,12 +6,14 @@ import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
   computeDiscLayout,
+  getDiscSideLabels,
   inferVinylSize,
   parseVinylPressing,
   partitionTracksByDisc,
   PKG_PHYSICS,
   PRESSING_COLOR_PRESETS,
   PRESSING_FINISH_OPTIONS,
+  resolveTrackDiscAndSide,
   resolveVinylPressing,
   type VinylDiscSpec,
 } from "../lib/vinylPressing";
@@ -702,5 +704,119 @@ describe("vinylPressing", () => {
     const btn12 = rendered12.container.querySelector("button[data-release-card='30044794']");
     expect(btn12?.getAttribute("data-vinyl-size")).toBe("12in");
     expect(btn12?.className).toContain("sleeve-size-12in");
+  });
+
+  it("derives front/back side labels from discSides with A/B/C/D/E/F fallbacks", () => {
+    expect(getDiscSideLabels([], 0)).toEqual({ front: "Side A", back: "Side B" });
+    expect(getDiscSideLabels([], 1)).toEqual({ front: "Side C", back: "Side D" });
+    expect(getDiscSideLabels([], 2)).toEqual({ front: "Side E", back: "Side F" });
+
+    const realSides = [
+      [
+        { side: "Side I", tracks: [] },
+        { side: "Side II", tracks: [] },
+      ],
+      [{ side: "Side III", tracks: [] }],
+    ];
+    expect(getDiscSideLabels(realSides, 0)).toEqual({ front: "Side I", back: "Side II" });
+    expect(getDiscSideLabels(realSides, 1)).toEqual({ front: "Side III", back: "Side D" });
+    expect(getDiscSideLabels(realSides, 2)).toEqual({ front: "Side E", back: "Side F" });
+  });
+
+  it("resolves track positions to disc index, face, and side label", () => {
+    const mk = (position: string) => ({
+      position,
+      title: `Track ${position}`,
+      duration: "3:00",
+      type: "track",
+    });
+
+    expect(resolveTrackDiscAndSide(mk("A1"), 3)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "Side A",
+    });
+    expect(resolveTrackDiscAndSide(mk("B3"), 3)).toEqual({
+      discIdx: 0,
+      face: "back",
+      sideLabel: "Side B",
+    });
+    expect(resolveTrackDiscAndSide(mk("C1"), 3)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "Side C",
+    });
+    expect(resolveTrackDiscAndSide(mk(" d2 "), 3)).toEqual({
+      discIdx: 1,
+      face: "back",
+      sideLabel: "Side D",
+    });
+    expect(resolveTrackDiscAndSide(mk("E1"), 3)).toEqual({
+      discIdx: 2,
+      face: "front",
+      sideLabel: "Side E",
+    });
+    expect(resolveTrackDiscAndSide(mk("E1"), 2)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "Side E",
+    });
+    expect(resolveTrackDiscAndSide(mk("1"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "Side A",
+    });
+  });
+
+  it("renders side labels on standard and picture discs while keeping mini thumbnails uncluttered", () => {
+    const stdSpec: VinylDiscSpec = {
+      label: "Amber Swirl",
+      finish: "swirl",
+      base: "#c97a2c",
+      secondary: "#f0b458",
+      labelColor: "#d4b47c",
+    };
+    const stdFront = render(
+      createElement(VinylDiscSvg, { disc: stdSpec, uid: "lbl-std-f", sideLabel: "Side A" }),
+    );
+    expect(stdFront.container.textContent).toContain("SIDE A");
+    expect(stdFront.container.textContent).toContain("33⅓ RPM");
+    expect(stdFront.container.querySelector('[data-face-badge="back"]')).toBeNull();
+
+    const stdBack = render(
+      createElement(VinylDiscSvg, {
+        disc: stdSpec,
+        uid: "lbl-std-b",
+        sideLabel: "Side B",
+        isBackFace: true,
+      }),
+    );
+    expect(stdBack.container.textContent).toContain("SIDE B");
+    expect(stdBack.container.querySelector('[data-face-badge="back"]')).not.toBeNull();
+
+    const picSpec: VinylDiscSpec = {
+      label: "Picture Disc",
+      finish: "picture",
+      base: "#d8d4cc",
+      secondary: "#23252b",
+      labelColor: "#d4b47c",
+    };
+    const picBack = render(
+      createElement(VinylDiscSvg, {
+        disc: picSpec,
+        uid: "lbl-pic-b",
+        coverSrc: "https://example.com/pic.jpg",
+        sideLabel: "Side D",
+        isBackFace: true,
+      }),
+    );
+    expect(picBack.container.textContent).toContain("SIDE D");
+    expect(picBack.container.querySelector('[data-face-badge="back"]')).not.toBeNull();
+    expect(picBack.container.innerHTML).not.toMatch(/feGaussianBlur|backdrop-filter|blur\(/i);
+
+    const stdMini = render(
+      createElement(VinylDiscSvg, { disc: stdSpec, uid: "lbl-mini", sideLabel: "Side A", mini: true }),
+    );
+    expect(stdMini.container.textContent).not.toContain("SIDE A");
   });
 });

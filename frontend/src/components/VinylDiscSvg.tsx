@@ -33,6 +33,8 @@ interface VinylDiscSvgProps {
   patternSeed?: string;
   coverSrc?: string | null;
   paused?: boolean;
+  sideLabel?: string;
+  isBackFace?: boolean;
   onHitClick?: () => void;
   onHitPointerDown?: (e: ReactPointerEvent<SVGCircleElement>) => void;
   onHitPointerMove?: (e: ReactPointerEvent<SVGCircleElement>) => void;
@@ -684,6 +686,8 @@ export function VinylDiscSvg({
   patternSeed,
   coverSrc = null,
   paused = false,
+  sideLabel,
+  isBackFace = false,
   onHitClick,
   onHitPointerDown,
   onHitPointerMove,
@@ -716,6 +720,8 @@ export function VinylDiscSvg({
     labelInkLight
       ? `rgba(246,240,228,${alpha})`
       : `rgba(22,18,14,${alpha})`;
+  const formattedSide = sideLabel?.trim().toUpperCase() || "";
+  const sidePillW = Math.min(54, Math.max(42, formattedSide.length * 5.6 + 10));
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
@@ -2182,6 +2188,37 @@ export function VinylDiscSvg({
                 stroke="rgba(255,255,255,0.20)"
                 strokeWidth={0.75}
               />
+              {formattedSide && (
+                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+                  <rect
+                    x={c - sidePillW / 2}
+                    y={101.5}
+                    width={sidePillW}
+                    height={12.5}
+                    rx={6.25}
+                    fill="rgba(16,13,10,0.78)"
+                    stroke={
+                      isBackFace
+                        ? "rgba(246,241,232,0.52)"
+                        : "rgba(246,241,232,0.28)"
+                    }
+                    strokeWidth={isBackFace ? 0.95 : 0.7}
+                    data-face-badge={isBackFace ? "back" : "front"}
+                  />
+                  <text
+                    x={c}
+                    y={110.3}
+                    textAnchor="middle"
+                    fontSize={7.2}
+                    fontWeight={700}
+                    letterSpacing="0.09em"
+                    fill="#f6f1e8"
+                    style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                  >
+                    {formattedSide}
+                  </text>
+                </g>
+              )}
             </>
           )
         ) : (
@@ -2240,13 +2277,76 @@ export function VinylDiscSvg({
                   strokeWidth={0.55}
                 />
                 {/* Archival label typography bars & side rules */}
-                <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
-                <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
+                {formattedSide ? (
+                  <>
+                    {isBackFace && (
+                      <rect
+                        x={c - sidePillW / 2}
+                        y={103.5}
+                        width={sidePillW}
+                        height={11.5}
+                        rx={5.75}
+                        fill={labelInk(0.14)}
+                        stroke={labelInk(0.55)}
+                        strokeWidth={0.8}
+                        data-face-badge="back"
+                      />
+                    )}
+                    <text
+                      x={c}
+                      y={112}
+                      textAnchor="middle"
+                      fontSize={7.8}
+                      fontWeight={700}
+                      letterSpacing="0.09em"
+                      fill={labelInk(isBackFace ? 0.9 : 0.82)}
+                      style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                    >
+                      {formattedSide}
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
+                    <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
+                  </>
+                )}
                 <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
                 <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-                <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
-                <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
-                <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
+                {formattedSide ? (
+                  <>
+                    <text
+                      x={c}
+                      y={152.5}
+                      textAnchor="middle"
+                      fontSize={4.9}
+                      fontWeight={600}
+                      letterSpacing="0.14em"
+                      fill={labelInk(0.52)}
+                      style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                    >
+                      LP
+                    </text>
+                    <text
+                      x={c}
+                      y={158.8}
+                      textAnchor="middle"
+                      fontSize={4.5}
+                      fontWeight={600}
+                      letterSpacing="0.08em"
+                      fill={labelInk(0.4)}
+                      style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                    >
+                      33⅓ RPM
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
+                    <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
+                    <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
+                  </>
+                )}
               </g>
             )}
           </>

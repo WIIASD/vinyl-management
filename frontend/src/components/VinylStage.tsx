@@ -16,6 +16,9 @@ import { type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import {
   computeDiscLayout,
+  type DiscFace,
+  type DiscSideGroup,
+  getDiscSideLabels,
   PKG_PHYSICS,
   type VinylDiscSpec,
   type VinylPackaging,
@@ -34,6 +37,8 @@ interface VinylStageProps {
   coverSrc: string | null;
   pressing: VinylPressingSpec;
   activeDiscIdx: number;
+  activeDiscFace?: DiscFace;
+  discSides?: DiscSideGroup[][];
   onSelectDisc: (nextIdx: number) => void;
   heroCoverRef: RefObject<HTMLDivElement>;
   enterDelayMs?: number;
@@ -53,7 +58,11 @@ interface DragPortalState {
   initialTransform: string;
   initialFilter: string;
   rotorTime: CSSNumberish | null;
+  sideLabel?: string;
+  isBackFace?: boolean;
 }
+
+const EMPTY_DISC_SIDES: DiscSideGroup[][] = [];
 
 interface ActiveDragState {
   pointerId: number;
@@ -186,7 +195,10 @@ function formatDropShadow(
 
 function readRotorTime(root: HTMLElement | null): CSSNumberish | null {
   if (!root) return null;
-  const rotor = root.querySelector<SVGGElement>(".disc-rotor");
+  const rotor =
+    root.querySelector<SVGGElement>(".vinyl-disc-flipper.is-flipped .vinyl-disc-face-back .disc-rotor") ??
+    root.querySelector<SVGGElement>(".vinyl-disc-face-front .disc-rotor") ??
+    root.querySelector<SVGGElement>(".disc-rotor");
   if (!rotor || typeof rotor.getAnimations !== "function") return null;
   const anim = rotor.getAnimations()[0];
   return anim?.currentTime ?? null;
@@ -220,6 +232,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     coverSrc,
     pressing,
     activeDiscIdx,
+    activeDiscFace = "front",
+    discSides = EMPTY_DISC_SIDES,
     onSelectDisc,
     heroCoverRef,
     enterDelayMs,
@@ -240,11 +254,19 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   );
   const [stageScale, setStageScale] = useState<number>(() => getStageScale(pressing.packaging));
   const [dragPortal, setDragPortal] = useState<DragPortalState | null>(null);
+  const [flippedDiscIdx, setFlippedDiscIdx] = useState<number | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const portalElRef = useRef<HTMLDivElement | null>(null);
   const discRefs = useRef<Array<HTMLDivElement | null>>([]);
   const prevDiscIdxRef = useRef<number>(-1);
+  const flipTimerRef = useRef<number | null>(null);
+  const prevFlipDiscIdxRef = useRef<number>(-1);
+  const prevFlipReleaseIdRef = useRef<number>(releaseId);
+  const flippedDiscIdxRef = useRef<number | null>(flippedDiscIdx);
+  flippedDiscIdxRef.current = flippedDiscIdx;
+  const discSidesRef = useRef(discSides);
+  discSidesRef.current = discSides;
   const focusSeqRef = useRef<number>(0);
   const enterDelayMsRef = useRef(enterDelayMs);
   enterDelayMsRef.current = enterDelayMs;
@@ -358,6 +380,47 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   restTransformRef.current = restTransform;
   const frontTransformRef = useRef(frontTransform);
   frontTransformRef.current = frontTransform;
+
+  const clearFlipTimer = useCallback(() => {
+    if (flipTimerRef.current !== null) {
+      window.clearTimeout(flipTimerRef.current);
+      flipTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    clearFlipTimer();
+
+    const releaseChanged = prevFlipReleaseIdRef.current !== releaseId;
+    prevFlipReleaseIdRef.current = releaseId;
+    if (releaseChanged) {
+      prevFlipDiscIdxRef.current = -1;
+    }
+
+    if (isClosing || holdForFlight || activeDiscIdx === -1 || activeDiscFace === "front") {
+      prevFlipDiscIdxRef.current = isClosing || holdForFlight ? -1 : activeDiscIdx;
+      setFlippedDiscIdx(null);
+      return;
+    }
+
+    const alreadyInFront = prevFlipDiscIdxRef.current === activeDiscIdx;
+    prevFlipDiscIdxRef.current = activeDiscIdx;
+
+    if (alreadyInFront || prefersReducedMotion()) {
+      setFlippedDiscIdx(activeDiscIdx);
+      return;
+    }
+
+    setFlippedDiscIdx(null);
+    const targetIdx = activeDiscIdx;
+    flipTimerRef.current = window.setTimeout(() => {
+      flipTimerRef.current = null;
+      if (!isMountedRef.current || isClosingRef.current || holdForFlightRef.current) return;
+      setFlippedDiscIdx(targetIdx);
+    }, 420);
+
+    return clearFlipTimer;
+  }, [activeDiscIdx, activeDiscFace, isClosing, holdForFlight, releaseId, clearFlipTimer]);
 
   const clearJustDraggedTimer = useCallback(() => {
     if (justDraggedTimerRef.current !== null) {
@@ -900,6 +963,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
       const discSpec = discSpecsRef.current[drag.idx];
       if (!discSpec) return;
+      const isBackFace = flippedDiscIdxRef.current === drag.idx;
+      const faces = getDiscSideLabels(discSidesRef.current, drag.idx);
+      const sideLabel = isBackFace ? faces.back : faces.front;
 
       flushSync(() => {
         setDragPortal({
@@ -909,6 +975,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           initialTransform,
           initialFilter,
           rotorTime,
+          sideLabel,
+          isBackFace,
         });
       });
     },
@@ -1618,6 +1686,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
   const retractDiscs = useCallback((): Promise<void> => {
     isRetractingRef.current = true;
+    clearFlipTimer();
+    prevFlipDiscIdxRef.current = -1;
+    setFlippedDiscIdx(null);
     clearJustDraggedTimer();
     justDraggedRef.current = false;
     abortActiveDrag(true);
@@ -1723,7 +1794,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     );
 
     return Promise.all(promises).then(() => undefined);
-  }, [abortActiveDrag, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
+  }, [abortActiveDrag, clearFlipTimer, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
 
   useImperativeHandle(ref, () => ({ retractDiscs }), [retractDiscs]);
 
@@ -1761,6 +1832,17 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           {Array.from({ length: pressing.discs.length }, (_, k) => {
             const i = pressing.discs.length - 1 - k;
             const disc = pressing.discs[i];
+            const faces = getDiscSideLabels(discSides, i);
+            const isFlipped = flippedDiscIdx === i;
+            const handleHitClick = () => {
+              if (isClosing || isRetractingRef.current) return;
+              if (justDraggedRef.current) {
+                justDraggedRef.current = false;
+                clearJustDraggedTimer();
+                return;
+              }
+              onSelectDisc(activeDiscIdx === i ? -1 : i);
+            };
             return (
               <div
                 key={`${releaseId}-disc-${i}`}
@@ -1772,24 +1854,41 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                 className="vinyl-disc"
                 style={{ zIndex: 14 - i }}
               >
-                <VinylDiscSvg
-                  disc={disc}
-                  uid={`${releaseId}-${i}`}
-                  discIdx={i}
-                  coverSrc={coverSrc}
-                  paused={dragPortal?.idx === i}
-                  onHitClick={() => {
-                    if (isClosing || isRetractingRef.current) return;
-                    if (justDraggedRef.current) {
-                      justDraggedRef.current = false;
-                      clearJustDraggedTimer();
-                      return;
-                    }
-                    onSelectDisc(activeDiscIdx === i ? -1 : i);
-                  }}
-                  onHitPointerDown={(e) => handleDiscPointerDown(i, e)}
-                  onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
-                />
+                <div className="vinyl-disc-flip-scene">
+                  <div
+                    className={`vinyl-disc-flipper ${isFlipped ? "is-flipped" : ""}`}
+                    data-disc-face={isFlipped ? "back" : "front"}
+                  >
+                    <div className="vinyl-disc-face vinyl-disc-face-front">
+                      <VinylDiscSvg
+                        disc={disc}
+                        uid={`${releaseId}-${i}`}
+                        discIdx={i}
+                        coverSrc={coverSrc}
+                        sideLabel={faces.front}
+                        paused={isFlipped || dragPortal?.idx === i}
+                        onHitClick={handleHitClick}
+                        onHitPointerDown={(e) => handleDiscPointerDown(i, e)}
+                        onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
+                      />
+                    </div>
+                    <div className="vinyl-disc-face vinyl-disc-face-back">
+                      <VinylDiscSvg
+                        disc={disc}
+                        uid={`${releaseId}-${i}-back`}
+                        patternSeed={`${releaseId}-${i}`}
+                        discIdx={i}
+                        coverSrc={coverSrc}
+                        sideLabel={faces.back}
+                        isBackFace
+                        paused={!isFlipped || dragPortal?.idx === i}
+                        onHitClick={handleHitClick}
+                        onHitPointerDown={(e) => handleDiscPointerDown(i, e)}
+                        onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -1869,6 +1968,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               patternSeed={`${releaseId}-${dragPortal.idx}`}
               coverSrc={coverSrc}
               discIdx={dragPortal.idx}
+              sideLabel={dragPortal.sideLabel}
+              isBackFace={dragPortal.isBackFace}
             />
           </div>,
           document.body,

@@ -422,6 +422,90 @@ describe("CollectionPage", () => {
     }
   });
 
+  it("captures transition origin on table row click before calling onSelectRelease", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onPrepareTransition = vi.fn();
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute("data-transition-cover")) {
+          return {
+            top: 128,
+            left: 24,
+            width: 36,
+            height: 36,
+            right: 60,
+            bottom: 164,
+            x: 24,
+            y: 128,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        if (this.tagName === "TR" && this.getAttribute("data-release-card") === "101") {
+          return {
+            top: 118,
+            left: 16,
+            width: 920,
+            height: 56,
+            right: 936,
+            bottom: 174,
+            x: 16,
+            y: 118,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 0,
+          left: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    try {
+      render(
+        <CollectionPage
+          items={SAMPLE_ITEMS}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={onSelect}
+          onPrepareTransition={onPrepareTransition}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByLabelText("Table view"));
+      const row = screen.getByText("The Odyssey OST").closest("tr");
+      expect(row).toHaveAttribute("data-release-card", "101");
+      expect(row?.querySelector("[data-transition-cover]")).not.toBeNull();
+      expect(row?.querySelector("[data-transition-cover-media]")).not.toBeNull();
+
+      await user.click(screen.getByText("The Odyssey OST"));
+      expect(onPrepareTransition).toHaveBeenCalledTimes(1);
+      expect(onPrepareTransition).toHaveBeenCalledWith({
+        releaseId: 101,
+        cardRect: { top: 118, left: 16, width: 920, height: 56 },
+        coverRect: { top: 128, left: 24, width: 36, height: 36 },
+      });
+      expect(onSelect).toHaveBeenCalledWith(101);
+      expect(onSelect.mock.calls[0]).toHaveLength(1);
+      expect(onPrepareTransition.mock.invocationCallOrder[0]).toBeLessThan(
+        onSelect.mock.invocationCallOrder[0],
+      );
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
   it("opens Filters as a body-portaled modal dialog on mobile and supports close, Done, Escape, and backdrop dismiss", async () => {
     const user = userEvent.setup();
     const originalInnerWidth = window.innerWidth;
