@@ -38,18 +38,15 @@ const MAX_INERTIAL_ACCEL = 24;
 const MAX_KICK = 5.5;
 const GRACE_PERIOD_MS = 400;
 
-// Particle counts per chamber mode.
-const HALF_FILL_COUNT = 148;
-const OIL_EFFECT_COUNT = 115;
+// Particle count for unified cohesive liquid pocket simulation.
+const LIQUID_PARTICLE_COUNT = 115;
 
 // Metaball rasterizer grid (offscreen typed-array field upscaled onto target canvas).
 const FIELD_RES = 192;
 const FIELD_PIXELS = FIELD_RES * FIELD_RES;
 const KERNEL_LUT_SIZE = 256;
-const KERNEL_RADIUS_NORM = 0.158;
-const KERNEL_RADIUS_NORM_OIL = 0.152;
+const KERNEL_RADIUS_NORM = 0.152;
 const FIELD_THRESHOLD = 0.94;
-const FIELD_THRESHOLD_OIL = 0.94;
 
 interface RGB {
   r: number;
@@ -66,9 +63,8 @@ interface SimPalette {
   isLightLiquid: boolean;
 }
 
-interface ModeParams {
+interface LiquidParams {
   count: number;
-  oilMode: boolean;
   gravity: number;
   omega: number;
   plateDrag: number;
@@ -91,26 +87,8 @@ interface GridCache {
   rimShade: Float32Array;
 }
 
-const HALF_FILL_PARAMS: ModeParams = {
-  count: HALF_FILL_COUNT,
-  oilMode: false,
-  gravity: 3.05,
-  omega: 1.46,
-  plateDrag: 1.72,
-  rimDragBoost: 1.38,
-  restDensity: 1.04,
-  stiffness: 195,
-  nearStiffness: 265,
-  cohesion: 1.18,
-  viscosityLin: 0.72,
-  viscosityQuad: 0.44,
-  kernelRadius: KERNEL_RADIUS_NORM,
-  threshold: FIELD_THRESHOLD,
-};
-
-const OIL_EFFECT_PARAMS: ModeParams = {
-  count: OIL_EFFECT_COUNT,
-  oilMode: true,
+const LIQUID_PARAMS: LiquidParams = {
+  count: LIQUID_PARTICLE_COUNT,
   gravity: 1.95,
   omega: 1.18,
   plateDrag: 1.62,
@@ -121,8 +99,8 @@ const OIL_EFFECT_PARAMS: ModeParams = {
   cohesion: 3.25,
   viscosityLin: 1.18,
   viscosityQuad: 0.58,
-  kernelRadius: KERNEL_RADIUS_NORM_OIL,
-  threshold: FIELD_THRESHOLD_OIL,
+  kernelRadius: KERNEL_RADIUS_NORM,
+  threshold: FIELD_THRESHOLD,
 };
 
 // Precomputed C2-smooth Wyvill-like falloff: (1 - u)^3 where u = d^2 / R^2.
@@ -207,13 +185,6 @@ function buildPalette(disc: VinylDiscSpec): SimPalette {
   };
 }
 
-function isOilEffectDisc(disc: VinylDiscSpec): boolean {
-  if (/\boil\b/i.test(disc.label || "")) return true;
-  const shell = parseHexRgb(disc.base, { r: 196, g: 201, b: 207 });
-  const liquid = parseHexRgb(disc.secondary, { r: 45, g: 95, b: 148 });
-  return rgbLuminance(liquid) < 0.14 && rgbLuminance(shell) > 0.55;
-}
-
 function makeRng(seedStr: string): () => number {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < seedStr.length; i++) {
@@ -279,9 +250,8 @@ function getGridCache(): GridCache {
 class LiquidSimCore {
   readonly seed: string;
   readonly count: number;
-  readonly oilMode: boolean;
 
-  private params: ModeParams;
+  private params: LiquidParams;
   private palette: SimPalette;
   private colorSig: string;
 
@@ -320,8 +290,7 @@ class LiquidSimCore {
 
   constructor(seed: string, disc: VinylDiscSpec) {
     this.seed = seed;
-    this.oilMode = isOilEffectDisc(disc);
-    this.params = this.oilMode ? OIL_EFFECT_PARAMS : HALF_FILL_PARAMS;
+    this.params = LIQUID_PARAMS;
     this.count = this.params.count;
     this.palette = buildPalette(disc);
     this.colorSig = this.makeColorSig(disc);
@@ -351,52 +320,11 @@ class LiquidSimCore {
 
   private seedParticles(): void {
     const rng = makeRng(this.seed);
-    if (this.oilMode) {
-      this.seedOilPockets(rng);
-      return;
-    }
-    this.seedHalfFill(rng);
+    this.seedLiquidPockets(rng);
   }
 
-  private seedHalfFill(rng: () => number): void {
-    // Hex-packed bottom half (~48% chamber fill) with slight clockwise starting tilt.
-    const tiltBias = -0.14 + (rng() - 0.5) * 0.1;
-    const minAngle = Math.PI * 0.0 + tiltBias;
-    const maxAngle = Math.PI * 1.0 + tiltBias;
-    const radialRows = 7;
-    const dRing = (R_PARTICLE_MAX - R_PARTICLE_MIN) / radialRows;
-    const rMid = (R_PARTICLE_MIN + R_PARTICLE_MAX) * 0.5;
-    let totalWeight = 0;
-    for (let row = 0; row < radialRows; row++) {
-      totalWeight += (R_PARTICLE_MIN + (row + 0.5) * dRing) / rMid;
-    }
-
-    let placed = 0;
-    for (let row = 0; row < radialRows && placed < this.count; row++) {
-      const r = R_PARTICLE_MIN + (row + 0.5) * dRing;
-      const weight = r / rMid;
-      const cols =
-        row === radialRows - 1
-          ? this.count - placed
-          : Math.min(this.count - placed, Math.round((this.count * weight) / totalWeight));
-      const arcSpan = maxAngle - minAngle;
-      const stepA = arcSpan / Math.max(cols, 1);
-      for (let col = 0; col < cols && placed < this.count; col++) {
-        const u = cols > 1 ? col / (cols - 1) : 0.5;
-        const hexShift = row % 2 === 0 ? 0 : stepA * 0.35 * (0.5 - u);
-        const a = minAngle + u * arcSpan + hexShift + (rng() - 0.5) * 0.015;
-        const rr = clamp(r + (rng() - 0.5) * 0.008, R_PARTICLE_MIN, R_PARTICLE_MAX);
-        this.x[placed] = Math.cos(a) * rr;
-        this.y[placed] = Math.sin(a) * rr;
-        this.vx[placed] = 0;
-        this.vy[placed] = 0;
-        placed++;
-      }
-    }
-  }
-
-  private seedOilPockets(rng: () => number): void {
-    // 4 organic separated oil pockets around the chamber so blobs stretch, split, and merge.
+  private seedLiquidPockets(rng: () => number): void {
+    // 4 organic separated liquid pockets around the chamber so blobs stretch, split, and merge.
     const baseRot = (rng() - 0.5) * 0.45;
     const pockets = [
       { share: 0.38, aCenter: Math.PI * 0.56 + baseRot, aSpan: 0.86, rLo: 0.48, rHi: 0.90 },
@@ -495,9 +423,7 @@ class LiquidSimCore {
     const gy = p.gravity * Math.cos(this.tiltRad);
 
     // Subtle organic wave breathing keeps steady turntable spin alive and helps crests peel off.
-    const waveMod = this.oilMode
-      ? 1 + 0.16 * Math.sin(this.simTime * 1.15)
-      : 1 + 0.14 * Math.sin(this.simTime * 1.38) + 0.06 * Math.sin(this.simTime * 2.71);
+    const waveMod = 1 + 0.16 * Math.sin(this.simTime * 1.15);
     const omegaNow = p.omega * waveMod;
 
     const kickX = this.pendingKickX;
@@ -518,7 +444,7 @@ class LiquidSimCore {
       const drag = p.plateDrag * (nearWall ? p.rimDragBoost : 1);
 
       // Slight centrifugal push toward outer wall matches real liquid-filled vinyl behavior.
-      const cent = this.oilMode ? 0.18 : 0.28;
+      const cent = 0.18;
       const centScale = cent * omegaNow * omegaNow;
 
       let vxi = vx[i] + (gx + this.extAccelX + centScale * xi + (vPlateX - vx[i]) * drag) * dt;
@@ -676,9 +602,7 @@ class LiquidSimCore {
       }
 
       // Floor negative pressure near zero so fill volume stays lush and incompressible (no collapse).
-      const pressure = this.oilMode
-        ? Math.max(k * (rho - rho0), -k * rho0 * 0.14)
-        : Math.max(k * (rho - rho0), -k * rho0 * 0.04);
+      const pressure = Math.max(k * (rho - rho0), -k * rho0 * 0.14);
       const pressureNear = kNear * rhoNear;
       let dispXi = 0;
       let dispYi = 0;
@@ -1095,10 +1019,9 @@ const simRegistry = new Map<string, RegistryEntry>();
 
 export function acquireLiquidSim(seed: string, disc: VinylDiscSpec): LiquidSimHandle {
   const existing = simRegistry.get(seed);
-  const wantOil = isOilEffectDisc(disc);
   let entry: RegistryEntry;
 
-  if (existing && existing.sim.oilMode === wantOil) {
+  if (existing) {
     if (existing.disposeTimer !== null) {
       clearTimeout(existing.disposeTimer);
       existing.disposeTimer = null;
@@ -1107,9 +1030,6 @@ export function acquireLiquidSim(seed: string, disc: VinylDiscSpec): LiquidSimHa
     existing.refCount += 1;
     entry = existing;
   } else {
-    if (existing && existing.disposeTimer !== null) {
-      clearTimeout(existing.disposeTimer);
-    }
     entry = {
       sim: new LiquidSimCore(seed, disc),
       refCount: 1,
@@ -1184,15 +1104,14 @@ export const __LIQUID_SIM_INTERNALS = {
   R_OUT,
   R_PARTICLE_MIN,
   R_PARTICLE_MAX,
-  HALF_FILL_COUNT,
-  OIL_EFFECT_COUNT,
+  LIQUID_PARTICLE_COUNT,
   GRACE_PERIOD_MS,
   getRegistrySize(): number {
     return simRegistry.size;
   },
-  getParticles(seed: string): { x: Float32Array; y: Float32Array; oilMode: boolean } | null {
+  getParticles(seed: string): { x: Float32Array; y: Float32Array } | null {
     const entry = simRegistry.get(seed);
     if (!entry) return null;
-    return { x: entry.sim.x, y: entry.sim.y, oilMode: entry.sim.oilMode };
+    return { x: entry.sim.x, y: entry.sim.y };
   },
 };

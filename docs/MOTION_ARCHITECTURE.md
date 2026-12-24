@@ -16,9 +16,7 @@ This companion reference to [DESIGN.md](../DESIGN.md) records the low-level rend
 ## 2. Live Liquid Vinyl Simulation (`liquidSim.ts`)
 
 - **Physics & field rendering:** On full-size `liquid` pressings (`!mini`), a `60fps` Canvas 2D spatial-hash fluid simulation (`12×12` grid, 2 substeps/frame, `192×192` smoothstep metaball field upscaled onto `.vinyl-liquid-canvas`) renders inside `.vinyl-disc-surface` beneath rotating grooves (`opacity: 0.36`).
-- **Two physical regimes:**
-  - *Half-fill liquid:* Climbs the rising left wall under clockwise turntable drag, crests over the center label, and pinches off rising air pockets.
-  - *Oil effect (`[Oil Effect]` / `oil` or dark liquid on a light shell):* Forms cohesive tumbling oil droplets and pockets.
+- **Unified physics preset (`LIQUID_PARAMS`):** All `liquid` pressings share a single 115-particle cohesive tumbling-pocket physics preset (4 organic seeded pockets, high cohesion, moderate turntable drag and centrifugal push) so fluid forms rounded droplets and pockets across the annular chamber instead of smearing against the outer rim. `buildPalette` adapts translucent acrylic shell and dark/light/colored meniscus shading per pressing.
 - **Shared seed registry:** Simulation state lives in a shared per-seed registry (`400ms` grace period) so lifting a disc into the `document.body` drag portal or landing it back preserves exact fluid state with zero jump while pausing the source `<canvas>` to avoid double-stepping.
 - **Motion injection:** `pushLiquidMotion` feeds drag acceleration inertia, tilt gravity, and hover brush kicks. Disabled under `prefers-reduced-motion` via `renderStaticLiquidFrame`; rendered static in `mini` swatches.
 

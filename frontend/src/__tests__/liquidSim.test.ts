@@ -114,7 +114,7 @@ describe("liquidSim", () => {
       handle.step(1 / 60);
     }
     const p = __LIQUID_SIM_INTERNALS.getParticles("containment-seed")!;
-    expect(p.x.length).toBe(__LIQUID_SIM_INTERNALS.HALF_FILL_COUNT);
+    expect(p.x.length).toBe(__LIQUID_SIM_INTERNALS.LIQUID_PARTICLE_COUNT);
     for (let i = 0; i < p.x.length; i++) {
       const r = Math.hypot(p.x[i], p.y[i]);
       expect(Number.isFinite(p.x[i])).toBe(true);
@@ -173,15 +173,24 @@ describe("liquidSim", () => {
     expect(com.cy).toBeGreaterThan(0.15);
     expect(com.cx).toBeLessThan(-0.08);
 
-    // Confirm high particles climbed above the center horizontal axis on the left side.
+    // Confirm high particles climbed above the center horizontal axis on the left side
+    // and the radial distribution stays comfortably inside the annular chamber (not plastered to the outer rim).
     const p = __LIQUID_SIM_INTERNALS.getParticles("spin-climb-seed")!;
     let highLeftCount = 0;
+    const radii: number[] = [];
     for (let i = 0; i < p.x.length; i++) {
       if (p.x[i] < -0.15 && p.y[i] < -0.12) {
         highLeftCount++;
       }
+      radii.push(Math.hypot(p.x[i], p.y[i]));
     }
     expect(highLeftCount).toBeGreaterThan(6);
+    radii.sort((a, b) => a - b);
+    const meanRadius = radii.reduce((sum, r) => sum + r, 0) / radii.length;
+    const medianRadius = radii[Math.floor(radii.length / 2)];
+    expect(meanRadius).toBeGreaterThan(__LIQUID_SIM_INTERNALS.R_PARTICLE_MIN + 0.1);
+    expect(meanRadius).toBeLessThan(__LIQUID_SIM_INTERNALS.R_PARTICLE_MAX - 0.1);
+    expect(medianRadius).toBeLessThan(__LIQUID_SIM_INTERNALS.R_PARTICLE_MAX - 0.08);
     handle.release();
   });
 
@@ -210,28 +219,54 @@ describe("liquidSim", () => {
     hPush.release();
   });
 
-  it("distinguishes oil-effect mode (label and dark-on-clear) from classic half-fill mode", () => {
-    const hHalf = acquireLiquidSim("mode-half", CLEAR_WHITE_DISC);
+  it("uses the unified cohesive pocket physics across all liquid pressings", () => {
+    const hClear = acquireLiquidSim("mode-clear", CLEAR_WHITE_DISC);
+    const hGta = acquireLiquidSim("mode-gta", MAGENTA_BLUE_DISC);
     const hOilLabel = acquireLiquidSim("mode-oil-label", F1_OIL_DISC);
     const hOilDark = acquireLiquidSim("mode-oil-dark", DARK_NO_LABEL_OIL_DISC);
 
-    const pHalf = __LIQUID_SIM_INTERNALS.getParticles("mode-half")!;
-    const pOilLabel = __LIQUID_SIM_INTERNALS.getParticles("mode-oil-label")!;
-    const pOilDark = __LIQUID_SIM_INTERNALS.getParticles("mode-oil-dark")!;
+    expect(__LIQUID_SIM_INTERNALS.getParticles("mode-clear")!.x.length).toBe(
+      __LIQUID_SIM_INTERNALS.LIQUID_PARTICLE_COUNT,
+    );
+    expect(__LIQUID_SIM_INTERNALS.getParticles("mode-gta")!.x.length).toBe(
+      __LIQUID_SIM_INTERNALS.LIQUID_PARTICLE_COUNT,
+    );
+    expect(__LIQUID_SIM_INTERNALS.getParticles("mode-oil-label")!.x.length).toBe(
+      __LIQUID_SIM_INTERNALS.LIQUID_PARTICLE_COUNT,
+    );
+    expect(__LIQUID_SIM_INTERNALS.getParticles("mode-oil-dark")!.x.length).toBe(
+      __LIQUID_SIM_INTERNALS.LIQUID_PARTICLE_COUNT,
+    );
 
-    expect(pHalf.oilMode).toBe(false);
-    expect(pHalf.x.length).toBe(__LIQUID_SIM_INTERNALS.HALF_FILL_COUNT);
-    expect(pOilLabel.oilMode).toBe(true);
-    expect(pOilLabel.x.length).toBe(__LIQUID_SIM_INTERNALS.OIL_EFFECT_COUNT);
-    expect(pOilDark.oilMode).toBe(true);
-    expect(pOilDark.x.length).toBe(__LIQUID_SIM_INTERNALS.OIL_EFFECT_COUNT);
-
-    hHalf.release();
+    hClear.release();
+    hGta.release();
     hOilLabel.release();
     hOilDark.release();
+
+    // Stepping different pressings from identical seeds produces identical particle trajectories.
+    resetLiquidSimRegistry();
+    const sharedSeed = "unified-determinism-seed";
+    const hGtaRun = acquireLiquidSim(sharedSeed, MAGENTA_BLUE_DISC);
+    for (let i = 0; i < 90; i++) {
+      hGtaRun.step(1 / 60);
+    }
+    const gtaParticles = __LIQUID_SIM_INTERNALS.getParticles(sharedSeed)!;
+    const gtaX = Array.from(gtaParticles.x);
+    const gtaY = Array.from(gtaParticles.y);
+    hGtaRun.release();
+
+    resetLiquidSimRegistry();
+    const hF1Run = acquireLiquidSim(sharedSeed, F1_OIL_DISC);
+    for (let i = 0; i < 90; i++) {
+      hF1Run.step(1 / 60);
+    }
+    const f1Particles = __LIQUID_SIM_INTERNALS.getParticles(sharedSeed)!;
+    expect(Array.from(f1Particles.x)).toEqual(gtaX);
+    expect(Array.from(f1Particles.y)).toEqual(gtaY);
+    hF1Run.release();
   });
 
-  it("preserves live particle state across release and re-acquire within grace period", () => {
+  it("preserves live particle state across release and re-acquire within grace period, including disc color updates", () => {
     vi.useFakeTimers();
     const seed = "registry-handoff";
     const h1 = acquireLiquidSim(seed, CLEAR_WHITE_DISC);
@@ -246,10 +281,10 @@ describe("liquidSim", () => {
     h1.release();
     h1.release();
 
-    // Within 400ms grace period, acquiring again resumes the exact same state.
+    // Within 400ms grace period, acquiring again with a different disc palette resumes the exact same state.
     vi.advanceTimersByTime(150);
     expect(__LIQUID_SIM_INTERNALS.getRegistrySize()).toBe(1);
-    const h2 = acquireLiquidSim(seed, CLEAR_WHITE_DISC);
+    const h2 = acquireLiquidSim(seed, F1_OIL_DISC);
     const after = __LIQUID_SIM_INTERNALS.getParticles(seed)!;
     expect(Array.from(after.x)).toEqual(xSnap);
     expect(Array.from(after.y)).toEqual(ySnap);
