@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __LIQUID_SIM_INTERNALS,
   acquireLiquidSim,
+  flipLiquidSim,
   pushLiquidMotion,
   renderStaticLiquidFrame,
   resetLiquidSimRegistry,
@@ -329,5 +330,87 @@ describe("liquidSim", () => {
     expect(comRight.cx).toBeGreaterThan(comLeft.cx + 0.15);
     hLeft.release();
     hRight.release();
+  });
+
+  it("flips liquid particles horizontally across the Y-axis and tumbles back under gravity", () => {
+    const seed = "flip-mirror-seed";
+    const handle = acquireLiquidSim(seed, MAGENTA_BLUE_DISC);
+    for (let i = 0; i < 150; i++) {
+      handle.step(1 / 60);
+    }
+    const comBefore = centerOfMass(seed);
+    expect(comBefore.cx).toBeLessThan(-0.2);
+
+    flipLiquidSim(seed, 1);
+
+    const comAfter = centerOfMass(seed);
+    expect(Math.abs(comAfter.cx + comBefore.cx)).toBeLessThan(1e-4);
+    expect(comAfter.cx).toBeGreaterThan(0.2);
+    expect(Math.abs(comAfter.cy - comBefore.cy)).toBeLessThan(1e-4);
+
+    const p = __LIQUID_SIM_INTERNALS.getParticles(seed)!;
+    for (let i = 0; i < p.x.length; i++) {
+      const r = Math.hypot(p.x[i], p.y[i]);
+      expect(Number.isFinite(p.x[i])).toBe(true);
+      expect(Number.isFinite(p.y[i])).toBe(true);
+      expect(r).toBeGreaterThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MIN - 1e-4);
+      expect(r).toBeLessThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MAX + 1e-4);
+    }
+
+    for (let i = 0; i < 180; i++) {
+      handle.step(1 / 60);
+    }
+    const comSettled = centerOfMass(seed);
+    expect(comSettled.cx).toBeLessThan(-0.1);
+    expect(comSettled.cy).toBeGreaterThan(0.1);
+    handle.release();
+  });
+
+  it("mirrors static reduced-motion liquid alpha horizontally when mirrorX is true", () => {
+    const { targetCtx, createdImageData } = makeMockCanvasCtx();
+    renderStaticLiquidFrame(targetCtx, 320, "static-mirror-seed", MAGENTA_BLUE_DISC, false);
+    const unmirrored = Uint8ClampedArray.from(createdImageData.data);
+
+    renderStaticLiquidFrame(targetCtx, 320, "static-mirror-seed", MAGENTA_BLUE_DISC, true);
+    const mirrored = Uint8ClampedArray.from(createdImageData.data);
+
+    // Compare mirrored alpha values across the annular chamber (horizontal reflection x -> 191 - x)
+    // and verify the opaque liquid mass centroid reflects cleanly across the Y-axis.
+    let diffFromSelf = 0;
+    let maxMirrorDelta = 0;
+    let uSum = 0;
+    let uCx = 0;
+    let uCy = 0;
+    let mSum = 0;
+    let mCx = 0;
+    let mCy = 0;
+    for (let gy = 0; gy < 192; gy++) {
+      for (let gx = 0; gx < 192; gx++) {
+        const aIdx = (gy * 192 + gx) * 4 + 3;
+        const mIdx = (gy * 192 + (191 - gx)) * 4 + 3;
+        const ua = unmirrored[aIdx];
+        const ma = mirrored[aIdx];
+        diffFromSelf += Math.abs(ua - ma);
+        const delta = Math.abs(ua - mirrored[mIdx]);
+        if (delta > maxMirrorDelta) maxMirrorDelta = delta;
+        if (ua > 180) {
+          uSum += ua;
+          uCx += (gx - 95.5) * ua;
+          uCy += (gy - 95.5) * ua;
+        }
+        if (ma > 180) {
+          mSum += ma;
+          mCx += (gx - 95.5) * ma;
+          mCy += (gy - 95.5) * ma;
+        }
+      }
+    }
+    expect(diffFromSelf).toBeGreaterThan(1000);
+    // Frosted acrylic chamber diagonal sheen is fixed in screen space while the liquid mass mirrors horizontally.
+    expect(maxMirrorDelta).toBeLessThanOrEqual(30);
+    expect(uSum).toBeGreaterThan(0);
+    expect(mSum).toBeGreaterThan(0);
+    expect(Math.abs(mCx / mSum + uCx / uSum)).toBeLessThan(0.5);
+    expect(Math.abs(mCy / mSum - uCy / uSum)).toBeLessThan(0.5);
   });
 });

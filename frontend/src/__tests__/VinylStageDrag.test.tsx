@@ -1113,4 +1113,51 @@ describe("VinylStage drag pull-out", () => {
     expect(flipper0.classList.contains("is-flipped")).toBe(true);
     expect(flipper0.textContent).toContain("SIDE B");
   });
+
+  it("calls flipLiquidSim when flipping a liquid disc and skips non-liquid discs", () => {
+    const flipSpy = vi.spyOn(liquidSim, "flipLiquidSim").mockImplementation(() => {});
+
+    // 1. Liquid disc flip Side A -> Side B calls flipLiquidSim once at the 90deg midpoint
+    const liquidRender = render(
+      <Harness releaseId={39120312} pressing={PRESSING_LIQUID_1LP} initialActive={0} />,
+    );
+    finishFanOut();
+    const liquidFlipper = liquidRender.container.querySelector<HTMLElement>(
+      '[data-disc-idx="0"] .vinyl-disc-flipper',
+    )!;
+
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    const liqP1 = animRecords.filter((r) => r.el === liquidFlipper && !r.cancelled).slice(-1)[0];
+    expect(liqP1).toBeDefined();
+    expect(flipSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      liqP1.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(flipSpy).toHaveBeenCalledTimes(1);
+    expect(flipSpy).toHaveBeenCalledWith("39120312-0", 1, true);
+    const liqP2 = animRecords.filter((r) => r.el === liquidFlipper && !r.cancelled).slice(-1)[0];
+    act(() => {
+      liqP2.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    liquidRender.unmount();
+
+    // 2. Non-liquid disc flip does NOT call flipLiquidSim
+    flipSpy.mockClear();
+    const smokeRender = render(
+      <Harness releaseId={31049534} pressing={PRESSING_3LP} initialActive={0} />,
+    );
+    finishFanOut();
+    const smokeFlipper = smokeRender.container.querySelector<HTMLElement>(
+      '[data-disc-idx="0"] .vinyl-disc-flipper',
+    )!;
+
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    const smkP1 = animRecords.filter((r) => r.el === smokeFlipper && !r.cancelled).slice(-1)[0];
+    expect(smkP1).toBeDefined();
+    act(() => {
+      smkP1.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(flipSpy).not.toHaveBeenCalled();
+  });
 });
