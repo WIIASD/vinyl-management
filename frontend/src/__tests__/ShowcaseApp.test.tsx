@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShowcaseApp } from "../ShowcaseApp";
@@ -312,5 +312,177 @@ describe("ShowcaseApp", () => {
       "href",
       "https://example.invalid/video-3",
     );
+  });
+
+  it("defaults multi-LP showcase tracklist to All sides, syncs preview play with disc pull/flip, keeps playback alive on Put Disc Back, and flips manually", async () => {
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        MockAudio.instances.push(this);
+      }
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      play() {
+        this.paused = false;
+        for (const cb of this.listeners.playing ?? []) cb();
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          for (const cb of this.listeners.pause ?? []) cb();
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const syncData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          track_titles: ["Dawn", "Noon", "Dusk", "Midnight"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Dawn",
+              duration: "3:01",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/a1.m4a",
+            },
+            {
+              position: "B1",
+              title: "Noon",
+              duration: "3:12",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/b1.m4a",
+            },
+            {
+              position: "C1",
+              title: "Dusk",
+              duration: "3:23",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/c1.m4a",
+            },
+            {
+              position: "D1",
+              title: "Midnight",
+              duration: "3:34",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/d1.m4a",
+            },
+          ],
+        },
+        MOCK_DATA.items[1],
+      ],
+    };
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => syncData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+
+      // Defaults to All LPs / sides A-D with Tracklist (4) and All pill pressed
+      expect(screen.getByRole("heading", { name: "Tracklist (4)" })).toBeInTheDocument();
+      expect(screen.getByText("Side A")).toBeInTheDocument();
+      expect(screen.getByText("Side B")).toBeInTheDocument();
+      expect(screen.getByText("Side C")).toBeInTheDocument();
+      expect(screen.getByText("Side D")).toBeInTheDocument();
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      expect(within(inlineSwitcher).getByRole("button", { name: "All" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      const flipper0 = container.querySelector<HTMLElement>(
+        '[data-disc-idx="0"] .vinyl-disc-flipper',
+      )!;
+      const flipper1 = container.querySelector<HTMLElement>(
+        '[data-disc-idx="1"] .vinyl-disc-flipper',
+      )!;
+
+      // Play Side B -> pulls LP 1 and flips to back face
+      await user.click(screen.getByRole("button", { name: "Preview Noon" }));
+      const desktopPanel = await screen.findByTestId("disc-focus-panel");
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "back"), {
+        timeout: 1500,
+      });
+
+      // Manual flip inside focused panel toggles Side B -> Side A -> Side B
+      await user.click(within(desktopPanel).getByRole("button", { name: "Flip to Side A" }));
+      expect(flipper0).toHaveAttribute("data-disc-face", "front");
+      await user.click(within(desktopPanel).getByRole("button", { name: "Flip to Side B" }));
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+
+      // Show All in focused panel and jump to Side C -> pulls LP 2 front
+      await user.click(within(desktopPanel).getByRole("button", { name: "All" }));
+      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Dusk" }));
+      expect(desktopPanel).toHaveTextContent("LP 2 of 2");
+      expect(flipper0).toHaveAttribute("data-disc-face", "front");
+      expect(flipper1).toHaveAttribute("data-disc-face", "front");
+
+      // Jump to Side D -> flips LP 2 to back
+      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Midnight" }));
+      const midnightAudio = MockAudio.instances[MockAudio.instances.length - 1];
+      expect(midnightAudio.src).toContain("/d1.m4a");
+      expect(midnightAudio.paused).toBe(false);
+      await waitFor(() => expect(flipper1).toHaveAttribute("data-disc-face", "back"));
+
+      // Put Disc Back -> keeps playback alive, resets face to front, overview stays on LP 2
+      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      expect(midnightAudio.paused).toBe(false);
+      expect(midnightAudio.src).toContain("/d1.m4a");
+      expect(flipper1).toHaveAttribute("data-disc-face", "front");
+      expect(screen.getByRole("button", { name: "Pause Midnight" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(screen.getByText("Midnight")).toBeInTheDocument();
+      expect(screen.queryByText("Dawn")).not.toBeInTheDocument();
+      const postBackSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      expect(postBackSwitcher.querySelector('[data-tracklist-lp="1"]')).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(within(postBackSwitcher).getByRole("button", { name: "All" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+
+      // Playing Side A afterwards pulls LP 1 front cleanly
+      await user.click(within(postBackSwitcher).getByRole("button", { name: "All" }));
+      await user.click(screen.getByRole("button", { name: "Preview Dawn" }));
+      const panelAgain = await screen.findByTestId("disc-focus-panel");
+      expect(panelAgain).toHaveTextContent("LP 1 of 2");
+      expect(flipper0).toHaveAttribute("data-disc-face", "front");
+      expect(flipper1).toHaveAttribute("data-disc-face", "front");
+      expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
   });
 });

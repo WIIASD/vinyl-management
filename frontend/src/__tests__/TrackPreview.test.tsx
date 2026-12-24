@@ -82,11 +82,13 @@ function Harness({
   tracks,
   isClosing = false,
   showMatchMeta = false,
+  onTrackPlay,
 }: {
   releaseKey: number;
   tracks: TrackItem[];
   isClosing?: boolean;
   showMatchMeta?: boolean;
+  onTrackPlay?: (track: TrackItem, key: string) => void;
 }) {
   const preview = useTrackPreviewAudio(releaseKey, isClosing);
   return (
@@ -95,6 +97,7 @@ function Harness({
       tracklist={tracks}
       preview={preview}
       showMatchMeta={showMatchMeta}
+      onTrackPlay={onTrackPlay}
     />
   );
 }
@@ -395,5 +398,41 @@ describe("TrackPreview", () => {
     expect(audio.volume).toBeCloseTo(0, 3);
     expect(audio.paused).toBe(true);
     expect(audio.src).toBe("");
+  });
+
+  it("invokes onTrackPlay only when starting or switching playback, not when pausing", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+    const onTrackPlay = vi.fn();
+    render(<Harness releaseKey={40} tracks={SAMPLE_TRACKS} onTrackPlay={onTrackPlay} />);
+
+    // Unavailable track never calls onTrackPlay
+    await user.click(screen.getByRole("button", { name: "No Preview Cut — preview not available" }));
+    expect(onTrackPlay).not.toHaveBeenCalled();
+
+    // Starting A1 calls onTrackPlay once
+    await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+    expect(onTrackPlay).toHaveBeenCalledTimes(1);
+    expect(onTrackPlay).toHaveBeenLastCalledWith(SAMPLE_TRACKS[0], "flat:A1:Main Theme:0");
+
+    // Pausing A1 does NOT call onTrackPlay
+    await user.click(screen.getByRole("button", { name: "Pause Main Theme" }));
+    expect(onTrackPlay).toHaveBeenCalledTimes(1);
+
+    // Resuming A1 calls onTrackPlay
+    await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+    expect(onTrackPlay).toHaveBeenCalledTimes(2);
+    expect(onTrackPlay).toHaveBeenLastCalledWith(SAMPLE_TRACKS[0], "flat:A1:Main Theme:0");
+
+    // Switching straight from playing A1 to A2 calls onTrackPlay for A2
+    await user.click(screen.getByRole("button", { name: "Preview Shrine Trial" }));
+    expect(onTrackPlay).toHaveBeenCalledTimes(3);
+    expect(onTrackPlay).toHaveBeenLastCalledWith(SAMPLE_TRACKS[1], "flat:A2:Shrine Trial:1");
+
+    // Pausing A2 does NOT call onTrackPlay
+    await user.click(screen.getByRole("button", { name: "Pause Shrine Trial" }));
+    expect(onTrackPlay).toHaveBeenCalledTimes(3);
   });
 });

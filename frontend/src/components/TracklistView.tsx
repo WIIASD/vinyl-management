@@ -13,6 +13,7 @@ interface TracklistViewProps {
   preview?: TrackPreviewState;
   emptyText?: string;
   showMatchMeta?: boolean;
+  onTrackPlay?: (track: TrackItem, key: string) => void;
   renderTrackActions?: (track: TrackItem, trackIndex: number) => ReactNode;
 }
 
@@ -27,6 +28,7 @@ export function TracklistView({
   preview,
   emptyText = "No tracklist metadata available.",
   showMatchMeta = false,
+  onTrackPlay,
   renderTrackActions,
 }: TracklistViewProps) {
   const [unavailableTipKey, setUnavailableTipKey] = useState<string | null>(null);
@@ -119,8 +121,12 @@ export function TracklistView({
                     : "Play 30s preview"
               }
               onClick={() => {
+                const startingPlayback = !isPlaying;
                 setUnavailableTipKey(null);
                 preview.toggleTrack(key, t.preview_url!, t.title);
+                if (startingPlayback) {
+                  onTrackPlay?.(t, key);
+                }
               }}
               className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.94] ${
                 isActive
