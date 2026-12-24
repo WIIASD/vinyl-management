@@ -1706,10 +1706,33 @@ describe("ReleaseDetailPage", () => {
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(true);
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "true");
 
-      // Switching back to LP 1 inside the mobile sheet updates both focused views
+      // Clicking All inside the focused switcher updates BOTH headers to album overview while keeping LP 2 pulled out
+      const disc1El = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+      expect(disc1El).toHaveAttribute("data-disc-layer", "foreground");
+      await user.click(within(desktopPanel).getByRole("button", { name: "All" }));
+      expect(desktopPanel).toHaveTextContent("All 2 LPs");
+      expect(desktopPanel).toHaveTextContent("Inspecting LP 2");
+      expect(within(desktopPanel).getByRole("heading", { level: 2 })).toHaveTextContent(
+        "Panty & Stocking OST",
+      );
+      expect(within(desktopPanel).getByRole("heading", { level: 2 })).not.toHaveTextContent(
+        "Clear Purple",
+      );
+      expect(mobileSheet).toHaveTextContent("All 2 LPs");
+      expect(mobileSheet).toHaveTextContent("Inspecting LP 2");
+      expect(mobileSheet).toHaveTextContent("Panty & Stocking OST");
+      expect(mobileSheet).not.toHaveTextContent("Clear Purple");
+      expect(disc1El).toHaveAttribute("data-disc-layer", "foreground");
+
+      // Switching back to LP 1 inside the mobile sheet restores individual disc headers on both focused views
       await user.click(mobileSheet.querySelector('[data-tracklist-lp="0"]')!);
-      expect(desktopPanel).toHaveTextContent("Clear Pink");
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(within(desktopPanel).getByRole("heading", { level: 2 })).toHaveTextContent(
+        "Clear Pink",
+      );
       expect(desktopPanel).toHaveTextContent("Theme Alpha");
+      expect(mobileSheet).toHaveTextContent("LP 1");
+      expect(mobileSheet).toHaveTextContent("Clear Pink");
       expect(mobileSheet).toHaveTextContent("Theme Alpha");
 
       // Escape tucks the focused disc back and restores chrome before navigating away

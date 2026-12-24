@@ -1743,18 +1743,34 @@ export function ReleaseDetailPage({
                             />
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                              <span className="shrink-0">LP {shownDiscIdx + 1}</span>
-                              {shownSidesLabel && (
-                                <span className="shrink-0">· Side {shownSidesLabel}</span>
-                              )}
-                              <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
-                                · {heroItem?.title ?? activeDetail.title}
-                              </span>
-                            </div>
-                            <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
-                              {shownDisc.label}
-                            </div>
+                            {showAllTracks ? (
+                              <>
+                                <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                                  <span className="shrink-0">All {pressing.discs.length} LPs</span>
+                                  <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
+                                    · Inspecting LP {shownDiscIdx + 1}
+                                  </span>
+                                </div>
+                                <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
+                                  {heroItem?.title ?? activeDetail.title}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                                  <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                                  {shownSidesLabel && (
+                                    <span className="shrink-0">· Side {shownSidesLabel}</span>
+                                  )}
+                                  <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
+                                    · {heroItem?.title ?? activeDetail.title}
+                                  </span>
+                                </div>
+                                <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
+                                  {shownDisc.label}
+                                </div>
+                              </>
+                            )}
                           </div>
                         </div>
                         {mobileCloseButton}
@@ -1836,19 +1852,35 @@ export function ReleaseDetailPage({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
-                        <span>
-                          LP {shownDiscIdx + 1} of {pressing.discs.length}
-                        </span>
-                        {shownSidesLabel && (
-                          <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
-                            Side {shownSidesLabel}
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
-                        {shownDisc.label}
-                      </h2>
+                      {showAllTracks && pressing.discs.length > 1 ? (
+                        <>
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+                            <span>All {pressing.discs.length} LPs</span>
+                            <span className="rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.28)] px-1.5 py-px text-[9px] text-[rgba(246,241,232,0.72)]">
+                              Inspecting LP {shownDiscIdx + 1}
+                            </span>
+                          </div>
+                          <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
+                            {heroItem.title}
+                          </h2>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
+                            <span>
+                              LP {shownDiscIdx + 1} of {pressing.discs.length}
+                            </span>
+                            {shownSidesLabel && (
+                              <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
+                                Side {shownSidesLabel}
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
+                            {shownDisc.label}
+                          </h2>
+                        </>
+                      )}
                     </div>
                   </div>
 
