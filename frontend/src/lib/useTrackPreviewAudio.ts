@@ -83,9 +83,15 @@ const FADE_OUT_PAUSE_MS = 280;
 const FADE_OUT_SWITCH_MS = 260;
 const FADE_OUT_STOP_MS = 320;
 const END_TAIL_FADE_SECONDS = 1.2;
+const BG_FADE_STEP_MS = 32;
+const BG_INITIAL_FADE_IN_VOLUME = 0.05;
 
 const detachedFadeCleanups = new Map<HTMLAudioElement, () => void>();
 let activeInstanceStop: (() => void) | null = null;
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden === true;
+}
 
 function nowMs(): number {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -141,15 +147,21 @@ function animateAudioVolume(
   durationMs: number,
   options: { easeOut?: boolean; onDone?: () => void } = {},
 ): () => void {
-  const startVol = clampVolume(from);
+  const rawStartVol = clampVolume(from);
   const targetVol = clampVolume(to);
+  const isFadeIn = targetVol > rawStartVol;
+  const startVol =
+    isDocumentHidden() && isFadeIn && rawStartVol < BG_INITIAL_FADE_IN_VOLUME
+      ? Math.min(targetVol, BG_INITIAL_FADE_IN_VOLUME)
+      : rawStartVol;
+  const hasRaf = typeof requestAnimationFrame !== "undefined";
+  const hasWindow = typeof window !== "undefined";
   let cancelled = false;
-  let rafId: number | null = null;
 
   if (
     durationMs <= 0 ||
     Math.abs(targetVol - startVol) < 0.001 ||
-    typeof requestAnimationFrame === "undefined"
+    (!hasRaf && !hasWindow)
   ) {
     setSafeVolume(audio, targetVol);
     options.onDone?.();
@@ -158,31 +170,127 @@ function animateAudioVolume(
     };
   }
 
+  const canAttachAudioEvents =
+    typeof audio.addEventListener === "function" &&
+    typeof audio.removeEventListener === "function";
+  const canAttachDocEvents =
+    typeof document !== "undefined" &&
+    typeof document.addEventListener === "function";
+
   const startTime = nowMs();
-  setSafeVolume(audio, startVol);
+  let finished = false;
+  let rafId: number | null = null;
+  let timerId: number | null = null;
+  let timeupdateAttached = false;
+  let visibilityAttached = false;
 
-  const step = () => {
-    if (cancelled) return;
-    const elapsed = Math.max(0, nowMs() - startTime);
-    const rawT = Math.min(1, elapsed / durationMs);
-    const eased = options.easeOut ? 1 - (1 - rawT) * (1 - rawT) : rawT;
-    setSafeVolume(audio, startVol + (targetVol - startVol) * eased);
-    if (rawT < 1) {
-      rafId = requestAnimationFrame(step);
-    } else {
-      rafId = null;
-      options.onDone?.();
-    }
-  };
-
-  rafId = requestAnimationFrame(step);
-
-  return () => {
-    cancelled = true;
+  const clearScheduled = () => {
     if (rafId !== null && typeof cancelAnimationFrame !== "undefined") {
       cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (timerId !== null && hasWindow) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const onTimeUpdate = () => {
+    if (cancelled || finished || !isDocumentHidden()) return;
+    step();
+  };
+
+  const detachTimeupdate = () => {
+    if (timeupdateAttached && canAttachAudioEvents) {
+      audio.removeEventListener("timeupdate", onTimeUpdate);
+      timeupdateAttached = false;
+    }
+  };
+
+  const attachTimeupdate = () => {
+    if (!timeupdateAttached && canAttachAudioEvents) {
+      audio.addEventListener("timeupdate", onTimeUpdate);
+      timeupdateAttached = true;
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (cancelled || finished) return;
+    step();
+  };
+
+  const cleanupListeners = () => {
+    clearScheduled();
+    detachTimeupdate();
+    if (
+      visibilityAttached &&
+      typeof document !== "undefined" &&
+      typeof document.removeEventListener === "function"
+    ) {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      visibilityAttached = false;
+    }
+  };
+
+  const finish = () => {
+    if (cancelled || finished) return;
+    finished = true;
+    cleanupListeners();
+    setSafeVolume(audio, targetVol);
+    options.onDone?.();
+  };
+
+  const scheduleNext = () => {
+    if (cancelled || finished) return;
+    clearScheduled();
+    const hidden = isDocumentHidden();
+    if (hidden || !hasRaf) {
+      if (hidden) {
+        attachTimeupdate();
+      } else {
+        detachTimeupdate();
+      }
+      if (hasWindow) {
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          step();
+        }, BG_FADE_STEP_MS);
+      } else {
+        finish();
+      }
+    } else {
+      detachTimeupdate();
+      rafId = requestAnimationFrame(step);
+    }
+  };
+
+  const step = () => {
+    if (cancelled || finished) return;
+    const elapsed = Math.max(0, nowMs() - startTime);
+    const rawT = Math.min(1, elapsed / durationMs);
+    const eased = options.easeOut ? 1 - (1 - rawT) * (1 - rawT) : rawT;
+    let nextVol = startVol + (targetVol - startVol) * eased;
+    if (isDocumentHidden() && isFadeIn && nextVol < BG_INITIAL_FADE_IN_VOLUME) {
+      nextVol = Math.min(targetVol, BG_INITIAL_FADE_IN_VOLUME);
+    }
+    setSafeVolume(audio, nextVol);
+    if (rawT < 1) {
+      scheduleNext();
+    } else {
+      finish();
+    }
+  };
+
+  setSafeVolume(audio, startVol);
+  if (canAttachDocEvents) {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    visibilityAttached = true;
+  }
+  scheduleNext();
+
+  return () => {
+    cancelled = true;
+    cleanupListeners();
   };
 }
 
@@ -477,24 +585,31 @@ export function useTrackPreviewAudio(
       setIsLoading(true);
       setIsPlaying(false);
       onAutoAdvanceStartRef.current?.(next.key);
-      setSafeVolume(audio, 0);
+      const hidden = isDocumentHidden();
+      setSafeVolume(audio, hidden ? BG_INITIAL_FADE_IN_VOLUME : 0);
       audio.src = cleanNextUrl;
 
-      const gapMs = prefersReducedMotion()
-        ? 0
-        : (autoAdvanceGapMsRef.current ?? AUTO_ADVANCE_GAP_MS);
-      if (typeof window !== "undefined") {
+      const startNextPlayback = () => {
+        if (audioRef.current !== audio || activeKeyRef.current !== next.key) return;
+        const p = audio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (audioRef.current === audio && activeKeyRef.current === next.key) {
+              stopRef.current(true);
+            }
+          });
+        }
+      };
+
+      if (hidden) {
+        startNextPlayback();
+      } else if (typeof window !== "undefined") {
+        const gapMs = prefersReducedMotion()
+          ? 0
+          : (autoAdvanceGapMsRef.current ?? AUTO_ADVANCE_GAP_MS);
         autoAdvanceTimerRef.current = window.setTimeout(() => {
           autoAdvanceTimerRef.current = null;
-          if (audioRef.current !== audio || activeKeyRef.current !== next.key) return;
-          const p = audio.play();
-          if (p && typeof p.catch === "function") {
-            p.catch(() => {
-              if (audioRef.current === audio && activeKeyRef.current === next.key) {
-                stopRef.current(true);
-              }
-            });
-          }
+          startNextPlayback();
         }, gapMs);
       }
     });
