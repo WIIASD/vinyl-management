@@ -82,6 +82,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 | `15` | Floating `↑ Top` button (`> 320px` scroll; hidden while detail overlay is open) |
 | `20` | `Layout` overlay scroll container & `#heroCover` |
 | `30` | Global header, active foreground vinyl disc, unavailable-preview tooltip |
+| `35` | In-app website restock notification toast stack |
 | `40` | `WantlistDrawer` slide-over |
 | `50` | Modals (`ConfirmDialog`, `CoverAuditModal`, `CoverPickerModal`, `ReleasePickerModal`, `SeriesManagerModal`) |
 | `55` | Mobile filter popover scrim (`.filter-popover-backdrop`) |
@@ -155,7 +156,7 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 
 - **Portfolio (`StatsPage`):** Flat hairline KPI rule strip (`Releases`, `Cost Basis`, `Market Value`, `Net Return`), brass collection value curve, editorial return ledger + genre/retailer/year breakdowns.
 - **Purchases (`PurchasesPage`):** Hairline KPI strip, sliding brass underline sub-tabs (`Receipt Intake`, `Pre-Orders & Unassigned`, `Triage`). Dropzone & bundle match review cards sit on `#1d1915`; verified orders, pre-orders, and triage queues sit flat on hairline rows.
-- **Wantlist (`WantlistPage` + `WantlistDrawer`):** Clean editorial ledger (never on walnut planks), hairline KPI strip, quiet sage left-accented alert bar, sliding filter tabs (`All`, `Target Hits`, `Grails`, `In Stock`), and slide-over `#1d1915` Watch Drawer. Uses **`Tracked Low` / `Tracked High`** terminology: badges and `new_low` alerts require `>= 2` priced observations and a real downward spread (`>= $2.00` or `>= 5%`), displaying range and `tracking_since` / observation-count context.
+- **Wantlist (`WantlistPage` + `WantlistDrawer`):** Clean editorial ledger (never on walnut planks), hairline KPI strip, quiet sage left-accented alert bar, sliding filter tabs (`All`, `Target Hits`, `Grails`, `In Stock`), and slide-over `#1d1915` Watch Drawer. Defaults to **restock-only alerts (`0 → 1+`)** (configurable in Settings via `wantlist_restock_only_alerts`) with live background polling, a zero-blur bottom-corner in-app toast stack (`z-[35]`), and opt-in browser Web Notifications (with a Test button). Uses **`Tracked Low` / `Tracked High`** terminology: badges and `new_low` alerts require `>= 2` priced observations and a real downward spread (`>= $2.00` or `>= 5%`), displaying range and `tracking_since` / observation-count context.
 - **Settings & Modals:** Flat hairline-ruled configuration sections including **Track Previews (30s iTunes)** curation and **Static Showcase Export** status/manual rebuild (when `SHOWCASE_EXPORT_DIR` is configured). Modals (`CoverAuditModal`, `CoverPickerModal`, `SeriesManagerModal`, `ReleasePickerModal`, `ConfirmDialog`) share `#1d1915` rectangular surfaces, `1px` borders, and brass primary CTAs.
 
 ---

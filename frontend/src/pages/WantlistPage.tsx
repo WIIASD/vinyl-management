@@ -1,5 +1,7 @@
 import {
   Bell,
+  BellOff,
+  BellRing,
   CheckCheck,
   ExternalLink,
   Flame,
@@ -11,12 +13,20 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverArt } from "../components/CoverArt";
 import { WantlistDrawer } from "../components/WantlistDrawer";
 import { api } from "../lib/api";
 import { formatPct, formatRelativeTime, formatUsd } from "../lib/format";
+import {
+  getBrowserNotificationPermission,
+  getBrowserNotificationsEnabled,
+  isBrowserNotificationSupported,
+  requestBrowserNotificationPermission,
+  sendTestBrowserRestockNotification,
+  setBrowserNotificationsEnabled,
+} from "../lib/restockNotifications";
 import {
   formatTrackedLowTooltip,
   type WantlistItemWithTracking,
@@ -33,6 +43,9 @@ interface WantlistPageProps {
   alerts: WantlistAlertRecord[];
   monitorStatus: WantlistMonitorStatus | null;
   discogsConfigured: boolean;
+  focusReleaseId?: number | null;
+  onConsumeFocusReleaseId?: () => void;
+  onTestRestockToast?: () => void;
   onRefresh: () => void;
   onRefreshAllPrices: (opts?: { silent?: boolean; only_unpriced?: boolean }) => void;
 }
@@ -103,6 +116,9 @@ export function WantlistPage({
   alerts,
   monitorStatus,
   discogsConfigured,
+  focusReleaseId,
+  onConsumeFocusReleaseId,
+  onTestRestockToast,
   onRefresh,
   onRefreshAllPrices,
 }: WantlistPageProps) {
@@ -116,6 +132,45 @@ export function WantlistPage({
   const [checkingId, setCheckingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const browserNotifSupported = isBrowserNotificationSupported();
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">(
+    () => getBrowserNotificationPermission(),
+  );
+  const [notifEnabled, setNotifEnabled] = useState<boolean>(() =>
+    getBrowserNotificationsEnabled(),
+  );
+
+  useEffect(() => {
+    if (focusReleaseId != null) {
+      setSelectedId(focusReleaseId);
+      onConsumeFocusReleaseId?.();
+    }
+  }, [focusReleaseId, onConsumeFocusReleaseId]);
+
+  const handleToggleBrowserAlerts = async () => {
+    if (notifEnabled) {
+      setBrowserNotificationsEnabled(false);
+      setNotifEnabled(false);
+      return;
+    }
+    let perm = getBrowserNotificationPermission();
+    if (perm !== "granted") {
+      perm = await requestBrowserNotificationPermission();
+    }
+    setNotifPermission(perm);
+    if (perm === "granted") {
+      setBrowserNotificationsEnabled(true);
+      setNotifEnabled(true);
+    } else {
+      setBrowserNotificationsEnabled(false);
+      setNotifEnabled(false);
+    }
+  };
+
+  const handleTestBrowserAlerts = () => {
+    sendTestBrowserRestockNotification(() => onTestRestockToast?.());
+    onTestRestockToast?.();
+  };
 
   const handleCloseDrawer = useCallback(() => setSelectedId(null), []);
 
@@ -128,6 +183,11 @@ export function WantlistPage({
   const activeAlerts = useMemo(
     () => alerts.filter((a) => !a.acknowledged),
     [alerts],
+  );
+  const allActiveRestocks = useMemo(
+    () =>
+      activeAlerts.length > 0 && activeAlerts.every((a) => a.alert_type === "back_in_stock"),
+    [activeAlerts],
   );
 
   const styles = useMemo(() => {
@@ -306,15 +366,58 @@ export function WantlistPage({
               {formatRelativeTime(monitorStatus?.last_checked_at)}
             </div>
           </div>
-          <button
-            type="button"
-            disabled={running || !discogsConfigured}
-            onClick={() => onRefreshAllPrices({ silent: false })}
-            className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
-            {running ? `Checking ${pct}%` : "Refresh Prices"}
-          </button>
+          <div className="mt-2 flex flex-col gap-1.5">
+            <button
+              type="button"
+              disabled={running || !discogsConfigured}
+              onClick={() => onRefreshAllPrices({ silent: false })}
+              className="inline-flex items-center justify-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
+              {running ? `Checking ${pct}%` : "Refresh Prices"}
+            </button>
+            {browserNotifSupported &&
+              (notifPermission === "denied" ? (
+                <button
+                  type="button"
+                  disabled
+                  title="Browser notifications are blocked in your site settings."
+                  className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.1] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-dim opacity-70"
+                >
+                  <BellOff className="h-3 w-3" />
+                  Browser Alerts Blocked
+                </button>
+              ) : notifEnabled ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleBrowserAlerts}
+                    aria-label="Browser Alerts: On"
+                    title="Browser alerts are on — click to turn off"
+                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-gain/40 bg-gain/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-gain transition hover:bg-gain/15"
+                  >
+                    <BellRing className="h-3 w-3 shrink-0" />
+                    <span>Alerts: On</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTestBrowserAlerts}
+                    className="shrink-0 rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
+                  >
+                    Test
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleToggleBrowserAlerts}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
+                >
+                  <Bell className="h-3 w-3" />
+                  Enable Browser Alerts
+                </button>
+              ))}
+          </div>
         </div>
       </div>
 
@@ -335,13 +438,13 @@ export function WantlistPage({
         </div>
       )}
 
-      {/* Quiet sage left-accented Active Deal Alerts */}
+      {/* Quiet sage left-accented Active / Restock Alerts */}
       {activeAlerts.length > 0 && (
         <section className="border-y border-gain/25 border-l-2 border-l-gain bg-surface/65 px-4 py-3.5">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
               <Bell className="h-4 w-4 text-gain" />
-              Active Deal Alerts ({activeAlerts.length})
+              {allActiveRestocks ? "Restock Alerts" : "Active Alerts"} ({activeAlerts.length})
             </h2>
             <button
               type="button"
@@ -369,9 +472,16 @@ export function WantlistPage({
                   >
                     {al.title}
                   </button>
-                  <span className="ml-2 font-mono text-gain tabular-nums">
-                    {formatUsd(al.new_price)}
-                  </span>
+                  {al.alert_type === "back_in_stock" && (
+                    <span className="ml-2 font-mono text-[#89b4c4] tabular-nums">
+                      {al.num_for_sale !== null ? `${al.num_for_sale} listed` : "Back in stock"}
+                    </span>
+                  )}
+                  {al.new_price !== null && (
+                    <span className="ml-2 font-mono text-gain tabular-nums">
+                      {formatUsd(al.new_price)}
+                    </span>
+                  )}
                   {al.old_price !== null && (
                     <span className="ml-1 font-mono text-dim tabular-nums">
                       (was {formatUsd(al.old_price)})

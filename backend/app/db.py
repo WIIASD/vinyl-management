@@ -24,6 +24,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "rolling_batch_size": 20,
     "scheduler_enabled": True,
     "wantlist_monitor_enabled": True,
+    "wantlist_restock_only_alerts": True,
     "wantlist_high_interval_minutes": 5,
     "wantlist_normal_interval_minutes": 30,
     "wantlist_drop_pct_threshold": 15.0,
