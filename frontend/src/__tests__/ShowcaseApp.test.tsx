@@ -1027,7 +1027,7 @@ describe("ShowcaseApp", () => {
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 
-  it("runs reverse puck-to-NowPlayingBar handoff when returning to the playing album and settles with zero stuck puck", async () => {
+  it("runs reverse puck handoff into auto-focused playing disc on return without flashing NowPlayingBar", async () => {
     class MockAudio {
       static instances: MockAudio[] = [];
       src = "";
@@ -1136,30 +1136,48 @@ describe("ShowcaseApp", () => {
         "open",
       );
 
-      // Navigate back into playing Album A -> reverse puck flight & strip dock-in unfurl
+      // Navigate back into playing Album A -> reverse puck flight without flashing NowPlayingBar, then auto-focus LP 1
       await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
       expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
       const returningPuck = screen.getByTestId("floating-vinyl-puck");
       expect(returningPuck).toHaveAttribute("data-state", "returning");
       expect(returningPuck).toHaveAttribute("data-handoff", "reverse");
-      const stageBar = screen.getByTestId("now-playing-bar-stage");
-      expect(stageBar.closest(".now-playing-collapse")).toHaveAttribute(
-        "data-handoff-receiving",
-        "true",
-      );
-      expect(stageBar.parentElement).toHaveClass("now-playing-dock-in");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
 
       // Wait for safety timer / animation finish to settle cleanly with zero stuck puck
       await waitFor(
         () => expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
         { timeout: 1500 },
       );
-      expect(stageBar.closest(".now-playing-collapse")).toHaveAttribute("data-state", "open");
-      expect(stageBar.closest(".now-playing-collapse")).not.toHaveAttribute(
-        "data-handoff-receiving",
+
+      // Playing LP 1 automatically pulls out into foreground focus with its sides visible
+      const focusPanel = await screen.findByTestId("disc-focus-panel", undefined, {
+        timeout: 2000,
+      });
+      expect(focusPanel).toHaveTextContent("LP 1 of 2");
+      expect(focusPanel).toHaveTextContent("Side A");
+      expect(focusPanel).toHaveTextContent("Lumiere");
+      expect(document.querySelector('[data-disc-idx="0"]')).toHaveClass("is-focused");
+      // Finish stubbed WAAPI beat-1 animations so is-front promotes cleanly in jsdom
+      act(() => {
+        for (const finish of animFinishers.splice(0)) finish();
+      });
+      expect(document.querySelector('[data-disc-idx="0"]')).toHaveClass("is-front", "is-focused");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+
+      // Putting the disc back reveals NowPlayingBar without re-triggering auto-focus
+      await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
+      await waitFor(() =>
+        expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
       );
-      expect(stageBar.parentElement).not.toHaveClass("now-playing-dock-in");
-      expect(stageBar.parentElement).not.toHaveClass("now-playing-pop-in");
+      expect(await screen.findByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+
+      await act(async () => {
+        await new Promise((r) => window.setTimeout(r, 900));
+      });
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+
       const realErrors = consoleErrorSpy.mock.calls.filter(
         (args) => !String(args[0] ?? "").includes("HTMLCanvasElement.prototype.getContext"),
       );
@@ -1167,6 +1185,185 @@ describe("ShowcaseApp", () => {
     } finally {
       Element.prototype.animate = originalAnimate;
       HTMLElement.prototype.getBoundingClientRect = originalGetRect;
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it("auto-focuses Side B face when returning to an album playing a Side B track", async () => {
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      emit(evt: string) {
+        if (evt === "ended") this.paused = true;
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const sideBData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          track_titles: ["Lumiere", "Nocturne", "Canvas"],
+          tracklist: [
+            { position: "A1", title: "Lumiere", duration: "3:45", type: "track" },
+            {
+              position: "B1",
+              title: "Nocturne",
+              duration: "3:20",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/nocturne.m4a",
+            },
+            { position: "C1", title: "Canvas", duration: "4:12", type: "track" },
+          ],
+        },
+        MOCK_DATA.items[1],
+      ],
+    };
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => sideBData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Nocturne" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      expect(await screen.findByTestId("floating-vinyl-puck")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+
+      const focusPanel = await screen.findByTestId("disc-focus-panel", undefined, {
+        timeout: 2000,
+      });
+      expect(focusPanel).toHaveTextContent("LP 1 of 2");
+      expect(focusPanel).toHaveTextContent("Side B");
+      expect(focusPanel).toHaveTextContent("Nocturne");
+      expect(
+        container.querySelector('[data-disc-idx="0"] .vinyl-disc-flipper'),
+      ).toHaveAttribute("data-disc-face", "back");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it("cancels pending auto-focus when the user manually selects another disc on entry", async () => {
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      emit(evt: string) {
+        if (evt === "ended") this.paused = true;
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      expect(await screen.findByTestId("floating-vinyl-puck")).toBeInTheDocument();
+
+      // Re-enter and immediately select LP 2 manually before auto-focus fires
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      const lp2Swatch = container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]');
+      expect(lp2Swatch).not.toBeNull();
+      await user.click(lp2Swatch!);
+
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      expect(focusPanel).toHaveTextContent("LP 2 of 2");
+      expect(await screen.findByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+
+      // Wait past auto-focus delay: LP 2 must remain focused (no snap back to LP 1)
+      await act(async () => {
+        await new Promise((r) => window.setTimeout(r, 900));
+      });
+      expect(screen.getByTestId("disc-focus-panel")).toHaveTextContent("LP 2 of 2");
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+    } finally {
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
