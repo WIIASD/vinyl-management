@@ -2255,6 +2255,17 @@ export function VinylDiscSvg({
               stroke={mini ? "rgba(255,255,255,0.22)" : "rgba(18,14,10,0.26)"}
               strokeWidth={mini ? 1.5 : 0.75}
             />
+            {mini && isBackFace && (
+              <circle
+                cx={c}
+                cy={c}
+                r={labelR * 0.56}
+                fill="none"
+                stroke={labelInk(0.5)}
+                strokeWidth={1.3}
+                data-mini-back-ring="true"
+              />
+            )}
             {!mini && (
               <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
                 {/* Pressed label lip & double concentric hairline recess rings */}

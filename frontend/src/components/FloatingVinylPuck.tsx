@@ -1,15 +1,21 @@
 import { Loader2, Pause, Play, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import type {
   NowPlayingHandoff,
   NowPlayingMeta,
   TrackPreviewState,
 } from "../lib/useTrackPreviewAudio";
+import type { DiscFace } from "../lib/vinylPressing";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 
 const RING_RADIUS = 26.5;
 const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const FLIP_PHASE_MS = 340;
+const SWAP_OUT_MS = 240;
+const SWAP_IN_MS = 300;
+const ANIM_SAFETY_BUFFER_MS = 80;
 
 function clampScale(value: number): number {
   if (!Number.isFinite(value)) return 1;
@@ -151,8 +157,17 @@ export function FloatingVinylPuck({
   const activeMeta = (open || activeReturn) && meta ? meta : lastMetaRef.current;
   const isRendered = Boolean((mounted || activeReturn) && activeMeta);
 
+  const [displayedMeta, setDisplayedMeta] = useState<NowPlayingMeta | null>(() => activeMeta);
+  const [discTransitionKind, setDiscTransitionKind] = useState<"none" | "flip" | "swap">("none");
+
   const animRef = useRef<HTMLDivElement>(null);
   const handoffAnimRef = useRef<Animation | null>(null);
+  const discMotionRef = useRef<HTMLSpanElement | null>(null);
+  const discAnimRef = useRef<Animation | null>(null);
+  const discTimerRef = useRef<number | null>(null);
+  const transitionTokenRef = useRef(0);
+  const prevOpenRef = useRef(open);
+  const prevMetaKeyRef = useRef<{ releaseId: number; discIdx: number; face: DiscFace } | null>(null);
   const [usedHandoff, setUsedHandoff] = useState(false);
   const wasOpenRef = useRef(false);
   const consumeHandoffRef = useRef(consumeHandoff);
@@ -162,13 +177,218 @@ export function FloatingVinylPuck({
   const activeDiscIdxRef = useRef<number | undefined>(activeMeta?.discIdx);
   activeDiscIdxRef.current = activeMeta?.discIdx;
 
+  const cancelDiscTransition = useCallback(() => {
+    transitionTokenRef.current += 1;
+    if (discTimerRef.current !== null) {
+      window.clearTimeout(discTimerRef.current);
+      discTimerRef.current = null;
+    }
+    const anim = discAnimRef.current;
+    if (anim) {
+      discAnimRef.current = null;
+      anim.onfinish = null;
+      anim.cancel();
+    }
+    const motionEl = discMotionRef.current;
+    if (motionEl) {
+      motionEl.style.transform = "";
+      motionEl.style.opacity = "";
+    }
+    setDiscTransitionKind("none");
+  }, []);
+
   useEffect(
     () => () => {
       handoffAnimRef.current?.cancel();
       handoffAnimRef.current = null;
+      transitionTokenRef.current += 1;
+      if (discTimerRef.current !== null) {
+        window.clearTimeout(discTimerRef.current);
+        discTimerRef.current = null;
+      }
+      const anim = discAnimRef.current;
+      if (anim) {
+        discAnimRef.current = null;
+        anim.onfinish = null;
+        anim.cancel();
+      }
+      const motionEl = discMotionRef.current;
+      if (motionEl) {
+        motionEl.style.transform = "";
+        motionEl.style.opacity = "";
+      }
     },
     [],
   );
+
+  useLayoutEffect(() => {
+    if (!open || activeReturn || !meta) {
+      cancelDiscTransition();
+      setDisplayedMeta(activeMeta);
+      prevOpenRef.current = open;
+      prevMetaKeyRef.current = meta
+        ? { releaseId: meta.releaseId, discIdx: meta.discIdx, face: meta.face }
+        : null;
+      return;
+    }
+
+    if (!prevOpenRef.current) {
+      cancelDiscTransition();
+      setDisplayedMeta(meta);
+      prevOpenRef.current = true;
+      prevMetaKeyRef.current = {
+        releaseId: meta.releaseId,
+        discIdx: meta.discIdx,
+        face: meta.face,
+      };
+      return;
+    }
+
+    const prev = prevMetaKeyRef.current;
+    prevMetaKeyRef.current = {
+      releaseId: meta.releaseId,
+      discIdx: meta.discIdx,
+      face: meta.face,
+    };
+
+    const kind: "none" | "flip" | "swap" =
+      prev &&
+      prev.releaseId === meta.releaseId &&
+      prev.discIdx === meta.discIdx &&
+      prev.face !== meta.face
+        ? "flip"
+        : prev && (prev.releaseId !== meta.releaseId || prev.discIdx !== meta.discIdx)
+          ? "swap"
+          : "none";
+
+    if (kind === "none") {
+      if (discAnimRef.current === null) {
+        setDisplayedMeta(meta);
+      }
+      return;
+    }
+
+    const motionEl = discMotionRef.current;
+    if (prefersReducedMotion() || !motionEl || typeof motionEl.animate !== "function") {
+      cancelDiscTransition();
+      setDisplayedMeta(meta);
+      return;
+    }
+
+    cancelDiscTransition();
+    const token = ++transitionTokenRef.current;
+    const targetMeta = meta;
+    setDiscTransitionKind(kind);
+
+    let p1Keyframes: Keyframe[];
+    let p1Options: KeyframeAnimationOptions;
+    let p1Duration: number;
+    let p2Keyframes: Keyframe[];
+    let p2Options: KeyframeAnimationOptions;
+    let p2Duration: number;
+
+    if (kind === "flip") {
+      const dir = targetMeta.face === "back" ? 1 : -1;
+      p1Duration = FLIP_PHASE_MS;
+      p2Duration = FLIP_PHASE_MS;
+      p1Keyframes = [
+        { transform: "rotateY(0deg)" },
+        { transform: `rotateY(${dir * 90}deg)` },
+      ];
+      p1Options = {
+        duration: p1Duration,
+        easing: "cubic-bezier(0.42, 0, 1, 1)",
+        fill: "forwards",
+      };
+      p2Keyframes = [
+        { transform: `rotateY(${-dir * 90}deg)` },
+        { transform: "rotateY(0deg)" },
+      ];
+      p2Options = {
+        duration: p2Duration,
+        easing: "cubic-bezier(0, 0, 0.58, 1)",
+        fill: "forwards",
+      };
+    } else {
+      const dir =
+        prev &&
+        prev.releaseId === targetMeta.releaseId &&
+        targetMeta.discIdx < prev.discIdx
+          ? -1
+          : 1;
+      p1Duration = SWAP_OUT_MS;
+      p2Duration = SWAP_IN_MS;
+      p1Keyframes = [
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+        { transform: `translate3d(${-dir * 110}%, 0, 0) scale(0.86)`, opacity: 0 },
+      ];
+      p1Options = {
+        duration: p1Duration,
+        easing: "cubic-bezier(0.4, 0, 1, 1)",
+        fill: "forwards",
+      };
+      p2Keyframes = [
+        { transform: `translate3d(${dir * 110}%, 0, 0) scale(0.86)`, opacity: 0 },
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+      ];
+      p2Options = {
+        duration: p2Duration,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards",
+      };
+    }
+
+    let p1Done = false;
+    const p1 = motionEl.animate(p1Keyframes, p1Options);
+    discAnimRef.current = p1;
+
+    const finishPhase1 = () => {
+      if (p1Done || transitionTokenRef.current !== token) return;
+      p1Done = true;
+      if (discTimerRef.current !== null) {
+        window.clearTimeout(discTimerRef.current);
+        discTimerRef.current = null;
+      }
+
+      flushSync(() => setDisplayedMeta(targetMeta));
+
+      // Start Phase 2 BEFORE cancelling Phase 1 so the disc never blinks at the midpoint.
+      let p2Done = false;
+      const p2 = motionEl.animate(p2Keyframes, p2Options);
+      discAnimRef.current = p2;
+      p1.onfinish = null;
+      p1.cancel();
+
+      const finishPhase2 = () => {
+        if (p2Done || transitionTokenRef.current !== token) return;
+        p2Done = true;
+        if (discTimerRef.current !== null) {
+          window.clearTimeout(discTimerRef.current);
+          discTimerRef.current = null;
+        }
+        motionEl.style.transform = "";
+        motionEl.style.opacity = "";
+        p2.onfinish = null;
+        p2.cancel();
+        if (discAnimRef.current === p2) {
+          discAnimRef.current = null;
+        }
+        setDiscTransitionKind("none");
+      };
+
+      p2.onfinish = finishPhase2;
+      discTimerRef.current = window.setTimeout(
+        finishPhase2,
+        p2Duration + ANIM_SAFETY_BUFFER_MS,
+      );
+    };
+
+    p1.onfinish = finishPhase1;
+    discTimerRef.current = window.setTimeout(
+      finishPhase1,
+      p1Duration + ANIM_SAFETY_BUFFER_MS,
+    );
+  }, [open, activeReturn, meta, activeMeta, cancelDiscTransition]);
 
   useLayoutEffect(() => {
     if (!isRendered) {
@@ -341,6 +561,7 @@ export function FloatingVinylPuck({
     return null;
   }
 
+  const shownMeta = displayedMeta ?? activeMeta;
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const clampedProgress = Math.min(
@@ -362,6 +583,7 @@ export function FloatingVinylPuck({
         data-testid="floating-vinyl-puck"
         data-playing-release={activeMeta.releaseId}
         data-playing-disc={activeMeta.discIdx}
+        data-playing-face={activeMeta.face}
         data-puck-state={preview.isPlaying ? "playing" : "paused"}
         data-state={activeReturn ? "returning" : standardExiting ? "exiting" : "open"}
         data-handoff={activeReturn ? "reverse" : usedHandoff ? "true" : undefined}
@@ -405,16 +627,33 @@ export function FloatingVinylPuck({
           </svg>
 
           <span
-            data-spin-state={preview.isPlaying ? "running" : "paused"}
-            className="now-playing-mini-spin h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+            data-testid="floating-puck-disc-viewport"
+            style={{ perspective: "240px" }}
+            className={`relative block h-full w-full rounded-full ${discTransitionKind === "swap" ? "overflow-hidden" : "overflow-visible"}`}
           >
-            <VinylDiscSvg
-              disc={activeMeta.disc}
-              uid={`floating-puck-${activeMeta.releaseId}-${activeMeta.discIdx}`}
-              patternSeed={`${activeMeta.releaseId}-${activeMeta.discIdx}`}
-              coverSrc={activeMeta.coverSrc}
-              mini
-            />
+            <span
+              ref={discMotionRef}
+              data-testid="floating-puck-disc-motion"
+              data-disc-transition={discTransitionKind}
+              data-displayed-disc={shownMeta.discIdx}
+              data-displayed-face={shownMeta.face}
+              className="block h-full w-full will-change-transform"
+            >
+              <span
+                data-spin-state={preview.isPlaying ? "running" : "paused"}
+                className="now-playing-mini-spin block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+              >
+                <VinylDiscSvg
+                  disc={shownMeta.disc}
+                  uid={`floating-puck-${shownMeta.releaseId}-${shownMeta.discIdx}`}
+                  patternSeed={`${shownMeta.releaseId}-${shownMeta.discIdx}`}
+                  coverSrc={shownMeta.coverSrc}
+                  sideLabel={shownMeta.sideLabel}
+                  isBackFace={shownMeta.face === "back"}
+                  mini
+                />
+              </span>
+            </span>
           </span>
 
           <span
