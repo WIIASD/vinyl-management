@@ -726,6 +726,9 @@ export function VinylDiscSvg({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const isBackFaceRef = useRef(isBackFace);
+  isBackFaceRef.current = isBackFace;
+  const prevReducedBackFaceRef = useRef(isBackFace);
 
   // Non-blocking cache-first async Web Worker textures (canvasSupported is false in jsdom -> SVG fallback stays intact)
   const canvasSupported = canRenderCanvasTextures();
@@ -823,7 +826,8 @@ export function VinylDiscSvg({
 
     const size = canvas.width || 384;
     if (prefersReducedMotion()) {
-      renderStaticLiquidFrame(ctx, size, seed, disc);
+      prevReducedBackFaceRef.current = isBackFaceRef.current;
+      renderStaticLiquidFrame(ctx, size, seed, disc, isBackFaceRef.current);
       return;
     }
 
@@ -874,6 +878,25 @@ export function VinylDiscSvg({
       handle.release();
     };
   }, [isLiveLiquid, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
+
+  useEffect(() => {
+    if (!isLiveLiquid || !prefersReducedMotion()) {
+      prevReducedBackFaceRef.current = isBackFace;
+      return;
+    }
+    if (prevReducedBackFaceRef.current === isBackFace) return;
+    prevReducedBackFaceRef.current = isBackFace;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) return;
+    renderStaticLiquidFrame(ctx, canvas.width || 384, seed, disc, isBackFace);
+  }, [isLiveLiquid, isBackFace, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
 
   const procedural = useMemo<ProceduralData>(() => {
     // Skip heavy SVG procedural math when Canvas 2D worker/cache or live liquid canvas handles rendering

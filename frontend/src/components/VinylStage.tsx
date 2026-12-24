@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
+import { flipLiquidSim, type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import {
   computeDiscLayout,
@@ -355,6 +355,11 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     pushLiquidMotion(`${releaseIdRef.current}-${idx}`, input);
   }, []);
 
+  const flipLiquid = useCallback((idx: number, dir: 1 | -1, applyImpulse = true) => {
+    if (discSpecsRef.current[idx]?.finish !== "liquid") return;
+    flipLiquidSim(`${releaseIdRef.current}-${idx}`, dir, applyImpulse);
+  }, []);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -459,6 +464,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
     if (prefersReducedMotion() || !flipperEl || typeof flipperEl.animate !== "function") {
       const savedTime = readRotorTime(flipperEl);
+      flipLiquid(discIdx, toFace === "back" ? 1 : -1, false);
       displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
       setDisplayedFaces((prev) =>
         prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
@@ -504,6 +510,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       const savedTime = readRotorTime(flipperEl);
       const rateNow =
         isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+      flipLiquid(discIdx, dir, true);
       displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
       flushSync(() => {
         setDisplayedFaces((prev) =>
@@ -550,7 +557,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
     p1.onfinish = onP1Finish;
     flipTimersRef.current[discIdx] = window.setTimeout(onP1Finish, phase1Ms + 90);
-  }, []);
+  }, [flipLiquid]);
 
   useEffect(() => {
     const releaseChanged = prevFlipReleaseIdRef.current !== releaseId;
@@ -609,6 +616,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         const flipperEl = flipperRefs.current[i];
         const savedTime = readRotorTime(flipperEl);
         const rateNow = isPlayingPreviewRef.current && playingDiscIdxRef.current === i ? 9.5 : 1;
+        flipLiquid(i, target === "back" ? 1 : -1, false);
         displayedFacesRef.current = { ...displayedFacesRef.current, [i]: target };
         setDisplayedFaces((prev) =>
           prev[i] === target ? prev : { ...prev, [i]: target },
@@ -652,6 +660,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     pressing.discs.length,
     clearAllFlips,
     clearFlipForDisc,
+    flipLiquid,
     startTwoPhaseFlip,
   ]);
 

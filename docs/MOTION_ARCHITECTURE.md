@@ -19,6 +19,7 @@ This companion reference to [DESIGN.md](../DESIGN.md) records the low-level rend
 - **Unified physics preset (`LIQUID_PARAMS`):** All `liquid` pressings share a single 115-particle cohesive tumbling-pocket physics preset (4 organic seeded pockets, high cohesion, moderate turntable drag and centrifugal push) so fluid forms rounded droplets and pockets across the annular chamber instead of smearing against the outer rim. `buildPalette` adapts translucent acrylic shell and dark/light/colored meniscus shading per pressing.
 - **Shared seed registry:** Simulation state lives in a shared per-seed registry (`400ms` grace period) so lifting a disc into the `document.body` drag portal or landing it back preserves exact fluid state with zero jump while pausing the source `<canvas>` to avoid double-stepping.
 - **Motion injection:** `pushLiquidMotion` feeds drag acceleration inertia, tilt gravity, and hover brush kicks. Disabled under `prefers-reduced-motion` via `renderStaticLiquidFrame`; rendered static in `mini` swatches.
+- **Flip mirroring:** `flipLiquidSim` mirrors particle state horizontally across the Y-axis (`x -> -x`, `xPrev -> -xPrev`, `vx -> -vx`, plus `extAccelX` / `pendingKickX`) at the exact `90deg` flip midpoint (with a subtle slosh kick on live flips), keeping the live `rAF` loop mounted with zero teardown while the fluid tumbles back down under gravity and clockwise drag. Reduced-motion static frames re-render mirrored via `renderStaticLiquidFrame(..., isBackFace)`.
 
 ---
 

@@ -389,6 +389,20 @@ class LiquidSimCore {
     }
   }
 
+  flipHorizontal(dir: 1 | -1 = 1, applyImpulse = true): void {
+    for (let i = 0; i < this.count; i++) {
+      this.x[i] = -this.x[i];
+      this.xPrev[i] = -this.xPrev[i];
+      this.vx[i] = -this.vx[i];
+    }
+    this.extAccelX = -this.extAccelX;
+    this.pendingKickX = -this.pendingKickX;
+    if (applyImpulse) {
+      this.pendingKickX = clamp(this.pendingKickX - dir * 0.45, -MAX_KICK, MAX_KICK);
+      this.pendingKickY = clamp(this.pendingKickY + 0.25, -MAX_KICK, MAX_KICK);
+    }
+  }
+
   step(dtSec: number): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
     const clampedDt = Math.min(dtSec, MAX_DT);
@@ -1074,16 +1088,27 @@ export function pushLiquidMotion(seed: string, input: LiquidMotionInput): void {
   }
 }
 
+export function flipLiquidSim(seed: string, dir: 1 | -1 = 1, applyImpulse = true): void {
+  const entry = simRegistry.get(seed);
+  if (entry) {
+    entry.sim.flipHorizontal(dir, applyImpulse);
+  }
+}
+
 export function renderStaticLiquidFrame(
   ctx: CanvasRenderingContext2D,
   size: number,
   seed: string,
   disc: VinylDiscSpec,
+  mirrorX = false,
 ): void {
   const sim = new LiquidSimCore(seed, disc);
   // Advance briefly so reduced-motion frames show settled asymmetric menisci and natural curvature.
   for (let i = 0; i < 48; i++) {
     sim.step(1 / 60);
+  }
+  if (mirrorX) {
+    sim.flipHorizontal(1, false);
   }
   sim.render(ctx, size);
 }
