@@ -850,11 +850,7 @@ export function ShowcaseApp() {
             data-immersive={immersiveHeader ? "true" : "false"}
             className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
           >
-            <div
-              className={`mx-auto flex max-w-[1160px] items-baseline justify-between gap-4 border-b pb-3 pt-4 transition-colors duration-300 md:pb-3.5 md:pt-5 ${
-                immersiveHeader ? "border-transparent" : "border-[rgba(242,236,225,0.13)]"
-              }`}
-            >
+            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-4 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 md:pb-3.5 md:pt-5">
               <button
                 type="button"
                 onClick={() => {

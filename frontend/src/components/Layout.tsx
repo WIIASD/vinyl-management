@@ -103,11 +103,7 @@ export function Layout({
             data-immersive={immersiveHeader ? "true" : "false"}
             className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
           >
-        <div
-          className={`mx-auto flex max-w-[1160px] flex-col gap-3 border-b pb-3 pt-4 transition-colors duration-300 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5 ${
-            immersiveHeader ? "border-transparent" : "border-[rgba(242,236,225,0.13)]"
-          }`}
-        >
+        <div className="mx-auto flex max-w-[1160px] flex-col gap-3 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5">
           <div className="flex min-w-0 items-baseline justify-between gap-4 md:justify-start">
             <button
               type="button"
