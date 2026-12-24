@@ -41,8 +41,6 @@ export interface GlobalTrackPreviewController {
   clear: () => void;
   captureDetailToFloating?: (handoff: NowPlayingHandoff | null) => void;
   consumeDetailToFloating?: () => NowPlayingHandoff | null;
-  captureFloatingToDetail?: (handoff: NowPlayingHandoff | null) => void;
-  consumeFloatingToDetail?: () => NowPlayingHandoff | null;
 }
 
 const FADE_IN_MS = 420;
@@ -552,7 +550,6 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
   const preview = useTrackPreviewAudio("global", false);
   const [meta, setMeta] = useState<NowPlayingMeta | null>(null);
   const detailToFloatingRef = useRef<NowPlayingHandoff | null>(null);
-  const floatingToDetailRef = useRef<NowPlayingHandoff | null>(null);
 
   useEffect(() => {
     if (preview.playingKey === null) {
@@ -564,7 +561,6 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
     preview.stop();
     setMeta(null);
     detailToFloatingRef.current = null;
-    floatingToDetailRef.current = null;
   }, [preview.stop]);
 
   const captureDetailToFloating = useCallback((handoff: NowPlayingHandoff | null) => {
@@ -577,16 +573,6 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
     return next;
   }, []);
 
-  const captureFloatingToDetail = useCallback((handoff: NowPlayingHandoff | null) => {
-    floatingToDetailRef.current = handoff;
-  }, []);
-
-  const consumeFloatingToDetail = useCallback((): NowPlayingHandoff | null => {
-    const next = floatingToDetailRef.current;
-    floatingToDetailRef.current = null;
-    return next;
-  }, []);
-
   return useMemo(
     () => ({
       preview,
@@ -595,17 +581,7 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       clear,
       captureDetailToFloating,
       consumeDetailToFloating,
-      captureFloatingToDetail,
-      consumeFloatingToDetail,
     }),
-    [
-      preview,
-      meta,
-      clear,
-      captureDetailToFloating,
-      consumeDetailToFloating,
-      captureFloatingToDetail,
-      consumeFloatingToDetail,
-    ],
+    [preview, meta, clear, captureDetailToFloating, consumeDetailToFloating],
   );
 }

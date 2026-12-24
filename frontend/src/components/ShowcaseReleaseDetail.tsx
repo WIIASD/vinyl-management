@@ -56,6 +56,7 @@ import {
 } from "../lib/vinylPressing";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin, TrackItem } from "../types";
+import { capturePlayingDiscCircleRect } from "./FloatingVinylPuck";
 import { type NowPlayingBarProps, NowPlayingSlot } from "./NowPlayingBar";
 import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
@@ -175,9 +176,6 @@ interface ShowcaseReleaseDetailProps {
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
   globalPreview?: GlobalTrackPreviewController;
-  initialDiscFocus?: { releaseId: number; discIdx: number; face: DiscFace; nonce: number } | null;
-  onConsumeInitialDiscFocus?: () => void;
-  onOpenPlayingRelease?: (releaseId: number, discIdx: number, face: DiscFace) => void;
 }
 
 export function ShowcaseReleaseDetail({
@@ -194,9 +192,6 @@ export function ShowcaseReleaseDetail({
   onFilterSeries,
   onFilterArtist,
   globalPreview,
-  initialDiscFocus = null,
-  onConsumeInitialDiscFocus,
-  onOpenPlayingRelease,
 }: ShowcaseReleaseDetailProps) {
   const releaseId = release.release_id;
   const [discSelection, setDiscSelection] = useState<{ releaseId: number; idx: number }>({
@@ -366,40 +361,17 @@ export function ShowcaseReleaseDetail({
       : null;
   const playingDiscFace: DiscFace =
     isPlayingThisRelease && activeNowPlayingMeta ? activeNowPlayingMeta.face : "front";
-  const isOtherAlbumPlaying = Boolean(
-    activeNowPlayingMeta && activeNowPlayingMeta.releaseId !== releaseId,
-  );
-  const pendingFocusForThisRelease = Boolean(
-    initialDiscFocus && initialDiscFocus.releaseId === releaseId,
-  );
   const showDetailNowPlaying = Boolean(
     !isClosing &&
       siblingExitDir === null &&
       previewAudio.playingKey !== null &&
+      isPlayingThisRelease &&
       activeNowPlayingMeta !== null &&
-      (isOtherAlbumPlaying || playingDiscIdx !== activeDiscIdx) &&
-      !pendingFocusForThisRelease,
+      playingDiscIdx !== activeDiscIdx,
   );
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && isPlayingThisRelease && activeNowPlayingMeta?.discIdx === shownDiscIdx,
   );
-
-  const onConsumeInitialDiscFocusRef = useRef(onConsumeInitialDiscFocus);
-  onConsumeInitialDiscFocusRef.current = onConsumeInitialDiscFocus;
-
-  useEffect(() => {
-    if (!initialDiscFocus || initialDiscFocus.releaseId !== releaseId) return;
-    if (coverFlightActive || isClosing) return;
-    setPreviewDiscIdx(initialDiscFocus.discIdx);
-    setShowAllTracks(false);
-    setDiscFace(initialDiscFocus.face);
-    const delayMs = prefersReducedMotion() ? 0 : 280;
-    const timer = window.setTimeout(() => {
-      setDiscSelection({ releaseId, idx: initialDiscFocus.discIdx });
-      onConsumeInitialDiscFocusRef.current?.();
-    }, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [releaseId, initialDiscFocus, coverFlightActive, isClosing]);
 
   const captureMobileStackSnapshot = useCallback(() => {
     if (
@@ -547,24 +519,11 @@ export function ShowcaseReleaseDetail({
   );
 
   const handleFocusPlayingDisc = useCallback(() => {
-    if (isClosing || siblingExitDir !== null || !activeNowPlayingMeta) return;
-    if (isOtherAlbumPlaying) {
-      onOpenPlayingRelease?.(
-        activeNowPlayingMeta.releaseId,
-        activeNowPlayingMeta.discIdx,
-        activeNowPlayingMeta.face,
-      );
+    if (isClosing || siblingExitDir !== null || !activeNowPlayingMeta || !isPlayingThisRelease) {
       return;
     }
     handleSelectDisc(activeNowPlayingMeta.discIdx);
-  }, [
-    isClosing,
-    siblingExitDir,
-    activeNowPlayingMeta,
-    isOtherAlbumPlaying,
-    onOpenPlayingRelease,
-    handleSelectDisc,
-  ]);
+  }, [isClosing, siblingExitDir, activeNowPlayingMeta, isPlayingThisRelease, handleSelectDisc]);
 
   const handleDismissNowPlaying = useCallback(() => {
     if (globalPreview) {
@@ -575,7 +534,7 @@ export function ShowcaseReleaseDetail({
   }, [globalPreview, previewAudio]);
 
   const buildDetailBarProps = (variant: "stage" | "sheet"): NowPlayingBarProps | null =>
-    activeNowPlayingMeta
+    activeNowPlayingMeta && isPlayingThisRelease
       ? {
           releaseId: activeNowPlayingMeta.releaseId,
           discIdx: activeNowPlayingMeta.discIdx,
@@ -588,9 +547,6 @@ export function ShowcaseReleaseDetail({
             previewAudio.playingTitle ||
             activeNowPlayingMeta.disc.label,
           trackPosition: activeNowPlayingMeta.position,
-          albumTitle: activeNowPlayingMeta.releaseTitle,
-          isOtherAlbum: isOtherAlbumPlaying,
-          accentColor: activeNowPlayingMeta.accentColor,
           onFocusPlayingDisc: handleFocusPlayingDisc,
           onDismiss: handleDismissNowPlaying,
           variant,
@@ -923,6 +879,17 @@ export function ShowcaseReleaseDetail({
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
       if (isClosing || siblingExitDir !== null) return;
+      if (
+        globalPreview?.meta &&
+        globalPreview.meta.releaseId === releaseId &&
+        !prefersReducedMotion()
+      ) {
+        const handoff = capturePlayingDiscCircleRect(
+          pageRootRef.current,
+          globalPreview.meta.discIdx,
+        );
+        globalPreview.captureDetailToFloating?.(handoff);
+      }
       if (!globalPreview) {
         localPreviewAudio.stop();
       }
@@ -1009,7 +976,14 @@ export function ShowcaseReleaseDetail({
       setSiblingExitDir(null);
       onSelectRelease(id);
     },
-    [isClosing, siblingExitDir, onSelectRelease, globalPreview, localPreviewAudio.stop],
+    [
+      isClosing,
+      siblingExitDir,
+      onSelectRelease,
+      globalPreview,
+      releaseId,
+      localPreviewAudio.stop,
+    ],
   );
 
   const handleRandomSibling = useCallback(() => {
@@ -1501,7 +1475,6 @@ export function ShowcaseReleaseDetail({
             <NowPlayingSlot
               open={showDetailNowPlaying}
               skipExit={isClosing || siblingExitDir !== null}
-              consumeHandoff={globalPreview?.consumeFloatingToDetail}
               className={`w-full max-w-[492px] ${sheetOpen ? "stage-slot-hide-mobile" : ""}`}
               barProps={buildDetailBarProps("stage")}
             />

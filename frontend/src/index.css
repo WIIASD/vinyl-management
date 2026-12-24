@@ -1048,6 +1048,39 @@ body.is-vinyl-dragging * {
 .now-playing-squeeze-out.from-bottom {
   transform-origin: bottom center;
 }
+@keyframes floatingPuckPopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.58);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes floatingPuckSqueezeOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+}
+.floating-puck-pop-in {
+  animation: floatingPuckPopIn 260ms var(--ease-fluid) both;
+  transform-origin: center center;
+}
+.floating-puck-squeeze-out {
+  animation: floatingPuckSqueezeOut 210ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  transform-origin: center center;
+  pointer-events: none;
+}
 
 /* =========================================================
    LEGACY DRAWER / MOTION PRIMITIVES (Preserved)
@@ -1518,7 +1551,9 @@ body.is-vinyl-dragging * {
   .swatch-mini.is-spinning,
   .now-playing-dot,
   .now-playing-pop-in,
-  .now-playing-squeeze-out {
+  .now-playing-squeeze-out,
+  .floating-puck-pop-in,
+  .floating-puck-squeeze-out {
     animation: none !important;
   }
 

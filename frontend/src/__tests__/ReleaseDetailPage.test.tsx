@@ -2551,7 +2551,7 @@ describe("ReleaseDetailPage", () => {
     }
   });
 
-  it("shows cross-album NowPlayingBar via globalPreview without spinning the other album's discs and jumps back on focus click", async () => {
+  it("does not render a NowPlayingBar or spin discs inside another album while globalPreview plays", async () => {
     class FakeAudio {
       src = "";
       preload = "";
@@ -2636,7 +2636,6 @@ describe("ReleaseDetailPage", () => {
       }),
     );
 
-    const onOpenPlayingRelease = vi.fn();
     function Wrapper({ activeId }: { activeId: number }) {
       const globalPreview = useGlobalTrackPreview();
       return (
@@ -2652,7 +2651,6 @@ describe("ReleaseDetailPage", () => {
           onSelectRelease={vi.fn()}
           onChanged={vi.fn()}
           globalPreview={globalPreview}
-          onOpenPlayingRelease={onOpenPlayingRelease}
         />
       );
     }
@@ -2667,12 +2665,9 @@ describe("ReleaseDetailPage", () => {
       rerender(<Wrapper activeId={920} />);
       expect(await screen.findByRole("heading", { name: "Album Beta" })).toBeInTheDocument();
 
-      const otherBar = await screen.findByTestId("now-playing-bar-stage");
-      expect(otherBar).toHaveAttribute("data-now-playing-other-album", "true");
-      expect(otherBar).toHaveAttribute("data-now-playing-release", "910");
-      expect(otherBar).toHaveTextContent("Playing · Other Album · LP 1 · Side A");
-      expect(otherBar).toHaveTextContent("Album Alpha");
-
+      // Zero NowPlayingBar inside Album Beta
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument();
       // Track on Album Beta sharing identical position/title must NOT falsely highlight
       expect(container.querySelector('[data-preview-active="true"]')).toBeNull();
       // Album Beta's disc stays idle
@@ -2680,9 +2675,6 @@ describe("ReleaseDetailPage", () => {
         "data-disc-spinning",
         "idle",
       );
-
-      await user.click(within(otherBar).getByTestId("now-playing-focus-btn"));
-      expect(onOpenPlayingRelease).toHaveBeenCalledWith(910, 0, "front");
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();

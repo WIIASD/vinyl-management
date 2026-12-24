@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TracklistView } from "../components/TracklistView";
+import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
 import { NowPlayingBar, NowPlayingSlot } from "../components/NowPlayingBar";
 import {
   formatPreviewTime,
@@ -594,7 +595,7 @@ describe("TrackPreview", () => {
     expect(screen.getByTestId("now-playing-toggle-btn")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("supports NowPlayingBar cross-album, floating, and dismiss controls plus NowPlayingSlot pop-in/squeeze-out/skipExit", async () => {
+  it("supports same-album NowPlayingBar dismiss and NowPlayingSlot pop-in/squeeze-out/skipExit", async () => {
     const user = userEvent.setup();
     const onFocus = vi.fn();
     const onDismiss = vi.fn();
@@ -619,39 +620,7 @@ describe("TrackPreview", () => {
       stop: vi.fn(),
     };
 
-    const { rerender } = render(
-      <NowPlayingBar
-        releaseId={301}
-        discIdx={0}
-        disc={disc}
-        sideLabel="Side A"
-        coverSrc={null}
-        preview={preview}
-        trackTitle="Lumiere"
-        trackPosition="A1"
-        albumTitle="Clair Obscur OST"
-        isOtherAlbum
-        accentColor="#9c4a6b"
-        onFocusPlayingDisc={onFocus}
-        onDismiss={onDismiss}
-        variant="stage"
-      />,
-    );
-
-    const otherBar = screen.getByTestId("now-playing-bar-stage");
-    expect(otherBar).toHaveAttribute("data-now-playing-release", "301");
-    expect(otherBar).toHaveAttribute("data-now-playing-other-album", "true");
-    expect(otherBar).toHaveTextContent("Playing · Other Album · LP 1 · Side A");
-    expect(otherBar).toHaveTextContent("Clair Obscur OST");
-    expect(screen.getByTestId("now-playing-focus-btn")).toHaveAttribute(
-      "aria-label",
-      "Open playing album Clair Obscur OST — LP 1: Lumiere",
-    );
-    await user.click(screen.getByTestId("now-playing-dismiss-btn"));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(onFocus).not.toHaveBeenCalled();
-
-    const floatingBarProps = {
+    const sheetBarProps = {
       releaseId: 301,
       discIdx: 0,
       disc,
@@ -660,39 +629,169 @@ describe("TrackPreview", () => {
       preview,
       trackTitle: "Lumiere",
       trackPosition: "A1",
-      albumTitle: "Clair Obscur OST",
-      accentColor: "#9c4a6b",
       onFocusPlayingDisc: onFocus,
       onDismiss,
-      variant: "floating" as const,
+      variant: "sheet" as const,
     };
 
-    rerender(<NowPlayingSlot open barProps={floatingBarProps} />);
-    const floatingBar = screen.getByTestId("now-playing-bar-floating");
-    expect(floatingBar).toHaveTextContent("Playing · LP 1 · Side A");
-    expect(floatingBar).toHaveTextContent("Clair Obscur OST");
-    expect(floatingBar.style.getPropertyValue("--detail-accent")).toBe("#9c4a6b");
-    expect(floatingBar.parentElement).toHaveClass("now-playing-pop-in");
+    const { rerender } = render(<NowPlayingBar {...sheetBarProps} />);
+
+    const bar = screen.getByTestId("now-playing-bar-sheet");
+    expect(bar).toHaveAttribute("data-now-playing-release", "301");
+    expect(bar).toHaveTextContent("Playing · LP 1 · Side A");
+    expect(bar).toHaveTextContent("A1 · Lumiere");
+    expect(bar.querySelector('[data-now-playing-mini-disc="true"]')).not.toBeNull();
+    expect(screen.getByTestId("now-playing-focus-btn")).toHaveAttribute(
+      "aria-label",
+      "Focus playing disc LP 1: Lumiere",
+    );
+    await user.click(screen.getByTestId("now-playing-dismiss-btn"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onFocus).not.toHaveBeenCalled();
+
+    rerender(<NowPlayingSlot open barProps={sheetBarProps} />);
+    const slottedBar = screen.getByTestId("now-playing-bar-sheet");
+    expect(slottedBar.parentElement).toHaveClass("now-playing-pop-in");
 
     // Closing without skipExit runs squeeze-out before unmounting
     rerender(<NowPlayingSlot open={false} barProps={null} />);
-    expect(screen.getByTestId("now-playing-bar-floating").parentElement).toHaveAttribute(
+    expect(screen.getByTestId("now-playing-bar-sheet").closest(".now-playing-collapse")).toHaveAttribute(
       "data-state",
       "exiting",
     );
-    expect(screen.getByTestId("now-playing-bar-floating").parentElement).toHaveClass(
+    expect(screen.getByTestId("now-playing-bar-sheet").parentElement).toHaveClass(
       "now-playing-squeeze-out",
       "from-bottom",
     );
     await waitFor(() =>
-      expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument(),
+      expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument(),
     );
 
     // Reopen then close with skipExit=true unmounts synchronously with zero ghost frame
-    rerender(<NowPlayingSlot open barProps={floatingBarProps} />);
-    expect(screen.getByTestId("now-playing-bar-floating")).toBeInTheDocument();
+    rerender(<NowPlayingSlot open barProps={sheetBarProps} />);
+    expect(screen.getByTestId("now-playing-bar-sheet")).toBeInTheDocument();
     rerender(<NowPlayingSlot open={false} skipExit barProps={null} />);
-    expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument();
+  });
+
+  it("renders FloatingVinylPuck with radial progress, tap pause/resume, paused-only dismiss, and squeeze-out exit", async () => {
+    const user = userEvent.setup();
+    const toggleCurrent = vi.fn();
+    const onDismiss = vi.fn();
+    const disc: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#15120f",
+      finish: "translucent",
+    };
+    const meta = {
+      releaseId: 301,
+      releaseTitle: "Clair Obscur OST",
+      discIdx: 0,
+      discCount: 2,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Lumiere",
+      coverSrc: null,
+      accentColor: "#9c4a6b",
+    };
+    const makePreview = (overrides: Partial<TrackPreviewState>): TrackPreviewState => ({
+      playingKey: "301:Side A:Lumiere:0",
+      playingTitle: "Lumiere",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.5,
+      currentTime: 15,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent,
+      stop: vi.fn(),
+      ...overrides,
+    });
+
+    const { rerender, container } = render(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: true, progress: 0.5 })}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    const puck = screen.getByTestId("floating-vinyl-puck");
+    expect(puck).toHaveAttribute("data-playing-release", "301");
+    expect(puck).toHaveAttribute("data-playing-disc", "0");
+    expect(puck).toHaveAttribute("data-puck-state", "playing");
+    expect(puck).toHaveAttribute("data-state", "open");
+    expect(puck.style.getPropertyValue("--puck-accent")).toBe("#9c4a6b");
+    expect(puck).toHaveClass("floating-puck-pop-in");
+    expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
+      "data-spin-state",
+      "running",
+    );
+
+    const progressRing = container.querySelector<SVGCircleElement>("[data-puck-progress]")!;
+    expect(progressRing).not.toBeNull();
+    const expectedCircumference = 2 * Math.PI * 26.5;
+    expect(Number(progressRing.getAttribute("stroke-dashoffset"))).toBeCloseTo(
+      expectedCircumference * 0.5,
+      2,
+    );
+
+    // Dismiss × button is hidden while spinning
+    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+
+    // Tapping puck calls toggleCurrent
+    const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Pause Lumiere from Clair Obscur OST");
+    await user.click(toggleBtn);
+    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+
+    // Paused state freezes spin, switches aria-label, and reveals sibling dismiss × badge
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: false, progress: 0.75, currentTime: 22.5 })}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-puck-state", "paused");
+    expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
+      "data-spin-state",
+      "paused",
+    );
+    expect(screen.getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
+      "aria-label",
+      "Resume Lumiere from Clair Obscur OST",
+    );
+    const dismissBtn = screen.getByTestId("floating-puck-dismiss-btn");
+    expect(toggleBtn.contains(dismissBtn)).toBe(false);
+    await user.click(dismissBtn);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+
+    // Closing triggers squeeze-out exit and unmounts cleanly after ~220ms
+    rerender(
+      <FloatingVinylPuck
+        open={false}
+        meta={null}
+        preview={makePreview({ isPlaying: false, playingKey: null })}
+        onDismiss={onDismiss}
+      />,
+    );
+    const exitingPuck = screen.getByTestId("floating-vinyl-puck");
+    expect(exitingPuck).toHaveAttribute("data-state", "exiting");
+    expect(exitingPuck).toHaveClass("floating-puck-squeeze-out");
+    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+    );
   });
 
   it("isolates active track highlights via keyScope and guards single active player across hook instances", async () => {
