@@ -1082,6 +1082,47 @@ body.is-vinyl-dragging * {
   pointer-events: none;
 }
 
+@keyframes vinylHintEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@keyframes vinylHintExit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.96);
+  }
+}
+@keyframes vinylHintArrowNudge {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  48% {
+    transform: translate3d(3px, 0, 0);
+  }
+}
+.vinyl-hint-enter {
+  transform-origin: right center;
+  animation: vinylHintEnter 240ms var(--ease-fluid) both;
+}
+.vinyl-hint-exit {
+  transform-origin: right center;
+  animation: vinylHintExit 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.vinyl-hint-arrow {
+  animation: vinylHintArrowNudge 1.6s ease-in-out infinite;
+}
+
 .back-to-top-btn {
   --btt-lift: 0px;
   --btt-hide-y: 0px;
@@ -1579,7 +1620,10 @@ body.is-vinyl-dragging * {
   .now-playing-pop-in,
   .now-playing-squeeze-out,
   .floating-puck-pop-in,
-  .floating-puck-slide-out {
+  .floating-puck-slide-out,
+  .vinyl-hint-enter,
+  .vinyl-hint-exit,
+  .vinyl-hint-arrow {
     animation: none !important;
   }
 

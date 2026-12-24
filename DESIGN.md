@@ -82,6 +82,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 | `15` | Floating icon-only square `↑` back-to-top button (`> 320px` scroll; `38px` mobile / `40px` desktop, centered above the puck; hidden while detail overlay is open) |
 | `18` | Root viewport `detail-backdrop-slot` (`position: fixed; inset: 0; overflow: hidden`) hosting the portaled Gatefold `.detail-scrim` and `.detail-ambient` bloom across the entire viewport, including behind the header |
 | `20` | `Layout` overlay scroll container & `#heroCover` |
+| `26` | One-time first-visit vinyl interaction hint pill (`.vinyl-interact-hint`, rendered inside `.sleeve-stage-sizer` outside scaled `.sleeve-stage`, zero blur, `pointer-events-none`) |
 | `28` | Floating spinning vinyl puck (`FloatingVinylPuck`, bottom-right when playback continues outside the playing album) |
 | `30` | Global header (`layout-header-shell`), active foreground vinyl disc, unavailable-preview tooltip |
 | `35` | In-app website restock notification toast stack |
@@ -115,6 +116,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 - **4-layer album-world bloom:** Full-bleed CSS gradient built from the cover's extracted palette (edge vignette + left/right radial glows + deep linear base) blooming seamlessly past viewport edges.
 - **Desktop `47% / 53%` Gatefold:** Left vinyl stage stays pinned with `lg:sticky lg:top-8 lg:self-start` while the right editorial column scrolls naturally past a center hairline divider (`[data-testid="gatefold-divider"]`). The detail top action bar (`Back`, `< N / M >` + `Shuffle` random spin, showcase `Share` link copy, `Discogs`) scrolls naturally with the page rather than sticking.
 - **Discogs-derived packaging & 12 procedural finishes:** Parses real `FormatInfo[]` into `1lp`, `2lp`, `3lp`, or `boxset` (`4–8LP` slipcase with cover-matched `--pkg-dark` / `--pkg-mid` / `--pkg-lit` / `--pkg-rim` edges), supports local overrides in **Manage & Ledger** (`PressingOverrideEditor.tsx`), and renders 12 seeded finishes (`black`, `solid`, `translucent`, `splatter`, `swirl`, `striped`, `smoke`, `split`, `metallic`, `galaxy`, `liquid`, `picture`).
+- **One-time first-visit interaction cue (`z-[26]`):** On a visitor's first album open (persisted in `localStorage` under `vinyl_stage_interact_hint_v1`, zero-API), a compact zero-blur floating pill (`Click or drag disc` / `Drag or tap disc` on coarse pointers) with a gently nudging brass arrow renders outside the scaled `.sleeve-stage` (so mobile stage scaling never shrinks text) alongside a one-time `+18px` physical tug micro-peek on LP 1, dismissing immediately on any disc interaction or after `6.5s`.
 
 ### Disc-Focused Mode
 Clicking a disc crescent, swatch chip, any `LP 1..N` pill (under the vinyl or in the Overview tracklist header, including 1LP `LP 1 only`), or playing a preview pulls **at most one foreground disc** at a time (Path B):

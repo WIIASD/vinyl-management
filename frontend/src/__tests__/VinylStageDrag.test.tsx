@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
+import { resetStageHintSeenForTest, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import * as liquidSim from "../lib/liquidSim";
 import type { DiscFace, DiscSideGroup, VinylPressingSpec } from "../lib/vinylPressing";
 
@@ -218,6 +218,7 @@ describe("VinylStage drag pull-out", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    resetStageHintSeenForTest();
     animRecords = [];
     activeByEl = new WeakMap();
     origAnimate = Element.prototype.animate;
@@ -358,6 +359,7 @@ describe("VinylStage drag pull-out", () => {
   });
 
   afterEach(() => {
+    cleanup();
     Element.prototype.animate = origAnimate;
     Element.prototype.getAnimations = origGetAnimations;
     rectSpy.mockRestore();
@@ -1159,5 +1161,151 @@ describe("VinylStage drag pull-out", () => {
       smkP1.anim.onfinish?.({} as AnimationPlaybackEvent);
     });
     expect(flipSpy).not.toHaveBeenCalled();
+  });
+
+  it("first visit shows pointer-events-none hint pill after fan-in settles and fires +18px tug (+ liquid kick)", () => {
+    const pushSpy = vi.spyOn(liquidSim, "pushLiquidMotion").mockImplementation(() => {});
+    const { container } = render(
+      <Harness releaseId={39120312} pressing={PRESSING_LIQUID_1LP} />,
+    );
+    finishFanOut();
+
+    // Not visible before fan-in settle delay (350 + 420 + 220 = 990ms)
+    expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(989);
+    });
+    expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const beforeShow = animRecords.length;
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+
+    const hint = screen.getByTestId("vinyl-interact-hint");
+    expect(hint).toHaveClass("pointer-events-none");
+    expect(hint).toHaveAttribute("data-state", "open");
+    expect(hint).toHaveTextContent("Click or drag disc");
+    expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBeNull();
+
+    const tugAnim = animRecords.slice(beforeShow).find((r) => r.el === disc0);
+    expect(tugAnim).toBeDefined();
+    expect(tugAnim!.options.duration).toBe(920);
+    expect(tugAnim!.options.fill).toBeUndefined();
+    expect(String(tugAnim!.keyframes[1].transform)).toContain("translateX(");
+    expect(String(tugAnim!.keyframes[1].transform)).not.toBe(
+      String(tugAnim!.keyframes[0].transform),
+    );
+    const startMatch = /translateX\(([-\d.]+)px\)/.exec(String(tugAnim!.keyframes[0].transform));
+    const peakMatch = /translateX\(([-\d.]+)px\)/.exec(String(tugAnim!.keyframes[1].transform));
+    expect(Number(peakMatch![1]) - Number(startMatch![1])).toBe(18);
+    expect(pushSpy).toHaveBeenCalledWith("39120312-0", {
+      discAccelX: 2.4,
+      discAccelY: 0,
+      kickX: 0.35,
+    });
+  });
+
+  it("dismisses hint immediately, cancels tug, and persists localStorage on disc pointerdown or activeDiscIdx change", () => {
+    const { container, unmount } = render(<Harness />);
+    finishFanOut();
+
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const beforeShow = animRecords.length;
+    act(() => {
+      vi.advanceTimersByTime(500 + 510 + 220);
+    });
+    const tugAnim = animRecords.slice(beforeShow).find((r) => r.el === disc0)!;
+    expect(tugAnim).toBeDefined();
+    expect(screen.getByTestId("vinyl-interact-hint")).toHaveAttribute("data-state", "open");
+
+    const hit0 = container.querySelector<SVGCircleElement>('[data-disc-idx="0"] .disc-hit')!;
+    sendPointer(hit0, "pointerdown", {
+      pointerId: 21,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 280,
+      clientY: 240,
+    });
+
+    expect(tugAnim.cancel).toHaveBeenCalled();
+    expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBe("1");
+    expect(screen.getByTestId("vinyl-interact-hint")).toHaveAttribute("data-state", "exiting");
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+    sendPointer(window, "pointerup", {
+      pointerId: 21,
+      pointerType: "mouse",
+      clientX: 280,
+      clientY: 240,
+    });
+    unmount();
+
+    // Switching activeDiscIdx to 0 also cancels tug and persists seen
+    resetStageHintSeenForTest();
+    const second = render(<Harness />);
+    finishFanOut();
+    const secondDisc0 = second.container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const beforeSecond = animRecords.length;
+    act(() => {
+      vi.advanceTimersByTime(500 + 510 + 220);
+    });
+    const secondTug = animRecords.slice(beforeSecond).find((r) => r.el === secondDisc0)!;
+    expect(secondTug).toBeDefined();
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(secondTug.cancel).toHaveBeenCalled();
+    expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBe("1");
+    expect(screen.getByTestId("vinyl-interact-hint")).toHaveAttribute("data-state", "exiting");
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+  });
+
+  it("never shows hint or runs tug on repeat visits when vinyl_stage_interact_hint_v1 is already 1", () => {
+    window.localStorage.setItem("vinyl_stage_interact_hint_v1", "1");
+    const { container } = render(<Harness />);
+    finishFanOut();
+
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const beforeWait = animRecords.length;
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+
+    expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+    expect(animRecords.slice(beforeWait).filter((r) => r.el === disc0)).toHaveLength(0);
+  });
+
+  it("auto-dismisses hint after 6500ms and persists localStorage", () => {
+    render(<Harness />);
+    finishFanOut();
+
+    act(() => {
+      vi.advanceTimersByTime(500 + 510 + 220);
+    });
+    expect(screen.getByTestId("vinyl-interact-hint")).toHaveAttribute("data-state", "open");
+    expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(6499);
+    });
+    expect(screen.getByTestId("vinyl-interact-hint")).toHaveAttribute("data-state", "open");
+    expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBe("1");
+    expect(screen.getByTestId("vinyl-interact-hint")).toHaveAttribute("data-state", "exiting");
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
   });
 });

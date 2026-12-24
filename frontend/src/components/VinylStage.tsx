@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
@@ -13,7 +14,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { flipLiquidSim, type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
-import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
   computeDiscLayout,
   type DiscFace,
@@ -109,6 +110,38 @@ const EASE_RETURN_COVER = "cubic-bezier(0.33, 0, 0.3, 1)";
 const EASE_RETURN_BEAT2 = "cubic-bezier(0.22, 0.85, 0.32, 1)";
 const EASE_CLICK_PULL_BEAT1 = "cubic-bezier(0.36, 0.05, 0.45, 1)";
 const EASE_CLICK_PULL_BEAT2 = "cubic-bezier(0.22, 0.86, 0.30, 1)";
+const STAGE_HINT_STORAGE_KEY = "vinyl_stage_interact_hint_v1";
+let memoryStageHintSeen = false;
+
+function hasSeenStageHint(): boolean {
+  if (memoryStageHintSeen) return true;
+  if (typeof window === "undefined") return true;
+  try {
+    return window.localStorage.getItem(STAGE_HINT_STORAGE_KEY) === "1";
+  } catch {
+    return memoryStageHintSeen;
+  }
+}
+
+function markStageHintSeen(): void {
+  memoryStageHintSeen = true;
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STAGE_HINT_STORAGE_KEY, "1");
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function resetStageHintSeenForTest(): void {
+  memoryStageHintSeen = false;
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(STAGE_HINT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function PackagingThickness({ packaging }: { packaging: VinylPackaging }) {
   if (packaging === "2lp" || packaging === "3lp") {
@@ -287,6 +320,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   const [stageScale, setStageScale] = useState<number>(() => getStageScale(pressing.packaging));
   const [dragPortal, setDragPortal] = useState<DragPortalState | null>(null);
   const [displayedFaces, setDisplayedFaces] = useState<Record<number, DiscFace>>({});
+  const [showInteractHint, setShowInteractHint] = useState(false);
+  const { mounted: hintMounted, exiting: hintExiting } = useAnimatedMount(showInteractHint, 200);
+  const isCoarsePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const portalElRef = useRef<HTMLDivElement | null>(null);
@@ -342,6 +381,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   const landingReturningToSleeveRef = useRef(false);
   const portalAnimRef = useRef<Animation | null>(null);
   const portalLandingTimerRef = useRef<number | null>(null);
+  const tugAnimRef = useRef<Animation | null>(null);
   const latestPortalTransformRef = useRef("");
   const latestPortalFilterRef = useRef("");
   const dragStateRef = useRef<ActiveDragState | null>(null);
@@ -359,6 +399,111 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     if (discSpecsRef.current[idx]?.finish !== "liquid") return;
     flipLiquidSim(`${releaseIdRef.current}-${idx}`, dir, applyImpulse);
   }, []);
+
+  const cancelTugAnim = useCallback(() => {
+    tugAnimRef.current?.cancel();
+    tugAnimRef.current = null;
+  }, []);
+
+  const dismissInteractHint = useCallback(
+    (persist = true) => {
+      cancelTugAnim();
+      setShowInteractHint(false);
+      if (persist) markStageHintSeen();
+    },
+    [cancelTugAnim],
+  );
+
+  useEffect(() => {
+    if (activeDiscIdx !== -1 || dragPortal !== null) {
+      dismissInteractHint(true);
+      return;
+    }
+    if (isClosing || holdForFlight || pressing.discs.length === 0 || hasSeenStageHint()) {
+      cancelTugAnim();
+      setShowInteractHint(false);
+      return;
+    }
+
+    const curPhys = physRef.current;
+    const reduced = prefersReducedMotion();
+    const fanDoneMs = reduced
+      ? 180
+      : (enterDelayMsRef.current ?? curPhys.discDelay) + curPhys.discDur + 220;
+
+    let autoDismissTimer: number | null = null;
+    const showTimer = window.setTimeout(() => {
+      if (
+        !isMountedRef.current ||
+        isClosingRef.current ||
+        holdForFlightRef.current ||
+        isRetractingRef.current ||
+        activeDiscIdxRef.current !== -1 ||
+        dragStateRef.current ||
+        hasSeenStageHint()
+      ) {
+        return;
+      }
+
+      setShowInteractHint(true);
+
+      const discEl = discRefs.current[0];
+      if (!reduced && canAnimate(discEl) && discEl) {
+        const baseTx = layoutRef.current.offsets[0] ?? 120;
+        const baseAng = layoutRef.current.angles[0] ?? 0;
+        cancelTugAnim();
+        const anim = discEl.animate(
+          [
+            {
+              transform: `translateX(${baseTx}px) translateY(0px) rotate(${baseAng}deg) scale(1)`,
+              offset: 0,
+            },
+            {
+              transform: `translateX(${baseTx + 18}px) translateY(-1.5px) rotate(${baseAng + 2.4}deg) scale(1)`,
+              offset: 0.42,
+            },
+            {
+              transform: `translateX(${baseTx + 18}px) translateY(-1.5px) rotate(${baseAng + 2.4}deg) scale(1)`,
+              offset: 0.56,
+            },
+            {
+              transform: `translateX(${baseTx}px) translateY(0px) rotate(${baseAng}deg) scale(1)`,
+              offset: 1,
+            },
+          ],
+          { duration: 920, easing: "cubic-bezier(0.36, 0.08, 0.24, 1)" },
+        );
+        tugAnimRef.current = anim;
+        anim.onfinish = () => {
+          if (tugAnimRef.current === anim) tugAnimRef.current = null;
+        };
+        if (discSpecsRef.current[0]?.finish === "liquid") {
+          pushLiquid(0, { discAccelX: 2.4, discAccelY: 0, kickX: 0.35 });
+        }
+      }
+
+      autoDismissTimer = window.setTimeout(() => {
+        dismissInteractHint(true);
+      }, 6500);
+    }, fanDoneMs);
+
+    return () => {
+      window.clearTimeout(showTimer);
+      if (autoDismissTimer !== null) window.clearTimeout(autoDismissTimer);
+      cancelTugAnim();
+    };
+  }, [
+    releaseId,
+    activeDiscIdx,
+    isClosing,
+    holdForFlight,
+    pressing.packaging,
+    pressing.discs.length,
+    dragPortal,
+    dismissInteractHint,
+    cancelTugAnim,
+    pushLiquid,
+  ]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1246,9 +1391,14 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         isClosingRef.current ||
         holdForFlightRef.current ||
         isRetractingRef.current ||
-        prefersReducedMotion() ||
         e.button !== 0
       ) {
+        return;
+      }
+
+      dismissInteractHint(true);
+
+      if (prefersReducedMotion()) {
         return;
       }
 
@@ -1916,6 +2066,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       animateCoverToZero,
       apexTransform,
       clearJustDraggedTimer,
+      dismissInteractHint,
       enterPortalPhase,
       heroCoverRef,
       pushLiquid,
@@ -1951,6 +2102,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
   const retractDiscs = useCallback((): Promise<void> => {
     isRetractingRef.current = true;
+    cancelTugAnim();
+    setShowInteractHint(false);
     clearAllFlips();
     prevFlipActiveIdxRef.current = -1;
     lastScheduledFaceRef.current = {};
@@ -2061,7 +2214,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     );
 
     return Promise.all(promises).then(() => undefined);
-  }, [abortActiveDrag, clearAllFlips, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
+  }, [abortActiveDrag, cancelTugAnim, clearAllFlips, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
 
   useImperativeHandle(ref, () => ({ retractDiscs }), [retractDiscs]);
 
@@ -2106,6 +2259,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             const spinningState = isPlayingPreview && playingDiscIdx === i ? "fast" : "idle";
             const handleHitClick = () => {
               if (isClosing || isRetractingRef.current) return;
+              dismissInteractHint(true);
               if (justDraggedRef.current) {
                 justDraggedRef.current = false;
                 clearJustDraggedTimer();
@@ -2167,6 +2321,23 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             </div>
           </div>
         </div>
+        {hintMounted && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="vinyl-interact-hint"
+            data-state={hintExiting ? "exiting" : "open"}
+            className={`vinyl-interact-hint pointer-events-none absolute -top-3 right-0 z-[26] inline-flex items-center gap-1.5 rounded-full border border-[var(--detail-accent,var(--accent))]/50 bg-[#191512] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] shadow-[0_8px_22px_rgba(0,0,0,0.62)] sm:bottom-[calc(100%+6px)] sm:top-auto ${
+              hintExiting ? "vinyl-hint-exit" : "vinyl-hint-enter"
+            }`}
+          >
+            <span>{isCoarsePointer ? "Drag or tap disc" : "Click or drag disc"}</span>
+            <ArrowRight
+              aria-hidden="true"
+              className="vinyl-hint-arrow h-3 w-3 shrink-0 text-[var(--detail-accent,var(--accent))]"
+            />
+          </div>
+        )}
       </div>
 
       <div
@@ -2192,6 +2363,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                     aria-pressed={activeDiscIdx === i}
                     onClick={() => {
                       if (isClosing) return;
+                      dismissInteractHint(true);
                       onSelectDisc(activeDiscIdx === i ? -1 : i);
                     }}
                     className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
