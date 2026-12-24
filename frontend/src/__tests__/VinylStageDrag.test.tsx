@@ -113,7 +113,6 @@ function Harness({
   initialFace = "front",
   initialPlayingDiscIdx = null,
   initialPlayingDiscFace = "front",
-  initialHoldOutDiscIdx = null,
   initialIsPlayingPreview = false,
   discSides,
   onSelectSpy,
@@ -125,7 +124,6 @@ function Harness({
   initialFace?: DiscFace;
   initialPlayingDiscIdx?: number | null;
   initialPlayingDiscFace?: DiscFace;
-  initialHoldOutDiscIdx?: number | null;
   initialIsPlayingPreview?: boolean;
   discSides?: DiscSideGroup[][];
   onSelectSpy?: (idx: number) => void;
@@ -137,7 +135,6 @@ function Harness({
   const [face, setFace] = useState<DiscFace>(initialFace);
   const [playingDiscIdx, setPlayingDiscIdx] = useState<number | null>(initialPlayingDiscIdx);
   const [playingDiscFace, setPlayingDiscFace] = useState<DiscFace>(initialPlayingDiscFace);
-  const [holdOutDiscIdx, setHoldOutDiscIdx] = useState<number | null>(initialHoldOutDiscIdx);
   const [isPlayingPreview, setIsPlayingPreview] = useState(initialIsPlayingPreview);
   const heroCoverRef = useRef<HTMLDivElement>(null);
   return (
@@ -163,7 +160,6 @@ function Harness({
         onClick={() => {
           setPlayingDiscIdx(0);
           setPlayingDiscFace("back");
-          setHoldOutDiscIdx(0);
           setIsPlayingPreview(true);
         }}
       >
@@ -182,22 +178,10 @@ function Harness({
         onClick={() => {
           setPlayingDiscIdx(null);
           setPlayingDiscFace("front");
-          setHoldOutDiscIdx(null);
           setIsPlayingPreview(false);
         }}
       >
         end
-      </button>
-      <button
-        type="button"
-        data-testid="ctrl-tuck-playing"
-        onClick={() => {
-          setHoldOutDiscIdx(null);
-          setActive(-1);
-          setFace("front");
-        }}
-      >
-        tuck-playing
       </button>
       <button type="button" data-testid="ctrl-close" onClick={() => { setActive(-1); setFace("front"); }}>
         close
@@ -212,16 +196,10 @@ function Harness({
         activeDiscFace={face}
         playingDiscIdx={playingDiscIdx}
         playingDiscFace={playingDiscFace}
-        holdOutDiscIdx={holdOutDiscIdx}
         isPlayingPreview={isPlayingPreview}
         discSides={discSides}
         onSelectDisc={(next) => {
           onSelectSpy?.(next);
-          if (next === -1 && holdOutDiscIdx !== null && active !== -1 && active !== holdOutDiscIdx) {
-            setActive(holdOutDiscIdx);
-            setFace(playingDiscIdx === holdOutDiscIdx ? playingDiscFace : "front");
-            return;
-          }
           setActive(next);
           if (next === -1) setFace("front");
         }}
@@ -795,7 +773,7 @@ describe("VinylStage drag pull-out", () => {
     expect(disc1.style.opacity).toBe("0");
   });
 
-  it("renders a single un-mirrored disc SVG per disc and runs non-blinking 2-phase ±82deg/∓76deg flip (creates p2 before cancelling p1)", () => {
+  it("renders a single un-mirrored disc SVG per disc and runs continuous 2-phase 410ms ±90deg/∓90deg flip (creates p2 before cancelling p1)", () => {
     const { container } = render(<Harness />);
     finishFanOut();
 
@@ -817,10 +795,10 @@ describe("VinylStage drag pull-out", () => {
       const p1List = animRecords.filter((r) => r.el === el && !r.cancelled);
       const p1 = p1List[p1List.length - 1];
       expect(p1).toBeDefined();
-      expect(p1.options.duration).toBe(210);
-      expect(p1.options.easing).toBe("cubic-bezier(0.32, 0, 0.9, 0.6)");
+      expect(p1.options.duration).toBe(410);
+      expect(p1.options.easing).toBe("cubic-bezier(0.42, 0, 1, 1)");
       expect(p1.keyframes[0].transform).toBe("rotateY(0deg) scale(1)");
-      expect(p1.keyframes[1].transform).toBe(`rotateY(${expectedDir * 82}deg) scale(1.035)`);
+      expect(p1.keyframes[1].transform).toBe(`rotateY(${expectedDir * 90}deg) scale(1.03)`);
       let p1CancelledAfterP2 = false;
       const animateCountBeforeSwap = animRecords.length;
       p1.cancel.mockImplementation(() => {
@@ -835,9 +813,9 @@ describe("VinylStage drag pull-out", () => {
       const p2List = animRecords.filter((r) => r.el === el && !r.cancelled);
       const p2 = p2List[p2List.length - 1];
       expect(p2).toBeDefined();
-      expect(p2.options.duration).toBe(240);
-      expect(p2.options.easing).toBe("cubic-bezier(0.1, 0.4, 0.25, 1)");
-      expect(p2.keyframes[0].transform).toBe(`rotateY(${-expectedDir * 76}deg) scale(1.035)`);
+      expect(p2.options.duration).toBe(410);
+      expect(p2.options.easing).toBe("cubic-bezier(0, 0, 0.58, 1)");
+      expect(p2.keyframes[0].transform).toBe(`rotateY(${-expectedDir * 90}deg) scale(1.03)`);
       expect(p2.keyframes[1].transform).toBe("rotateY(0deg) scale(1)");
       act(() => {
         p2.anim.onfinish?.({} as AnimationPlaybackEvent);
@@ -896,12 +874,11 @@ describe("VinylStage drag pull-out", () => {
     expect(portal.innerHTML).toContain('id="vd-310495340drag-f-clip"');
     sendPointer(window, "pointerup", { pointerId: 12, pointerType: "mouse", clientX: 290, clientY: 235 });
 
-    // Switching from disc 0 back to disc 1 back resets disc 0 immediately and delays disc 1 by 420ms
+    // Switching from disc 0 (idle back) to disc 1 (back) silently resets disc 0 with zero flip anim and delays disc 1 by 420ms
     const beforeSwitch = animRecords.length;
     fireEvent.click(screen.getByTestId("ctrl-d1-back"));
-    expect(animRecords.slice(beforeSwitch).filter((r) => r.el === flipper0)).toHaveLength(1);
+    expect(animRecords.slice(beforeSwitch).filter((r) => r.el === flipper0)).toHaveLength(0);
     expect(animRecords.slice(beforeSwitch).filter((r) => r.el === flipper1)).toHaveLength(0);
-    finishFlip(flipper0, -1);
     expect(flipper0.getAttribute("data-disc-face")).toBe("front");
 
     act(() => {
@@ -911,11 +888,10 @@ describe("VinylStage drag pull-out", () => {
     expect(flipper1.getAttribute("data-disc-face")).toBe("back");
     expect(flipper1.textContent).toContain("SIDE D");
 
-    // Put back resets immediately (starts Phase 1 at 0ms)
+    // Put back while idle silently resets disc 1 to front with zero flip animation
     const beforeClose = animRecords.length;
     fireEvent.click(screen.getByTestId("ctrl-close"));
-    expect(animRecords.slice(beforeClose).filter((r) => r.el === flipper1)).toHaveLength(1);
-    finishFlip(flipper1, -1);
+    expect(animRecords.slice(beforeClose).filter((r) => r.el === flipper1)).toHaveLength(0);
     expect(flipper1.getAttribute("data-disc-face")).toBe("front");
     expect(flipper1.classList.contains("is-flipped")).toBe(false);
 
@@ -927,7 +903,7 @@ describe("VinylStage drag pull-out", () => {
     });
     fireEvent.click(screen.getByTestId("ctrl-close"));
     act(() => {
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(500);
     });
     expect(animRecords.slice(beforeEarly).filter((r) => r.el === flipper0)).toHaveLength(0);
     expect(flipper0.getAttribute("data-disc-face")).toBe("front");
@@ -969,14 +945,19 @@ describe("VinylStage drag pull-out", () => {
     expect((rotor0.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBe(1);
   });
 
-  it("stages playing-behind on the LEFT at z-index 24, promotes cleanly without z-index crossing, flips before returning on end, and keeps foreground disc on end", () => {
+  it("keeps strictly 1 disc in foreground on switch (with cover nudge & z-index clearance), keeps sleeve disc spinning fast, silently resets tucked back disc on end, and keeps foreground disc on end", () => {
     const { container } = render(<Harness />);
     finishFanOut();
 
+    const cover = screen.getByTestId("release-hero-cover");
     const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
     const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
-    const disc2 = container.querySelector<HTMLElement>('[data-disc-idx="2"]')!;
     const flipper0 = disc0.querySelector<HTMLElement>(".vinyl-disc-flipper")!;
+
+    // Ensure no legacy playing-behind or reorienting markers exist
+    expect(container.querySelector(".is-playing-behind")).toBeNull();
+    expect(container.querySelector('[data-disc-layer="playing-behind"]')).toBeNull();
+    expect(container.querySelector("[data-disc-reorienting]")).toBeNull();
 
     // Pull LP 1 to foreground playing Side B
     fireEvent.click(screen.getByTestId("ctrl-d0-back"));
@@ -993,85 +974,70 @@ describe("VinylStage drag pull-out", () => {
     expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
     expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-    // Switch focus to LP 2 -> LP 1 glides LEFT to playing-behind (z-index: 24, fast, back) while LP 2 exits RIGHT
+    // Switch focus to LP 2 -> cover nudges left, LP 1 returns to sleeve (z-index 14) still spinning fast (9.5x) on Side B; LP 2 pulls out into foreground at idle spin
     const beforeSwitch = animRecords.length;
     fireEvent.click(screen.getByTestId("ctrl-d1-front"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
-    expect(disc0.style.zIndex).toBe("24");
-    expect(disc0.classList.contains("is-playing-behind")).toBe(true);
-    expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
-    expect(flipper0).toHaveAttribute("data-disc-face", "back");
+    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
     expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+    expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
     expect(disc1).toHaveAttribute("data-disc-spinning", "idle");
+    expect(flipper0).toHaveAttribute("data-disc-face", "back");
+    expect(container.querySelector(".is-playing-behind")).toBeNull();
+    expect(container.querySelector('[data-disc-layer="playing-behind"]')).toBeNull();
+    expect(container.querySelector("[data-disc-reorienting]")).toBeNull();
 
-    const behindAnim = animRecords.slice(beforeSwitch).find((r) => r.el === disc0);
-    expect(behindAnim).toBeDefined();
-    expect(behindAnim!.options.duration).toBe(320);
-    // 3LP frontX = 108 -> playingBehindX = max(-6, 108 - 112) = -4 (<= 12px, strictly left of frontX)
-    expect(behindAnim!.keyframes[1].transform).toBe(
-      "translateX(-4px) translateY(-10px) rotate(0deg) scale(1.046)",
-    );
+    const switchAnims = animRecords.slice(beforeSwitch);
+    const coverNudge = switchAnims.find((r) => r.el === cover);
+    expect(coverNudge).toBeDefined();
+    expect(coverNudge!.keyframes[1].transform).toMatch(/^translateX\(-\d+(\.\d+)?px\)$/);
+    expect(Number(coverNudge!.options.duration)).toBeLessThanOrEqual(240);
+
+    const d0ExitBeat1 = switchAnims.find((r) => r.el === disc0);
+    expect(d0ExitBeat1).toBeDefined();
+    expect(disc0.style.zIndex).toBe("30");
+    expect(disc1.style.zIndex).toBe("13");
+
+    // Complete LP 1 exit beat 1 -> drops behind cover (z-index: 14) BEFORE LP 2 lifts to 30
     act(() => {
-      behindAnim!.anim.onfinish?.({} as AnimationPlaybackEvent);
+      d0ExitBeat1!.anim.onfinish?.({} as AnimationPlaybackEvent);
     });
-    const d1Pulls = animRecords.slice(beforeSwitch).filter((r) => r.el === disc1 && !r.cancelled);
-    expect(d1Pulls[d1Pulls.length - 1].options.delay).toBe(90);
-    act(() => d1Pulls[d1Pulls.length - 1].anim.onfinish?.({} as AnimationPlaybackEvent));
+    expect(disc0.style.zIndex).toBe("14");
+    expect(disc1.style.zIndex).toBe("13");
+
+    // Complete LP 2 pull beat 1 -> lifts to z-index: 30 and cover returns to translateX(0px)
+    const d1PullBeat1 = switchAnims.find((r) => r.el === disc1);
+    expect(d1PullBeat1).toBeDefined();
+    const beforeCoverReturn = animRecords.length;
+    act(() => {
+      d1PullBeat1!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(disc1.style.zIndex).toBe("30");
+    expect(disc0.style.zIndex).toBe("14");
+    const coverReturn = animRecords.slice(beforeCoverReturn).find((r) => r.el === cover);
+    expect(coverReturn).toBeDefined();
+    expect(coverReturn!.keyframes[1].transform).toBe("translateX(0px)");
+
+    // Complete remaining settle animations
     const d1Beat2 = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
     act(() => d1Beat2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc1.style.zIndex).toBe("30");
+    const d0Beat2 = animRecords.filter((r) => r.el === disc0 && !r.cancelled).slice(-1)[0];
+    act(() => d0Beat2.anim.onfinish?.({} as AnimationPlaybackEvent));
+    expect(disc0.style.transform).toBe("translateX(92px) translateY(0px) rotate(-18deg) scale(1)");
+    expect(disc1.style.transform).toBe("translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)");
 
-    // Switching focus to LP 3 leaves LP 1 undisturbed on the LEFT at playing-behind
-    const beforeD2 = animRecords.length;
-    fireEvent.click(screen.getByTestId("ctrl-d2-front"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
-    expect(disc0.style.zIndex).toBe("24");
-    expect(animRecords.slice(beforeD2).filter((r) => r.el === disc0)).toHaveLength(0);
-    const d2Apex = animRecords.slice(beforeD2).filter((r) => r.el === disc2 && !r.cancelled).slice(-1)[0];
-    act(() => d2Apex.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d2Front = animRecords.filter((r) => r.el === disc2 && !r.cancelled).slice(-1)[0];
-    act(() => d2Front.anim.onfinish?.({} as AnimationPlaybackEvent));
-
-    // Pause while LP 1 is playing-behind -> LP 1 stays behind, slows to idle
-    fireEvent.click(screen.getByTestId("ctrl-pause"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
-    expect(disc0.style.zIndex).toBe("24");
-    expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
-
-    // Track ends while LP 1 (Side B) is behind LP 3 -> flips to Side A FIRST in open air, THEN glides back via apex (300ms) -> rest (360ms)
-    const beforeEndBehind = animRecords.length;
+    // Stop playback while LP 1 (Side B) is tucked in sleeve -> silently resets to "front" with ZERO pull or flip animations
+    const beforeEndSleeve = animRecords.length;
     fireEvent.click(screen.getByTestId("ctrl-end"));
     expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
-    expect(disc0.style.zIndex).toBe("24");
-    expect(disc0.classList.contains("is-playing-behind")).toBe(true);
-    expect(disc2).toHaveAttribute("data-disc-layer", "foreground");
-    expect(disc2.style.zIndex).toBe("30");
-    expect(animRecords.slice(beforeEndBehind).filter((r) => r.el === disc2)).toHaveLength(0);
-    // Disc 0 must NOT start gliding back to sleeve before Side B -> Side A flip completes
-    expect(animRecords.slice(beforeEndBehind).filter((r) => r.el === disc0)).toHaveLength(0);
-
-    const endP1 = animRecords.slice(beforeEndBehind).filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    expect(endP1).toBeDefined();
-    expect(endP1.keyframes[1].transform).toBe("rotateY(-82deg) scale(1.035)");
-    act(() => endP1.anim.onfinish?.({} as AnimationPlaybackEvent));
+    expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
     expect(flipper0).toHaveAttribute("data-disc-face", "front");
-    const endP2 = animRecords.slice(beforeEndBehind).filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    const beforeGlide = animRecords.length;
-    act(() => endP2.anim.onfinish?.({} as AnimationPlaybackEvent));
+    expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+    expect(disc1.style.zIndex).toBe("30");
+    expect(container.querySelector("[data-disc-reorienting]")).toBeNull();
+    expect(animRecords.slice(beforeEndSleeve).filter((r) => r.el === disc0)).toHaveLength(0);
+    expect(animRecords.slice(beforeEndSleeve).filter((r) => r.el === flipper0)).toHaveLength(0);
 
-    expect(disc0.classList.contains("is-playing-behind")).toBe(false);
-    const d0Ret1 = animRecords.slice(beforeGlide).find((r) => r.el === disc0);
-    expect(d0Ret1).toBeDefined();
-    expect(d0Ret1!.options.duration).toBe(300);
-    expect(disc0.style.zIndex).toBe("24");
-    act(() => d0Ret1!.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0.style.zIndex).toBe("14");
-    const d0Ret2 = animRecords.filter((r) => r.el === disc0 && !r.cancelled).slice(-1)[0];
-    expect(d0Ret2.options.duration).toBe(360);
-    act(() => d0Ret2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0.style.transform).toBe("translateX(92px) translateY(0px) rotate(-18deg) scale(1)");
-
-    // Track ends while LP 1 IS foreground -> stays foreground (z-index: 30), does NOT slide back
+    // Track ends while LP 1 IS in foreground -> stays foreground (z-index: 30), slows to idle, zero exit animation
     fireEvent.click(screen.getByTestId("ctrl-d0-front"));
     fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
     const d0Pull = animRecords.filter((r) => r.el === disc0 && !r.cancelled).slice(-1)[0];
@@ -1084,202 +1050,48 @@ describe("VinylStage drag pull-out", () => {
     expect(disc0.style.zIndex).toBe("30");
     expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
     expect(animRecords.slice(beforeEndFront).filter((r) => r.el === disc0)).toHaveLength(0);
-
-    // Explicit Put Disc Back while playing tucks LP 1 into sleeve keeping fast spin & playing face
-    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
-    fireEvent.click(screen.getByTestId("ctrl-tuck-playing"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
-    expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
   });
 
-  it("promotes middle-ground LEFT disc at z-index 26 -> 30 on Put Disc Back and on drag-return of foreground disc", () => {
-    const onSelect = vi.fn();
-    const { container } = render(<Harness onSelectSpy={onSelect} />);
-    finishFanOut();
-
-    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
-    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
-    const flipper0 = disc0.querySelector<HTMLElement>(".vinyl-disc-flipper")!;
-
-    // Play LP 1 Side B and switch to LP 2 -> LP 1 is in LEFT middle ground
-    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
-    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
-    act(() => {
-      vi.advanceTimersByTime(420);
-    });
-    const d0P1 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => d0P1.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d0P2 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => d0P2.anim.onfinish?.({} as AnimationPlaybackEvent));
-
-    fireEvent.click(screen.getByTestId("ctrl-d1-front"));
-    const d0Behind = animRecords.filter((r) => r.el === disc0 && !r.cancelled).slice(-1)[0];
-    act(() => d0Behind.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d1Apex = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
-    act(() => d1Apex.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d1Front = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
-    act(() => d1Front.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0.style.zIndex).toBe("24");
-    expect(disc1.style.zIndex).toBe("30");
-
-    // Click Put Disc Back via swatch toggle on LP 2 -> promotes LP 1 at z-index 26 after 110ms delay, then 30 once LP 2 drops behind cover
-    onSelect.mockClear();
-    const beforePromo = animRecords.length;
-    fireEvent.click(container.querySelector('[data-swatch-idx="1"]')!);
-    expect(onSelect).toHaveBeenCalledWith(-1);
-    expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
-    expect(disc0.style.zIndex).toBe("26");
-    expect(disc1.style.zIndex).toBe("30");
-    const promoAnim = animRecords.slice(beforePromo).find((r) => r.el === disc0);
-    expect(promoAnim).toBeDefined();
-    expect(promoAnim!.options.delay).toBe(110);
-    expect(promoAnim!.keyframes[1].transform).toBe(
-      "translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)",
-    );
-    const d1Ret1 = animRecords.slice(beforePromo).find((r) => r.el === disc1);
-    expect(d1Ret1).toBeDefined();
-    act(() => d1Ret1!.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc1.style.zIndex).toBe("13");
-    expect(disc0.style.zIndex).toBe("30");
-    act(() => promoAnim!.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d1Ret2 = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
-    act(() => d1Ret2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0.style.transform).toBe("translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)");
-
-    // Switch back to LP 2, then drag LP 2 RIGHT to return to sleeve -> promotes LP 1 smoothly without tucking LP 1!
-    fireEvent.click(screen.getByTestId("ctrl-d1-front"));
-    const d0Behind2 = animRecords.filter((r) => r.el === disc0 && !r.cancelled).slice(-1)[0];
-    act(() => d0Behind2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d1Apex2 = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
-    act(() => d1Apex2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const d1Front2 = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
-    act(() => d1Front2.anim.onfinish?.({} as AnimationPlaybackEvent));
-
-    onSelect.mockClear();
-    const hit1 = disc1.querySelector(".disc-hit")!;
-    sendPointer(hit1, "pointerdown", { pointerId: 21, pointerType: "mouse", button: 0, clientX: 338, clientY: 235 });
-    sendPointer(window, "pointermove", { pointerId: 21, pointerType: "mouse", clientX: 520, clientY: 245 });
-    const dragRelStart = animRecords.length;
-    sendPointer(window, "pointerup", { pointerId: 21, pointerType: "mouse", clientX: 520, clientY: 245 });
-
-    expect(onSelect).toHaveBeenCalledWith(-1);
-    expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
-    expect(disc0.style.zIndex).toBe("26");
-    const dragPromoAnim = animRecords.slice(dragRelStart).find((r) => r.el === disc0);
-    expect(dragPromoAnim).toBeDefined();
-    expect(dragPromoAnim!.keyframes[1].transform).toBe(
-      "translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)",
-    );
-
-    const portal = screen.getByTestId("vinyl-drag-portal");
-    const portalBeat1 = animRecords.slice(dragRelStart).find((r) => r.el === portal)!;
-    act(() => {
-      portalBeat1.anim.onfinish?.({} as AnimationPlaybackEvent);
-    });
-    expect(disc0.style.zIndex).toBe("30");
-    act(() => {
-      dragPromoAnim!.anim.onfinish?.({} as AnimationPlaybackEvent);
-    });
-    expect(disc0.style.transform).toBe("translateX(108px) translateY(-8px) rotate(0deg) scale(1.09)");
-    expect(disc1.style.visibility).toBe("");
-    expect(disc1.classList.contains("is-front")).toBe(false);
-  });
-
-  it("reorients a tucked Side-B disc (pull-out -> flip-to-A -> tuck-back) when playback stops, and cancels cleanly if interrupted", () => {
+  it("nudges cover left before z-index drop on -1 -> nextIdx and prevIdx -> -1 paths", () => {
     const { container } = render(<Harness />);
     finishFanOut();
 
-    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
-    const flipper0 = disc0.querySelector<HTMLElement>(".vinyl-disc-flipper")!;
+    const cover = screen.getByTestId("release-hero-cover");
+    const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
 
-    // Play LP 1 Side B in foreground, then explicitly tuck LP 1 into sleeve keeping Side B playing
-    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
-    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
-    act(() => {
-      vi.advanceTimersByTime(420);
-    });
-    const f1 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => f1.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const f2 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => f2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(flipper0).toHaveAttribute("data-disc-face", "back");
+    // -1 -> 1: cover nudges left before disc 1 lifts to z-index 30, then returns to 0px
+    const beforeOpen = animRecords.length;
+    fireEvent.click(screen.getByTestId("ctrl-d1-front"));
+    const openAnims = animRecords.slice(beforeOpen);
+    const openCover = openAnims.find((r) => r.el === cover);
+    const openPull = openAnims.find((r) => r.el === disc1);
+    expect(openCover).toBeDefined();
+    expect(openCover!.keyframes[1].transform).toMatch(/^translateX\(-\d+(\.\d+)?px\)$/);
+    expect(disc1.style.zIndex).toBe("13");
+    const beforeOpenReturn = animRecords.length;
+    act(() => openPull!.anim.onfinish?.({} as AnimationPlaybackEvent));
+    expect(disc1.style.zIndex).toBe("30");
+    const openCoverReturn = animRecords.slice(beforeOpenReturn).find((r) => r.el === cover);
+    expect(openCoverReturn).toBeDefined();
+    expect(openCoverReturn!.keyframes[1].transform).toBe("translateX(0px)");
+    const openBeat2 = animRecords.filter((r) => r.el === disc1 && !r.cancelled).slice(-1)[0];
+    act(() => openBeat2.anim.onfinish?.({} as AnimationPlaybackEvent));
 
-    fireEvent.click(screen.getByTestId("ctrl-tuck-playing"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
-    expect(flipper0).toHaveAttribute("data-disc-face", "back");
-
-    // Stop playback while tucked -> must NOT flip inside sleeve; sets data-disc-reorienting="true" and pulls out first
-    const reorientStart = animRecords.length;
-    fireEvent.click(screen.getByTestId("ctrl-end"));
-    expect(disc0).toHaveAttribute("data-disc-reorienting", "true");
-    expect(flipper0).toHaveAttribute("data-disc-face", "back");
-    expect(animRecords.slice(reorientStart).filter((r) => r.el === flipper0)).toHaveLength(0);
-
-    // Beat 1a: disc0 pulls out to apex (360ms)
-    const b1a = animRecords.slice(reorientStart).find((r) => r.el === disc0)!;
-    expect(b1a.options.duration).toBe(360);
-    const beforeB1b = animRecords.length;
-    act(() => b1a.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0.style.zIndex).toBe("28");
-
-    // Beat 1b: disc0 glides out to open air frontTransform (420ms)
-    const b1b = animRecords.slice(beforeB1b).find((r) => r.el === disc0)!;
-    expect(b1b.options.duration).toBe(420);
-    const beforeB2 = animRecords.length;
-    act(() => b1b.anim.onfinish?.({} as AnimationPlaybackEvent));
-
-    // Beat 2: 80ms settle, then unhurried flip (290ms / 310ms)
-    act(() => {
-      vi.advanceTimersByTime(80);
-    });
-    const rP1 = animRecords.slice(beforeB2).find((r) => r.el === flipper0)!;
-    expect(rP1.options.duration).toBe(290);
-    act(() => rP1.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(flipper0).toHaveAttribute("data-disc-face", "front");
-    const rP2 = animRecords.slice(beforeB2).filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    expect(rP2.options.duration).toBe(310);
-    const beforeB3 = animRecords.length;
-    act(() => rP2.anim.onfinish?.({} as AnimationPlaybackEvent));
-
-    // Beat 3: 140ms pause, glide to apex (340ms), drop z-index, glide to rest (440ms)
-    act(() => {
-      vi.advanceTimersByTime(140);
-    });
-    const b3a = animRecords.slice(beforeB3).find((r) => r.el === disc0)!;
-    expect(b3a.options.duration).toBe(340);
-    const beforeB3b = animRecords.length;
-    act(() => b3a.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0.style.zIndex).toBe("14");
-    const b3b = animRecords.slice(beforeB3b).find((r) => r.el === disc0)!;
-    expect(b3b.options.duration).toBe(440);
-    act(() => b3b.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(disc0).not.toHaveAttribute("data-disc-reorienting");
-    expect(disc0.style.transform).toBe("translateX(92px) translateY(0px) rotate(-18deg) scale(1)");
-
-    // Interrupt mid-reorientation by clicking LP 1 -> cancels cleanly, clears data-disc-reorienting, finishes flip in foreground
-    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
-    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
-    act(() => {
-      vi.advanceTimersByTime(420);
-    });
-    const f3 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => f3.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const f4 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => f4.anim.onfinish?.({} as AnimationPlaybackEvent));
-    fireEvent.click(screen.getByTestId("ctrl-tuck-playing"));
-    fireEvent.click(screen.getByTestId("ctrl-end"));
-    expect(disc0).toHaveAttribute("data-disc-reorienting", "true");
-
-    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
-    expect(disc0).not.toHaveAttribute("data-disc-reorienting");
-    const intP1 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    expect(intP1).toBeDefined();
-    act(() => intP1.anim.onfinish?.({} as AnimationPlaybackEvent));
-    const intP2 = animRecords.filter((r) => r.el === flipper0 && !r.cancelled).slice(-1)[0];
-    act(() => intP2.anim.onfinish?.({} as AnimationPlaybackEvent));
-    expect(flipper0).toHaveAttribute("data-disc-face", "front");
-    expect(flipper0.style.transform).toBe("");
-    expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+    // 1 -> -1: cover nudges left while disc 1 stays at z-index 30 to apex, then drops to 13 and cover returns to 0px
+    const beforeClose = animRecords.length;
+    fireEvent.click(screen.getByTestId("ctrl-close"));
+    const closeAnims = animRecords.slice(beforeClose);
+    const closeCover = closeAnims.find((r) => r.el === cover);
+    const closeExit = closeAnims.find((r) => r.el === disc1);
+    expect(closeCover).toBeDefined();
+    expect(closeCover!.keyframes[1].transform).toMatch(/^translateX\(-\d+(\.\d+)?px\)$/);
+    expect(disc1.style.zIndex).toBe("30");
+    const beforeCloseReturn = animRecords.length;
+    act(() => closeExit!.anim.onfinish?.({} as AnimationPlaybackEvent));
+    expect(disc1.style.zIndex).toBe("13");
+    const closeCoverReturn = animRecords.slice(beforeCloseReturn).find((r) => r.el === cover);
+    expect(closeCoverReturn).toBeDefined();
+    expect(closeCoverReturn!.keyframes[1].transform).toBe("translateX(0px)");
   });
 
   it("flips immediately without delay when closing/re-opening with reduced motion", () => {
