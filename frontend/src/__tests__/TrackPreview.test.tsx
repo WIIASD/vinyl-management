@@ -1096,7 +1096,10 @@ describe("TrackPreview", () => {
       return makeRect(0, 0, 0, 0);
     });
 
-    const onReturnComplete = vi.fn();
+    let cancelCallsDuringOnReturnComplete = -1;
+    const onReturnComplete = vi.fn(() => {
+      cancelCallsDuringOnReturnComplete = animCancel.mock.calls.length;
+    });
     const onDismiss = vi.fn();
 
     try {
@@ -1129,30 +1132,46 @@ describe("TrackPreview", () => {
       expect(returningPuck).toHaveClass("pointer-events-none");
       expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
 
-      // Run rAF to launch reverse WAAPI flight toward [data-now-playing-mini-disc="true"]
-      act(() => {
-        const batch = rafQueue.splice(0, rafQueue.length);
-        for (const cb of batch) cb(16);
-      });
-
+      // Launches synchronously on frame 0 when [data-now-playing-mini-disc="true"] is already mounted
       expect(animateMock).toHaveBeenCalledTimes(1);
+      expect(rafQueue).toHaveLength(0);
       // dx = (120 + 17) - (1198 + 27) = -1088, dy = (480 + 17) - (818 + 27) = -348, scale = 34/54
       const expectedDx = 120 + 17 - (1198 + 27);
       const expectedDy = 480 + 17 - (818 + 27);
       const expectedScale = 34 / 54;
       expect(capturedKeyframes).not.toBeNull();
+      expect(capturedKeyframes![0].easing).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
       expect(capturedKeyframes![1].transform).toBe(
         `translate3d(${expectedDx}px, ${expectedDy}px, 0) scale(${expectedScale})`,
       );
-      expect(capturedKeyframes![1].offset).toBe(0.82);
+      expect(capturedKeyframes![1].offset).toBe(0.86);
       expect(capturedKeyframes![2].opacity).toBe(0);
-      expect(capturedOptions).toMatchObject({ duration: 380, fill: "forwards" });
+      expect(capturedOptions).toMatchObject({ duration: 440, easing: "linear", fill: "forwards" });
 
       act(() => {
         capturedOnFinish?.();
       });
-      expect(animCancel).toHaveBeenCalledTimes(1);
+      // Must NOT cancel fill: "forwards" before onReturnComplete triggers unmount
+      expect(animCancel).not.toHaveBeenCalled();
+      expect(cancelCallsDuringOnReturnComplete).toBe(0);
       expect(onReturnComplete).toHaveBeenCalledTimes(1);
+      expect(returningPuck.style.opacity).toBe("0");
+      expect(returningPuck.style.visibility).toBe("hidden");
+
+      // Cleanup cancels the animation and clears inline opacity/visibility once return ends
+      rerender(
+        <FloatingVinylPuck
+          open={false}
+          returningToDetail={false}
+          meta={meta}
+          preview={preview}
+          onDismiss={onDismiss}
+          onReturnComplete={onReturnComplete}
+        />,
+      );
+      expect(animCancel).toHaveBeenCalledTimes(1);
+      expect(returningPuck.style.opacity).toBe("");
+      expect(returningPuck.style.visibility).toBe("");
 
       // Missing target retries 2 rAFs and completes cleanly without throwing or getting stuck
       miniDisc.remove();
