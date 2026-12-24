@@ -1361,7 +1361,10 @@ export function ShowcaseApp() {
         <button
           type="button"
           data-testid="back-to-top-btn"
+          data-lifted={showFloatingVinylPuck ? "true" : "false"}
+          data-visible={backToTopVisible ? "true" : "false"}
           aria-label="Back to top"
+          title="Back to top"
           aria-hidden={!backToTopVisible || undefined}
           tabIndex={backToTopVisible ? 0 : -1}
           onClick={() => {
@@ -1373,18 +1376,9 @@ export function ShowcaseApp() {
               el.scrollTop = 0;
             }
           }}
-          className={`back-to-top-btn fixed right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:right-7 ${
-            showFloatingVinylPuck
-              ? "bottom-[calc(82px+env(safe-area-inset-bottom,0px))] sm:bottom-[92px]"
-              : "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] sm:bottom-7"
-          } ${
-            backToTopVisible
-              ? "translate-y-0 opacity-100"
-              : "pointer-events-none translate-y-3 opacity-0"
-          }`}
+          className="back-to-top-btn fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-[22px] z-[15] inline-flex h-[38px] w-[38px] items-center justify-center rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-[35px] sm:h-10 sm:w-10"
         >
-          <ArrowUp className="h-3.5 w-3.5" />
-          <span>Top</span>
+          <ArrowUp className="h-4 w-4" />
         </button>
       </div>
     </div>

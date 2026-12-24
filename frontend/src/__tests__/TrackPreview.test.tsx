@@ -674,7 +674,7 @@ describe("TrackPreview", () => {
     expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument();
   });
 
-  it("renders FloatingVinylPuck with radial progress, tap pause/resume, paused-only dismiss, and squeeze-out exit", async () => {
+  it("renders FloatingVinylPuck with radial progress, tap pause/resume, latched dismiss, slide-out exit, and handoff isolation", async () => {
     const user = userEvent.setup();
     const toggleCurrent = vi.fn();
     const onDismiss = vi.fn();
@@ -776,22 +776,105 @@ describe("TrackPreview", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(toggleCurrent).toHaveBeenCalledTimes(1);
 
-    // Closing triggers squeeze-out exit and unmounts cleanly after ~220ms
-    rerender(
-      <FloatingVinylPuck
-        open={false}
-        meta={null}
-        preview={makePreview({ isPlaying: false, playingKey: null })}
-        onDismiss={onDismiss}
-      />,
+    // Closing from paused triggers right-slide exit with dismiss × latched and unmounts after ~250ms
+    const origGetAnimations = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "getAnimations",
     );
-    const exitingPuck = screen.getByTestId("floating-vinyl-puck");
-    expect(exitingPuck).toHaveAttribute("data-state", "exiting");
-    expect(exitingPuck).toHaveClass("floating-puck-squeeze-out");
-    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-    );
+    const getAnimationsMock = vi.fn(() => [{ cancel: vi.fn() }] as unknown as Animation[]);
+    Object.defineProperty(HTMLElement.prototype, "getAnimations", {
+      configurable: true,
+      writable: true,
+      value: getAnimationsMock,
+    });
+    const origAnimate = Element.prototype.animate;
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    try {
+      rerender(
+        <FloatingVinylPuck
+          open={false}
+          meta={null}
+          preview={makePreview({ isPlaying: false, playingKey: null })}
+          onDismiss={onDismiss}
+        />,
+      );
+      const exitingPuck = screen.getByTestId("floating-vinyl-puck");
+      expect(exitingPuck).toHaveAttribute("data-state", "exiting");
+      expect(exitingPuck).toHaveClass("floating-puck-slide-out");
+      expect(screen.getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
+      expect(getAnimationsMock).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+      );
+
+      // Exiting from a spinning state never flashes dismiss ×, and only cancels handoffAnimRef (never getAnimations)
+      const handoffCancel = vi.fn();
+      let capturedOnFinish: (() => void) | null = null;
+      Element.prototype.animate = vi.fn(() => {
+        const anim = {
+          cancel: handoffCancel,
+          set onfinish(cb: (() => void) | null) {
+            capturedOnFinish = cb;
+          },
+          get onfinish() {
+            return capturedOnFinish;
+          },
+        };
+        return anim as unknown as Animation;
+      }) as unknown as typeof Element.prototype.animate;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
+        left: 1000,
+        top: 800,
+        width: 54,
+        height: 54,
+        right: 1054,
+        bottom: 854,
+        x: 1000,
+        y: 800,
+        toJSON: () => ({}),
+      }));
+
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={meta}
+          preview={makePreview({ isPlaying: true, progress: 0.25 })}
+          onDismiss={onDismiss}
+          consumeHandoff={() => ({
+            rect: { left: 100, top: 200, width: 32, height: 32 },
+            kind: "bar",
+          })}
+        />,
+      );
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-handoff", "true");
+      expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+
+      rerender(
+        <FloatingVinylPuck
+          open={false}
+          meta={null}
+          preview={makePreview({ isPlaying: false, playingKey: null })}
+          onDismiss={onDismiss}
+        />,
+      );
+      expect(handoffCancel).toHaveBeenCalledTimes(1);
+      expect(getAnimationsMock).not.toHaveBeenCalled();
+      const spinExitingPuck = screen.getByTestId("floating-vinyl-puck");
+      expect(spinExitingPuck).toHaveAttribute("data-state", "exiting");
+      expect(spinExitingPuck).toHaveClass("floating-puck-slide-out");
+      expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+      );
+    } finally {
+      if (origGetAnimations) {
+        Object.defineProperty(HTMLElement.prototype, "getAnimations", origGetAnimations);
+      } else {
+        delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
+      }
+      Element.prototype.animate = origAnimate;
+      HTMLElement.prototype.getBoundingClientRect = origGetRect;
+    }
   });
 
   it("isolates active track highlights via keyScope and guards single active player across hook instances", async () => {

@@ -1,5 +1,5 @@
 import { Loader2, Pause, Play, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import type {
   NowPlayingHandoff,
@@ -88,20 +88,35 @@ export function FloatingVinylPuck({
   onDismiss,
   consumeHandoff,
 }: FloatingVinylPuckProps) {
-  const { mounted, exiting } = useAnimatedMount(open, 220);
+  const { mounted, exiting } = useAnimatedMount(open, 250);
   const lastMetaRef = useRef<NowPlayingMeta | null>(null);
   if (open && meta) {
     lastMetaRef.current = meta;
   }
+  const liveShowDismiss = open && !preview.isPlaying && !preview.isLoading;
+  const lastShowDismissRef = useRef(false);
+  if (open) {
+    lastShowDismissRef.current = liveShowDismiss;
+  }
+  const showDismiss = open ? liveShowDismiss : lastShowDismissRef.current;
 
   const activeMeta = open && meta ? meta : lastMetaRef.current;
   const isRendered = Boolean(mounted && activeMeta);
 
   const animRef = useRef<HTMLDivElement>(null);
+  const handoffAnimRef = useRef<Animation | null>(null);
   const [usedHandoff, setUsedHandoff] = useState(false);
   const wasOpenRef = useRef(false);
   const consumeHandoffRef = useRef(consumeHandoff);
   consumeHandoffRef.current = consumeHandoff;
+
+  useEffect(
+    () => () => {
+      handoffAnimRef.current?.cancel();
+      handoffAnimRef.current = null;
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     if (!isRendered) {
@@ -119,7 +134,7 @@ export function FloatingVinylPuck({
       if (handoff && el && !reduce && typeof el.animate === "function") {
         setUsedHandoff(true);
         el.dataset.handoff = "true";
-        el.classList.remove("floating-puck-pop-in", "floating-puck-squeeze-out");
+        el.classList.remove("floating-puck-pop-in", "floating-puck-slide-out");
         const toRect = el.getBoundingClientRect();
         if (
           toRect.width > 0 &&
@@ -132,7 +147,8 @@ export function FloatingVinylPuck({
           const dy =
             handoff.rect.top + handoff.rect.height / 2 - (toRect.top + toRect.height / 2);
           const scale = clampScale(handoff.rect.width / toRect.width);
-          el.getAnimations?.().forEach((a) => a.cancel());
+          handoffAnimRef.current?.cancel();
+          handoffAnimRef.current = null;
           const anim = el.animate(
             [
               {
@@ -143,7 +159,11 @@ export function FloatingVinylPuck({
             ],
             { duration: 400, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
           );
+          handoffAnimRef.current = anim;
           anim.onfinish = () => {
+            if (handoffAnimRef.current === anim) {
+              handoffAnimRef.current = null;
+            }
             anim.cancel();
           };
         }
@@ -157,8 +177,9 @@ export function FloatingVinylPuck({
     if (!open) {
       wasOpenRef.current = false;
     }
-    if (exiting && el) {
-      el.getAnimations?.().forEach((a) => a.cancel());
+    if (exiting) {
+      handoffAnimRef.current?.cancel();
+      handoffAnimRef.current = null;
     }
   }, [isRendered, open, exiting]);
 
@@ -173,11 +194,10 @@ export function FloatingVinylPuck({
     Math.max(0, Number.isFinite(preview.progress) ? preview.progress : 0),
   );
   const animClass = exiting
-    ? "floating-puck-squeeze-out"
+    ? "floating-puck-slide-out"
     : usedHandoff
       ? ""
       : "floating-puck-pop-in";
-  const showDismiss = !preview.isPlaying && !preview.isLoading && !exiting;
 
   return (
     <div className="pointer-events-none fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-4 z-[28] sm:bottom-7 sm:right-7">
