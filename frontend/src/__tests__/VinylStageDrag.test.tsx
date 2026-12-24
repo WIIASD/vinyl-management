@@ -3,7 +3,7 @@ import { createRef, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import * as liquidSim from "../lib/liquidSim";
-import type { VinylPressingSpec } from "../lib/vinylPressing";
+import type { DiscFace, DiscSideGroup, VinylPressingSpec } from "../lib/vinylPressing";
 
 const PRESSING_3LP: VinylPressingSpec = {
   packaging: "3lp",
@@ -109,33 +109,55 @@ const PRESSING_LIQUID_1LP: VinylPressingSpec = {
 
 function Harness({
   initialActive = -1,
+  initialFace = "front",
+  discSides,
   onSelectSpy,
   stageHandleRef,
   releaseId = 31049534,
   pressing = PRESSING_3LP,
 }: {
   initialActive?: number;
+  initialFace?: DiscFace;
+  discSides?: DiscSideGroup[][];
   onSelectSpy?: (idx: number) => void;
   stageHandleRef?: React.RefObject<VinylStageHandle | null>;
   releaseId?: number;
   pressing?: VinylPressingSpec;
 }) {
   const [active, setActive] = useState(initialActive);
+  const [face, setFace] = useState<DiscFace>(initialFace);
   const heroCoverRef = useRef<HTMLDivElement>(null);
   return (
-    <VinylStage
-      ref={stageHandleRef as React.RefObject<VinylStageHandle>}
-      releaseId={releaseId}
-      title="Test 3LP"
-      coverSrc={null}
-      pressing={pressing}
-      activeDiscIdx={active}
-      onSelectDisc={(next) => {
-        onSelectSpy?.(next);
-        setActive(next);
-      }}
-      heroCoverRef={heroCoverRef}
-    />
+    <>
+      <button type="button" data-testid="ctrl-d0-front" onClick={() => { setActive(0); setFace("front"); }}>
+        d0-front
+      </button>
+      <button type="button" data-testid="ctrl-d0-back" onClick={() => { setActive(0); setFace("back"); }}>
+        d0-back
+      </button>
+      <button type="button" data-testid="ctrl-d1-back" onClick={() => { setActive(1); setFace("back"); }}>
+        d1-back
+      </button>
+      <button type="button" data-testid="ctrl-close" onClick={() => { setActive(-1); setFace("front"); }}>
+        close
+      </button>
+      <VinylStage
+        ref={stageHandleRef as React.RefObject<VinylStageHandle>}
+        releaseId={releaseId}
+        title="Test 3LP"
+        coverSrc={null}
+        pressing={pressing}
+        activeDiscIdx={active}
+        activeDiscFace={face}
+        discSides={discSides}
+        onSelectDisc={(next) => {
+          onSelectSpy?.(next);
+          setActive(next);
+          if (next === -1) setFace("front");
+        }}
+        heroCoverRef={heroCoverRef}
+      />
+    </>
   );
 }
 
@@ -668,5 +690,97 @@ describe("VinylStage drag pull-out", () => {
     expect(disc1.classList.contains("is-dragging")).toBe(false);
     expect(disc1.style.visibility).toBe("hidden"); // retracted back into sleeve
     expect(disc1.style.opacity).toBe("0");
+  });
+
+  it("renders front/back face labels and choreographs immediate vs 420ms delayed flips with clean reset", () => {
+    const { container } = render(<Harness />);
+    finishFanOut();
+
+    const flipper0 = container.querySelector<HTMLElement>('[data-disc-idx="0"] .vinyl-disc-flipper')!;
+    const flipper1 = container.querySelector<HTMLElement>('[data-disc-idx="1"] .vinyl-disc-flipper')!;
+    expect(flipper0.querySelector(".vinyl-disc-face-front")?.textContent).toContain("SIDE A");
+    expect(flipper0.querySelector(".vinyl-disc-face-back")?.textContent).toContain("SIDE B");
+    expect(flipper1.querySelector(".vinyl-disc-face-front")?.textContent).toContain("SIDE C");
+    expect(flipper1.querySelector(".vinyl-disc-face-back")?.textContent).toContain("SIDE D");
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+
+    // Pull disc 0 out directly to back face -> waits 420ms before flipping
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+    expect(flipper0.classList.contains("is-flipped")).toBe(false);
+
+    act(() => {
+      vi.advanceTimersByTime(419);
+    });
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(flipper0.getAttribute("data-disc-face")).toBe("back");
+    expect(flipper0.classList.contains("is-flipped")).toBe(true);
+
+    // Same disc already in foreground: front -> back flips immediately (0ms)
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+    expect(flipper0.classList.contains("is-flipped")).toBe(false);
+
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    expect(flipper0.getAttribute("data-disc-face")).toBe("back");
+    expect(flipper0.classList.contains("is-flipped")).toBe(true);
+
+    // Dragging a flipped disc preserves back face in the drag portal
+    const backHit0 = flipper0.querySelector(".vinyl-disc-face-back .disc-hit")!;
+    sendPointer(backHit0, "pointerdown", { pointerId: 12, pointerType: "mouse", button: 0, clientX: 330, clientY: 235 });
+    sendPointer(window, "pointermove", { pointerId: 12, pointerType: "mouse", clientX: 290, clientY: 235 });
+    const portal = screen.getByTestId("vinyl-drag-portal");
+    expect(portal.textContent).toContain("SIDE B");
+    expect(portal.querySelector('[data-face-badge="back"]')).not.toBeNull();
+    sendPointer(window, "pointerup", { pointerId: 12, pointerType: "mouse", clientX: 290, clientY: 235 });
+
+    // Switching from disc 0 back to disc 1 back resets disc 0 immediately and delays disc 1 by 420ms
+    fireEvent.click(screen.getByTestId("ctrl-d1-back"));
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+    expect(flipper1.getAttribute("data-disc-face")).toBe("front");
+
+    act(() => {
+      vi.advanceTimersByTime(420);
+    });
+    expect(flipper1.getAttribute("data-disc-face")).toBe("back");
+
+    // Put back resets immediately
+    fireEvent.click(screen.getByTestId("ctrl-close"));
+    expect(flipper1.getAttribute("data-disc-face")).toBe("front");
+    expect(flipper1.classList.contains("is-flipped")).toBe(false);
+
+    // Pending flip timer is cancelled if closed early
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    fireEvent.click(screen.getByTestId("ctrl-close"));
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+  });
+
+  it("flips immediately without delay when closing/re-opening with reduced motion", () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const { container } = render(<Harness />);
+    const flipper0 = container.querySelector<HTMLElement>('[data-disc-idx="0"] .vinyl-disc-flipper')!;
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    expect(flipper0.getAttribute("data-disc-face")).toBe("back");
+    expect(flipper0.classList.contains("is-flipped")).toBe(true);
   });
 });
