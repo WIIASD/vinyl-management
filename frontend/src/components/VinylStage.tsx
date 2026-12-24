@@ -300,6 +300,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   const flipTimersRef = useRef<Record<number, number>>({});
   const flipAnimsRef = useRef<Record<number, Animation | null>>({});
   const flipTokensRef = useRef<Record<number, number>>({});
+  const reorientSeqRef = useRef<number>(0);
+  const reorientTimersRef = useRef<Record<number, number[]>>({});
+  const reorientActiveRef = useRef<Record<number, boolean>>({});
   const lastScheduledFaceRef = useRef<Record<number, DiscFace>>({});
   const prevFlipActiveIdxRef = useRef<number>(-1);
   const prevFlipReleaseIdRef = useRef<number>(releaseId);
@@ -328,6 +331,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   stageScaleRef.current = stageScale;
   const activeDiscIdxRef = useRef(activeDiscIdx);
   activeDiscIdxRef.current = activeDiscIdx;
+  const activeDiscFaceRef = useRef(activeDiscFace);
+  activeDiscFaceRef.current = activeDiscFace;
   const isClosingRef = useRef(isClosing);
   isClosingRef.current = isClosing;
   const holdForFlightRef = useRef(holdForFlight);
@@ -418,43 +423,393 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
   );
 
   const frontTransform = `translateX(${phys.frontX}px) translateY(-8px) rotate(0deg) scale(${phys.frontScale})`;
-  const playingBehindTransform = `translateX(${phys.frontX + 68}px) translateY(-14px) rotate(0deg) scale(${Number((phys.frontScale * 0.94).toFixed(3))})`;
+  const playingBehindX = Math.max(-6, phys.frontX - 112);
+  const playingBehindTransform = `translateX(${playingBehindX}px) translateY(-10px) rotate(0deg) scale(${Number((phys.frontScale * 0.96).toFixed(3))})`;
   const restTransformRef = useRef(restTransform);
   restTransformRef.current = restTransform;
+  const tuckTransformRef = useRef(tuckTransform);
+  tuckTransformRef.current = tuckTransform;
+  const apexTransformRef = useRef(apexTransform);
+  apexTransformRef.current = apexTransform;
   const frontTransformRef = useRef(frontTransform);
   frontTransformRef.current = frontTransform;
   const playingBehindTransformRef = useRef(playingBehindTransform);
   playingBehindTransformRef.current = playingBehindTransform;
 
-  const clearFlipForDisc = useCallback((i: number) => {
-    flipTokensRef.current[i] = (flipTokensRef.current[i] ?? 0) + 1;
-    const timer = flipTimersRef.current[i];
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      delete flipTimersRef.current[i];
+  const clearReorientForDisc = useCallback((i: number) => {
+    const timers = reorientTimersRef.current[i];
+    if (timers && timers.length > 0) {
+      timers.forEach((id) => window.clearTimeout(id));
+      delete reorientTimersRef.current[i];
     }
-    const anim = flipAnimsRef.current[i];
-    if (anim) {
-      anim.onfinish = null;
-      anim.cancel();
-      flipAnimsRef.current[i] = null;
-    }
-    const flipperEl = flipperRefs.current[i];
-    if (flipperEl) {
-      flipperEl.style.transform = "";
-    }
+    reorientActiveRef.current[i] = false;
+    discRefs.current[i]?.removeAttribute("data-disc-reorienting");
   }, []);
 
+  const cancelAllReorients = useCallback(() => {
+    reorientSeqRef.current += 1;
+    const keys = new Set<number>([
+      ...Object.keys(reorientTimersRef.current).map(Number),
+      ...Object.keys(reorientActiveRef.current).map(Number),
+      ...discRefs.current.map((_, idx) => idx),
+    ]);
+    keys.forEach((idx) => clearReorientForDisc(idx));
+  }, [clearReorientForDisc]);
+
+  const clearFlipForDisc = useCallback(
+    (i: number) => {
+      clearReorientForDisc(i);
+      flipTokensRef.current[i] = (flipTokensRef.current[i] ?? 0) + 1;
+      const timer = flipTimersRef.current[i];
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        delete flipTimersRef.current[i];
+      }
+      const anim = flipAnimsRef.current[i];
+      if (anim) {
+        anim.onfinish = null;
+        anim.cancel();
+        flipAnimsRef.current[i] = null;
+      }
+      const flipperEl = flipperRefs.current[i];
+      if (flipperEl) {
+        flipperEl.style.transform = "";
+      }
+    },
+    [clearReorientForDisc],
+  );
+
   const clearAllFlips = useCallback(() => {
+    cancelAllReorients();
     const keys = new Set<number>([
       ...Object.keys(flipTimersRef.current).map(Number),
       ...Object.keys(flipAnimsRef.current).map(Number),
       ...flipperRefs.current.map((_, idx) => idx),
     ]);
     keys.forEach((idx) => clearFlipForDisc(idx));
-  }, [clearFlipForDisc]);
+  }, [cancelAllReorients, clearFlipForDisc]);
 
   useEffect(() => () => clearAllFlips(), [clearAllFlips]);
+
+  const startTwoPhaseFlip = useCallback(
+    (
+      discIdx: number,
+      toFace: DiscFace,
+      token: number,
+      options?: { phase1Ms?: number; phase2Ms?: number; onComplete?: () => void },
+    ) => {
+      if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
+      if (isClosingRef.current || holdForFlightRef.current) return;
+
+      const flipperEl = flipperRefs.current[discIdx];
+      const nextRate =
+        isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+
+      if (prefersReducedMotion() || !flipperEl || typeof flipperEl.animate !== "function") {
+        const savedTime = readRotorTime(flipperEl);
+        displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
+        setDisplayedFaces((prev) =>
+          prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
+        );
+        if (typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(() => {
+            if (flipTokensRef.current[discIdx] !== token) return;
+            applyRotorTime(flipperRefs.current[discIdx], savedTime, nextRate);
+          });
+        } else {
+          applyRotorTime(flipperEl, savedTime, nextRate);
+        }
+        options?.onComplete?.();
+        return;
+      }
+
+      const dir = toFace === "back" ? 1 : -1;
+      const phase1Ms = options?.phase1Ms ?? 210;
+      const phase2Ms = options?.phase2Ms ?? 240;
+      clearElementAnims(flipperEl);
+      const p1 = flipperEl.animate(
+        [
+          { transform: "rotateY(0deg) scale(1)" },
+          { transform: `rotateY(${dir * 82}deg) scale(1.035)` },
+        ],
+        {
+          duration: phase1Ms,
+          easing: "cubic-bezier(0.32, 0, 0.9, 0.6)",
+          fill: "forwards",
+        },
+      );
+      flipAnimsRef.current[discIdx] = p1;
+
+      let p1Finished = false;
+      const onP1Finish = () => {
+        if (p1Finished) return;
+        p1Finished = true;
+        if (flipTimersRef.current[discIdx] !== undefined) {
+          window.clearTimeout(flipTimersRef.current[discIdx]);
+          delete flipTimersRef.current[discIdx];
+        }
+        if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
+
+        const savedTime = readRotorTime(flipperEl);
+        const rateNow =
+          isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+        displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
+        flushSync(() => {
+          setDisplayedFaces((prev) =>
+            prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
+          );
+        });
+        applyRotorTime(flipperEl, savedTime, rateNow);
+
+        // Start phase 2 BEFORE cancelling phase 1 so the disc never drops to 0px / transform: none
+        const p2 = flipperEl.animate(
+          [
+            { transform: `rotateY(${-dir * 76}deg) scale(1.035)` },
+            { transform: "rotateY(0deg) scale(1)" },
+          ],
+          {
+            duration: phase2Ms,
+            easing: "cubic-bezier(0.1, 0.4, 0.25, 1)",
+            fill: "forwards",
+          },
+        );
+        flipAnimsRef.current[discIdx] = p2;
+        p1.onfinish = null;
+        p1.cancel();
+
+        let p2Finished = false;
+        const onP2Finish = () => {
+          if (p2Finished) return;
+          p2Finished = true;
+          if (flipTimersRef.current[discIdx] !== undefined) {
+            window.clearTimeout(flipTimersRef.current[discIdx]);
+            delete flipTimersRef.current[discIdx];
+          }
+          if (flipTokensRef.current[discIdx] !== token) return;
+          flipperEl.style.transform = "";
+          p2.onfinish = null;
+          p2.cancel();
+          if (flipAnimsRef.current[discIdx] === p2) {
+            flipAnimsRef.current[discIdx] = null;
+          }
+          options?.onComplete?.();
+        };
+        p2.onfinish = onP2Finish;
+        flipTimersRef.current[discIdx] = window.setTimeout(onP2Finish, phase2Ms + 90);
+      };
+
+      p1.onfinish = onP1Finish;
+      flipTimersRef.current[discIdx] = window.setTimeout(onP1Finish, phase1Ms + 90);
+    },
+    [],
+  );
+
+  const reorientSleeveDiscToFront = useCallback(
+    (discIdx: number, token: number) => {
+      const el = discRefs.current[discIdx];
+      const flipperEl = flipperRefs.current[discIdx];
+      if (prefersReducedMotion() || !el || !canAnimate(el) || !flipperEl || !canAnimate(flipperEl)) {
+        startTwoPhaseFlip(discIdx, "front", token);
+        return;
+      }
+
+      const cancelSeq = reorientSeqRef.current;
+      reorientActiveRef.current[discIdx] = true;
+      reorientTimersRef.current[discIdx] = [];
+      el.setAttribute("data-disc-reorienting", "true");
+
+      const valid = () =>
+        isMountedRef.current &&
+        flipTokensRef.current[discIdx] === token &&
+        reorientSeqRef.current === cancelSeq &&
+        !isClosingRef.current &&
+        !holdForFlightRef.current &&
+        !isRetractingRef.current &&
+        activeDiscIdxRef.current !== discIdx &&
+        holdOutDiscIdxRef.current !== discIdx;
+
+      const schedule = (ms: number, fn: () => void) => {
+        const id = window.setTimeout(() => {
+          const list = reorientTimersRef.current[discIdx];
+          if (list) {
+            reorientTimersRef.current[discIdx] = list.filter((t) => t !== id);
+          }
+          if (!valid()) return;
+          fn();
+        }, ms);
+        (reorientTimersRef.current[discIdx] ??= []).push(id);
+      };
+
+      const step = (
+        node: HTMLElement | null,
+        fromTf: string,
+        toTf: string,
+        dur: number,
+        easing: string,
+        onDone?: () => void,
+      ) => {
+        if (!node) {
+          onDone?.();
+          return;
+        }
+        clearElementAnims(node);
+        node.style.transform = fromTf;
+        if (!canAnimate(node)) {
+          node.style.transform = toTf;
+          onDone?.();
+          return;
+        }
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (!valid()) return;
+          node.style.transform = toTf;
+          clearElementAnims(node);
+          onDone?.();
+        };
+        const anim = node.animate([{ transform: fromTf }, { transform: toTf }], {
+          duration: dur,
+          easing,
+          fill: "forwards",
+        });
+        anim.onfinish = finish;
+        schedule(dur + 90, finish);
+      };
+
+      const coverEl = heroCoverRef.current;
+      const apexTf = apexTransformRef.current(discIdx, -1);
+      const restTf = restTransformRef.current(discIdx);
+      const tuckCoveringDiscs = (dur: number, easing: string) => {
+        for (let j = 0; j < discIdx; j++) {
+          if (j === activeDiscIdxRef.current || j === holdOutDiscIdxRef.current) continue;
+          const other = discRefs.current[j];
+          if (!other) continue;
+          step(
+            other,
+            liveTransform(other, restTransformRef.current(j)),
+            tuckTransformRef.current(j),
+            dur,
+            easing,
+          );
+        }
+      };
+      const restoreCoveringDiscs = (dur: number, easing: string) => {
+        for (let j = 0; j < discIdx; j++) {
+          if (j === activeDiscIdxRef.current || j === holdOutDiscIdxRef.current) continue;
+          const other = discRefs.current[j];
+          if (!other) continue;
+          step(
+            other,
+            liveTransform(other, tuckTransformRef.current(j)),
+            restTransformRef.current(j),
+            dur,
+            easing,
+          );
+        }
+      };
+
+      const beginBeat3 = () => {
+        if (!valid()) return;
+        schedule(140, () => {
+          if (!valid()) return;
+          const coverLive = coverEl ? liveTransform(coverEl, "translateX(0px)") : "translateX(0px)";
+          step(
+            coverEl,
+            coverLive,
+            `translateX(${-physRef.current.nudge}px)`,
+            320,
+            EASE_RETURN_COVER,
+          );
+          tuckCoveringDiscs(320, EASE_RETURN_COVER);
+          const beat3StartTf = liveTransform(
+            el,
+            activeDiscIdxRef.current === -1 ? frontTransformRef.current : apexTf,
+          );
+          step(el, beat3StartTf, apexTf, 340, EASE_RETURN_BEAT1, () => {
+            if (!valid()) return;
+            el.style.zIndex = String(14 - discIdx);
+            step(
+              coverEl,
+              `translateX(${-physRef.current.nudge}px)`,
+              "translateX(0px)",
+              440,
+              EASE_RETURN_BEAT2,
+              () => {
+                if (coverEl) coverEl.style.transform = "";
+              },
+            );
+            restoreCoveringDiscs(440, EASE_RETURN_BEAT2);
+            step(el, apexTf, restTf, 440, EASE_RETURN_BEAT2, () => {
+              if (!valid()) return;
+              clearReorientForDisc(discIdx);
+              el.style.transform = restTf;
+              el.style.zIndex = String(14 - discIdx);
+              clearElementAnims(el);
+            });
+          });
+        });
+      };
+
+      const beginBeat2 = () => {
+        schedule(80, () => {
+          if (!valid()) return;
+          startTwoPhaseFlip(discIdx, "front", token, {
+            phase1Ms: 290,
+            phase2Ms: 310,
+            onComplete: beginBeat3,
+          });
+        });
+      };
+
+      // Beat 1: pull smoothly out into open air before flipping
+      const coverLive = coverEl ? liveTransform(coverEl, "translateX(0px)") : "translateX(0px)";
+      step(
+        coverEl,
+        coverLive,
+        `translateX(${-physRef.current.nudge}px)`,
+        340,
+        EASE_CLICK_PULL_BEAT1,
+      );
+      tuckCoveringDiscs(340, EASE_CLICK_PULL_BEAT1);
+      step(el, liveTransform(el, restTf), apexTf, 360, EASE_CLICK_PULL_BEAT1, () => {
+        if (!valid()) return;
+        if (activeDiscIdxRef.current === -1) {
+          el.style.zIndex = "28";
+          step(
+            coverEl,
+            `translateX(${-physRef.current.nudge}px)`,
+            "translateX(0px)",
+            420,
+            EASE_CLICK_PULL_BEAT2,
+            () => {
+              if (coverEl) coverEl.style.transform = "";
+            },
+          );
+          restoreCoveringDiscs(420, EASE_CLICK_PULL_BEAT2);
+          step(el, apexTf, frontTransformRef.current, 420, EASE_CLICK_PULL_BEAT2, () => {
+            if (!valid()) return;
+            beginBeat2();
+          });
+        } else {
+          el.style.zIndex = "24";
+          step(
+            coverEl,
+            `translateX(${-physRef.current.nudge}px)`,
+            "translateX(0px)",
+            320,
+            EASE_OUT,
+            () => {
+              if (coverEl) coverEl.style.transform = "";
+            },
+          );
+          restoreCoveringDiscs(320, EASE_OUT);
+          beginBeat2();
+        }
+      });
+    },
+    [clearReorientForDisc, heroCoverRef, startTwoPhaseFlip],
+  );
 
   useEffect(() => {
     const releaseChanged = prevFlipReleaseIdRef.current !== releaseId;
@@ -485,113 +840,30 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       return "front";
     };
 
-    const startTwoPhaseFlip = (discIdx: number, toFace: DiscFace, token: number) => {
-      if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
-      if (isClosingRef.current || holdForFlightRef.current) return;
-
-      const flipperEl = flipperRefs.current[discIdx];
-      const nextRate =
-        isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
-
-      if (prefersReducedMotion() || !flipperEl || typeof flipperEl.animate !== "function") {
-        const savedTime = readRotorTime(flipperEl);
-        displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
-        setDisplayedFaces((prev) =>
-          prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
-        );
-        if (typeof window.requestAnimationFrame === "function") {
-          window.requestAnimationFrame(() => {
-            if (flipTokensRef.current[discIdx] !== token) return;
-            applyRotorTime(flipperRefs.current[discIdx], savedTime, nextRate);
-          });
-        } else {
-          applyRotorTime(flipperEl, savedTime, nextRate);
-        }
-        return;
-      }
-
-      const dir = toFace === "back" ? 1 : -1;
-      clearElementAnims(flipperEl);
-      const p1 = flipperEl.animate(
-        [
-          { transform: "rotateY(0deg) scale(1)" },
-          { transform: `rotateY(${dir * 90}deg) scale(1.035)` },
-        ],
-        {
-          duration: 230,
-          easing: "cubic-bezier(0.45, 0, 0.85, 0.45)",
-          fill: "forwards",
-        },
-      );
-      flipAnimsRef.current[discIdx] = p1;
-
-      let p1Finished = false;
-      const onP1Finish = () => {
-        if (p1Finished) return;
-        p1Finished = true;
-        if (flipTimersRef.current[discIdx] !== undefined) {
-          window.clearTimeout(flipTimersRef.current[discIdx]);
-          delete flipTimersRef.current[discIdx];
-        }
-        if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
-
-        const savedTime = readRotorTime(flipperEl);
-        const rateNow =
-          isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
-        displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
-        flushSync(() => {
-          setDisplayedFaces((prev) =>
-            prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
-          );
-        });
-        applyRotorTime(flipperEl, savedTime, rateNow);
-
-        flipperEl.style.transform = `rotateY(${-dir * 90}deg) scale(1.035)`;
-        p1.onfinish = null;
-        p1.cancel();
-
-        const p2 = flipperEl.animate(
-          [
-            { transform: `rotateY(${-dir * 90}deg) scale(1.035)` },
-            { transform: "rotateY(0deg) scale(1)" },
-          ],
-          {
-            duration: 250,
-            easing: "cubic-bezier(0.15, 0.55, 0.35, 1)",
-            fill: "forwards",
-          },
-        );
-        flipAnimsRef.current[discIdx] = p2;
-
-        let p2Finished = false;
-        const onP2Finish = () => {
-          if (p2Finished) return;
-          p2Finished = true;
-          if (flipTimersRef.current[discIdx] !== undefined) {
-            window.clearTimeout(flipTimersRef.current[discIdx]);
-            delete flipTimersRef.current[discIdx];
-          }
-          if (flipTokensRef.current[discIdx] !== token) return;
-          flipperEl.style.transform = "";
-          p2.onfinish = null;
-          p2.cancel();
-          if (flipAnimsRef.current[discIdx] === p2) {
-            flipAnimsRef.current[discIdx] = null;
-          }
-        };
-        p2.onfinish = onP2Finish;
-        flipTimersRef.current[discIdx] = window.setTimeout(onP2Finish, 340);
-      };
-
-      p1.onfinish = onP1Finish;
-      flipTimersRef.current[discIdx] = window.setTimeout(onP1Finish, 320);
-    };
-
     for (let i = 0; i < pressing.discs.length; i++) {
       const target = getTargetFace(i);
       const shown = displayedFacesRef.current[i] ?? "front";
       const scheduled = lastScheduledFaceRef.current[i] ?? shown;
-      if (target === scheduled && !(target !== shown && flipAnimsRef.current[i] == null && flipTimersRef.current[i] === undefined)) {
+      if (
+        target === scheduled &&
+        !(
+          target !== shown &&
+          flipAnimsRef.current[i] == null &&
+          flipTimersRef.current[i] === undefined &&
+          !reorientActiveRef.current[i]
+        )
+      ) {
+        continue;
+      }
+
+      // Leaving playing-behind: staging effect's animateHoldReturn flips in open air first, then glides back
+      const isLeavingHoldOut =
+        prevHoldOutDiscIdxRef.current === i &&
+        prevDiscIdxRef.current !== -1 &&
+        prevDiscIdxRef.current !== i &&
+        i !== activeDiscIdx &&
+        i !== holdOutDiscIdx;
+      if (shown === "back" && target === "front" && isLeavingHoldOut) {
         continue;
       }
 
@@ -602,6 +874,12 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       }
 
       const token = flipTokensRef.current[i];
+      const inSleeve = i !== activeDiscIdx && i !== holdOutDiscIdx && i !== prevActiveIdx;
+      if (shown === "back" && target === "front" && inSleeve) {
+        reorientSleeveDiscToFront(i, token);
+        continue;
+      }
+
       const comingFromSleeveOrSwitch =
         target === "back" && i === activeDiscIdx && prevActiveIdx !== i;
       const delayMs =
@@ -625,12 +903,15 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     activeDiscFace,
     playingDiscIdx,
     playingDiscFace,
+    holdOutDiscIdx,
     isClosing,
     holdForFlight,
     releaseId,
     pressing.discs.length,
     clearAllFlips,
     clearFlipForDisc,
+    reorientSleeveDiscToFront,
+    startTwoPhaseFlip,
   ]);
 
   const clearJustDraggedTimer = useCallback(() => {
@@ -929,39 +1210,67 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       el.style.transition = "";
       el.style.opacity = "";
       el.classList.add("is-fanned");
-      el.classList.remove("is-front", "is-focused", "is-playing-behind");
+      el.classList.remove("is-front", "is-focused");
       const restTf = restTransform(targetIdx);
-      if (prefersReducedMotion() || !canAnimate(el)) {
-        clearElementAnims(el);
-        el.style.zIndex = String(14 - targetIdx);
-        el.style.transform = restTf;
-        return;
-      }
-      const fromTf = liveTransform(el, playingBehindTransform);
-      const apexTf = apexTransform(targetIdx, +1);
-      clearElementAnims(el);
-      el.style.transform = fromTf;
-      const p1 = el.animate([{ transform: fromTf }, { transform: apexTf }], {
-        duration: 230,
-        easing: EASE_RETURN_BEAT1,
-        fill: "forwards",
-      });
-      p1.onfinish = () => {
+
+      const runGlideOut = () => {
         if (holdReturnTokensRef.current[targetIdx] !== token || !isMountedRef.current) return;
-        el.style.zIndex = String(14 - targetIdx);
-        el.style.transform = apexTf;
+        el.classList.remove("is-playing-behind");
+        if (prefersReducedMotion() || !canAnimate(el)) {
+          clearElementAnims(el);
+          el.style.zIndex = String(14 - targetIdx);
+          el.style.transform = restTf;
+          return;
+        }
+        const fromTf = liveTransform(el, playingBehindTransform);
+        const apexTf = apexTransform(targetIdx, +1);
+        el.style.zIndex = "24";
         clearElementAnims(el);
-        const p2 = el.animate([{ transform: apexTf }, { transform: restTf }], {
-          duration: 320,
-          easing: EASE_RETURN_BEAT2,
+        el.style.transform = fromTf;
+        const p1 = el.animate([{ transform: fromTf }, { transform: apexTf }], {
+          duration: 300,
+          easing: EASE_RETURN_BEAT1,
           fill: "forwards",
         });
-        p2.onfinish = () => {
+        p1.onfinish = () => {
           if (holdReturnTokensRef.current[targetIdx] !== token || !isMountedRef.current) return;
-          el.style.transform = restTf;
+          el.style.zIndex = String(14 - targetIdx);
+          el.style.transform = apexTf;
           clearElementAnims(el);
+          const p2 = el.animate([{ transform: apexTf }, { transform: restTf }], {
+            duration: 360,
+            easing: EASE_RETURN_BEAT2,
+            fill: "forwards",
+          });
+          p2.onfinish = () => {
+            if (holdReturnTokensRef.current[targetIdx] !== token || !isMountedRef.current) return;
+            el.style.transform = restTf;
+            clearElementAnims(el);
+          };
         };
       };
+
+      const isShowingBack = (displayedFacesRef.current[targetIdx] ?? "front") === "back";
+      clearFlipForDisc(targetIdx);
+      lastScheduledFaceRef.current[targetIdx] = "front";
+
+      if (isShowingBack && !prefersReducedMotion() && canAnimate(flipperRefs.current[targetIdx])) {
+        el.style.zIndex = "24";
+        el.classList.add("is-playing-behind");
+        const flipToken = flipTokensRef.current[targetIdx];
+        startTwoPhaseFlip(targetIdx, "front", flipToken, {
+          onComplete: () => {
+            if (holdReturnTokensRef.current[targetIdx] !== token || !isMountedRef.current) return;
+            runGlideOut();
+          },
+        });
+        return;
+      }
+
+      if (isShowingBack) {
+        startTwoPhaseFlip(targetIdx, "front", flipTokensRef.current[targetIdx]);
+      }
+      runGlideOut();
     };
 
     // Focus unchanged: only holdOutDiscIdx changed (e.g., track ended or switched externally)
@@ -1003,12 +1312,76 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     }
 
     // If a foreground drag release is returning the disc to the sleeve, it owns that disc's animation
-    if (dragReturnIdxRef.current === prevIdx && nextIdx === -1) {
+    if (
+      dragReturnIdxRef.current === prevIdx &&
+      (nextIdx === -1 || (oldHoldIdx !== null && oldHoldIdx !== prevIdx && nextIdx === oldHoldIdx))
+    ) {
       dragReturnIdxRef.current = -1;
-      if (oldHoldIdx !== null && oldHoldIdx !== prevIdx) {
+      cancelAllReorients();
+      if (nextIdx === oldHoldIdx && oldHoldIdx !== null) {
+        const promotedEl = discRefs.current[nextIdx];
+        if (promotedEl) {
+          const promoSeq = focusSeqRef.current;
+          promotedEl.style.transition = "";
+          promotedEl.style.opacity = "";
+          promotedEl.classList.add("is-fanned", "is-front", "is-focused");
+          promotedEl.classList.remove("is-playing-behind");
+          promotedEl.style.zIndex = isLandingRef.current ? "26" : "30";
+          if (prefersReducedMotion() || !canAnimate(promotedEl)) {
+            clearElementAnims(promotedEl);
+            promotedEl.style.transform = frontTransform;
+            promotedEl.style.zIndex = "30";
+          } else {
+            const fromTf = liveTransform(promotedEl, playingBehindTransform);
+            clearElementAnims(promotedEl);
+            promotedEl.style.transform = fromTf;
+            const promoAnim = promotedEl.animate(
+              [{ transform: fromTf }, { transform: frontTransform }],
+              { duration: 360, delay: 90, easing: EASE_CLICK_PULL_BEAT2, fill: "both" },
+            );
+            promoAnim.onfinish = () => {
+              if (promoSeq !== focusSeqRef.current || !isMountedRef.current) return;
+              promotedEl.style.transform = frontTransform;
+              if (!isLandingRef.current) {
+                promotedEl.style.zIndex = "30";
+              }
+              clearElementAnims(promotedEl);
+            };
+          }
+        }
+      } else if (oldHoldIdx !== null && oldHoldIdx !== prevIdx) {
         animateHoldReturn(oldHoldIdx);
       }
       return;
+    }
+
+    // Cancel any in-flight sleeve reorientation when activeDiscIdx changes
+    const wasReorienting = { ...reorientActiveRef.current };
+    cancelAllReorients();
+    for (let i = 0; i < pressing.discs.length; i++) {
+      if (!wasReorienting[i]) continue;
+      if (
+        i !== nextIdx &&
+        i !== newHoldIdx &&
+        i !== oldHoldIdx &&
+        (displayedFacesRef.current[i] ?? "front") === "back" &&
+        playingDiscIdxRef.current !== i
+      ) {
+        clearFlipForDisc(i);
+        lastScheduledFaceRef.current[i] = "front";
+        displayedFacesRef.current = { ...displayedFacesRef.current, [i]: "front" };
+        setDisplayedFaces((prev) =>
+          prev[i] === "front" ? prev : { ...prev, [i]: "front" },
+        );
+      } else if (
+        i === nextIdx &&
+        activeDiscFaceRef.current === "front" &&
+        (displayedFacesRef.current[i] ?? "front") === "back"
+      ) {
+        clearFlipForDisc(i);
+        lastScheduledFaceRef.current[i] = "front";
+        startTwoPhaseFlip(i, "front", flipTokensRef.current[i]);
+      }
     }
 
     // If a drag portal just released and is flying disc `nextIdx` to front, only rest/hold the other discs
@@ -1176,12 +1549,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       els.forEach((el, j) => {
         if (!el || j === prevIdx) return;
         if (j === oldHoldIdx) {
-          el.classList.remove("is-front", "is-playing-behind");
-          const behindApex = apexTransform(j, +1);
-          animateOne(el, liveTransform(el, playingBehindTransform), behindApex, 230, EASE_RETURN_BEAT1, 0, () => {
-            el.style.zIndex = String(14 - j);
-            animateOne(el, behindApex, restTransform(j), 320, EASE_RETURN_BEAT2);
-          });
+          animateHoldReturn(j);
         } else if (j < prevIdx) {
           animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 260, EASE_RETURN_COVER);
         } else if (j > prevIdx) {
@@ -1216,6 +1584,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       });
 
       const prevEl = els[prevIdx];
+      const nextEl = els[nextIdx];
       if (prevEl) {
         if (prevIdx === newHoldIdx) {
           prevEl.style.zIndex = "24";
@@ -1225,16 +1594,20 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             prevEl,
             liveTransform(prevEl, frontTransform),
             playingBehindTransform,
-            280,
+            320,
             EASE_RETURN_COVER,
           );
         } else {
           prevEl.classList.remove("is-playing-behind");
           const prevReturnApex = apexTransform(prevIdx, +1);
           const prevMidTarget = prevIdx < nextIdx ? tuckTransform(prevIdx) : restTransform(prevIdx);
+          const isPromotingOldHold = nextIdx === oldHoldIdx;
           animateOne(prevEl, liveTransform(prevEl, frontTransform), prevReturnApex, 230, EASE_RETURN_BEAT1, 0, () => {
             prevEl.style.zIndex = String(14 - prevIdx);
             prevEl.classList.remove("is-front");
+            if (isPromotingOldHold && nextEl) {
+              nextEl.style.zIndex = "30";
+            }
             animateOne(prevEl, prevReturnApex, prevMidTarget, 260, EASE_RETURN_BEAT2);
           });
         }
@@ -1249,12 +1622,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           return;
         }
         if (j === oldHoldIdx) {
-          el.classList.remove("is-front", "is-playing-behind");
-          const behindApex = apexTransform(j, +1);
-          animateOne(el, liveTransform(el, playingBehindTransform), behindApex, 230, EASE_RETURN_BEAT1, 0, () => {
-            el.style.zIndex = String(14 - j);
-            animateOne(el, behindApex, restTransform(j), 320, EASE_RETURN_BEAT2);
-          });
+          animateHoldReturn(j);
           return;
         }
         if (j < nextIdx) {
@@ -1264,11 +1632,10 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         }
       });
 
-      const nextEl = els[nextIdx];
       if (nextEl) {
         if (nextIdx === oldHoldIdx) {
-          // Gliding directly forward from playing-behind into foreground
-          nextEl.style.zIndex = "30";
+          // Gliding directly right from LEFT middle ground into foreground behind departing prevEl
+          nextEl.style.zIndex = prevEl ? "26" : "30";
           nextEl.classList.remove("is-playing-behind");
           nextEl.classList.add("is-front", "is-focused");
           animateOne(
@@ -1277,6 +1644,10 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             frontTransform,
             360,
             EASE_CLICK_PULL_BEAT2,
+            prevEl ? 110 : 0,
+            () => {
+              nextEl.style.zIndex = "30";
+            },
           );
           animateOne(coverEl, coverLive, "translateX(0px)", 320, EASE_OUT);
         } else {
@@ -1313,6 +1684,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
     tuckTransform,
     apexTransform,
     abortActiveDrag,
+    cancelAllReorients,
+    clearFlipForDisc,
+    startTwoPhaseFlip,
   ]);
 
   const animateCoverToZero = useCallback(
@@ -1432,6 +1806,10 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
       const el = discRefs.current[i];
       if (!el || el.style.visibility === "hidden") return;
+      if (reorientActiveRef.current[i]) {
+        reorientSeqRef.current += 1;
+        clearReorientForDisc(i);
+      }
 
       const curPhys = physRef.current;
       const curLayout = layoutRef.current;
@@ -1444,7 +1822,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           ? el.offsetWidth
           : rect.width > 0
             ? rect.width /
-                (wasFront ? curPhys.frontScale : wasPlayingBehind ? curPhys.frontScale * 0.94 : 1) /
+                (wasFront ? curPhys.frontScale : wasPlayingBehind ? curPhys.frontScale * 0.96 : 1) /
                 (liveScale || 1)
             : 240;
       const baseH = el.offsetHeight > 0 ? el.offsetHeight : baseW;
@@ -1452,9 +1830,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       const fallbackX = wasFront
         ? curPhys.frontX
         : wasPlayingBehind
-          ? curPhys.frontX + 68
+          ? Math.max(-6, curPhys.frontX - 112)
           : (curLayout.offsets[i] ?? 120);
-      const fallbackY = wasFront ? -8 : wasPlayingBehind ? -14 : 0;
+      const fallbackY = wasFront ? -8 : wasPlayingBehind ? -10 : 0;
       const fallbackRot = wasFront || wasPlayingBehind ? 0 : (curLayout.angles[i] ?? 0);
       const startPose = readLiveTranslateRotate(el, fallbackX, fallbackY, fallbackRot);
 
@@ -1580,6 +1958,7 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
           if (ev.cancelable) ev.preventDefault();
 
           justDraggedRef.current = true;
+          cancelAllReorients();
           focusSeqRef.current += 1;
           clearElementAnims(cur.el);
           cur.el.classList.add("is-dragging");
@@ -1811,9 +2190,13 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
             }
           }
 
+          const promotedIdx =
+            holdOutDiscIdxRef.current !== null && holdOutDiscIdxRef.current !== targetIdx
+              ? holdOutDiscIdxRef.current
+              : null;
           const allDiscs = discRefs.current.slice(0, discSpecsRef.current.length);
           allDiscs.forEach((other, j) => {
-            if (!other || j >= targetIdx) return;
+            if (!other || j >= targetIdx || j === promotedIdx) return;
             const from = liveTransform(other, restTransformRef.current(j));
             const to = tuckTransform(j);
             clearElementAnims(other);
@@ -1880,7 +2263,16 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               portalAnimRef.current.cancel();
               portalAnimRef.current = null;
             }
-            prevDiscIdxRef.current = -1;
+            if (prevDiscIdxRef.current === targetIdx) {
+              prevDiscIdxRef.current = activeDiscIdxRef.current;
+            }
+            const promotedEl =
+              activeDiscIdxRef.current !== -1 && activeDiscIdxRef.current !== targetIdx
+                ? discRefs.current[activeDiscIdxRef.current]
+                : null;
+            if (promotedEl && promotedEl.style.zIndex === "26") {
+              promotedEl.style.zIndex = "30";
+            }
             isLandingRef.current = false;
             landingDiscIdxRef.current = -1;
             landingReturningToSleeveRef.current = false;
@@ -1924,7 +2316,14 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
 
             animateCoverToZero(420, EASE_RETURN_BEAT2);
             allDiscs.forEach((other, j) => {
-              if (!other || j >= targetIdx) return;
+              if (
+                !other ||
+                j >= targetIdx ||
+                j === activeDiscIdxRef.current ||
+                j === holdOutDiscIdxRef.current
+              ) {
+                return;
+              }
               const from = liveTransform(other, tuckTransform(j));
               const to = restTransformRef.current(j);
               clearElementAnims(other);
@@ -2085,7 +2484,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
       abortActiveDrag,
       animateCoverToZero,
       apexTransform,
+      cancelAllReorients,
       clearJustDraggedTimer,
+      clearReorientForDisc,
       enterPortalPhase,
       heroCoverRef,
       pushLiquid,

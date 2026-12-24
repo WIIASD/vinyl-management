@@ -990,17 +990,31 @@ export function ReleaseDetailPage({
 
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
-      setDiscSelection({ releaseId, idx: nextIdx });
       if (nextIdx === -1) {
-        setDiscFace("front");
-        if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
-          setUserTuckedPlayingDisc(true);
-          setPreviewDiscIdx(playingTrackLoc.discIdx);
+        const middleGroundIdx =
+          holdOutDiscIdx !== null && activeDiscIdx !== -1 && activeDiscIdx !== holdOutDiscIdx
+            ? holdOutDiscIdx
+            : null;
+        if (middleGroundIdx !== null) {
+          setDiscSelection({ releaseId, idx: middleGroundIdx });
+          setPreviewDiscIdx(middleGroundIdx);
           setShowAllTracks(false);
+          setDiscFace(
+            playingTrackLoc?.discIdx === middleGroundIdx ? playingTrackLoc.face : "front",
+          );
         } else {
-          setShowAllTracks(true);
+          setDiscSelection({ releaseId, idx: -1 });
+          setDiscFace("front");
+          if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
+            setUserTuckedPlayingDisc(true);
+            setPreviewDiscIdx(playingTrackLoc.discIdx);
+            setShowAllTracks(false);
+          } else {
+            setShowAllTracks(true);
+          }
         }
       } else {
+        setDiscSelection({ releaseId, idx: nextIdx });
         if (playingTrackLoc?.discIdx === nextIdx) {
           setUserTuckedPlayingDisc(false);
         }
@@ -1014,7 +1028,7 @@ export function ReleaseDetailPage({
       }
       setActiveTab("overview");
     },
-    [releaseId, previewAudio.playingKey, playingTrackLoc],
+    [releaseId, previewAudio.playingKey, playingTrackLoc, holdOutDiscIdx, activeDiscIdx],
   );
 
   // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet

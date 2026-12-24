@@ -2074,11 +2074,34 @@ describe("ReleaseDetailPage", () => {
       await waitFor(() => expect(disc0).toHaveAttribute("data-disc-spinning", "idle"));
       expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
 
-      // Play LP 1 Side B, switch view to LP 2, then start LP 2 Side D -> LP 1 returns to sleeve, LP 2 fast on back
+      // Play LP 1 Side B, switch view to LP 2 -> LP 1 is in LEFT middle ground
       await user.click(within(desktopPanel).getByRole("button", { name: "Preview Noon" }));
       await user.click(desktopPanel.querySelector('[data-tracklist-lp="1"]')!);
       expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
-      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Midnight" }));
+      expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
+
+      // Click Put Disc Back while LP 1 is in middle ground -> promotes LP 1 back to foreground on Side B!
+      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+      expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
+
+      // Click Put Disc Back a second time -> tucks LP 1 into sleeve while music keeps playing!
+      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+
+      // Pull LP 1 back forward, switch view to LP 2, then start LP 2 Side D -> LP 1 returns to sleeve, LP 2 fast on back
+      await user.click(container.querySelector('[data-swatch-idx="0"]')!);
+      const panelRestored = await screen.findByTestId("disc-focus-panel");
+      const mobileSheetRestored = screen.getByTestId("mobile-disc-tracklist-sheet");
+      await user.click(panelRestored.querySelector('[data-tracklist-lp="1"]')!);
+      expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
+      await user.click(within(panelRestored).getByRole("button", { name: "Preview Midnight" }));
       const midnightAudio = FakeAudio.instances[FakeAudio.instances.length - 1];
       expect(midnightAudio.src).toContain("/d1.m4a");
       expect(midnightAudio.paused).toBe(false);
@@ -2087,18 +2110,18 @@ describe("ReleaseDetailPage", () => {
       expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
       expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
-      expect(within(mobileSheet).getByRole("button", { name: "Flip to Side C" })).toBeDisabled();
+      expect(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" })).toBeDisabled();
 
       // Pause LP 2 so manual flip inside mobile sheet works cleanly
       act(() => {
         midnightAudio.pause();
       });
       await waitFor(() =>
-        expect(within(mobileSheet).getByRole("button", { name: "Flip to Side C" })).toBeEnabled(),
+        expect(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" })).toBeEnabled(),
       );
-      await user.click(within(mobileSheet).getByRole("button", { name: "Flip to Side C" }));
+      await user.click(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" }));
       expect(flipper1).toHaveAttribute("data-disc-face", "front");
-      await user.click(within(mobileSheet).getByRole("button", { name: "Flip to Side D" }));
+      await user.click(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side D" }));
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
 
       // Resume LP 2 Side D and explicitly click Put Disc Back -> tucks into sleeve keeping audio playing, fast spin & back face
@@ -2106,7 +2129,7 @@ describe("ReleaseDetailPage", () => {
         midnightAudio.play();
       });
       await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"));
-      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      await user.click(within(panelRestored).getByRole("button", { name: "Put Disc Back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(midnightAudio.paused).toBe(false);
       expect(midnightAudio.src).toContain("/d1.m4a");
