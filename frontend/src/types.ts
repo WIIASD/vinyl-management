@@ -272,6 +272,8 @@ export interface ReleaseDetail extends ReleaseSummary {
   price_history: PriceSnapshotPoint[];
   receipts?: ReleaseReceiptRecord[];
   cover_palette?: CoverPaletteInfo | null;
+  external_listen_url?: string | null;
+  external_listen_label?: string | null;
 }
 
 export type CollectionSortKey =
@@ -795,7 +797,7 @@ export interface SeriesRenameResponse {
   updated: number;
 }
 
-export type PreviewStatus = "matched" | "partial" | "unmatched" | "unchecked";
+export type PreviewStatus = "matched" | "partial" | "unmatched" | "unchecked" | "unavailable";
 export type PreviewStorefront = "us" | "jp" | "hk" | "tw" | "gb";
 export type PreviewMatchMode = "smart" | "order" | "ai";
 
@@ -809,6 +811,8 @@ export interface ReleasePreviewMeta {
   matched_tracks: number;
   total_tracks: number;
   manual?: boolean;
+  external_listen_url?: string | null;
+  external_listen_label?: string | null;
   checked_at: string;
 }
 
@@ -833,6 +837,8 @@ export interface PreviewReleaseOverview {
   itunes_collection_name: string | null;
   storefront: string | null;
   manual: boolean;
+  external_listen_url?: string | null;
+  external_listen_label?: string | null;
   has_youtube_videos: boolean;
   checked_at: string | null;
 }
@@ -902,12 +908,28 @@ export interface AIAssistRequest {
   max_itunes_calls?: number;
 }
 
+export interface AIAssistProposalItem {
+  track_index: number;
+  position: string;
+  track_title: string;
+  preview_url: string;
+  itunes_track_id: number | null;
+  matched_title: string | null;
+  match_score: number;
+  source_album_id: number | null;
+  source_album_name: string | null;
+  source_artist_name: string | null;
+  storefront: string;
+  match_source: "deterministic" | "ai";
+}
+
 export interface AIAssistProgress {
   running: boolean;
   release_id: number | null;
   release_title: string | null;
   phase: string;
   step_message: string | null;
+  merge?: boolean;
   matched_before: number;
   matched_now: number;
   total_tracks: number;
@@ -916,6 +938,7 @@ export interface AIAssistProgress {
   llm_calls: number;
   cost_usd: number;
   discovered_albums: string[];
+  proposed_matches?: AIAssistProposalItem[];
   logs: string[];
   last_error: string | null;
   started_at: string | null;
@@ -928,6 +951,7 @@ export interface PreviewStatusResponse {
   partial_releases: number;
   unmatched_releases: number;
   unchecked_releases: number;
+  unavailable_releases?: number;
   total_tracks: number;
   matched_tracks: number;
   progress: PreviewBackfillProgress;

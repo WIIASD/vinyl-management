@@ -1896,7 +1896,7 @@ export function ReleaseDetailPage({
                             {activeDetail.tracklist.filter((t) => t.type !== "heading").length})
                           </h2>
                         )}
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {hasAnyPreview ? (
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
                               30s Preview
@@ -1911,6 +1911,19 @@ export function ReleaseDetailPage({
                               {findingPreviews ? "Searching…" : "Find Previews"}
                             </button>
                           ) : null}
+                          {activeDetail.external_listen_url && (
+                            <a
+                              href={activeDetail.external_listen_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                            >
+                              <span>
+                                Listen on {activeDetail.external_listen_label || "External"}
+                              </span>
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          )}
                           {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                             <button
                               type="button"

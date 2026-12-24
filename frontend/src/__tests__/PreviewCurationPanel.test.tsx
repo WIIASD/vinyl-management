@@ -493,7 +493,7 @@ describe("PreviewCurationPanel", () => {
     expect(screen.getByText("Track Tryout — 0/2 playable")).toBeInTheDocument();
   });
 
-  it("runs AI Find Missing with live polling log and supports Fill with AI on candidates", async () => {
+  it("runs AI Find Missing as draft-only review report with group toggle, preview, and apply", async () => {
     vi.stubGlobal("Audio", FakeAudio);
     const statusWithLLM: PreviewStatusResponse = {
       ...SAMPLE_STATUS,
@@ -505,6 +505,7 @@ describe("PreviewCurationPanel", () => {
         release_title: null,
         phase: "idle",
         step_message: null,
+        merge: true,
         matched_before: 0,
         matched_now: 0,
         total_tracks: 0,
@@ -513,6 +514,7 @@ describe("PreviewCurationPanel", () => {
         llm_calls: 0,
         cost_usd: 0,
         discovered_albums: [],
+        proposed_matches: [],
         logs: [],
         last_error: null,
         started_at: null,
@@ -532,7 +534,7 @@ describe("PreviewCurationPanel", () => {
           itunes_collection_name: "Partial Digital",
           storefront: "us",
           matched_tracks: 1,
-          total_tracks: 2,
+          total_tracks: 3,
           manual: false,
           checked_at: "2026-12-23T00:00:00Z",
         },
@@ -545,6 +547,7 @@ describe("PreviewCurationPanel", () => {
             preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
           },
           { position: "B1", title: "Track Two", duration: "4:00", type: "track" },
+          { position: "B2", title: "Track Three", duration: "3:30", type: "track" },
         ],
       });
 
@@ -554,15 +557,17 @@ describe("PreviewCurationPanel", () => {
       release_title: "Partial OST",
       phase: "planning",
       step_message: "Planning search strategy...",
+      merge: true,
       matched_before: 1,
       matched_now: 1,
-      total_tracks: 2,
+      total_tracks: 3,
       itunes_calls: 0,
       max_itunes_calls: 28,
       llm_calls: 0,
       cost_usd: 0,
       discovered_albums: [],
-      logs: ["Started AI assist for Partial OST (1/2 matched, budget 28)"],
+      proposed_matches: [],
+      logs: ["Started AI assist for Partial OST (1/3 matched, budget 28)"],
       last_error: null,
       started_at: "2026-12-23T00:01:00Z",
       finished_at: null,
@@ -573,22 +578,86 @@ describe("PreviewCurationPanel", () => {
       release_id: 202,
       release_title: "Partial OST",
       phase: "done",
-      step_message: "Done: 2/2 tracks matched",
+      step_message: "Ready to review: 2 proposed match(es)",
+      merge: true,
       matched_before: 1,
-      matched_now: 2,
-      total_tracks: 2,
+      matched_now: 3,
+      total_tracks: 3,
       itunes_calls: 3,
       max_itunes_calls: 28,
       llm_calls: 2,
       cost_usd: 0.0012,
       discovered_albums: ["Bonus OST"],
+      proposed_matches: [
+        {
+          track_index: 1,
+          position: "B1",
+          track_title: "Track Two",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2.m4a",
+          itunes_track_id: 902,
+          matched_title: "Track Two Digital",
+          match_score: 0.92,
+          source_album_id: 777,
+          source_album_name: "Bonus OST",
+          source_artist_name: "Composer A",
+          storefront: "jp",
+          match_source: "ai",
+        },
+        {
+          track_index: 2,
+          position: "B2",
+          track_title: "Track Three",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t3.m4a",
+          itunes_track_id: 903,
+          matched_title: "Track Three",
+          match_score: 0.95,
+          source_album_id: 777,
+          source_album_name: "Bonus OST",
+          source_artist_name: "Composer A",
+          storefront: "jp",
+          match_source: "deterministic",
+        },
+      ],
       logs: [
-        "Started AI assist for Partial OST (1/2 matched, budget 28)",
-        "Anchor 'Track Two' -> 'Bonus OST': +1 track(s) (2/2)",
+        "Started AI assist for Partial OST (1/3 matched, budget 28)",
+        "Anchor 'Track Two' -> 'Bonus OST': +2 draft track(s) (3/3)",
       ],
       last_error: null,
       started_at: "2026-12-23T00:01:00Z",
       finished_at: "2026-12-23T00:01:05Z",
+    });
+
+    const applyProposalSpy = vi.spyOn(api, "applyPreviewAIAssist").mockResolvedValue({
+      release_id: 202,
+      meta: {
+        release_id: 202,
+        status: "matched",
+        provider: "itunes",
+        itunes_collection_id: 777,
+        itunes_collection_name: "Partial Digital + Bonus OST",
+        storefront: "jp",
+        matched_tracks: 2,
+        total_tracks: 3,
+        manual: true,
+        checked_at: "2026-12-23T00:01:10Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "Track One",
+          duration: "3:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
+        },
+        {
+          position: "B1",
+          title: "Track Two",
+          duration: "4:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2.m4a",
+        },
+        { position: "B2", title: "Track Three", duration: "3:30", type: "track" },
+      ],
     });
 
     vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
@@ -617,8 +686,8 @@ describe("PreviewCurationPanel", () => {
         itunes_collection_id: 777,
         itunes_collection_name: "Partial Digital + Bonus OST",
         storefront: "us",
-        matched_tracks: 2,
-        total_tracks: 2,
+        matched_tracks: 3,
+        total_tracks: 3,
         manual: true,
         checked_at: "2026-12-23T00:02:00Z",
       },
@@ -636,6 +705,13 @@ describe("PreviewCurationPanel", () => {
           duration: "4:00",
           type: "track",
           preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2.m4a",
+        },
+        {
+          position: "B2",
+          title: "Track Three",
+          duration: "3:30",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t3.m4a",
         },
       ],
     });
@@ -658,63 +734,57 @@ describe("PreviewCurationPanel", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "AI Find Missing" })).toBeInTheDocument(),
     );
+    const callsAfterSelect = getTracksSpy.mock.calls.length;
 
-    // Click AI Find Missing -> starts job, shows activity panel, polls to done
+    // Click AI Find Missing -> starts job, polls to done WITHOUT refreshing DB tracklist
     await user.click(screen.getByRole("button", { name: "AI Find Missing" }));
     await waitFor(() =>
       expect(startSpy).toHaveBeenCalledWith(202, { merge: true, max_itunes_calls: 28 }),
     );
     expect(screen.getByLabelText("AI pipeline activity")).toBeInTheDocument();
-    expect(
-      screen.getByText("Started AI assist for Partial OST (1/2 matched, budget 28)"),
-    ).toBeInTheDocument();
-
-    // Update tracks mock before poll completes to verify tracklist refresh
-    getTracksSpy.mockResolvedValue({
-      release_id: 202,
-      meta: {
-        release_id: 202,
-        status: "matched",
-        provider: "itunes",
-        itunes_collection_id: 777,
-        itunes_collection_name: "Partial Digital + Bonus OST",
-        storefront: "us",
-        matched_tracks: 2,
-        total_tracks: 2,
-        manual: true,
-        checked_at: "2026-12-23T00:01:05Z",
-      },
-      tracklist: [
-        {
-          position: "A1",
-          title: "Track One",
-          duration: "3:00",
-          type: "track",
-          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
-        },
-        {
-          position: "B1",
-          title: "Track Two",
-          duration: "4:00",
-          type: "track",
-          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2.m4a",
-        },
-      ],
-    });
 
     await waitFor(() => expect(pollSpy).toHaveBeenCalled(), { timeout: 3000 });
     await waitFor(() =>
-      expect(screen.getByText("Track Tryout — 2/2 playable")).toBeInTheDocument(),
+      expect(screen.getByLabelText("Review proposed matches")).toBeInTheDocument(),
     );
-    expect(
-      screen.getByText("Anchor 'Track Two' -> 'Bonus OST': +1 track(s) (2/2)"),
-    ).toBeInTheDocument();
+    expect(getTracksSpy).toHaveBeenCalledTimes(callsAfterSelect);
+    expect(screen.getByText("Bonus OST · Composer A · JP")).toBeInTheDocument();
+    expect(screen.getByText("→ Track Two Digital")).toBeInTheDocument();
+    expect(screen.getByText("AI")).toBeInTheDocument();
     expect(screen.getByText("$0.0012")).toBeInTheDocument();
-    expect(onToast).toHaveBeenCalledWith("AI assist done: 2/2 tracks matched");
+    expect(onToast).toHaveBeenCalledWith("AI draft ready: 2 proposed matches to review");
+    expect(screen.getByRole("button", { name: "Apply Selected (2)" })).toBeInTheDocument();
+
+    // Preview draft audio uses distinct key & plays inline
+    await user.click(screen.getByRole("button", { name: "Preview draft Track Two" }));
+    expect(screen.getByRole("button", { name: "Pause draft Track Two" })).toBeInTheDocument();
+
+    // Toggle group checkbox off then on, then uncheck Track Three and apply only Track Two
+    const groupCheckbox = screen.getByLabelText("Toggle all tracks from Bonus OST · Composer A · JP");
+    await user.click(groupCheckbox);
+    expect(screen.getByRole("button", { name: "Apply Selected (0)" })).toBeDisabled();
+    await user.click(groupCheckbox);
+    expect(screen.getByRole("button", { name: "Apply Selected (2)" })).toBeEnabled();
+    await user.click(screen.getByLabelText("Select Track Three"));
+    expect(screen.getByRole("button", { name: "Apply Selected (1)" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Apply Selected (1)" }));
+    await waitFor(() =>
+      expect(applyProposalSpy).toHaveBeenCalledWith(202, {
+        track_indices: [1],
+        merge: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Review proposed matches")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Track Tryout — 2/3 playable")).toBeInTheDocument();
 
     // Search candidate album -> Fill with AI button is visible and sends match_mode="ai"
     await user.click(screen.getByRole("button", { name: /^Search$/i }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Fill with AI" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Fill with AI" })).toBeInTheDocument(),
+    );
     await user.click(screen.getByRole("button", { name: "Fill with AI" }));
     await waitFor(() =>
       expect(applySpy).toHaveBeenCalledWith(202, {
@@ -724,6 +794,212 @@ describe("PreviewCurationPanel", () => {
         merge: true,
       }),
     );
+  });
+
+  it("supports discarding draft matches, zero-match hint, Unavailable tab, and external links", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const statusWithUnavailable: PreviewStatusResponse = {
+      ...SAMPLE_STATUS,
+      unavailable_releases: 1,
+      llm_configured: true,
+      ai_assist: {
+        running: false,
+        release_id: 201,
+        release_title: "結束バンド",
+        phase: "done",
+        step_message: "Ready to review: 1 proposed match(es)",
+        merge: false,
+        matched_before: 0,
+        matched_now: 1,
+        total_tracks: 2,
+        itunes_calls: 2,
+        max_itunes_calls: 28,
+        llm_calls: 0,
+        cost_usd: 0,
+        discovered_albums: ["Draft Album"],
+        proposed_matches: [
+          {
+            track_index: 0,
+            position: "A1",
+            track_title: "青春コンプレックス",
+            preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/d1.m4a",
+            itunes_track_id: 111,
+            matched_title: "Seishun Complex",
+            match_score: 0.9,
+            source_album_id: 444,
+            source_album_name: "Draft Album",
+            source_artist_name: "Kessoku",
+            storefront: "jp",
+            match_source: "deterministic",
+          },
+        ],
+        logs: [],
+        last_error: null,
+        started_at: "2026-12-23T01:00:00Z",
+        finished_at: "2026-12-23T01:00:02Z",
+      },
+      releases: [
+        ...(SAMPLE_STATUS.releases ?? []),
+        {
+          release_id: 204,
+          title: "Vinyl Only Release",
+          artists: ["Indie Artist"],
+          track_count: 2,
+          matched_tracks: 0,
+          status: "unavailable",
+          itunes_collection_id: null,
+          itunes_collection_name: null,
+          storefront: null,
+          manual: true,
+          external_listen_url: "https://open.spotify.com/album/demo123",
+          external_listen_label: "Spotify",
+          has_youtube_videos: false,
+          checked_at: "2026-12-23T00:00:00Z",
+        },
+      ],
+    };
+
+    vi.spyOn(api, "getReleasePreviewTracks").mockImplementation(async (releaseId) => ({
+      release_id: releaseId,
+      meta: {
+        release_id: releaseId,
+        status: releaseId === 204 ? "unavailable" : "unmatched",
+        provider: "itunes",
+        itunes_collection_id: null,
+        itunes_collection_name: null,
+        storefront: null,
+        matched_tracks: 0,
+        total_tracks: 2,
+        manual: releaseId === 204,
+        external_listen_url:
+          releaseId === 204 ? "https://open.spotify.com/album/demo123" : null,
+        external_listen_label: releaseId === 204 ? "Spotify" : null,
+        checked_at: "2026-12-23T00:00:00Z",
+      },
+      tracklist: [
+        { position: "A1", title: "Track One", duration: "3:00", type: "track" },
+        { position: "A2", title: "Track Two", duration: "3:00", type: "track" },
+      ],
+    }));
+
+    const discardSpy = vi.spyOn(api, "discardPreviewAIAssist").mockResolvedValue({
+      running: false,
+      release_id: 201,
+      release_title: "結束バンド",
+      phase: "done",
+      step_message: "Done: 0 new matches found",
+      merge: false,
+      matched_before: 0,
+      matched_now: 0,
+      total_tracks: 2,
+      itunes_calls: 2,
+      max_itunes_calls: 28,
+      llm_calls: 0,
+      cost_usd: 0,
+      discovered_albums: [],
+      proposed_matches: [],
+      logs: [],
+      last_error: null,
+      started_at: "2026-12-23T01:00:00Z",
+      finished_at: "2026-12-23T01:00:02Z",
+    });
+
+    const unavailSpy = vi.spyOn(api, "setReleasePreviewUnavailable").mockResolvedValue({
+      release_id: 201,
+      meta: {
+        release_id: 201,
+        status: "unavailable",
+        provider: "itunes",
+        itunes_collection_id: null,
+        itunes_collection_name: null,
+        storefront: null,
+        matched_tracks: 0,
+        total_tracks: 2,
+        manual: true,
+        checked_at: "2026-12-23T01:01:00Z",
+      },
+      tracklist: [
+        { position: "A1", title: "Track One", duration: "3:00", type: "track" },
+        { position: "A2", title: "Track Two", duration: "3:00", type: "track" },
+      ],
+    });
+
+    const extLinkSpy = vi.spyOn(api, "setReleaseExternalListenLink").mockResolvedValue({
+      release_id: 201,
+      meta: {
+        release_id: 201,
+        status: "unavailable",
+        provider: "itunes",
+        itunes_collection_id: null,
+        itunes_collection_name: null,
+        storefront: null,
+        matched_tracks: 0,
+        total_tracks: 2,
+        manual: true,
+        external_listen_url: "https://open.spotify.com/album/abc999",
+        external_listen_label: "Spotify",
+        checked_at: "2026-12-23T01:02:00Z",
+      },
+      tracklist: [
+        { position: "A1", title: "Track One", duration: "3:00", type: "track" },
+        { position: "A2", title: "Track Two", duration: "3:00", type: "track" },
+      ],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(statusWithUnavailable);
+
+    const user = userEvent.setup();
+    render(
+      <PreviewCurationPanel
+        status={statusWithUnavailable}
+        onStatusUpdated={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    // Unavailable release excluded from Needs Attention tab
+    expect(screen.getByRole("tab", { name: /Needs Attention \(2\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Unavailable \(1\)/i })).toBeInTheDocument();
+    expect(screen.queryByText("Vinyl Only Release")).not.toBeInTheDocument();
+
+    // Discard draft proposal shows zero-match hint
+    await waitFor(() =>
+      expect(screen.getByLabelText("Review proposed matches")).toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(discardSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          "No reliable Apple Music matches found — consider marking Not on Apple Music",
+        ),
+      ).toBeInTheDocument(),
+    );
+
+    // Mark Not on Apple Music -> flips button to Restore
+    await user.click(screen.getByRole("button", { name: "Not on Apple Music" }));
+    await waitFor(() => expect(unavailSpy).toHaveBeenCalledWith(201, true));
+    expect(await screen.findByRole("button", { name: "Restore" })).toBeInTheDocument();
+
+    // Save external Spotify link -> shows Open Spotify anchor
+    await user.type(
+      screen.getByLabelText("External listen link"),
+      "https://open.spotify.com/album/abc999",
+    );
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() =>
+      expect(extLinkSpy).toHaveBeenCalledWith(201, {
+        url: "https://open.spotify.com/album/abc999",
+      }),
+    );
+    expect(await screen.findByRole("link", { name: /Open Spotify/i })).toHaveAttribute(
+      "href",
+      "https://open.spotify.com/album/abc999",
+    );
+
+    // Unavailable tab lists Vinyl Only Release
+    await user.click(screen.getByRole("tab", { name: /Unavailable \(1\)/i }));
+    expect(screen.getByRole("heading", { name: "Vinyl Only Release" })).toBeInTheDocument();
   });
 
   it("shows matched_title sub-line and AI badge only when matched title differs", async () => {

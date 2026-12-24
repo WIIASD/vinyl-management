@@ -1148,13 +1148,24 @@ export function ShowcaseReleaseDetail({
               <div className={`mt-6 space-y-6 ${bodyAnimClass}`}>
                 <section>
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
+                    <h2 className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
                       <Music2 className="h-3.5 w-3.5 text-[var(--detail-accent)]" />
                       <span>Tracklist</span>
                       {hasAnyPreview && (
                         <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px text-[8.8px] tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
                           30s Preview
                         </span>
+                      )}
+                      {release.external_listen_url && (
+                        <a
+                          href={release.external_listen_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                        >
+                          <span>Listen on {release.external_listen_label || "External"}</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
                       )}
                     </h2>
                     {renderDiscSwitcher("inline")}

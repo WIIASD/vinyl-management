@@ -398,6 +398,8 @@ CREATE TABLE IF NOT EXISTS release_preview_meta (
     matched_tracks INTEGER NOT NULL DEFAULT 0,
     total_tracks INTEGER NOT NULL DEFAULT 0,
     manual INTEGER NOT NULL DEFAULT 0,
+    external_listen_url TEXT,
+    external_listen_label TEXT,
     checked_at TEXT NOT NULL
 );
 
@@ -602,10 +604,15 @@ class VinylStore:
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(release_preview_meta)").fetchall()
             }
-            if "manual" not in rpm_cols:
-                conn.execute(
-                    "ALTER TABLE release_preview_meta ADD COLUMN manual INTEGER NOT NULL DEFAULT 0"
-                )
+            for col_name, col_def in (
+                ("manual", "INTEGER NOT NULL DEFAULT 0"),
+                ("external_listen_url", "TEXT"),
+                ("external_listen_label", "TEXT"),
+            ):
+                if col_name not in rpm_cols:
+                    conn.execute(
+                        f"ALTER TABLE release_preview_meta ADD COLUMN {col_name} {col_def}"
+                    )
             field_count = conn.execute("SELECT COUNT(*) FROM collection_fields").fetchone()[0]
             if field_count == 0:
                 conn.executemany(
@@ -3126,7 +3133,8 @@ class VinylStore:
                 """
                 SELECT release_id, status, provider, itunes_collection_id,
                        itunes_collection_name, storefront, matched_tracks,
-                       total_tracks, manual, checked_at
+                       total_tracks, manual, external_listen_url,
+                       external_listen_label, checked_at
                 FROM release_preview_meta
                 WHERE release_id = ?
                 """,
@@ -3144,7 +3152,8 @@ class VinylStore:
                 """
                 SELECT release_id, status, provider, itunes_collection_id,
                        itunes_collection_name, storefront, matched_tracks,
-                       total_tracks, manual, checked_at
+                       total_tracks, manual, external_listen_url,
+                       external_listen_label, checked_at
                 FROM release_preview_meta
                 """
             ).fetchall()
@@ -3163,7 +3172,35 @@ class VinylStore:
     ) -> None:
         rid = int(release_id)
         now = str(meta.get("checked_at") or utc_now_iso())
+        has_ext_url = "external_listen_url" in meta
+        has_ext_label = "external_listen_label" in meta
         with self.connect() as conn:
+            if not (has_ext_url and has_ext_label):
+                prev = conn.execute(
+                    """
+                    SELECT external_listen_url, external_listen_label
+                    FROM release_preview_meta
+                    WHERE release_id = ?
+                    """,
+                    (rid,),
+                ).fetchone()
+                raw_ext_url = (
+                    meta["external_listen_url"]
+                    if has_ext_url
+                    else (prev["external_listen_url"] if prev else None)
+                )
+                raw_ext_label = (
+                    meta["external_listen_label"]
+                    if has_ext_label
+                    else (prev["external_listen_label"] if prev else None)
+                )
+            else:
+                raw_ext_url = meta["external_listen_url"]
+                raw_ext_label = meta["external_listen_label"]
+            ext_url = (str(raw_ext_url).strip() or None) if raw_ext_url is not None else None
+            ext_label = (
+                (str(raw_ext_label).strip() or None) if raw_ext_label is not None else None
+            )
             conn.execute("DELETE FROM track_previews WHERE release_id = ?", (rid,))
             for tr in tracks:
                 conn.execute(
@@ -3194,8 +3231,9 @@ class VinylStore:
                 INSERT INTO release_preview_meta (
                     release_id, status, provider, itunes_collection_id,
                     itunes_collection_name, storefront, matched_tracks,
-                    total_tracks, manual, checked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    total_tracks, manual, external_listen_url,
+                    external_listen_label, checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(release_id) DO UPDATE SET
                     status = excluded.status,
                     provider = excluded.provider,
@@ -3205,6 +3243,8 @@ class VinylStore:
                     matched_tracks = excluded.matched_tracks,
                     total_tracks = excluded.total_tracks,
                     manual = excluded.manual,
+                    external_listen_url = excluded.external_listen_url,
+                    external_listen_label = excluded.external_listen_label,
                     checked_at = excluded.checked_at
                 """,
                 (
@@ -3221,6 +3261,8 @@ class VinylStore:
                     int(meta.get("matched_tracks") or len(tracks)),
                     int(meta.get("total_tracks") or 0),
                     1 if meta.get("manual") else 0,
+                    ext_url,
+                    ext_label,
                     now,
                 ),
             )

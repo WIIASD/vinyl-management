@@ -262,6 +262,8 @@ class ReleaseDetail(ReleaseSummary):
     price_history: list[PriceSnapshotPoint] = Field(default_factory=list)
     receipts: list[ReleaseReceiptRecord] = Field(default_factory=list)
     cover_palette: CoverPaletteInfo | None = None
+    external_listen_url: str | None = None
+    external_listen_label: str | None = None
 
 
 class FolderInfo(BaseModel):
@@ -914,7 +916,7 @@ class SeriesRenameResponse(BaseModel):
     updated: int
 
 
-PreviewStatus = Literal["matched", "partial", "unmatched", "unchecked"]
+PreviewStatus = Literal["matched", "partial", "unmatched", "unchecked", "unavailable"]
 PreviewStorefront = Literal["us", "jp", "hk", "tw", "gb"]
 PreviewMatchMode = Literal["smart", "order", "ai"]
 
@@ -929,6 +931,8 @@ class ReleasePreviewMeta(BaseModel):
     matched_tracks: int = 0
     total_tracks: int = 0
     manual: bool = False
+    external_listen_url: str | None = None
+    external_listen_label: str | None = None
     checked_at: str
 
 
@@ -953,6 +957,8 @@ class PreviewReleaseOverview(BaseModel):
     itunes_collection_name: str | None = None
     storefront: str | None = None
     manual: bool = False
+    external_listen_url: str | None = None
+    external_listen_label: str | None = None
     has_youtube_videos: bool = False
     checked_at: str | None = None
 
@@ -1022,12 +1028,28 @@ class AIAssistRequest(BaseModel):
     max_itunes_calls: int = Field(default=28, ge=4, le=50)
 
 
+class AIAssistProposalItem(BaseModel):
+    track_index: int
+    position: str = ""
+    track_title: str
+    preview_url: str
+    itunes_track_id: int | None = None
+    matched_title: str | None = None
+    match_score: float = 0.0
+    source_album_id: int | None = None
+    source_album_name: str | None = None
+    source_artist_name: str | None = None
+    storefront: str = "us"
+    match_source: Literal["deterministic", "ai"] = "deterministic"
+
+
 class AIAssistProgress(BaseModel):
     running: bool = False
     release_id: int | None = None
     release_title: str | None = None
     phase: str = "idle"
     step_message: str | None = None
+    merge: bool = True
     matched_before: int = 0
     matched_now: int = 0
     total_tracks: int = 0
@@ -1036,10 +1058,25 @@ class AIAssistProgress(BaseModel):
     llm_calls: int = 0
     cost_usd: float = 0.0
     discovered_albums: list[str] = Field(default_factory=list)
+    proposed_matches: list[AIAssistProposalItem] = Field(default_factory=list)
     logs: list[str] = Field(default_factory=list)
     last_error: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+
+
+class ApplyAIAssistInput(BaseModel):
+    track_indices: list[int] = Field(default_factory=list)
+    merge: bool = True
+
+
+class SetUnavailableInput(BaseModel):
+    unavailable: bool = True
+
+
+class SetExternalLinkInput(BaseModel):
+    url: str | None = Field(default=None, max_length=600)
+    label: str | None = Field(default=None, max_length=60)
 
 
 class PreviewStatusResponse(BaseModel):
@@ -1048,6 +1085,7 @@ class PreviewStatusResponse(BaseModel):
     partial_releases: int = 0
     unmatched_releases: int = 0
     unchecked_releases: int = 0
+    unavailable_releases: int = 0
     total_tracks: int = 0
     matched_tracks: int = 0
     progress: PreviewBackfillProgress = Field(default_factory=PreviewBackfillProgress)

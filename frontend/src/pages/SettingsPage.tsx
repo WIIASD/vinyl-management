@@ -605,6 +605,12 @@ export function SettingsPage({
                 Partial: <span className="text-accent">{previewStatus.partial_releases}</span> ·{" "}
                 Unmatched: <span className="text-loss">{previewStatus.unmatched_releases}</span> ·{" "}
                 Unchecked: <span className="text-dim">{previewStatus.unchecked_releases}</span> ·{" "}
+                {(previewStatus.unavailable_releases ?? 0) > 0 && (
+                  <>
+                    Unavailable:{" "}
+                    <span className="text-muted">{previewStatus.unavailable_releases}</span> ·{" "}
+                  </>
+                )}
                 Tracks: {previewStatus.matched_tracks}/{previewStatus.total_tracks}
               </p>
             </div>

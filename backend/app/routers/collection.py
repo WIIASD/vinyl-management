@@ -21,7 +21,11 @@ from app.models import (
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
-from app.services.preview_service import attach_previews_to_tracklist
+from app.services.preview_service import (
+    attach_previews_to_tracklist,
+    infer_external_listen_label,
+    is_valid_external_listen_url,
+)
 from app.services.purchase_triage import normalize_iso_date
 from app.services.valuation import (
     compute_release_valuation,
@@ -249,6 +253,19 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     )
 
     track_previews = store.get_release_track_previews(release_id)
+    preview_meta = store.get_release_preview_meta(release_id)
+    raw_ext_url = preview_meta.get("external_listen_url") if preview_meta else None
+    ext_url = (
+        str(raw_ext_url).strip()
+        if is_valid_external_listen_url(raw_ext_url)
+        else None
+    )
+    raw_ext_label = preview_meta.get("external_listen_label") if preview_meta else None
+    ext_label = (
+        (str(raw_ext_label).strip() or infer_external_listen_label(ext_url))
+        if ext_url
+        else None
+    )
     return ReleaseDetail(
         **summary.model_dump(),
         tracklist=attach_previews_to_tracklist(rel.get("tracklist") or [], track_previews),
@@ -260,6 +277,8 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         price_history=history,
         receipts=receipts,
         cover_palette=cover_palette,
+        external_listen_url=ext_url,
+        external_listen_label=ext_label,
     )
 
 
