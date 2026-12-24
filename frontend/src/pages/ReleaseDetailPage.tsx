@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -262,6 +263,7 @@ export function ReleaseDetailPage({
   const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(false);
+  const [videosOpen, setVideosOpen] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
     tab: "overview" | "manage";
     dir: "left" | "right" | "none";
@@ -407,6 +409,7 @@ export function ReleaseDetailPage({
     setPreviewDiscIdx(0);
     setDraftPressingOverride(null);
     setShowAllTracks(false);
+    setVideosOpen(false);
 
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) {
@@ -792,6 +795,7 @@ export function ReleaseDetailPage({
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
       if (isClosing || siblingExitDir !== null) return;
+      previewAudio.stop();
       if (
         prefersReducedMotion() ||
         typeof Element === "undefined" ||
@@ -868,11 +872,12 @@ export function ReleaseDetailPage({
       setPreviewDiscIdx(0);
       setDraftPressingOverride(null);
       setShowAllTracks(false);
+      setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
       onSelectRelease(id);
     },
-    [isClosing, siblingExitDir, onSelectRelease],
+    [isClosing, siblingExitDir, onSelectRelease, previewAudio.stop],
   );
 
   const [portalFlightActive, setPortalFlightActive] = useState(false);
@@ -2024,23 +2029,40 @@ export function ReleaseDetailPage({
                       )}
 
                       {activeDetail.videos.length > 0 && (
-                        <div className="space-y-1 border-t border-[rgba(246,241,232,0.08)] pt-3">
-                          <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                            <Video className="h-3 w-3 text-[var(--detail-accent)]" />
-                            Videos ({activeDetail.videos.length})
-                          </div>
-                          {activeDetail.videos.slice(0, 6).map((v, i) => (
-                            <a
-                              key={i}
-                              href={v.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex items-center justify-between gap-2 py-1 text-xs text-[rgba(246,241,232,0.78)] hover:text-[var(--detail-accent)]"
-                            >
-                              <span className="truncate">{v.title || v.url}</span>
-                              <ExternalLink className="h-3 w-3 shrink-0 opacity-50" />
-                            </a>
-                          ))}
+                        <div className="border-t border-[rgba(246,241,232,0.08)] pt-3">
+                          <button
+                            type="button"
+                            aria-expanded={videosOpen}
+                            onClick={() => setVideosOpen((open) => !open)}
+                            className="inline-flex w-full items-center justify-between gap-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.62)] transition hover:text-[#f6f1e8]"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Video className="h-3 w-3 text-[var(--detail-accent)]" />
+                              <span>Videos ({activeDetail.videos.length})</span>
+                            </span>
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 shrink-0 text-[rgba(246,241,232,0.5)] transition-transform duration-200 ${
+                                videosOpen ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                          {videosOpen && (
+                            <ul className="mt-1.5 divide-y divide-[rgba(246,241,232,0.06)] text-xs">
+                              {activeDetail.videos.slice(0, 6).map((v, i) => (
+                                <li key={`${v.url}-${i}`} className="py-1">
+                                  <a
+                                    href={v.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="flex items-center justify-between gap-2 text-[rgba(246,241,232,0.78)] transition hover:text-[var(--detail-accent)]"
+                                  >
+                                    <span className="truncate">{v.title || v.url}</span>
+                                    <ExternalLink className="h-3 w-3 shrink-0 opacity-50" />
+                                  </a>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
                       )}
 

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TracklistView } from "../components/TracklistView";
@@ -80,12 +80,23 @@ class FakeRafController {
 function Harness({
   releaseKey,
   tracks,
+  isClosing = false,
+  showMatchMeta = false,
 }: {
   releaseKey: number;
   tracks: TrackItem[];
+  isClosing?: boolean;
+  showMatchMeta?: boolean;
 }) {
-  const preview = useTrackPreviewAudio(releaseKey, false);
-  return <TracklistView mode="flat" tracklist={tracks} preview={preview} />;
+  const preview = useTrackPreviewAudio(releaseKey, isClosing);
+  return (
+    <TracklistView
+      mode="flat"
+      tracklist={tracks}
+      preview={preview}
+      showMatchMeta={showMatchMeta}
+    />
+  );
 }
 
 const SAMPLE_TRACKS: TrackItem[] = [
@@ -114,6 +125,7 @@ const SAMPLE_TRACKS: TrackItem[] = [
 describe("TrackPreview", () => {
   afterEach(() => {
     FakeAudio.instances = [];
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -133,8 +145,13 @@ describe("TrackPreview", () => {
       <Harness releaseKey={1} tracks={SAMPLE_TRACKS} />,
     );
 
-    // Track without preview_url renders no play button
-    expect(screen.queryByRole("button", { name: /No Preview Cut/i })).not.toBeInTheDocument();
+    // Track without preview_url renders a muted aria-disabled button (not native disabled)
+    const unavailableBtn = screen.getByRole("button", {
+      name: "No Preview Cut — preview not available",
+    });
+    expect(unavailableBtn).toHaveAttribute("aria-disabled", "true");
+    expect(unavailableBtn).toHaveAttribute("data-preview-unavailable", "true");
+    expect(unavailableBtn).not.toBeDisabled();
 
     // Play A1 -> starts silent (0) and ramps up smoothly to 1
     await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
@@ -229,8 +246,154 @@ describe("TrackPreview", () => {
     // Switch release -> fades out and cleans up src
     rerender(<Harness releaseKey={2} tracks={SAMPLE_TRACKS} />);
     expect(container.querySelector("[data-preview-progress]")).toBeNull();
-    act(() => raf.advance(260, 65));
+    act(() => raf.advance(360, 60));
     expect(audio2.paused).toBe(true);
     expect(audio2.src).toBe("");
+  });
+
+  it("shows zero-blur unavailable callout without creating Audio and dismisses cleanly", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const user = userEvent.setup();
+    render(<Harness releaseKey={10} tracks={SAMPLE_TRACKS} />);
+
+    const unavailableBtn = screen.getByRole("button", {
+      name: "No Preview Cut — preview not available",
+    });
+    expect(unavailableBtn).toHaveAttribute("aria-disabled", "true");
+    expect(unavailableBtn).not.toBeDisabled();
+
+    // First click opens callout and never constructs Audio
+    await user.click(unavailableBtn);
+    expect(FakeAudio.instances).toHaveLength(0);
+    const tip = screen.getByRole("status");
+    expect(tip).toHaveAttribute("data-preview-unavailable-tip");
+    expect(tip).toHaveTextContent("Preview not available");
+
+    // Second click on same button toggles it off
+    await user.click(unavailableBtn);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // Escape dismisses
+    await user.click(unavailableBtn);
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // Outside click dismisses
+    await user.click(unavailableBtn);
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // Starting playback on a playable track dismisses
+    await user.click(unavailableBtn);
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(FakeAudio.instances).toHaveLength(1);
+
+    // Timeout (~2800ms) auto-dismisses
+    vi.useFakeTimers();
+    fireEvent.click(unavailableBtn);
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(2799);
+    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows matched_artist in showMatchMeta even when matched title matches track title", () => {
+    const tracks: TrackItem[] = [
+      {
+        position: "A1",
+        title: "Same Title",
+        duration: "3:05",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/same.m4a",
+        matched_title: "same title",
+        matched_artist: "Artist One",
+        match_score: 1,
+      },
+      {
+        position: "A2",
+        title: "Original Cut",
+        duration: "2:40",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/diff.m4a",
+        matched_title: "Remastered Cut",
+        matched_artist: "Artist Two",
+        match_score: 0.92,
+      },
+    ];
+
+    render(<Harness releaseKey={20} tracks={tracks} showMatchMeta />);
+    expect(screen.getByText("by Artist One")).toBeInTheDocument();
+    expect(screen.queryByText(/→ same title/i)).not.toBeInTheDocument();
+    expect(screen.getByText("→ Remastered Cut")).toBeInTheDocument();
+    expect(screen.getByText("by Artist Two")).toBeInTheDocument();
+    expect(screen.getByText("AI")).toBeInTheDocument();
+  });
+
+  it("fades out smoothly on unmount mid-playback before pausing and clearing src", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness releaseKey={30} tracks={SAMPLE_TRACKS} />);
+
+    await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+    const audio = FakeAudio.instances[0];
+    act(() => raf.advance(480, 120));
+    expect(audio.volume).toBeCloseTo(1, 3);
+    expect(audio.paused).toBe(false);
+
+    unmount();
+    expect(audio.paused).toBe(false);
+    expect(audio.src).toContain("/a1.m4a");
+
+    act(() => raf.advance(160, 80));
+    expect(audio.paused).toBe(false);
+    expect(audio.volume).toBeGreaterThan(0);
+    expect(audio.volume).toBeLessThan(1);
+
+    act(() => raf.advance(200, 100));
+    expect(audio.volume).toBeCloseTo(0, 3);
+    expect(audio.paused).toBe(true);
+    expect(audio.src).toBe("");
+  });
+
+  it("does not abort an active fade-out when isClosing=true is immediately followed by unmount", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+    const { rerender, unmount } = render(
+      <Harness releaseKey={31} tracks={SAMPLE_TRACKS} isClosing={false} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+    const audio = FakeAudio.instances[0];
+    act(() => raf.advance(480, 120));
+    expect(audio.volume).toBeCloseTo(1, 3);
+
+    rerender(<Harness releaseKey={31} tracks={SAMPLE_TRACKS} isClosing />);
+    unmount();
+
+    expect(audio.paused).toBe(false);
+    expect(audio.src).toContain("/a1.m4a");
+
+    act(() => raf.advance(160, 80));
+    expect(audio.paused).toBe(false);
+    expect(audio.volume).toBeGreaterThan(0);
+    expect(audio.volume).toBeLessThan(1);
+
+    act(() => raf.advance(200, 100));
+    expect(audio.volume).toBeCloseTo(0, 3);
+    expect(audio.paused).toBe(true);
+    expect(audio.src).toBe("");
   });
 });

@@ -242,4 +242,75 @@ describe("ShowcaseApp", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it("collapses Videos section by default, toggles open/closed, and resets on release switch", async () => {
+    const dataWithVideos: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          videos: [
+            { title: "Lumiere Trailer", url: "https://example.invalid/video-1" },
+            { title: "Studio Session", url: "https://example.invalid/video-2" },
+          ],
+        },
+        {
+          ...MOCK_DATA.items[1],
+          videos: [{ title: "Concert Clip", url: "https://example.invalid/video-3" }],
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => dataWithVideos,
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+
+    const toggle1 = screen.getByRole("button", { name: "Videos (2)" });
+    expect(toggle1).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Lumiere Trailer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Studio Session" })).not.toBeInTheDocument();
+
+    // Expand
+    await user.click(toggle1);
+    expect(toggle1).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Lumiere Trailer" })).toHaveAttribute(
+      "href",
+      "https://example.invalid/video-1",
+    );
+    expect(screen.getByRole("link", { name: "Studio Session" })).toHaveAttribute(
+      "href",
+      "https://example.invalid/video-2",
+    );
+
+    // Collapse again
+    await user.click(toggle1);
+    expect(toggle1).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Lumiere Trailer" })).not.toBeInTheDocument();
+
+    // Re-open, then switch to next release and verify Videos resets to collapsed
+    await user.click(toggle1);
+    expect(screen.getByRole("link", { name: "Lumiere Trailer" })).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Next release"));
+    expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+
+    const toggle2 = screen.getByRole("button", { name: "Videos (1)" });
+    expect(toggle2).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Concert Clip" })).not.toBeInTheDocument();
+
+    await user.click(toggle2);
+    expect(toggle2).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Concert Clip" })).toHaveAttribute(
+      "href",
+      "https://example.invalid/video-3",
+    );
+  });
 });

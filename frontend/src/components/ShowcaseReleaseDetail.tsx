@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -207,6 +208,7 @@ export function ShowcaseReleaseDetail({
   const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(false);
+  const [videosOpen, setVideosOpen] = useState(false);
   const [enterMode, setEnterMode] = useState<
     "none" | "morph" | "soft" | "slide-next" | "slide-prev"
   >(() => {
@@ -345,6 +347,7 @@ export function ShowcaseReleaseDetail({
     setDiscSelection({ releaseId, idx: -1 });
     setPreviewDiscIdx(0);
     setShowAllTracks(false);
+    setVideosOpen(false);
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) scrollEl.scrollTop = 0;
 
@@ -621,6 +624,7 @@ export function ShowcaseReleaseDetail({
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
       if (isClosing || siblingExitDir !== null) return;
+      previewAudio.stop();
       if (
         prefersReducedMotion() ||
         typeof Element === "undefined" ||
@@ -695,11 +699,12 @@ export function ShowcaseReleaseDetail({
       setDiscSelection({ releaseId: id, idx: -1 });
       setPreviewDiscIdx(0);
       setShowAllTracks(false);
+      setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
       onSelectRelease(id);
     },
-    [isClosing, siblingExitDir, onSelectRelease],
+    [isClosing, siblingExitDir, onSelectRelease, previewAudio.stop],
   );
 
   useEffect(() => {
@@ -1174,26 +1179,40 @@ export function ShowcaseReleaseDetail({
                 </section>
 
                 {release.videos.length > 0 && (
-                  <section className="border-t border-[rgba(246,241,232,0.10)] pt-5">
-                    <h2 className="mb-2.5 flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)]">
-                      <Video className="h-3.5 w-3.5 text-[var(--detail-accent)]" />
-                      Previews
-                    </h2>
-                    <ul className="divide-y divide-[rgba(246,241,232,0.06)] text-xs">
-                      {release.videos.map((v, i) => (
-                        <li key={`${v.url}-${i}`} className="py-1.5">
-                          <a
-                            href={v.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 text-[rgba(246,241,232,0.85)] transition hover:text-[var(--detail-accent)]"
-                          >
-                            <span className="truncate">{v.title}</span>
-                            <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
+                  <section className="border-t border-[rgba(246,241,232,0.10)] pt-4">
+                    <button
+                      type="button"
+                      aria-expanded={videosOpen}
+                      onClick={() => setVideosOpen((open) => !open)}
+                      className="inline-flex w-full items-center justify-between gap-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[rgba(246,241,232,0.7)] transition hover:text-[#f6f1e8]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Video className="h-3.5 w-3.5 text-[var(--detail-accent)]" />
+                        <span>Videos ({release.videos.length})</span>
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 shrink-0 text-[rgba(246,241,232,0.52)] transition-transform duration-200 ${
+                          videosOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                    {videosOpen && (
+                      <ul className="mt-2 divide-y divide-[rgba(246,241,232,0.06)] text-xs">
+                        {release.videos.map((v, i) => (
+                          <li key={`${v.url}-${i}`} className="py-1.5">
+                            <a
+                              href={v.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[rgba(246,241,232,0.85)] transition hover:text-[var(--detail-accent)]"
+                            >
+                              <span className="truncate">{v.title}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </section>
                 )}
               </div>

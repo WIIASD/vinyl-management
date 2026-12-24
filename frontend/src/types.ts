@@ -74,6 +74,7 @@ export interface TrackItem {
   type: string;
   preview_url?: string | null;
   matched_title?: string | null;
+  matched_artist?: string | null;
   match_score?: number | null;
 }
 
@@ -881,6 +882,7 @@ export interface SetTrackPreviewInput {
   preview_url: string;
   itunes_track_id?: number | null;
   matched_title?: string | null;
+  matched_artist?: string | null;
 }
 
 export interface ApplyPreviewAlbumInput {
@@ -915,6 +917,7 @@ export interface AIAssistProposalItem {
   preview_url: string;
   itunes_track_id: number | null;
   matched_title: string | null;
+  matched_artist?: string | null;
   match_score: number;
   source_album_id: number | null;
   source_album_name: string | null;
