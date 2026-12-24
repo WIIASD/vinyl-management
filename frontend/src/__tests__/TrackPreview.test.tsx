@@ -34,9 +34,15 @@ class FakeAudio {
     (this.listeners[event] ??= []).push(cb);
   }
 
+  removeEventListener(event: string, cb: () => void) {
+    const list = this.listeners[event];
+    if (!list) return;
+    this.listeners[event] = list.filter((fn) => fn !== cb);
+  }
+
   emit(event: string) {
     if (event === "ended") this.paused = true;
-    for (const cb of this.listeners[event] ?? []) cb();
+    for (const cb of [...(this.listeners[event] ?? [])]) cb();
   }
 
   play() {
@@ -1494,5 +1500,135 @@ describe("TrackPreview", () => {
       expect(screen.getByTestId("key")).toHaveTextContent("none");
       expect(screen.getByTestId("playing")).toHaveTextContent("false");
     });
+  });
+
+  it("auto-advances synchronously in background tabs with frozen requestAnimationFrame and audible initial volume", () => {
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, "hidden");
+    try {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      vi.stubGlobal("Audio", FakeAudio);
+      vi.stubGlobal("requestAnimationFrame", () => 1);
+      vi.stubGlobal("cancelAnimationFrame", () => {});
+
+      const items = [
+        { key: "k1", url: "https://audio-ssl.itunes.apple.com/k1.m4a", title: "Track 1" },
+        { key: "k2", url: "https://audio-ssl.itunes.apple.com/k2.ep.m4a", title: "Track 2" },
+        { key: "k3", url: "https://audio-ssl.itunes.apple.com/k3.m4a", title: "Track 3" },
+      ];
+
+      function BgQueueHarness() {
+        const preview = useTrackPreviewAudio("bg-q-test", false, {
+          onTrackEnded: (endedKey) => {
+            const idx = items.findIndex((x) => x.key === endedKey);
+            return idx >= 0 && idx + 1 < items.length ? items[idx + 1] : null;
+          },
+        });
+        return (
+          <div>
+            <button type="button" onClick={() => preview.toggleTrack("k1", items[0].url, "Track 1")}>
+              Start
+            </button>
+            <span data-testid="key">{preview.playingKey ?? "none"}</span>
+            <span data-testid="playing">{String(preview.isPlaying)}</span>
+            <span data-testid="duration">{preview.duration}</span>
+          </div>
+        );
+      }
+
+      render(<BgQueueHarness />);
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      expect(FakeAudio.instances).toHaveLength(1);
+      const audio = FakeAudio.instances[0];
+      expect(audio.volume).toBeCloseTo(0.05, 5);
+      const playSpy = vi.spyOn(audio, "play");
+
+      // Emit ended on Track 1 -> Track 2 starts synchronously without advancing timers
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(audio.volumeAtPlayStart).toBeCloseTo(0.05, 5);
+      expect(screen.getByTestId("key")).toHaveTextContent("k2");
+      expect(screen.getByTestId("playing")).toHaveTextContent("true");
+      expect(screen.getByTestId("duration")).toHaveTextContent("90");
+
+      // Timer-based fade-in completes to 1 with frozen requestAnimationFrame
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(audio.volume).toBeCloseTo(1, 3);
+      expect(audio.listeners.timeupdate).toHaveLength(1);
+
+      // Emit ended on Track 2 -> chains synchronously to Track 3
+      act(() => {
+        audio.emit("ended");
+      });
+      expect(playSpy).toHaveBeenCalledTimes(2);
+      expect(audio.volumeAtPlayStart).toBeCloseTo(0.05, 5);
+      expect(screen.getByTestId("key")).toHaveTextContent("k3");
+      expect(screen.getByTestId("playing")).toHaveTextContent("true");
+
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(audio.volume).toBeCloseTo(1, 3);
+      expect(audio.listeners.timeupdate).toHaveLength(1);
+    } finally {
+      if (origHiddenDesc) {
+        Object.defineProperty(document, "hidden", origHiddenDesc);
+      } else {
+        delete (document as { hidden?: unknown }).hidden;
+      }
+    }
+  });
+
+  it("migrates an active fade-in from rAF to timer playback on mid-fade visibilitychange", () => {
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, "hidden");
+    try {
+      let hidden = false;
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      vi.useFakeTimers();
+      vi.stubGlobal("Audio", FakeAudio);
+      const raf = new FakeRafController();
+      raf.install();
+      vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+
+      render(<Harness releaseKey={77} tracks={SAMPLE_TRACKS} />);
+      fireEvent.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+      const audio = FakeAudio.instances[0];
+      expect(audio.volume).toBe(0);
+
+      // Advance partway into fade-in while tab is visible (driven by rAF)
+      act(() => {
+        vi.advanceTimersByTime(60);
+        raf.advance(60, 60);
+        vi.advanceTimersByTime(60);
+        raf.advance(60, 60);
+      });
+      expect(audio.volume).toBeGreaterThan(0);
+      expect(audio.volume).toBeLessThan(1);
+
+      // Switch tab to hidden mid-fade and stop advancing rAF
+      act(() => {
+        hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(raf.callbacks.size).toBe(0);
+
+      // Advance fake timers past FADE_IN_MS -> fade completes cleanly to 1
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(audio.volume).toBeCloseTo(1, 3);
+      expect(audio.listeners.timeupdate).toHaveLength(1);
+    } finally {
+      if (origHiddenDesc) {
+        Object.defineProperty(document, "hidden", origHiddenDesc);
+      } else {
+        delete (document as { hidden?: unknown }).hidden;
+      }
+    }
   });
 });
