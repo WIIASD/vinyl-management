@@ -1631,4 +1631,479 @@ describe("TrackPreview", () => {
       }
     }
   });
+
+  it("flips FloatingVinylPuck in two phases on Side A -> Side B without blinking or cancelling Phase 1 early", () => {
+    const disc: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#d6b888",
+      finish: "translucent",
+    };
+    const metaA = {
+      releaseId: 301,
+      releaseTitle: "Clair Obscur OST",
+      discIdx: 0,
+      discCount: 2,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Lumiere",
+      coverSrc: null,
+      accentColor: "#9c4a6b",
+    };
+    const metaB = {
+      ...metaA,
+      face: "back" as const,
+      sideLabel: "Side B",
+      position: "B1",
+      title: "Nocturne",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "301:Side A:Lumiere:0",
+      playingTitle: "Lumiere",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.3,
+      currentTime: 9,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const events: string[] = [];
+    const calls: Array<{
+      keyframes: Keyframe[];
+      options: KeyframeAnimationOptions | undefined;
+      cancel: ReturnType<typeof vi.fn>;
+      getOnFinish: () => (() => void) | null;
+    }> = [];
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[],
+      options?: KeyframeAnimationOptions,
+    ) {
+      const idx = calls.length;
+      events.push(`start:${idx}`);
+      let onfinish: (() => void) | null = null;
+      const cancel = vi.fn(() => {
+        events.push(`cancel:${idx}`);
+      });
+      calls.push({
+        keyframes,
+        options,
+        cancel,
+        getOnFinish: () => onfinish,
+      });
+      return {
+        cancel,
+        set onfinish(cb: (() => void) | null) {
+          onfinish = cb;
+        },
+        get onfinish() {
+          return onfinish;
+        },
+      } as unknown as Animation;
+    }) as unknown as typeof Element.prototype.animate;
+
+    try {
+      const { rerender, container } = render(
+        <FloatingVinylPuck open meta={metaA} preview={preview} onDismiss={vi.fn()} />,
+      );
+
+      expect(calls).toHaveLength(0);
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-playing-face",
+        "front",
+      );
+      expect(screen.getByTestId("floating-puck-disc-motion")).toHaveAttribute(
+        "data-displayed-face",
+        "front",
+      );
+      expect(container.querySelector('[data-mini-back-ring="true"]')).toBeNull();
+
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={metaB}
+          preview={{ ...preview, playingKey: "301:Side B:Nocturne:0", playingTitle: "Nocturne" }}
+          onDismiss={vi.fn()}
+        />,
+      );
+
+      const motion = screen.getByTestId("floating-puck-disc-motion");
+      const viewport = screen.getByTestId("floating-puck-disc-viewport");
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-playing-face",
+        "back",
+      );
+      expect(viewport).toHaveClass("overflow-visible");
+      expect(motion).toHaveAttribute("data-disc-transition", "flip");
+      expect(motion).toHaveAttribute("data-displayed-face", "front");
+      expect(container.querySelector('[data-mini-back-ring="true"]')).toBeNull();
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0].keyframes).toEqual([
+        { transform: "rotateY(0deg)" },
+        { transform: "rotateY(90deg)" },
+      ]);
+      expect(calls[0].options).toMatchObject({
+        duration: 340,
+        easing: "cubic-bezier(0.42, 0, 1, 1)",
+        fill: "forwards",
+      });
+
+      // Midpoint: swap face synchronously, start Phase 2 BEFORE cancelling Phase 1
+      act(() => {
+        calls[0].getOnFinish()?.();
+      });
+      expect(calls).toHaveLength(2);
+      expect(motion).toHaveAttribute("data-displayed-face", "back");
+      expect(container.querySelector('[data-mini-back-ring="true"]')).not.toBeNull();
+      expect(events).toEqual(["start:0", "start:1", "cancel:0"]);
+      expect(calls[1].keyframes).toEqual([
+        { transform: "rotateY(-90deg)" },
+        { transform: "rotateY(0deg)" },
+      ]);
+      expect(calls[1].options).toMatchObject({
+        duration: 340,
+        easing: "cubic-bezier(0, 0, 0.58, 1)",
+        fill: "forwards",
+      });
+
+      // Phase 2 finishes -> resets transition state and clears inline transform
+      act(() => {
+        calls[1].getOnFinish()?.();
+      });
+      expect(motion).toHaveAttribute("data-disc-transition", "none");
+      expect(motion.style.transform).toBe("");
+      expect(calls[1].cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.animate = origAnimate;
+    }
+  });
+
+  it("swaps FloatingVinylPuck with clipped two-phase slide on LP 1 -> LP 2", () => {
+    const disc1: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#d6b888",
+      finish: "translucent",
+    };
+    const disc2: VinylDiscSpec = {
+      label: "Cobalt Blue",
+      base: "#244a8c",
+      secondary: "#628fd4",
+      labelColor: "#d4dce8",
+      finish: "solid",
+    };
+    const meta1 = {
+      releaseId: 301,
+      releaseTitle: "Clair Obscur OST",
+      discIdx: 0,
+      discCount: 2,
+      disc: disc1,
+      face: "back" as const,
+      sideLabel: "Side B",
+      position: "B2",
+      title: "Twilight",
+      coverSrc: null,
+      accentColor: "#9c4a6b",
+    };
+    const meta2 = {
+      ...meta1,
+      discIdx: 1,
+      disc: disc2,
+      face: "front" as const,
+      sideLabel: "Side C",
+      position: "C1",
+      title: "Dawn Break",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "301:Side B:Twilight:1",
+      playingTitle: "Twilight",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.45,
+      currentTime: 13.5,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const events: string[] = [];
+    const calls: Array<{
+      keyframes: Keyframe[];
+      options: KeyframeAnimationOptions | undefined;
+      getOnFinish: () => (() => void) | null;
+    }> = [];
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[],
+      options?: KeyframeAnimationOptions,
+    ) {
+      const idx = calls.length;
+      events.push(`start:${idx}`);
+      let onfinish: (() => void) | null = null;
+      calls.push({
+        keyframes,
+        options,
+        getOnFinish: () => onfinish,
+      });
+      return {
+        cancel: vi.fn(() => {
+          events.push(`cancel:${idx}`);
+        }),
+        set onfinish(cb: (() => void) | null) {
+          onfinish = cb;
+        },
+        get onfinish() {
+          return onfinish;
+        },
+      } as unknown as Animation;
+    }) as unknown as typeof Element.prototype.animate;
+
+    try {
+      const { rerender } = render(
+        <FloatingVinylPuck open meta={meta1} preview={preview} onDismiss={vi.fn()} />,
+      );
+
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={meta2}
+          preview={{ ...preview, playingKey: "301:Side C:Dawn Break:0", playingTitle: "Dawn Break" }}
+          onDismiss={vi.fn()}
+        />,
+      );
+
+      const viewport = screen.getByTestId("floating-puck-disc-viewport");
+      const motion = screen.getByTestId("floating-puck-disc-motion");
+      expect(viewport).toHaveClass("overflow-hidden");
+      expect(motion).toHaveAttribute("data-disc-transition", "swap");
+      expect(motion).toHaveAttribute("data-displayed-disc", "0");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].keyframes).toEqual([
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+        { transform: "translate3d(-110%, 0, 0) scale(0.86)", opacity: 0 },
+      ]);
+      expect(calls[0].options).toMatchObject({
+        duration: 240,
+        easing: "cubic-bezier(0.4, 0, 1, 1)",
+        fill: "forwards",
+      });
+
+      act(() => {
+        calls[0].getOnFinish()?.();
+      });
+      expect(calls).toHaveLength(2);
+      expect(motion).toHaveAttribute("data-displayed-disc", "1");
+      expect(motion).toHaveAttribute("data-displayed-face", "front");
+      expect(events).toEqual(["start:0", "start:1", "cancel:0"]);
+      expect(calls[1].keyframes).toEqual([
+        { transform: "translate3d(110%, 0, 0) scale(0.86)", opacity: 0 },
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+      ]);
+      expect(calls[1].options).toMatchObject({
+        duration: 300,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards",
+      });
+
+      act(() => {
+        calls[1].getOnFinish()?.();
+      });
+      expect(motion).toHaveAttribute("data-disc-transition", "none");
+      expect(viewport).toHaveClass("overflow-visible");
+      expect(motion.style.transform).toBe("");
+      expect(motion.style.opacity).toBe("");
+    } finally {
+      Element.prototype.animate = origAnimate;
+    }
+  });
+
+  it("does not trigger flip or swap animations on same disc/face track advances (A1 -> A2)", () => {
+    const disc: VinylDiscSpec = {
+      label: "Ruby Red",
+      base: "#8a1f24",
+      secondary: "#541115",
+      labelColor: "#d6b888",
+      finish: "solid",
+    };
+    const meta1 = {
+      releaseId: 400,
+      releaseTitle: "Sample LP",
+      discIdx: 0,
+      discCount: 1,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Track One",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const meta2 = {
+      ...meta1,
+      position: "A2",
+      title: "Track Two",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "400:Side A:Track One:0",
+      playingTitle: "Track One",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.2,
+      currentTime: 6,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const animateMock = vi.fn();
+    Element.prototype.animate = animateMock as unknown as typeof Element.prototype.animate;
+    try {
+      const { rerender } = render(
+        <FloatingVinylPuck open meta={meta1} preview={preview} onDismiss={vi.fn()} />,
+      );
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={meta2}
+          preview={{ ...preview, playingKey: "400:Side A:Track Two:1", playingTitle: "Track Two" }}
+          onDismiss={vi.fn()}
+        />,
+      );
+      expect(animateMock).not.toHaveBeenCalled();
+      expect(screen.getByTestId("floating-puck-disc-motion")).toHaveAttribute(
+        "data-disc-transition",
+        "none",
+      );
+    } finally {
+      Element.prototype.animate = origAnimate;
+    }
+  });
+
+  it("skips flip and swap animations on initial open and when prefers-reduced-motion is active", () => {
+    const disc1: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#d6b888",
+      finish: "translucent",
+    };
+    const disc2: VinylDiscSpec = {
+      label: "Cobalt Blue",
+      base: "#244a8c",
+      secondary: "#628fd4",
+      labelColor: "#d4dce8",
+      finish: "solid",
+    };
+    const metaA = {
+      releaseId: 500,
+      releaseTitle: "Motion Test LP",
+      discIdx: 0,
+      discCount: 2,
+      disc: disc1,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Opening",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const metaB = {
+      ...metaA,
+      face: "back" as const,
+      sideLabel: "Side B",
+      position: "B1",
+      title: "Flip",
+    };
+    const metaC = {
+      ...metaA,
+      discIdx: 1,
+      disc: disc2,
+      face: "front" as const,
+      sideLabel: "Side C",
+      position: "C1",
+      title: "Next Disc",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "500:Side A:Opening:0",
+      playingTitle: "Opening",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.25,
+      currentTime: 7.5,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const origMatchMedia = window.matchMedia;
+    const animateMock = vi.fn();
+    Element.prototype.animate = animateMock as unknown as typeof Element.prototype.animate;
+    let reduced = false;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)" ? reduced : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    try {
+      // Closed -> open transition must never trigger flip/swap even when meta changed while closed
+      const { rerender, container } = render(
+        <FloatingVinylPuck open={false} meta={null} preview={preview} onDismiss={vi.fn()} />,
+      );
+      rerender(<FloatingVinylPuck open meta={metaA} preview={preview} onDismiss={vi.fn()} />);
+      expect(animateMock).not.toHaveBeenCalled();
+      expect(screen.getByTestId("floating-puck-disc-motion")).toHaveAttribute(
+        "data-displayed-face",
+        "front",
+      );
+
+      // Reduced motion swaps immediately without animating
+      reduced = true;
+      rerender(<FloatingVinylPuck open meta={metaB} preview={preview} onDismiss={vi.fn()} />);
+      expect(animateMock).not.toHaveBeenCalled();
+      expect(screen.getByTestId("floating-puck-disc-motion")).toHaveAttribute(
+        "data-displayed-face",
+        "back",
+      );
+      expect(container.querySelector('[data-mini-back-ring="true"]')).not.toBeNull();
+
+      rerender(<FloatingVinylPuck open meta={metaC} preview={preview} onDismiss={vi.fn()} />);
+      expect(animateMock).not.toHaveBeenCalled();
+      expect(screen.getByTestId("floating-puck-disc-motion")).toHaveAttribute(
+        "data-displayed-disc",
+        "1",
+      );
+      expect(screen.getByTestId("floating-puck-disc-motion")).toHaveAttribute(
+        "data-disc-transition",
+        "none",
+      );
+    } finally {
+      Element.prototype.animate = origAnimate;
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });
