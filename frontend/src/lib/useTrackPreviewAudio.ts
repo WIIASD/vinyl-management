@@ -37,11 +37,6 @@ export interface NowPlayingMeta {
   accentColor: string;
 }
 
-export interface NowPlayingHandoff {
-  rect: { left: number; top: number; width: number; height: number };
-  kind: "bar" | "disc";
-}
-
 export const AUTO_ADVANCE_GAP_MS = 500;
 
 export interface PreviewQueueItem {
@@ -68,13 +63,10 @@ export interface GlobalTrackPreviewController {
   meta: NowPlayingMeta | null;
   setMeta: (meta: NowPlayingMeta | null) => void;
   setQueue?: (items: PreviewQueueItem[]) => void;
+  hasNext: boolean;
+  skipNext: () => void;
   lastAutoAdvance?: AutoAdvanceEvent | null;
   clear: () => void;
-  captureDetailToFloating?: (handoff: NowPlayingHandoff | null) => void;
-  consumeDetailToFloating?: () => NowPlayingHandoff | null;
-  returningToReleaseId?: number | null;
-  startFloatingToDetail?: (releaseId: number) => void;
-  endFloatingToDetail?: () => void;
 }
 
 const FADE_IN_MS = 420;
@@ -838,6 +830,7 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
   const [meta, setMetaState] = useState<NowPlayingMeta | null>(null);
   const metaRef = useRef<NowPlayingMeta | null>(null);
   const queueRef = useRef<PreviewQueueItem[]>([]);
+  const [queueVersion, setQueueVersion] = useState(0);
   const [lastAutoAdvance, setLastAutoAdvance] = useState<AutoAdvanceEvent | null>(null);
   const autoAdvanceSeqRef = useRef(0);
 
@@ -848,6 +841,7 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
 
   const setQueue = useCallback((items: PreviewQueueItem[]) => {
     queueRef.current = items;
+    setQueueVersion((v) => v + 1);
   }, []);
 
   const handleTrackEnded = useCallback((endedKey: string) => {
@@ -878,71 +872,52 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
     onTrackEnded: handleTrackEnded,
     onAutoAdvanceStart: handleAutoAdvanceStart,
   });
-  const [returningToReleaseId, setReturningToReleaseId] = useState<number | null>(null);
-  const detailToFloatingRef = useRef<NowPlayingHandoff | null>(null);
-  const returnSafetyTimerRef = useRef<number | null>(null);
 
-  const endFloatingToDetail = useCallback(() => {
-    if (returnSafetyTimerRef.current !== null && typeof window !== "undefined") {
-      window.clearTimeout(returnSafetyTimerRef.current);
-      returnSafetyTimerRef.current = null;
-    }
-    setReturningToReleaseId(null);
-  }, []);
+  const hasNext = useMemo(() => {
+    void queueVersion;
+    const currentKey = preview.playingKey;
+    if (!currentKey) return false;
+    const idx = queueRef.current.findIndex((item) => item.key === currentKey);
+    return idx >= 0 && idx + 1 < queueRef.current.length;
+  }, [preview.playingKey, queueVersion]);
 
-  const startFloatingToDetail = useCallback((releaseId: number) => {
-    if (returnSafetyTimerRef.current !== null && typeof window !== "undefined") {
-      window.clearTimeout(returnSafetyTimerRef.current);
-      returnSafetyTimerRef.current = null;
-    }
-    setReturningToReleaseId(releaseId);
-    if (typeof window !== "undefined") {
-      returnSafetyTimerRef.current = window.setTimeout(() => {
-        returnSafetyTimerRef.current = null;
-        setReturningToReleaseId(null);
-      }, 680);
-    }
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (returnSafetyTimerRef.current !== null && typeof window !== "undefined") {
-        window.clearTimeout(returnSafetyTimerRef.current);
-        returnSafetyTimerRef.current = null;
-      }
-    },
-    [],
-  );
+  const skipNext = useCallback(() => {
+    const currentKey = preview.playingKey;
+    if (!currentKey) return;
+    const queue = queueRef.current;
+    const idx = queue.findIndex((item) => item.key === currentKey);
+    if (idx < 0 || idx + 1 >= queue.length) return;
+    const nextItem = queue[idx + 1];
+    const prevDiscIdx = metaRef.current?.discIdx ?? null;
+    metaRef.current = nextItem.meta;
+    setMetaState(nextItem.meta);
+    autoAdvanceSeqRef.current += 1;
+    setLastAutoAdvance({
+      seq: autoAdvanceSeqRef.current,
+      prevDiscIdx,
+      next: nextItem.meta,
+    });
+    preview.toggleTrack(nextItem.key, nextItem.url, nextItem.title);
+  }, [preview.playingKey, preview.toggleTrack]);
 
   useEffect(() => {
     if (preview.playingKey === null) {
       queueRef.current = [];
+      setQueueVersion((v) => v + 1);
       metaRef.current = null;
       setMetaState(null);
       setLastAutoAdvance(null);
-      endFloatingToDetail();
     }
-  }, [preview.playingKey, endFloatingToDetail]);
+  }, [preview.playingKey]);
 
   const clear = useCallback(() => {
     queueRef.current = [];
+    setQueueVersion((v) => v + 1);
     setLastAutoAdvance(null);
     preview.stop();
     metaRef.current = null;
     setMetaState(null);
-    detailToFloatingRef.current = null;
-    endFloatingToDetail();
-  }, [preview.stop, endFloatingToDetail]);
-
-  const captureDetailToFloating = useCallback((handoff: NowPlayingHandoff | null) => {
-    detailToFloatingRef.current = handoff;
-  }, []);
-
-  const consumeDetailToFloating = useCallback((): NowPlayingHandoff | null => {
-    const next = detailToFloatingRef.current;
-    detailToFloatingRef.current = null;
-    return next;
-  }, []);
+  }, [preview.stop]);
 
   return useMemo(
     () => ({
@@ -950,26 +925,11 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       meta,
       setMeta,
       setQueue,
+      hasNext,
+      skipNext,
       lastAutoAdvance,
       clear,
-      captureDetailToFloating,
-      consumeDetailToFloating,
-      returningToReleaseId,
-      startFloatingToDetail,
-      endFloatingToDetail,
     }),
-    [
-      preview,
-      meta,
-      setMeta,
-      setQueue,
-      lastAutoAdvance,
-      clear,
-      captureDetailToFloating,
-      consumeDetailToFloating,
-      returningToReleaseId,
-      startFloatingToDetail,
-      endFloatingToDetail,
-    ],
+    [preview, meta, setMeta, setQueue, hasNext, skipNext, lastAutoAdvance, clear],
   );
 }

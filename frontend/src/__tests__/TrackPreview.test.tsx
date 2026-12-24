@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTrackPreviewKey, TracklistView } from "../components/TracklistView";
 import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
-import { NowPlayingBar, NowPlayingSlot } from "../components/NowPlayingBar";
 import {
   AUTO_ADVANCE_GAP_MS,
   buildAlbumPreviewQueue,
@@ -544,190 +543,11 @@ describe("TrackPreview", () => {
     expect(audio.volume).toBeCloseTo(1, 3);
   });
 
-  it("renders NowPlayingBar metadata, spin state, progress, and keeps focus and toggle buttons independent", async () => {
-    const user = userEvent.setup();
-    const onFocusPlayingDisc = vi.fn();
-    const toggleCurrent = vi.fn();
-    const disc: VinylDiscSpec = {
-      label: "Ruby Red",
-      base: "#8a1f24",
-      secondary: "#541115",
-      labelColor: "#15120f",
-      finish: "solid",
-    };
-
-    const makePreview = (overrides: Partial<TrackPreviewState>): TrackPreviewState => ({
-      playingKey: "sides:A1:Dawn:0",
-      playingTitle: "Dawn",
-      isPlaying: true,
-      isLoading: false,
-      progress: 0.4,
-      currentTime: 12,
-      duration: 30,
-      errorKey: null,
-      toggleTrack: vi.fn(),
-      toggleCurrent,
-      stop: vi.fn(),
-      ...overrides,
-    });
-
-    const { rerender, container } = render(
-      <NowPlayingBar
-        releaseId={77}
-        discIdx={0}
-        disc={disc}
-        sideLabel="Side A"
-        coverSrc={null}
-        preview={makePreview({ isPlaying: true })}
-        trackTitle="Dawn"
-        trackPosition="A1"
-        onFocusPlayingDisc={onFocusPlayingDisc}
-        variant="stage"
-      />,
-    );
-
-    const bar = screen.getByTestId("now-playing-bar-stage");
-    expect(bar).toHaveAttribute("data-now-playing-disc", "0");
-    expect(bar).toHaveAttribute("data-now-playing-state", "playing");
-    expect(bar).toHaveTextContent("Playing · LP 1 · Side A");
-    expect(bar).toHaveTextContent("A1 · Dawn");
-    expect(bar).toHaveTextContent("0:12 / 0:30");
-
-    const miniSpin = container.querySelector<HTMLElement>(".now-playing-mini-spin")!;
-    expect(miniSpin).toHaveAttribute("data-spin-state", "running");
-    const dot = container.querySelector<HTMLElement>(".now-playing-dot")!;
-    expect(dot).toHaveAttribute("data-playing", "true");
-    const progressEl = container.querySelector<HTMLElement>('span[style*="scaleX"]')!;
-    expect(progressEl.style.transform).toBe("scaleX(0.4000)");
-
-    // Transport button calls toggleCurrent without calling onFocusPlayingDisc
-    const toggleBtn = screen.getByTestId("now-playing-toggle-btn");
-    expect(toggleBtn).toHaveAttribute("aria-label", "Pause Dawn");
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
-    await user.click(toggleBtn);
-    expect(toggleCurrent).toHaveBeenCalledTimes(1);
-    expect(onFocusPlayingDisc).not.toHaveBeenCalled();
-
-    // Focus button calls onFocusPlayingDisc without calling toggleCurrent
-    const focusBtn = screen.getByTestId("now-playing-focus-btn");
-    expect(focusBtn).toHaveAttribute("aria-label", "Focus playing disc LP 1: Dawn");
-    await user.click(focusBtn);
-    expect(onFocusPlayingDisc).toHaveBeenCalledTimes(1);
-    expect(toggleCurrent).toHaveBeenCalledTimes(1);
-
-    // Paused state updates label, spin-state, dot, and button aria-label
-    rerender(
-      <NowPlayingBar
-        releaseId={77}
-        discIdx={0}
-        disc={disc}
-        sideLabel="Side A"
-        coverSrc={null}
-        preview={makePreview({ isPlaying: false, progress: 0.5, currentTime: 15 })}
-        trackTitle="Dawn"
-        trackPosition="A1"
-        onFocusPlayingDisc={onFocusPlayingDisc}
-        variant="sheet"
-      />,
-    );
-    const sheetBar = screen.getByTestId("now-playing-bar-sheet");
-    expect(sheetBar).toHaveAttribute("data-now-playing-state", "paused");
-    expect(sheetBar).toHaveTextContent("Paused · LP 1 · Side A");
-    expect(sheetBar).toHaveTextContent("0:15 / 0:30");
-    expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
-      "data-spin-state",
-      "paused",
-    );
-    expect(container.querySelector(".now-playing-dot")).toHaveAttribute("data-playing", "false");
-    expect(screen.getByTestId("now-playing-toggle-btn")).toHaveAttribute(
-      "aria-label",
-      "Resume Dawn",
-    );
-    expect(screen.getByTestId("now-playing-toggle-btn")).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("supports same-album NowPlayingBar dismiss and NowPlayingSlot pop-in/squeeze-out/skipExit", async () => {
-    const user = userEvent.setup();
-    const onFocus = vi.fn();
-    const onDismiss = vi.fn();
-    const disc: VinylDiscSpec = {
-      label: "Amber Translucent",
-      base: "#b5742c",
-      secondary: "#543414",
-      labelColor: "#15120f",
-      finish: "translucent",
-    };
-    const preview: TrackPreviewState = {
-      playingKey: "301:Side A:Lumiere:0",
-      playingTitle: "Lumiere",
-      isPlaying: true,
-      isLoading: false,
-      progress: 0.25,
-      currentTime: 7,
-      duration: 30,
-      errorKey: null,
-      toggleTrack: vi.fn(),
-      toggleCurrent: vi.fn(),
-      stop: vi.fn(),
-    };
-
-    const sheetBarProps = {
-      releaseId: 301,
-      discIdx: 0,
-      disc,
-      sideLabel: "Side A",
-      coverSrc: null,
-      preview,
-      trackTitle: "Lumiere",
-      trackPosition: "A1",
-      onFocusPlayingDisc: onFocus,
-      onDismiss,
-      variant: "sheet" as const,
-    };
-
-    const { rerender } = render(<NowPlayingBar {...sheetBarProps} />);
-
-    const bar = screen.getByTestId("now-playing-bar-sheet");
-    expect(bar).toHaveAttribute("data-now-playing-release", "301");
-    expect(bar).toHaveTextContent("Playing · LP 1 · Side A");
-    expect(bar).toHaveTextContent("A1 · Lumiere");
-    expect(bar.querySelector('[data-now-playing-mini-disc="true"]')).not.toBeNull();
-    expect(screen.getByTestId("now-playing-focus-btn")).toHaveAttribute(
-      "aria-label",
-      "Focus playing disc LP 1: Lumiere",
-    );
-    await user.click(screen.getByTestId("now-playing-dismiss-btn"));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(onFocus).not.toHaveBeenCalled();
-
-    rerender(<NowPlayingSlot open barProps={sheetBarProps} />);
-    const slottedBar = screen.getByTestId("now-playing-bar-sheet");
-    expect(slottedBar.parentElement).toHaveClass("now-playing-pop-in");
-
-    // Closing without skipExit runs squeeze-out before unmounting
-    rerender(<NowPlayingSlot open={false} barProps={null} />);
-    expect(screen.getByTestId("now-playing-bar-sheet").closest(".now-playing-collapse")).toHaveAttribute(
-      "data-state",
-      "exiting",
-    );
-    expect(screen.getByTestId("now-playing-bar-sheet").parentElement).toHaveClass(
-      "now-playing-squeeze-out",
-      "from-bottom",
-    );
-    await waitFor(() =>
-      expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument(),
-    );
-
-    // Reopen then close with skipExit=true unmounts synchronously with zero ghost frame
-    rerender(<NowPlayingSlot open barProps={sheetBarProps} />);
-    expect(screen.getByTestId("now-playing-bar-sheet")).toBeInTheDocument();
-    rerender(<NowPlayingSlot open={false} skipExit barProps={null} />);
-    expect(screen.queryByTestId("now-playing-bar-sheet")).not.toBeInTheDocument();
-  });
-
-  it("renders FloatingVinylPuck with radial progress, tap pause/resume, latched dismiss, slide-out exit, and handoff isolation", async () => {
+  it("renders FloatingVinylPuck collapsed by default, expands leftward with controls and metadata, resets on close, and keeps radial progress & latched dismiss", async () => {
     const user = userEvent.setup();
     const toggleCurrent = vi.fn();
+    const onNext = vi.fn();
+    const onJump = vi.fn();
     const onDismiss = vi.fn();
     const disc: VinylDiscSpec = {
       label: "Amber Translucent",
@@ -768,22 +588,33 @@ describe("TrackPreview", () => {
       <FloatingVinylPuck
         open
         meta={meta}
-        preview={makePreview({ isPlaying: true, progress: 0.5 })}
+        preview={makePreview({ isPlaying: true, progress: 0.5, currentTime: 15, duration: 30 })}
+        hasNext
+        onNext={onNext}
+        canJump
+        jumpLabel="Open Clair Obscur OST"
+        onJump={onJump}
         onDismiss={onDismiss}
       />,
     );
 
+    // Starts collapsed with tray controls non-focusable
     const puck = screen.getByTestId("floating-vinyl-puck");
     expect(puck).toHaveAttribute("data-playing-release", "301");
     expect(puck).toHaveAttribute("data-playing-disc", "0");
     expect(puck).toHaveAttribute("data-puck-state", "playing");
     expect(puck).toHaveAttribute("data-state", "open");
+    expect(puck).toHaveAttribute("data-expanded", "false");
     expect(puck.style.getPropertyValue("--puck-accent")).toBe("#9c4a6b");
     expect(puck).toHaveClass("floating-puck-pop-in");
     expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
       "data-spin-state",
       "running",
     );
+    expect(screen.getByTestId("floating-puck-play-btn")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByTestId("floating-puck-next-btn")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByTestId("floating-puck-jump-btn")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByTestId("floating-puck-stop-btn")).toHaveAttribute("tabindex", "-1");
 
     const progressRing = container.querySelector<SVGCircleElement>("[data-puck-progress]")!;
     expect(progressRing).not.toBeNull();
@@ -793,139 +624,136 @@ describe("TrackPreview", () => {
       2,
     );
 
-    // Dismiss × button is hidden while spinning
+    // Dismiss × badge is hidden while spinning
     expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
 
-    // Tapping puck calls toggleCurrent
+    // Clicking vinyl expands leftward without calling toggleCurrent
     const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
-    expect(toggleBtn).toHaveAttribute("aria-label", "Pause Lumiere from Clair Obscur OST");
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Expand mini player");
     await user.click(toggleBtn);
-    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+    expect(toggleCurrent).not.toHaveBeenCalled();
+    expect(puck).toHaveAttribute("data-expanded", "true");
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Collapse mini player");
 
-    // Paused state freezes spin, switches aria-label, and reveals sibling dismiss × badge
+    // Expanded strip shows metadata, timestamps, linear progress bar, and focusable controls
+    expect(puck).toHaveTextContent("A1 · Lumiere");
+    expect(puck).toHaveTextContent("LP 1 · Side A");
+    expect(puck).toHaveTextContent("0:15 / 0:30");
+    expect(screen.getByTestId("floating-puck-linear-progress").style.width).toBe("50%");
+    const playBtn = screen.getByTestId("floating-puck-play-btn");
+    const nextBtn = screen.getByTestId("floating-puck-next-btn");
+    const jumpBtn = screen.getByTestId("floating-puck-jump-btn");
+    const stopBtn = screen.getByTestId("floating-puck-stop-btn");
+    expect(playBtn).toHaveAttribute("tabindex", "0");
+    expect(nextBtn).toHaveAttribute("tabindex", "0");
+    expect(jumpBtn).toHaveAttribute("tabindex", "0");
+    expect(stopBtn).toHaveAttribute("tabindex", "0");
+
+    await user.click(playBtn);
+    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+    await user.click(nextBtn);
+    expect(onNext).toHaveBeenCalledTimes(1);
+    await user.click(jumpBtn);
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(jumpBtn).toHaveAttribute("aria-label", "Open Clair Obscur OST");
+
+    // Disabled Next & hidden Jump when !hasNext and !canJump
     rerender(
       <FloatingVinylPuck
         open
         meta={meta}
         preview={makePreview({ isPlaying: false, progress: 0.75, currentTime: 22.5 })}
+        hasNext={false}
+        onNext={onNext}
+        canJump={false}
+        onJump={onJump}
         onDismiss={onDismiss}
       />,
     );
-    expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-puck-state", "paused");
+    expect(screen.getByTestId("floating-puck-next-btn")).toBeDisabled();
+    expect(screen.queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+    // Paused while expanded hides the floating corner dismiss × badge (Stop button is right in the tray)
+    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    expect(screen.getByTestId("floating-puck-play-btn")).toHaveAttribute(
+      "aria-label",
+      "Resume preview",
+    );
+    expect(screen.getByTestId("floating-puck-linear-progress").style.width).toBe("75%");
+
+    // Stop inside expanded tray invokes onDismiss
+    await user.click(screen.getByTestId("floating-puck-stop-btn"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    // Collapsing while paused reveals corner dismiss × badge
+    await user.click(screen.getByTestId("floating-puck-toggle-btn"));
+    expect(puck).toHaveAttribute("data-expanded", "false");
     expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
       "data-spin-state",
       "paused",
     );
-    expect(screen.getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
-      "aria-label",
-      "Resume Lumiere from Clair Obscur OST",
-    );
     const dismissBtn = screen.getByTestId("floating-puck-dismiss-btn");
     expect(toggleBtn.contains(dismissBtn)).toBe(false);
     await user.click(dismissBtn);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+    expect(onDismiss).toHaveBeenCalledTimes(2);
 
-    // Closing from paused triggers right-slide exit with dismiss × latched and unmounts after ~250ms
-    const origGetAnimations = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "getAnimations",
+    // Closing from collapsed paused latches dismiss × during slide-out and unmounts cleanly
+    rerender(
+      <FloatingVinylPuck
+        open={false}
+        meta={null}
+        preview={makePreview({ isPlaying: false, playingKey: null })}
+        onDismiss={onDismiss}
+      />,
     );
-    const getAnimationsMock = vi.fn(() => [{ cancel: vi.fn() }] as unknown as Animation[]);
-    Object.defineProperty(HTMLElement.prototype, "getAnimations", {
-      configurable: true,
-      writable: true,
-      value: getAnimationsMock,
-    });
-    const origAnimate = Element.prototype.animate;
-    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
-    try {
-      rerender(
-        <FloatingVinylPuck
-          open={false}
-          meta={null}
-          preview={makePreview({ isPlaying: false, playingKey: null })}
-          onDismiss={onDismiss}
-        />,
-      );
-      const exitingPuck = screen.getByTestId("floating-vinyl-puck");
-      expect(exitingPuck).toHaveAttribute("data-state", "exiting");
-      expect(exitingPuck).toHaveClass("floating-puck-slide-out");
-      expect(screen.getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
-      expect(getAnimationsMock).not.toHaveBeenCalled();
-      await waitFor(() =>
-        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-      );
+    const exitingPuck = screen.getByTestId("floating-vinyl-puck");
+    expect(exitingPuck).toHaveAttribute("data-state", "exiting");
+    expect(exitingPuck).toHaveClass("floating-puck-slide-out");
+    expect(screen.getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+    );
 
-      // Exiting from a spinning state never flashes dismiss ×, and only cancels handoffAnimRef (never getAnimations)
-      const handoffCancel = vi.fn();
-      let capturedOnFinish: (() => void) | null = null;
-      Element.prototype.animate = vi.fn(() => {
-        const anim = {
-          cancel: handoffCancel,
-          set onfinish(cb: (() => void) | null) {
-            capturedOnFinish = cb;
-          },
-          get onfinish() {
-            return capturedOnFinish;
-          },
-        };
-        return anim as unknown as Animation;
-      }) as unknown as typeof Element.prototype.animate;
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
-        left: 1000,
-        top: 800,
-        width: 54,
-        height: 54,
-        right: 1054,
-        bottom: 854,
-        x: 1000,
-        y: 800,
-        toJSON: () => ({}),
-      }));
+    // Reopening after expand -> close resets expanded back to false
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: true, progress: 0.2 })}
+        hasNext
+        onNext={onNext}
+        onDismiss={onDismiss}
+      />,
+    );
+    const reopenedPuck = screen.getByTestId("floating-vinyl-puck");
+    expect(reopenedPuck).toHaveAttribute("data-expanded", "false");
+    await user.click(screen.getByTestId("floating-puck-toggle-btn"));
+    expect(reopenedPuck).toHaveAttribute("data-expanded", "true");
 
-      rerender(
-        <FloatingVinylPuck
-          open
-          meta={meta}
-          preview={makePreview({ isPlaying: true, progress: 0.25 })}
-          onDismiss={onDismiss}
-          consumeHandoff={() => ({
-            rect: { left: 100, top: 200, width: 32, height: 32 },
-            kind: "bar",
-          })}
-        />,
-      );
-      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-handoff", "true");
-      expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    rerender(
+      <FloatingVinylPuck
+        open={false}
+        meta={null}
+        preview={makePreview({ isPlaying: false, playingKey: null })}
+        onDismiss={onDismiss}
+      />,
+    );
+    // Closing from expanded never flashes collapsed corner dismiss ×
+    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+    );
 
-      rerender(
-        <FloatingVinylPuck
-          open={false}
-          meta={null}
-          preview={makePreview({ isPlaying: false, playingKey: null })}
-          onDismiss={onDismiss}
-        />,
-      );
-      expect(handoffCancel).toHaveBeenCalledTimes(1);
-      expect(getAnimationsMock).not.toHaveBeenCalled();
-      const spinExitingPuck = screen.getByTestId("floating-vinyl-puck");
-      expect(spinExitingPuck).toHaveAttribute("data-state", "exiting");
-      expect(spinExitingPuck).toHaveClass("floating-puck-slide-out");
-      expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
-      await waitFor(() =>
-        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-      );
-    } finally {
-      if (origGetAnimations) {
-        Object.defineProperty(HTMLElement.prototype, "getAnimations", origGetAnimations);
-      } else {
-        delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
-      }
-      Element.prototype.animate = origAnimate;
-      HTMLElement.prototype.getBoundingClientRect = origGetRect;
-    }
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: true, progress: 0.1 })}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-expanded", "false");
   });
 
   it("isolates active track highlights via keyScope and guards single active player across hook instances", async () => {
@@ -1007,270 +835,6 @@ describe("TrackPreview", () => {
     act(() => raf.advance(360, 60));
     expect(audioA.paused).toBe(true);
     expect(audioA.src).toBe("");
-  });
-
-  it("animates FloatingVinylPuck reverse handoff back into NowPlayingBar mini-disc and falls back cleanly when target is missing", async () => {
-    const disc: VinylDiscSpec = {
-      label: "Amber Translucent",
-      base: "#b5742c",
-      secondary: "#543414",
-      labelColor: "#15120f",
-      finish: "translucent",
-    };
-    const meta = {
-      releaseId: 301,
-      releaseTitle: "Clair Obscur OST",
-      discIdx: 0,
-      discCount: 2,
-      disc,
-      face: "front" as const,
-      sideLabel: "Side A",
-      position: "A1",
-      title: "Lumiere",
-      coverSrc: null,
-      accentColor: "#9c4a6b",
-    };
-    const preview: TrackPreviewState = {
-      playingKey: "301:Side A:Lumiere:0",
-      playingTitle: "Lumiere",
-      isPlaying: false,
-      isLoading: false,
-      progress: 0.4,
-      currentTime: 12,
-      duration: 30,
-      errorKey: null,
-      toggleTrack: vi.fn(),
-      toggleCurrent: vi.fn(),
-      stop: vi.fn(),
-    };
-
-    const overlay = document.createElement("div");
-    overlay.setAttribute("data-testid", "layout-overlay-scroll");
-    const miniDisc = document.createElement("span");
-    miniDisc.setAttribute("data-now-playing-mini-disc", "true");
-    overlay.appendChild(miniDisc);
-    document.body.appendChild(overlay);
-
-    const origAnimate = Element.prototype.animate;
-    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
-    const origRaf = window.requestAnimationFrame;
-    const origCaf = window.cancelAnimationFrame;
-
-    const rafQueue: FrameRequestCallback[] = [];
-    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    });
-    window.cancelAnimationFrame = vi.fn();
-
-    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
-      ({
-        left,
-        top,
-        width,
-        height,
-        right: left + width,
-        bottom: top + height,
-        x: left,
-        y: top,
-        toJSON: () => ({}),
-      }) as DOMRect;
-
-    const animCancel = vi.fn();
-    let capturedKeyframes: Keyframe[] | null = null;
-    let capturedOptions: KeyframeAnimationOptions | null = null;
-    let capturedOnFinish: (() => void) | null = null;
-    const animateMock = vi.fn((keyframes: Keyframe[], options?: KeyframeAnimationOptions) => {
-      capturedKeyframes = keyframes;
-      capturedOptions = options ?? null;
-      return {
-        cancel: animCancel,
-        set onfinish(cb: (() => void) | null) {
-          capturedOnFinish = cb;
-        },
-        get onfinish() {
-          return capturedOnFinish;
-        },
-      } as unknown as Animation;
-    });
-    Element.prototype.animate = animateMock as unknown as typeof Element.prototype.animate;
-    HTMLElement.prototype.getBoundingClientRect = vi.fn(function (this: HTMLElement) {
-      if (this === miniDisc) return makeRect(120, 480, 34, 34);
-      if (this.getAttribute("data-testid") === "floating-vinyl-puck") {
-        return makeRect(1198, 818, 54, 54);
-      }
-      return makeRect(0, 0, 0, 0);
-    });
-
-    let cancelCallsDuringOnReturnComplete = -1;
-    const onReturnComplete = vi.fn(() => {
-      cancelCallsDuringOnReturnComplete = animCancel.mock.calls.length;
-    });
-    const onDismiss = vi.fn();
-
-    try {
-      const { rerender } = render(
-        <FloatingVinylPuck
-          open
-          meta={meta}
-          preview={preview}
-          onDismiss={onDismiss}
-        />,
-      );
-      // Dismiss badge is visible while paused & open
-      expect(screen.getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
-
-      rerender(
-        <FloatingVinylPuck
-          open={false}
-          returningToDetail
-          meta={meta}
-          preview={preview}
-          onDismiss={onDismiss}
-          onReturnComplete={onReturnComplete}
-        />,
-      );
-
-      const returningPuck = screen.getByTestId("floating-vinyl-puck");
-      expect(returningPuck).toHaveAttribute("data-state", "returning");
-      expect(returningPuck).toHaveAttribute("data-handoff", "reverse");
-      expect(returningPuck).not.toHaveClass("floating-puck-slide-out");
-      expect(returningPuck).toHaveClass("pointer-events-none");
-      expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
-
-      // Launches synchronously on frame 0 when [data-now-playing-mini-disc="true"] is already mounted
-      expect(animateMock).toHaveBeenCalledTimes(1);
-      expect(rafQueue).toHaveLength(0);
-      // dx = (120 + 17) - (1198 + 27) = -1088, dy = (480 + 17) - (818 + 27) = -348, scale = 34/54
-      const expectedDx = 120 + 17 - (1198 + 27);
-      const expectedDy = 480 + 17 - (818 + 27);
-      const expectedScale = 34 / 54;
-      expect(capturedKeyframes).not.toBeNull();
-      expect(capturedKeyframes![0].easing).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
-      expect(capturedKeyframes![1].transform).toBe(
-        `translate3d(${expectedDx}px, ${expectedDy}px, 0) scale(${expectedScale})`,
-      );
-      expect(capturedKeyframes![1].offset).toBe(0.86);
-      expect(capturedKeyframes![2].opacity).toBe(0);
-      expect(capturedOptions).toMatchObject({ duration: 440, easing: "linear", fill: "forwards" });
-
-      act(() => {
-        capturedOnFinish?.();
-      });
-      // Must NOT cancel fill: "forwards" before onReturnComplete triggers unmount
-      expect(animCancel).not.toHaveBeenCalled();
-      expect(cancelCallsDuringOnReturnComplete).toBe(0);
-      expect(onReturnComplete).toHaveBeenCalledTimes(1);
-      expect(returningPuck.style.opacity).toBe("0");
-      expect(returningPuck.style.visibility).toBe("hidden");
-
-      // Cleanup cancels the animation and clears inline opacity/visibility once return ends
-      rerender(
-        <FloatingVinylPuck
-          open={false}
-          returningToDetail={false}
-          meta={meta}
-          preview={preview}
-          onDismiss={onDismiss}
-          onReturnComplete={onReturnComplete}
-        />,
-      );
-      expect(animCancel).toHaveBeenCalledTimes(1);
-      expect(returningPuck.style.opacity).toBe("");
-      expect(returningPuck.style.visibility).toBe("");
-
-      // Missing target retries 2 rAFs and completes cleanly without throwing or getting stuck
-      miniDisc.remove();
-      const onMissingComplete = vi.fn();
-      rerender(
-        <FloatingVinylPuck
-          open
-          meta={meta}
-          preview={preview}
-          onDismiss={onDismiss}
-        />,
-      );
-      rerender(
-        <FloatingVinylPuck
-          open={false}
-          returningToDetail
-          meta={meta}
-          preview={preview}
-          onDismiss={onDismiss}
-          onReturnComplete={onMissingComplete}
-        />,
-      );
-      for (let i = 0; i < 4 && rafQueue.length > 0; i++) {
-        act(() => {
-          const batch = rafQueue.splice(0, rafQueue.length);
-          for (const cb of batch) cb(16 * (i + 1));
-        });
-      }
-      expect(onMissingComplete).toHaveBeenCalledTimes(1);
-    } finally {
-      overlay.remove();
-      Element.prototype.animate = origAnimate;
-      HTMLElement.prototype.getBoundingClientRect = origGetRect;
-      window.requestAnimationFrame = origRaf;
-      window.cancelAnimationFrame = origCaf;
-    }
-  });
-
-  it("opens NowPlayingSlot immediately with dock-in unfurl on receivingHandoff and never re-triggers pop-in", () => {
-    const disc: VinylDiscSpec = {
-      label: "Amber Translucent",
-      base: "#b5742c",
-      secondary: "#543414",
-      labelColor: "#15120f",
-      finish: "translucent",
-    };
-    const preview: TrackPreviewState = {
-      playingKey: "301:Side A:Lumiere:0",
-      playingTitle: "Lumiere",
-      isPlaying: true,
-      isLoading: false,
-      progress: 0.35,
-      currentTime: 10,
-      duration: 30,
-      errorKey: null,
-      toggleTrack: vi.fn(),
-      toggleCurrent: vi.fn(),
-      stop: vi.fn(),
-    };
-    const stageBarProps = {
-      releaseId: 301,
-      discIdx: 0,
-      disc,
-      sideLabel: "Side A",
-      coverSrc: null,
-      preview,
-      trackTitle: "Lumiere",
-      trackPosition: "A1",
-      onFocusPlayingDisc: vi.fn(),
-      onDismiss: vi.fn(),
-      variant: "stage" as const,
-    };
-
-    const { rerender } = render(
-      <NowPlayingSlot open receivingHandoff barProps={stageBarProps} />,
-    );
-    const bar = screen.getByTestId("now-playing-bar-stage");
-    const slot = bar.closest(".now-playing-collapse")!;
-    expect(slot).toHaveAttribute("data-state", "open");
-    expect(slot).toHaveAttribute("data-handoff-receiving", "true");
-    expect(bar.parentElement).toHaveClass("now-playing-dock-in");
-    expect(bar.parentElement).not.toHaveClass("now-playing-pop-in");
-
-    // Flipping receivingHandoff false settles to empty animClass without re-triggering pop-in
-    rerender(<NowPlayingSlot open receivingHandoff={false} barProps={stageBarProps} />);
-    const settledBar = screen.getByTestId("now-playing-bar-stage");
-    expect(settledBar.closest(".now-playing-collapse")).toHaveAttribute("data-state", "open");
-    expect(settledBar.closest(".now-playing-collapse")).not.toHaveAttribute(
-      "data-handoff-receiving",
-    );
-    expect(settledBar.parentElement).not.toHaveClass("now-playing-dock-in");
-    expect(settledBar.parentElement).not.toHaveClass("now-playing-pop-in");
-    expect(settledBar.parentElement!.className).toBe("");
   });
 
   it("buildAlbumPreviewQueue skips headings and unavailable/non-https tracks and matches makeTrackPreviewKey", () => {

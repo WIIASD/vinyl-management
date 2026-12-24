@@ -541,8 +541,9 @@ describe("ShowcaseApp", () => {
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "front"));
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
       expect(noonAudio.src).toContain("/c1.m4a");
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveAttribute(
-        "data-now-playing-disc",
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-playing-disc",
         "1",
       );
 
@@ -610,8 +611,9 @@ describe("ShowcaseApp", () => {
       expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveAttribute(
-        "data-now-playing-disc",
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-playing-disc",
         "1",
       );
       expect(
@@ -910,15 +912,20 @@ describe("ShowcaseApp", () => {
       const { container } = render(<ShowcaseApp />);
       expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
 
-      // Open Album A and start playing LP 1 (Lumiere)
+      // Open Album A and start playing LP 1 (Lumiere) -> persistent collapsed mini-player appears on the playing album
       await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
       expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
       expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
       const audio = MockAudio.instances[0];
       expect(audio.paused).toBe(false);
+      const initialPuck = await screen.findByTestId("floating-vinyl-puck");
+      expect(initialPuck).toHaveAttribute("data-expanded", "false");
+      expect(initialPuck).toHaveAttribute("data-playing-release", "301");
+      expect(initialPuck).toHaveAttribute("data-playing-disc", "0");
 
-      // Close back to main screen -> audio keeps playing, floating vinyl puck appears without dismiss ×
+      // Close back to main screen -> audio keeps playing, same puck remains mounted without dismiss ×
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
       await waitFor(() =>
         expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
@@ -943,28 +950,32 @@ describe("ShowcaseApp", () => {
       const puckOnOtherAlbum = screen.getByTestId("floating-vinyl-puck");
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Click puck to pause -> freezes spin and shows top-right dismiss × badge
+      // Expand puck -> play button pauses audio, resume button resumes audio, collapse & pause shows corner dismiss ×
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "true");
+      expect(within(puckOnOtherAlbum).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
+        "aria-label",
+        "Open Clair Obscur OST",
+      );
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-play-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "paused");
-      expect(within(puckOnOtherAlbum).getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
-
-      // Click puck to resume -> hides dismiss × badge
-      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
-      await waitFor(() => expect(audio.paused).toBe(false));
-      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
       expect(
         within(puckOnOtherAlbum).queryByTestId("floating-puck-dismiss-btn"),
       ).not.toBeInTheDocument();
 
-      // Pause again and click dismiss × -> stops audio and slides puck out with × latched
-      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
+      // Resume from expanded tray
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-play-btn"));
+      await waitFor(() => expect(audio.paused).toBe(false));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
+
+      // Pause again and click Stop inside expanded tray -> stops audio and slides puck out cleanly
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-play-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
-      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-dismiss-btn"));
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-stop-btn"));
       const exitingPuck = screen.getByTestId("floating-vinyl-puck");
       expect(exitingPuck).toHaveAttribute("data-state", "exiting");
       expect(exitingPuck).toHaveClass("floating-puck-slide-out");
-      expect(within(exitingPuck).getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
       await waitFor(() =>
         expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
       );
@@ -1027,7 +1038,7 @@ describe("ShowcaseApp", () => {
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 
-  it("runs reverse puck handoff into auto-focused playing disc on return without flashing NowPlayingBar", async () => {
+  it("keeps FloatingVinylPuck persistent across Collection and playing album with smart Jump, Next across discs, and no re-focus after Put Disc Back", async () => {
     class MockAudio {
       static instances: MockAudio[] = [];
       src = "";
@@ -1066,7 +1077,6 @@ describe("ShowcaseApp", () => {
 
     const originalInnerWidth = window.innerWidth;
     const originalAnimate = Element.prototype.animate;
-    const originalGetRect = HTMLElement.prototype.getBoundingClientRect;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
     vi.stubGlobal("Audio", MockAudio);
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1074,19 +1084,6 @@ describe("ShowcaseApp", () => {
       ok: true,
       json: async () => MOCK_DATA,
     } as Response);
-
-    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
-      ({
-        left,
-        top,
-        width,
-        height,
-        right: left + width,
-        bottom: top + height,
-        x: left,
-        y: top,
-        toJSON: () => ({}),
-      }) as DOMRect;
 
     const animFinishers: Array<() => void> = [];
     Element.prototype.animate = vi.fn(() => {
@@ -1105,16 +1102,6 @@ describe("ShowcaseApp", () => {
       return anim as unknown as Animation;
     }) as unknown as typeof Element.prototype.animate;
 
-    HTMLElement.prototype.getBoundingClientRect = vi.fn(function (this: HTMLElement) {
-      if (this.getAttribute("data-testid") === "floating-vinyl-puck") {
-        return makeRect(1198, 818, 54, 54);
-      }
-      if (this.getAttribute("data-now-playing-mini-disc") === "true") {
-        return makeRect(120, 480, 34, 34);
-      }
-      return makeRect(80, 100, 200, 200);
-    });
-
     const user = userEvent.setup();
     try {
       render(<ShowcaseApp />);
@@ -1125,32 +1112,29 @@ describe("ShowcaseApp", () => {
       expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
       expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
 
-      // Close back to Collection -> FloatingVinylPuck appears
+      // Puck is visible on playing album; expand it -> Jump is hidden while LP 1 is focused
+      const puck = await screen.findByTestId("floating-vinyl-puck");
+      expect(puck).toHaveAttribute("data-expanded", "false");
+      await user.click(within(puck).getByTestId("floating-puck-toggle-btn"));
+      expect(puck).toHaveAttribute("data-expanded", "true");
+      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+
+      // Close back to Collection -> same puck remains mounted and Jump appears
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
       await waitFor(() =>
         expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
       );
-      expect(await screen.findByTestId("floating-vinyl-puck")).toHaveAttribute(
-        "data-state",
-        "open",
-      );
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-state", "open");
+      const jumpFromCollection = within(puck).getByTestId("floating-puck-jump-btn");
+      expect(jumpFromCollection).toHaveAttribute("aria-label", "Open Clair Obscur OST");
 
-      // Navigate back into playing Album A -> reverse puck flight without flashing NowPlayingBar, then auto-focus LP 1
-      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      // Click Jump from Collection -> opens playing album and auto-focuses LP 1, hiding Jump again
+      await user.click(jumpFromCollection);
       expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
-      const returningPuck = screen.getByTestId("floating-vinyl-puck");
-      expect(returningPuck).toHaveAttribute("data-state", "returning");
-      expect(returningPuck).toHaveAttribute("data-handoff", "reverse");
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
 
-      // Wait for safety timer / animation finish to settle cleanly with zero stuck puck
-      await waitFor(
-        () => expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-        { timeout: 1500 },
-      );
-
-      // Playing LP 1 automatically pulls out into foreground focus with its sides visible
       const focusPanel = await screen.findByTestId("disc-focus-panel", undefined, {
         timeout: 2000,
       });
@@ -1158,25 +1142,38 @@ describe("ShowcaseApp", () => {
       expect(focusPanel).toHaveTextContent("Side A");
       expect(focusPanel).toHaveTextContent("Lumiere");
       expect(document.querySelector('[data-disc-idx="0"]')).toHaveClass("is-focused");
-      // Finish stubbed WAAPI beat-1 animations so is-front promotes cleanly in jsdom
       act(() => {
         for (const finish of animFinishers.splice(0)) finish();
       });
       expect(document.querySelector('[data-disc-idx="0"]')).toHaveClass("is-front", "is-focused");
-      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
 
-      // Putting the disc back reveals NowPlayingBar without re-triggering auto-focus
+      // Put Disc Back reveals Jump button without re-triggering auto-focus; zero NowPlayingBar
       await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
       await waitFor(() =>
         expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
       );
-      expect(await screen.findByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(within(puck).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
+        "aria-label",
+        "Focus playing vinyl",
+      );
 
       await act(async () => {
         await new Promise((r) => window.setTimeout(r, 900));
       });
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+
+      // Clicking Jump inside expanded pill re-focuses LP 1 and hides Jump
+      await user.click(within(puck).getByTestId("floating-puck-jump-btn"));
+      expect(await screen.findByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2");
+      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+
+      // Stop inside expanded pill dismisses cleanly
+      await user.click(within(puck).getByTestId("floating-puck-stop-btn"));
+      await waitFor(() =>
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+      );
 
       const realErrors = consoleErrorSpy.mock.calls.filter(
         (args) => !String(args[0] ?? "").includes("HTMLCanvasElement.prototype.getContext"),
@@ -1184,7 +1181,6 @@ describe("ShowcaseApp", () => {
       expect(realErrors).toEqual([]);
     } finally {
       Element.prototype.animate = originalAnimate;
-      HTMLElement.prototype.getBoundingClientRect = originalGetRect;
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
@@ -1355,14 +1351,16 @@ describe("ShowcaseApp", () => {
 
       const focusPanel = await screen.findByTestId("disc-focus-panel");
       expect(focusPanel).toHaveTextContent("LP 2 of 2");
-      expect(await screen.findByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveTextContent("A1 · Lumiere");
 
       // Wait past auto-focus delay: LP 2 must remain focused (no snap back to LP 1)
       await act(async () => {
         await new Promise((r) => window.setTimeout(r, 900));
       });
       expect(screen.getByTestId("disc-focus-panel")).toHaveTextContent("LP 2 of 2");
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("A1 · Lumiere");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveTextContent("A1 · Lumiere");
     } finally {
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
@@ -1456,7 +1454,6 @@ describe("ShowcaseApp", () => {
       expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
       expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
-      const audio = MockAudio.instances[0];
 
       // Return to Collection -> FloatingVinylPuck shows LP 1 (Lumiere)
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
@@ -1465,30 +1462,23 @@ describe("ShowcaseApp", () => {
       );
       const puck = await screen.findByTestId("floating-vinyl-puck");
       expect(puck).toHaveAttribute("data-playing-disc", "0");
-      expect(within(puck).getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
-        "aria-label",
-        "Pause Lumiere from Clair Obscur OST",
-      );
+      expect(puck).toHaveTextContent("A1 · Lumiere");
+      await user.click(within(puck).getByTestId("floating-puck-toggle-btn"));
+      expect(puck).toHaveAttribute("data-expanded", "true");
+      expect(within(puck).getByTestId("floating-puck-next-btn")).toBeEnabled();
 
-      // End A1 on Collection -> skips Silent Interlude (B1), keeps puck open, updates to LP 2 (Canvas)
-      act(() => {
-        audio.emit("ended");
-      });
-      expect(MockAudio.instances).toHaveLength(1);
-      expect(audio.src).toContain("/canvas.m4a");
+      // Clicking Next skips Silent Interlude (B1) and crossfades immediately to LP 2 (Canvas)
+      await user.click(within(puck).getByTestId("floating-puck-next-btn"));
+      expect(MockAudio.instances).toHaveLength(2);
+      const nextAudio = MockAudio.instances[1];
+      expect(nextAudio.src).toContain("/canvas.m4a");
       expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
-      await waitFor(
-        () =>
-          expect(within(screen.getByTestId("floating-vinyl-puck")).getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
-            "aria-label",
-            "Pause Canvas from Clair Obscur OST",
-          ),
-        { timeout: 1500 },
-      );
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveTextContent("C1 · Canvas");
+      expect(within(screen.getByTestId("floating-vinyl-puck")).getByTestId("floating-puck-next-btn")).toBeDisabled();
 
       // End final track C1 -> puck exits cleanly
       act(() => {
-        audio.emit("ended");
+        nextAudio.emit("ended");
       });
       await waitFor(() =>
         expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
