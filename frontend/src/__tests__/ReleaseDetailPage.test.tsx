@@ -1681,6 +1681,9 @@ describe("ReleaseDetailPage", () => {
       await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]')!);
       const desktopPanel = await screen.findByTestId("disc-focus-panel");
       const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
+      expect(within(mobileSheet).getByRole("group", { name: "Switch active disc" })).toBeInTheDocument();
+      expect(within(mobileSheet).getByRole("button", { name: "Flip to Side D" })).toBeInTheDocument();
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "true");
@@ -1713,6 +1716,7 @@ describe("ReleaseDetailPage", () => {
       fireEvent.keyDown(window, { key: "Escape" });
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("stage-cover-actions")).toHaveAttribute("data-collapsed", "false");
@@ -2164,6 +2168,119 @@ describe("ReleaseDetailPage", () => {
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
       expect(flipper1).toHaveAttribute("data-disc-face", "front");
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders a single-row mobile sheet header with inline Flip button (disabled while playing) for 1LP releases", async () => {
+    class FakeAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(event: string, cb: () => void) {
+        (this.listeners[event] ??= []).push(cb);
+      }
+      emit(event: string) {
+        for (const cb of this.listeners[event] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const singleLpDetail: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 901,
+      title: "Solo Single LP",
+      cover_image: null,
+      thumb: null,
+      formats: [{ name: "Vinyl", qty: "1", text: "Clear Smoke", descriptions: ["LP"] }],
+      tracklist: [
+        {
+          position: "A1",
+          title: "Opening Cut",
+          duration: "3:10",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/solo-a1.m4a",
+        },
+        {
+          position: "B1",
+          title: "Closing Cut",
+          duration: "3:45",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/solo-b1.m4a",
+        },
+      ],
+      price_history: [],
+    };
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    vi.stubGlobal("Audio", FakeAudio);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(singleLpDetail), { status: 200 })),
+    );
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(
+        <ReleaseDetailPage
+          releaseId={901}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByRole("heading", { name: "Solo Single LP" })).toBeInTheDocument();
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Preview Opening Cut" }));
+      const mobileSheet = await screen.findByTestId("mobile-disc-tracklist-sheet");
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
+      expect(
+        within(mobileSheet).queryByRole("group", { name: "Switch active disc" }),
+      ).not.toBeInTheDocument();
+
+      const flipBtn = within(mobileSheet).getByRole("button", { name: "Flip to Side B" });
+      expect(flipBtn).toBeDisabled();
+      expect(flipBtn).toHaveTextContent("Side B");
+
+      // Close button sits inline in the same row as the Flip button
+      const closeBtn = within(mobileSheet).getByRole("button", { name: "Close tracklist sheet" });
+      expect(flipBtn.parentElement).toBe(closeBtn.parentElement);
+
+      // Pause preview -> Flip to Side B becomes enabled
+      await user.click(within(mobileSheet).getByRole("button", { name: "Pause Opening Cut" }));
+      await waitFor(() => expect(flipBtn).toBeEnabled());
+
+      await user.click(closeBtn);
+      expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();

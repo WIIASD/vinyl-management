@@ -179,6 +179,9 @@ describe("ShowcaseApp", () => {
       expect(screen.getByTestId("layout-header-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
+      expect(within(mobileSheet).getByRole("group", { name: "Switch active disc" })).toBeInTheDocument();
+      expect(within(mobileSheet).getByRole("button", { name: "Flip to Side B" })).toBeInTheDocument();
       expect(mobileSheet.style.backgroundImage).toMatch(/linear-gradient/i);
 
       // Mobile (< 640px) collapses header and detail top bar when focused
@@ -191,6 +194,7 @@ describe("ShowcaseApp", () => {
 
       // Escape tucks disc back and restores chrome
       fireEvent.keyDown(window, { key: "Escape" });
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
       expect(screen.getByTestId("layout-header-shell")).toHaveAttribute("data-collapsed", "false");
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
@@ -566,6 +570,111 @@ describe("ShowcaseApp", () => {
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
       expect(flipper1).toHaveAttribute("data-disc-face", "front");
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it("renders a single-row mobile sheet header with inline Flip button (disabled while playing) for 1LP showcase releases", async () => {
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      emit(evt: string) {
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const singleLpData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      total_records: 1,
+      total_discs: 1,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          release_id: 401,
+          title: "Single LP Showcase",
+          formats: [{ name: "Vinyl", qty: "1", text: "Translucent Gold", descriptions: ["LP"] }],
+          disc_count: 1,
+          track_titles: ["Opening", "Finale"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Opening",
+              duration: "3:05",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/show-a1.m4a",
+            },
+            {
+              position: "B1",
+              title: "Finale",
+              duration: "4:02",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/show-b1.m4a",
+            },
+          ],
+        },
+      ],
+    };
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => singleLpData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Single LP Showcase" }));
+      expect(await screen.findByRole("heading", { name: "Single LP Showcase" })).toBeInTheDocument();
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Preview Opening" }));
+      const mobileSheet = await screen.findByTestId("mobile-disc-tracklist-sheet");
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
+      expect(
+        within(mobileSheet).queryByRole("group", { name: "Switch active disc" }),
+      ).not.toBeInTheDocument();
+
+      const flipBtn = within(mobileSheet).getByRole("button", { name: "Flip to Side B" });
+      expect(flipBtn).toBeDisabled();
+      expect(flipBtn).toHaveTextContent("Side B");
+      const closeBtn = within(mobileSheet).getByRole("button", { name: "Close tracklist sheet" });
+      expect(flipBtn.parentElement).toBe(closeBtn.parentElement);
+
+      await user.click(within(mobileSheet).getByRole("button", { name: "Pause Opening" }));
+      await waitFor(() => expect(flipBtn).toBeEnabled());
+
+      await user.click(closeBtn);
+      expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
     } finally {
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
