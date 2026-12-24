@@ -311,33 +311,10 @@ export function ReleaseDetailPage({
 
   const activeDetail = detail && detail.release_id === releaseId ? detail : null;
   const previewAudio = useTrackPreviewAudio(releaseId, isClosing);
-  const [findingPreviews, setFindingPreviews] = useState(false);
   const hasAnyPreview = useMemo(
     () => Boolean(activeDetail?.tracklist.some((t) => Boolean(t.preview_url))),
     [activeDetail?.tracklist],
   );
-  const handleFindPreviews = async () => {
-    if (!activeDetail) return;
-    setFindingPreviews(true);
-    setError(null);
-    try {
-      const res = await api.resolveReleasePreviews(activeDetail.release_id);
-      setDetail((cur) =>
-        cur && cur.release_id === activeDetail.release_id
-          ? { ...cur, tracklist: res.tracklist }
-          : cur,
-      );
-      showToast(
-        res.meta.matched_tracks > 0
-          ? `Found ${res.meta.matched_tracks} preview${res.meta.matched_tracks === 1 ? "" : "s"}`
-          : "No iTunes previews found",
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to look up track previews");
-    } finally {
-      setFindingPreviews(false);
-    }
-  };
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
@@ -1897,20 +1874,11 @@ export function ReleaseDetailPage({
                           </h2>
                         )}
                         <div className="flex flex-wrap items-center gap-2">
-                          {hasAnyPreview ? (
+                          {hasAnyPreview && (
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
                               30s Preview
                             </span>
-                          ) : activeDetail.tracklist.some((t) => t.type !== "heading") ? (
-                            <button
-                              type="button"
-                              disabled={findingPreviews}
-                              onClick={handleFindPreviews}
-                              className="rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.7)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-45"
-                            >
-                              {findingPreviews ? "Searching…" : "Find Previews"}
-                            </button>
-                          ) : null}
+                          )}
                           {activeDetail.external_listen_url && (
                             <a
                               href={activeDetail.external_listen_url}

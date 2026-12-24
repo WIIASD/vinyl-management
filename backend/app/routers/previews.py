@@ -154,6 +154,8 @@ async def start_release_ai_assist(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return AIAssistProgress(**result)
@@ -174,6 +176,8 @@ async def resolve_release_previews(release_id: int, request: Request) -> Resolve
         result = await request.app.state.preview_service.resolve_release(release_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"iTunes lookup failed: {exc}") from exc
     return ResolvePreviewResponse(**result)

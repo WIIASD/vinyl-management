@@ -997,9 +997,16 @@ describe("PreviewCurationPanel", () => {
       "https://open.spotify.com/album/abc999",
     );
 
-    // Unavailable tab lists Vinyl Only Release
+    // Unavailable tab lists Vinyl Only Release and disables auto/AI actions until restored
     await user.click(screen.getByRole("tab", { name: /Unavailable \(1\)/i }));
     expect(screen.getByRole("heading", { name: "Vinyl Only Release" })).toBeInTheDocument();
+    const expectedTitle = "Marked Not on Apple Music — click Restore first";
+    const aiBtn = screen.getByRole("button", { name: /AI Find (All|Missing)/ });
+    const rerunBtn = screen.getByRole("button", { name: "Re-run Auto" });
+    expect(aiBtn).toBeDisabled();
+    expect(aiBtn).toHaveAttribute("title", expectedTitle);
+    expect(rerunBtn).toBeDisabled();
+    expect(rerunBtn).toHaveAttribute("title", expectedTitle);
   });
 
   it("shows matched_title sub-line and AI badge only when matched title differs", async () => {

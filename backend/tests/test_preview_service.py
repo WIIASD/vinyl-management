@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -2441,3 +2442,91 @@ def test_unavailable_status_and_external_listen_links(tmp_path: Path) -> None:
         assert clear_link.status_code == 200
         assert clear_link.json()["meta"]["external_listen_url"] is None
         assert clear_link.json()["meta"]["external_listen_label"] is None
+
+
+def test_unavailable_release_blocks_resolve_and_ai_assist(tmp_path: Path) -> None:
+    store = _seed_store(tmp_path)
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path == "/search" and request.url.params.get("entity") == "song":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "trackId": 888,
+                            "trackName": "Hidden Track",
+                            "artistName": "Obscure Composer",
+                            "collectionId": 444,
+                            "collectionName": "Restored Comp",
+                            "trackTimeMillis": 180000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/restored.m4a",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    app.state.preview_service = service
+
+    service.set_unavailable(1002, unavailable=True)
+
+    with pytest.raises(ValueError, match="Not on Apple Music"):
+        asyncio.run(service.resolve_release(1002))
+
+    with pytest.raises(ValueError, match="Not on Apple Music"):
+        service.start_ai_assist(1002)
+
+    assert calls == []
+    assert store.get_release_preview_meta(1002)["status"] == "unavailable"
+    assert store.get_release_track_previews(1002) == {}
+
+    with TestClient(app) as client:
+        resolve_resp = client.post("/api/previews/1002/resolve")
+        assert resolve_resp.status_code == 409
+        assert "Not on Apple Music" in resolve_resp.json()["detail"]
+
+        ai_resp = client.post("/api/previews/1002/ai-assist", json={})
+        assert ai_resp.status_code == 409
+        assert "Not on Apple Music" in ai_resp.json()["detail"]
+
+    assert calls == []
+    assert store.get_release_preview_meta(1002)["status"] == "unavailable"
+    assert store.get_release_track_previews(1002) == {}
+
+    # Restoring allows both resolve_release and start_ai_assist to run again
+    service.set_unavailable(1002, unavailable=False)
+
+    resolved = asyncio.run(service.resolve_release(1002))
+    assert resolved["meta"]["status"] == "matched"
+    assert resolved["meta"]["matched_tracks"] == 1
+    assert len(calls) > 0
+
+    async def _run_ai_after_restore() -> dict:
+        service.start_ai_assist(1002, merge=False, max_itunes_calls=10)
+        assert service._ai_assist_task is not None
+        await service._ai_assist_task
+        return service.get_ai_assist_status()
+
+    ai_status = asyncio.run(_run_ai_after_restore())
+    assert ai_status["phase"] == "done"
+    assert ai_status["last_error"] is None
+
