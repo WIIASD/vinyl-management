@@ -449,6 +449,27 @@ describe("ShowcaseApp", () => {
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
       expect(within(desktopPanel).getByRole("button", { name: "Flip to Side D" })).toBeEnabled();
 
+      // Click Put Disc Back while LP 1 is in LEFT middle ground -> promotes LP 1 to foreground on Side B
+      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+      expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
+
+      // Click Put Disc Back a second time -> tucks LP 1 into sleeve while music keeps playing
+      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
+
+      // Re-open LP 1 (userTuckedPlayingDisc clears) and switch to LP 2 so LP 1 returns to playing-behind
+      await user.click(container.querySelector('[data-swatch-idx="0"]')!);
+      const restoredPanel = await screen.findByTestId("disc-focus-panel");
+      await user.click(restoredPanel.querySelector('[data-tracklist-lp="1"]')!);
+      expect(disc0).toHaveAttribute("data-disc-layer", "playing-behind");
+
       // Pausing LP 1 while behind LP 2 does NOT slide LP 1 back
       const noonAudio = MockAudio.instances[MockAudio.instances.length - 1];
       act(() => {
@@ -466,20 +487,20 @@ describe("ShowcaseApp", () => {
       expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
 
       // Switch back to LP 1, play Side B, pause, manual flip works when paused
-      await user.click(desktopPanel.querySelector('[data-tracklist-lp="0"]')!);
-      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Noon" }));
+      await user.click(restoredPanel.querySelector('[data-tracklist-lp="0"]')!);
+      await user.click(within(restoredPanel).getByRole("button", { name: "Preview Noon" }));
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "back"));
-      expect(within(desktopPanel).getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
+      expect(within(restoredPanel).getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
       const noonAudio2 = MockAudio.instances[MockAudio.instances.length - 1];
       act(() => {
         noonAudio2.pause();
       });
       await waitFor(() =>
-        expect(within(desktopPanel).getByRole("button", { name: "Flip to Side A" })).toBeEnabled(),
+        expect(within(restoredPanel).getByRole("button", { name: "Flip to Side A" })).toBeEnabled(),
       );
-      await user.click(within(desktopPanel).getByRole("button", { name: "Flip to Side A" }));
+      await user.click(within(restoredPanel).getByRole("button", { name: "Flip to Side A" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
-      await user.click(within(desktopPanel).getByRole("button", { name: "Flip to Side B" }));
+      await user.click(within(restoredPanel).getByRole("button", { name: "Flip to Side B" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
       // Natural ended while LP 1 IS foreground keeps LP 1 foreground (idle)
@@ -494,9 +515,9 @@ describe("ShowcaseApp", () => {
       expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
 
       // Switch audio to LP 2 Side D -> slides LP 1 back and speeds LP 2 up
-      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Noon" }));
-      await user.click(within(desktopPanel).getByRole("button", { name: "All" }));
-      await user.click(within(desktopPanel).getByRole("button", { name: "Preview Midnight" }));
+      await user.click(within(restoredPanel).getByRole("button", { name: "Preview Noon" }));
+      await user.click(within(restoredPanel).getByRole("button", { name: "All" }));
+      await user.click(within(restoredPanel).getByRole("button", { name: "Preview Midnight" }));
       const midnightAudio = MockAudio.instances[MockAudio.instances.length - 1];
       expect(midnightAudio.src).toContain("/d1.m4a");
       expect(midnightAudio.paused).toBe(false);
@@ -507,7 +528,7 @@ describe("ShowcaseApp", () => {
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
 
       // Put Disc Back -> tucks LP 2 into sleeve keeping playback alive, fast spin & back face, overview stays on LP 2
-      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      await user.click(within(restoredPanel).getByRole("button", { name: "Put Disc Back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(midnightAudio.paused).toBe(false);
       expect(midnightAudio.src).toContain("/d1.m4a");
