@@ -2,7 +2,13 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TracklistView } from "../components/TracklistView";
-import { formatPreviewTime, useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
+import { NowPlayingBar } from "../components/NowPlayingBar";
+import {
+  formatPreviewTime,
+  type TrackPreviewState,
+  useTrackPreviewAudio,
+} from "../lib/useTrackPreviewAudio";
+import type { VinylDiscSpec } from "../lib/vinylPressing";
 import type { TrackItem } from "../types";
 
 class FakeAudio {
@@ -434,5 +440,157 @@ describe("TrackPreview", () => {
     // Pausing A2 does NOT call onTrackPlay
     await user.click(screen.getByRole("button", { name: "Pause Shrine Trial" }));
     expect(onTrackPlay).toHaveBeenCalledTimes(3);
+  });
+
+  it("toggles active track via toggleCurrent() with fade-out pause and fade-in resume", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+
+    function ToggleCurrentHarness() {
+      const preview = useTrackPreviewAudio(55, false);
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() =>
+              preview.toggleTrack("k1", SAMPLE_TRACKS[0].preview_url!, SAMPLE_TRACKS[0].title)
+            }
+          >
+            Start A1
+          </button>
+          <button type="button" onClick={() => preview.toggleCurrent()}>
+            Toggle Current
+          </button>
+          <span data-testid="state">{preview.isPlaying ? "playing" : "paused"}</span>
+        </div>
+      );
+    }
+
+    render(<ToggleCurrentHarness />);
+    await user.click(screen.getByRole("button", { name: "Start A1" }));
+    const audio = FakeAudio.instances[0];
+    act(() => raf.advance(480, 120));
+    expect(audio.paused).toBe(false);
+    expect(audio.volume).toBeCloseTo(1, 3);
+    expect(screen.getByTestId("state")).toHaveTextContent("playing");
+
+    // Pause via toggleCurrent -> fades out before pausing
+    await user.click(screen.getByRole("button", { name: "Toggle Current" }));
+    expect(screen.getByTestId("state")).toHaveTextContent("paused");
+    expect(audio.paused).toBe(false);
+    act(() => raf.advance(320, 80));
+    expect(audio.paused).toBe(true);
+    expect(audio.volume).toBeCloseTo(0, 3);
+
+    // Resume via toggleCurrent -> fades back in
+    await user.click(screen.getByRole("button", { name: "Toggle Current" }));
+    expect(screen.getByTestId("state")).toHaveTextContent("playing");
+    expect(audio.paused).toBe(false);
+    act(() => raf.advance(480, 120));
+    expect(audio.volume).toBeCloseTo(1, 3);
+  });
+
+  it("renders NowPlayingBar metadata, spin state, progress, and keeps focus and toggle buttons independent", async () => {
+    const user = userEvent.setup();
+    const onFocusPlayingDisc = vi.fn();
+    const toggleCurrent = vi.fn();
+    const disc: VinylDiscSpec = {
+      label: "Ruby Red",
+      base: "#8a1f24",
+      secondary: "#541115",
+      labelColor: "#15120f",
+      finish: "solid",
+    };
+
+    const makePreview = (overrides: Partial<TrackPreviewState>): TrackPreviewState => ({
+      playingKey: "sides:A1:Dawn:0",
+      playingTitle: "Dawn",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.4,
+      currentTime: 12,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent,
+      stop: vi.fn(),
+      ...overrides,
+    });
+
+    const { rerender, container } = render(
+      <NowPlayingBar
+        releaseId={77}
+        discIdx={0}
+        disc={disc}
+        sideLabel="Side A"
+        coverSrc={null}
+        preview={makePreview({ isPlaying: true })}
+        trackTitle="Dawn"
+        trackPosition="A1"
+        onFocusPlayingDisc={onFocusPlayingDisc}
+        variant="stage"
+      />,
+    );
+
+    const bar = screen.getByTestId("now-playing-bar-stage");
+    expect(bar).toHaveAttribute("data-now-playing-disc", "0");
+    expect(bar).toHaveAttribute("data-now-playing-state", "playing");
+    expect(bar).toHaveTextContent("Playing · LP 1 · Side A");
+    expect(bar).toHaveTextContent("A1 · Dawn");
+    expect(bar).toHaveTextContent("0:12 / 0:30");
+
+    const miniSpin = container.querySelector<HTMLElement>(".now-playing-mini-spin")!;
+    expect(miniSpin).toHaveAttribute("data-spin-state", "running");
+    const dot = container.querySelector<HTMLElement>(".now-playing-dot")!;
+    expect(dot).toHaveAttribute("data-playing", "true");
+    const progressEl = container.querySelector<HTMLElement>('span[style*="scaleX"]')!;
+    expect(progressEl.style.transform).toBe("scaleX(0.4000)");
+
+    // Transport button calls toggleCurrent without calling onFocusPlayingDisc
+    const toggleBtn = screen.getByTestId("now-playing-toggle-btn");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Pause Dawn");
+    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+    await user.click(toggleBtn);
+    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+    expect(onFocusPlayingDisc).not.toHaveBeenCalled();
+
+    // Focus button calls onFocusPlayingDisc without calling toggleCurrent
+    const focusBtn = screen.getByTestId("now-playing-focus-btn");
+    expect(focusBtn).toHaveAttribute("aria-label", "Focus playing disc LP 1: Dawn");
+    await user.click(focusBtn);
+    expect(onFocusPlayingDisc).toHaveBeenCalledTimes(1);
+    expect(toggleCurrent).toHaveBeenCalledTimes(1);
+
+    // Paused state updates label, spin-state, dot, and button aria-label
+    rerender(
+      <NowPlayingBar
+        releaseId={77}
+        discIdx={0}
+        disc={disc}
+        sideLabel="Side A"
+        coverSrc={null}
+        preview={makePreview({ isPlaying: false, progress: 0.5, currentTime: 15 })}
+        trackTitle="Dawn"
+        trackPosition="A1"
+        onFocusPlayingDisc={onFocusPlayingDisc}
+        variant="sheet"
+      />,
+    );
+    const sheetBar = screen.getByTestId("now-playing-bar-sheet");
+    expect(sheetBar).toHaveAttribute("data-now-playing-state", "paused");
+    expect(sheetBar).toHaveTextContent("Paused · LP 1 · Side A");
+    expect(sheetBar).toHaveTextContent("0:15 / 0:30");
+    expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
+      "data-spin-state",
+      "paused",
+    );
+    expect(container.querySelector(".now-playing-dot")).toHaveAttribute("data-playing", "false");
+    expect(screen.getByTestId("now-playing-toggle-btn")).toHaveAttribute(
+      "aria-label",
+      "Resume Dawn",
+    );
+    expect(screen.getByTestId("now-playing-toggle-btn")).toHaveAttribute("aria-pressed", "false");
   });
 });

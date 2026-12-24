@@ -10,6 +10,7 @@ export interface TrackPreviewState {
   duration: number;
   errorKey: string | null;
   toggleTrack: (key: string, url: string, title?: string) => void;
+  toggleCurrent: () => void;
   stop: () => void;
 }
 
@@ -169,6 +170,8 @@ export function useTrackPreviewAudio(
 ): TrackPreviewState {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeKeyRef = useRef<string | null>(null);
+  const activeUrlRef = useRef<string | null>(null);
+  const activeTitleRef = useRef<string | null>(null);
   const cancelActiveFadeRef = useRef<(() => void) | null>(null);
   const fadeTokenRef = useRef(0);
   const isFadingOutRef = useRef(false);
@@ -206,6 +209,8 @@ export function useTrackPreviewAudio(
         }
       }
       activeKeyRef.current = null;
+      activeUrlRef.current = null;
+      activeTitleRef.current = null;
       setPlayingKey(null);
       setPlayingTitle(null);
       setIsPlaying(false);
@@ -286,6 +291,8 @@ export function useTrackPreviewAudio(
       if (audioRef.current !== audio) return;
       cancelActiveFade();
       activeKeyRef.current = null;
+      activeUrlRef.current = null;
+      activeTitleRef.current = null;
       setPlayingKey(null);
       setPlayingTitle(null);
       setIsPlaying(false);
@@ -297,6 +304,8 @@ export function useTrackPreviewAudio(
       cancelActiveFade();
       const failedKey = activeKeyRef.current;
       activeKeyRef.current = null;
+      activeUrlRef.current = null;
+      activeTitleRef.current = null;
       setIsPlaying(false);
       setIsLoading(false);
       setPlayingKey(null);
@@ -390,6 +399,8 @@ export function useTrackPreviewAudio(
       if (!audio) return;
 
       activeKeyRef.current = key;
+      activeUrlRef.current = cleanUrl;
+      activeTitleRef.current = title ?? null;
       setPlayingKey(key);
       setPlayingTitle(title ?? null);
       setCurrentTime(0);
@@ -405,6 +416,8 @@ export function useTrackPreviewAudio(
           if (audioRef.current === audio && activeKeyRef.current === key) {
             cancelActiveFade();
             activeKeyRef.current = null;
+            activeUrlRef.current = null;
+            activeTitleRef.current = null;
             setPlayingKey(null);
             setPlayingTitle(null);
             setIsLoading(false);
@@ -416,6 +429,11 @@ export function useTrackPreviewAudio(
     },
     [cancelActiveFade, createAudio],
   );
+
+  const toggleCurrent = useCallback(() => {
+    if (!activeKeyRef.current || !activeUrlRef.current) return;
+    toggleTrack(activeKeyRef.current, activeUrlRef.current, activeTitleRef.current ?? undefined);
+  }, [toggleTrack]);
 
   // Fade out playback when switching releases or closing overlay
   useEffect(() => {
@@ -436,6 +454,8 @@ export function useTrackPreviewAudio(
       const audio = audioRef.current;
       audioRef.current = null;
       activeKeyRef.current = null;
+      activeUrlRef.current = null;
+      activeTitleRef.current = null;
       if (audio) {
         detachAndFadeOutAudio(audio, FADE_OUT_STOP_MS);
       }
@@ -454,6 +474,7 @@ export function useTrackPreviewAudio(
     duration,
     errorKey,
     toggleTrack,
+    toggleCurrent,
     stop,
   };
 }

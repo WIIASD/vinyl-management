@@ -953,6 +953,58 @@ body.is-vinyl-dragging * {
   display: block;
 }
 
+.disc-swatch-btn.is-playing {
+  border-color: rgba(214, 160, 84, 0.45);
+  color: #f6f1e8;
+}
+.swatch-mini.is-spinning {
+  animation: vinylSpin 3.2s linear infinite;
+  will-change: transform;
+  box-shadow: 0 0 0 1.5px var(--detail-accent, var(--accent));
+}
+.now-playing-mini-spin {
+  animation: vinylSpin 3.2s linear infinite;
+  will-change: transform;
+}
+.now-playing-mini-spin[data-spin-state="paused"],
+.swatch-mini.is-spinning[data-spin-state="paused"] {
+  animation-play-state: paused;
+}
+@keyframes nowPlayingPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.now-playing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--detail-accent, var(--accent));
+  animation: nowPlayingPulse 1.5s ease-in-out infinite;
+}
+.now-playing-dot[data-playing="false"] {
+  animation: none;
+  opacity: 0.45;
+}
+@keyframes nowPlayingEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.now-playing-enter {
+  animation: nowPlayingEnter 200ms var(--ease-fluid) both;
+}
+
 /* =========================================================
    LEGACY DRAWER / MOTION PRIMITIVES (Preserved)
    ========================================================= */
@@ -1417,7 +1469,11 @@ body.is-vinyl-dragging * {
 
   .disc-rotor,
   .liquid-slosh,
-  .liquid-drift {
+  .liquid-drift,
+  .now-playing-mini-spin,
+  .swatch-mini.is-spinning,
+  .now-playing-dot,
+  .now-playing-enter {
     animation: none !important;
   }
 
