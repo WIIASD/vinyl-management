@@ -217,7 +217,6 @@ export function ShowcaseReleaseDetail({
     discIdx: number;
     face: DiscFace;
   } | null>(null);
-  const [userTuckedPlayingDisc, setUserTuckedPlayingDisc] = useState(false);
   const [videosOpen, setVideosOpen] = useState(false);
   const [enterMode, setEnterMode] = useState<
     "none" | "morph" | "soft" | "slide-next" | "slide-prev"
@@ -281,7 +280,6 @@ export function ShowcaseReleaseDetail({
   useEffect(() => {
     if (previewAudio.playingKey === null) {
       setPlayingTrackLoc(null);
-      setUserTuckedPlayingDisc(false);
     }
   }, [previewAudio.playingKey]);
   const hasAnyPreview = useMemo(
@@ -337,8 +335,6 @@ export function ShowcaseReleaseDetail({
       ? playingTrackLoc.discIdx
       : null;
   const playingDiscFace: DiscFace = playingTrackLoc?.face ?? "front";
-  const holdOutDiscIdx =
-    playingDiscIdx !== null && !userTuckedPlayingDisc ? playingDiscIdx : null;
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && playingTrackLoc?.discIdx === shownDiscIdx,
   );
@@ -347,7 +343,6 @@ export function ShowcaseReleaseDetail({
     (track: TrackItem) => {
       const { discIdx, face } = resolveTrackDiscAndSide(track, pressing.discs.length);
       setPlayingTrackLoc({ discIdx, face });
-      setUserTuckedPlayingDisc(false);
       setDiscSelection({ releaseId, idx: discIdx });
       setPreviewDiscIdx(discIdx);
       setShowAllTracks(false);
@@ -359,33 +354,16 @@ export function ShowcaseReleaseDetail({
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
       if (nextIdx === -1) {
-        const middleGroundIdx =
-          holdOutDiscIdx !== null && activeDiscIdx !== -1 && activeDiscIdx !== holdOutDiscIdx
-            ? holdOutDiscIdx
-            : null;
-        if (middleGroundIdx !== null) {
-          setDiscSelection({ releaseId, idx: middleGroundIdx });
-          setPreviewDiscIdx(middleGroundIdx);
+        setDiscSelection({ releaseId, idx: -1 });
+        setDiscFace("front");
+        if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
+          setPreviewDiscIdx(playingTrackLoc.discIdx);
           setShowAllTracks(false);
-          setDiscFace(
-            playingTrackLoc?.discIdx === middleGroundIdx ? playingTrackLoc.face : "front",
-          );
         } else {
-          setDiscSelection({ releaseId, idx: -1 });
-          setDiscFace("front");
-          if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
-            setUserTuckedPlayingDisc(true);
-            setPreviewDiscIdx(playingTrackLoc.discIdx);
-            setShowAllTracks(false);
-          } else {
-            setShowAllTracks(true);
-          }
+          setShowAllTracks(true);
         }
       } else {
         setDiscSelection({ releaseId, idx: nextIdx });
-        if (playingTrackLoc?.discIdx === nextIdx) {
-          setUserTuckedPlayingDisc(false);
-        }
         setPreviewDiscIdx(nextIdx);
         setShowAllTracks(false);
         setDiscFace(
@@ -395,7 +373,7 @@ export function ShowcaseReleaseDetail({
         );
       }
     },
-    [releaseId, previewAudio.playingKey, playingTrackLoc, holdOutDiscIdx, activeDiscIdx],
+    [releaseId, previewAudio.playingKey, playingTrackLoc],
   );
 
   useEffect(() => {
@@ -433,7 +411,6 @@ export function ShowcaseReleaseDetail({
     setShowAllTracks(true);
     setDiscFace("front");
     setPlayingTrackLoc(null);
-    setUserTuckedPlayingDisc(false);
     setVideosOpen(false);
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
     if (scrollEl) scrollEl.scrollTop = 0;
@@ -788,7 +765,6 @@ export function ShowcaseReleaseDetail({
       setShowAllTracks(true);
       setDiscFace("front");
       setPlayingTrackLoc(null);
-      setUserTuckedPlayingDisc(false);
       setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
@@ -1089,7 +1065,6 @@ export function ShowcaseReleaseDetail({
               activeDiscFace={discFace}
               playingDiscIdx={playingDiscIdx}
               playingDiscFace={playingDiscFace}
-              holdOutDiscIdx={holdOutDiscIdx}
               discSides={discSides}
               onSelectDisc={handleSelectDisc}
               heroCoverRef={heroCoverRef}

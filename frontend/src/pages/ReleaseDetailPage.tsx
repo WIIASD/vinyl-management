@@ -273,7 +273,6 @@ export function ReleaseDetailPage({
     discIdx: number;
     face: DiscFace;
   } | null>(null);
-  const [userTuckedPlayingDisc, setUserTuckedPlayingDisc] = useState(false);
   const [videosOpen, setVideosOpen] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
     tab: "overview" | "manage";
@@ -360,7 +359,6 @@ export function ReleaseDetailPage({
   useEffect(() => {
     if (previewAudio.playingKey === null) {
       setPlayingTrackLoc(null);
-      setUserTuckedPlayingDisc(false);
     }
   }, [previewAudio.playingKey]);
 
@@ -430,7 +428,6 @@ export function ReleaseDetailPage({
     setShowAllTracks(true);
     setDiscFace("front");
     setPlayingTrackLoc(null);
-    setUserTuckedPlayingDisc(false);
     setVideosOpen(false);
 
     const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
@@ -896,7 +893,6 @@ export function ReleaseDetailPage({
       setShowAllTracks(true);
       setDiscFace("front");
       setPlayingTrackLoc(null);
-      setUserTuckedPlayingDisc(false);
       setVideosOpen(false);
       setCoverFlightActive(true);
       setSiblingExitDir(null);
@@ -969,8 +965,6 @@ export function ReleaseDetailPage({
       ? playingTrackLoc.discIdx
       : null;
   const playingDiscFace: DiscFace = playingTrackLoc?.face ?? "front";
-  const holdOutDiscIdx =
-    playingDiscIdx !== null && !userTuckedPlayingDisc ? playingDiscIdx : null;
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && playingTrackLoc?.discIdx === shownDiscIdx,
   );
@@ -979,7 +973,6 @@ export function ReleaseDetailPage({
     (track: TrackItem) => {
       const { discIdx, face } = resolveTrackDiscAndSide(track, pressing.discs.length);
       setPlayingTrackLoc({ discIdx, face });
-      setUserTuckedPlayingDisc(false);
       setDiscSelection({ releaseId, idx: discIdx });
       setPreviewDiscIdx(discIdx);
       setShowAllTracks(false);
@@ -991,33 +984,16 @@ export function ReleaseDetailPage({
   const handleSelectDisc = useCallback(
     (nextIdx: number) => {
       if (nextIdx === -1) {
-        const middleGroundIdx =
-          holdOutDiscIdx !== null && activeDiscIdx !== -1 && activeDiscIdx !== holdOutDiscIdx
-            ? holdOutDiscIdx
-            : null;
-        if (middleGroundIdx !== null) {
-          setDiscSelection({ releaseId, idx: middleGroundIdx });
-          setPreviewDiscIdx(middleGroundIdx);
+        setDiscSelection({ releaseId, idx: -1 });
+        setDiscFace("front");
+        if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
+          setPreviewDiscIdx(playingTrackLoc.discIdx);
           setShowAllTracks(false);
-          setDiscFace(
-            playingTrackLoc?.discIdx === middleGroundIdx ? playingTrackLoc.face : "front",
-          );
         } else {
-          setDiscSelection({ releaseId, idx: -1 });
-          setDiscFace("front");
-          if (previewAudio.playingKey !== null && playingTrackLoc !== null) {
-            setUserTuckedPlayingDisc(true);
-            setPreviewDiscIdx(playingTrackLoc.discIdx);
-            setShowAllTracks(false);
-          } else {
-            setShowAllTracks(true);
-          }
+          setShowAllTracks(true);
         }
       } else {
         setDiscSelection({ releaseId, idx: nextIdx });
-        if (playingTrackLoc?.discIdx === nextIdx) {
-          setUserTuckedPlayingDisc(false);
-        }
         setPreviewDiscIdx(nextIdx);
         setShowAllTracks(false);
         setDiscFace(
@@ -1028,7 +1004,7 @@ export function ReleaseDetailPage({
       }
       setActiveTab("overview");
     },
-    [releaseId, previewAudio.playingKey, playingTrackLoc, holdOutDiscIdx, activeDiscIdx],
+    [releaseId, previewAudio.playingKey, playingTrackLoc],
   );
 
   // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet
@@ -1531,7 +1507,6 @@ export function ReleaseDetailPage({
                 activeDiscFace={discFace}
                 playingDiscIdx={playingDiscIdx}
                 playingDiscFace={playingDiscFace}
-                holdOutDiscIdx={holdOutDiscIdx}
                 discSides={discSides}
                 onSelectDisc={handleSelectDisc}
                 heroCoverRef={heroCoverRef}

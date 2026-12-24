@@ -840,10 +840,6 @@ body.is-vinyl-dragging * {
 .vinyl-disc.is-focused {
   filter: drop-shadow(10px 8px 18px rgba(0, 0, 0, 0.72));
 }
-.vinyl-disc.is-playing-behind,
-.vinyl-disc[data-disc-reorienting="true"] {
-  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.68));
-}
 .vinyl-disc.is-front {
   filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.74));
 }
