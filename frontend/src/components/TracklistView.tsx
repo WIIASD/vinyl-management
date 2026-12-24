@@ -8,6 +8,7 @@ const UNAVAILABLE_TIP_TIMEOUT_MS = 2800;
 
 interface TracklistViewProps {
   mode: "sides" | "flat";
+  keyScope?: string | number;
   sides?: DiscSideGroup[];
   tracklist?: TrackItem[];
   preview?: TrackPreviewState;
@@ -17,12 +18,19 @@ interface TracklistViewProps {
   renderTrackActions?: (track: TrackItem, trackIndex: number) => ReactNode;
 }
 
-function makeTrackKey(prefix: string, t: TrackItem, idx: number): string {
-  return `${prefix}:${t.position}:${t.title}:${idx}`;
+function makeTrackKey(
+  prefix: string,
+  t: TrackItem,
+  idx: number,
+  keyScope?: string | number,
+): string {
+  const base = `${prefix}:${t.position}:${t.title}:${idx}`;
+  return keyScope !== undefined ? `${keyScope}:${base}` : base;
 }
 
 export function TracklistView({
   mode,
+  keyScope,
   sides = [],
   tracklist = [],
   preview,
@@ -229,7 +237,9 @@ export function TracklistView({
               {group.side}
             </div>
             <ul className="divide-y divide-[rgba(246,241,232,0.06)]">
-              {group.tracks.map((t, i) => renderRow(t, makeTrackKey(group.side, t, i), i))}
+              {group.tracks.map((t, i) =>
+                renderRow(t, makeTrackKey(group.side, t, i, keyScope), i),
+              )}
             </ul>
           </div>
         ))}
@@ -252,7 +262,7 @@ export function TracklistView({
             {t.title}
           </li>
         ) : (
-          renderRow(t, makeTrackKey("flat", t, i), i)
+          renderRow(t, makeTrackKey("flat", t, i, keyScope), i)
         ),
       )}
     </ul>

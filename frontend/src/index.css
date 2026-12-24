@@ -991,18 +991,62 @@ body.is-vinyl-dragging * {
   animation: none;
   opacity: 0.45;
 }
-@keyframes nowPlayingEnter {
-  from {
+@keyframes nowPlayingPopUp {
+  0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 14px, 0) scaleY(0.86);
   }
-  to {
+  65% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, -1.5px, 0) scaleY(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
   }
 }
-.now-playing-enter {
-  animation: nowPlayingEnter 200ms var(--ease-fluid) both;
+@keyframes nowPlayingSqueezeOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1) scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scaleY(0.32) scaleX(0.96);
+  }
+}
+.now-playing-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms var(--ease-fluid);
+}
+@media (max-width: 1023px) {
+  .now-playing-collapse.stage-slot-hide-mobile {
+    display: none;
+  }
+}
+.now-playing-collapse[data-state="open"] {
+  grid-template-rows: 1fr;
+}
+.now-playing-collapse[data-state="exiting"] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 210ms cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+}
+.now-playing-collapse > .now-playing-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.now-playing-pop-in {
+  transform-origin: bottom center;
+  animation: nowPlayingPopUp 280ms var(--ease-fluid) both;
+}
+.now-playing-squeeze-out {
+  transform-origin: center center;
+  animation: nowPlayingSqueezeOut 210ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.now-playing-squeeze-out.from-bottom {
+  transform-origin: bottom center;
 }
 
 /* =========================================================
@@ -1473,12 +1517,14 @@ body.is-vinyl-dragging * {
   .now-playing-mini-spin,
   .swatch-mini.is-spinning,
   .now-playing-dot,
-  .now-playing-enter {
+  .now-playing-pop-in,
+  .now-playing-squeeze-out {
     animation: none !important;
   }
 
   .nav-pill-indicator,
   .back-to-top-btn,
+  .now-playing-collapse,
   .layout-header-collapse,
   .layout-header-collapse > .collapse-inner,
   .focus-chrome-collapse,

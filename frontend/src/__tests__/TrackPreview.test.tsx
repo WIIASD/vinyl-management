@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TracklistView } from "../components/TracklistView";
-import { NowPlayingBar } from "../components/NowPlayingBar";
+import { NowPlayingBar, NowPlayingSlot } from "../components/NowPlayingBar";
 import {
   formatPreviewTime,
   type TrackPreviewState,
@@ -592,5 +592,187 @@ describe("TrackPreview", () => {
       "Resume Dawn",
     );
     expect(screen.getByTestId("now-playing-toggle-btn")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("supports NowPlayingBar cross-album, floating, and dismiss controls plus NowPlayingSlot pop-in/squeeze-out/skipExit", async () => {
+    const user = userEvent.setup();
+    const onFocus = vi.fn();
+    const onDismiss = vi.fn();
+    const disc: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#15120f",
+      finish: "translucent",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "301:Side A:Lumiere:0",
+      playingTitle: "Lumiere",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.25,
+      currentTime: 7,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <NowPlayingBar
+        releaseId={301}
+        discIdx={0}
+        disc={disc}
+        sideLabel="Side A"
+        coverSrc={null}
+        preview={preview}
+        trackTitle="Lumiere"
+        trackPosition="A1"
+        albumTitle="Clair Obscur OST"
+        isOtherAlbum
+        accentColor="#9c4a6b"
+        onFocusPlayingDisc={onFocus}
+        onDismiss={onDismiss}
+        variant="stage"
+      />,
+    );
+
+    const otherBar = screen.getByTestId("now-playing-bar-stage");
+    expect(otherBar).toHaveAttribute("data-now-playing-release", "301");
+    expect(otherBar).toHaveAttribute("data-now-playing-other-album", "true");
+    expect(otherBar).toHaveTextContent("Playing · Other Album · LP 1 · Side A");
+    expect(otherBar).toHaveTextContent("Clair Obscur OST");
+    expect(screen.getByTestId("now-playing-focus-btn")).toHaveAttribute(
+      "aria-label",
+      "Open playing album Clair Obscur OST — LP 1: Lumiere",
+    );
+    await user.click(screen.getByTestId("now-playing-dismiss-btn"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onFocus).not.toHaveBeenCalled();
+
+    const floatingBarProps = {
+      releaseId: 301,
+      discIdx: 0,
+      disc,
+      sideLabel: "Side A",
+      coverSrc: null,
+      preview,
+      trackTitle: "Lumiere",
+      trackPosition: "A1",
+      albumTitle: "Clair Obscur OST",
+      accentColor: "#9c4a6b",
+      onFocusPlayingDisc: onFocus,
+      onDismiss,
+      variant: "floating" as const,
+    };
+
+    rerender(<NowPlayingSlot open barProps={floatingBarProps} />);
+    const floatingBar = screen.getByTestId("now-playing-bar-floating");
+    expect(floatingBar).toHaveTextContent("Playing · LP 1 · Side A");
+    expect(floatingBar).toHaveTextContent("Clair Obscur OST");
+    expect(floatingBar.style.getPropertyValue("--detail-accent")).toBe("#9c4a6b");
+    expect(floatingBar.parentElement).toHaveClass("now-playing-pop-in");
+
+    // Closing without skipExit runs squeeze-out before unmounting
+    rerender(<NowPlayingSlot open={false} barProps={null} />);
+    expect(screen.getByTestId("now-playing-bar-floating").parentElement).toHaveAttribute(
+      "data-state",
+      "exiting",
+    );
+    expect(screen.getByTestId("now-playing-bar-floating").parentElement).toHaveClass(
+      "now-playing-squeeze-out",
+      "from-bottom",
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument(),
+    );
+
+    // Reopen then close with skipExit=true unmounts synchronously with zero ghost frame
+    rerender(<NowPlayingSlot open barProps={floatingBarProps} />);
+    expect(screen.getByTestId("now-playing-bar-floating")).toBeInTheDocument();
+    rerender(<NowPlayingSlot open={false} skipExit barProps={null} />);
+    expect(screen.queryByTestId("now-playing-bar-floating")).not.toBeInTheDocument();
+  });
+
+  it("isolates active track highlights via keyScope and guards single active player across hook instances", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+
+    const sharedTracks: TrackItem[] = [
+      {
+        position: "A1",
+        title: "Main Theme",
+        duration: "3:00",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/shared.m4a",
+      },
+    ];
+    const activePreview: TrackPreviewState = {
+      playingKey: "100:flat:A1:Main Theme:0",
+      playingTitle: "Main Theme",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.3,
+      currentTime: 9,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <TracklistView mode="flat" keyScope={100} tracklist={sharedTracks} preview={activePreview} />,
+    );
+    expect(document.querySelector('[data-preview-active="true"]')).toHaveAttribute(
+      "data-track-row",
+      "100:flat:A1:Main Theme:0",
+    );
+
+    // Same track position/title under a different release keyScope must NOT falsely highlight
+    rerender(
+      <TracklistView mode="flat" keyScope={200} tracklist={sharedTracks} preview={activePreview} />,
+    );
+    expect(document.querySelector('[data-preview-active="true"]')).toBeNull();
+
+    // Two independent useTrackPreviewAudio instances: starting B fades out A
+    function DualHarness() {
+      const a = useTrackPreviewAudio("inst-a", false);
+      const b = useTrackPreviewAudio("inst-b", false);
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => a.toggleTrack("a1", SAMPLE_TRACKS[0].preview_url!, "Track A")}
+          >
+            Play A
+          </button>
+          <button
+            type="button"
+            onClick={() => b.toggleTrack("b1", SAMPLE_TRACKS[1].preview_url!, "Track B")}
+          >
+            Play B
+          </button>
+          <span data-testid="a-key">{a.playingKey ?? "none"}</span>
+          <span data-testid="b-key">{b.playingKey ?? "none"}</span>
+        </div>
+      );
+    }
+    rerender(<DualHarness />);
+    await user.click(screen.getByRole("button", { name: "Play A" }));
+    const audioA = FakeAudio.instances[0];
+    act(() => raf.advance(480, 120));
+    expect(screen.getByTestId("a-key")).toHaveTextContent("a1");
+    expect(audioA.paused).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Play B" }));
+    expect(screen.getByTestId("a-key")).toHaveTextContent("none");
+    expect(screen.getByTestId("b-key")).toHaveTextContent("b1");
+    act(() => raf.advance(360, 60));
+    expect(audioA.paused).toBe(true);
+    expect(audioA.src).toBe("");
   });
 });

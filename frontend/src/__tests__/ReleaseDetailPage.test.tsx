@@ -4,6 +4,7 @@ import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Layout } from "../components/Layout";
 import { buildReleaseThemeColor, DEFAULT_ROOM_THEME_COLOR } from "../lib/releaseGradient";
+import { useGlobalTrackPreview } from "../lib/useTrackPreviewAudio";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { ReleaseDetail, ReleaseSummary, ReleaseTransitionOrigin } from "../types";
 
@@ -2535,10 +2536,153 @@ describe("ReleaseDetailPage", () => {
         "paused",
       );
 
-      // Clicking focus button brings LP 1 back to foreground and hides NowPlayingBar
+      // Clicking focus button brings LP 1 back to foreground and squeezes NowPlayingBar away
       await user.click(within(stageBar).getByTestId("now-playing-focus-btn"));
       expect(desktopPanel).toHaveTextContent("LP 1 of 2");
-      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId("now-playing-bar-stage").closest(".now-playing-collapse"),
+      ).toHaveAttribute("data-state", "exiting");
+      await waitFor(() =>
+        expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument(),
+      );
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows cross-album NowPlayingBar via globalPreview without spinning the other album's discs and jumps back on focus click", async () => {
+    class FakeAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(event: string, cb: () => void) {
+        (this.listeners[event] ??= []).push(cb);
+      }
+      emit(event: string) {
+        for (const cb of this.listeners[event] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    vi.stubGlobal("Audio", FakeAudio);
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    const albumA: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 910,
+      title: "Album Alpha",
+      cover_image: null,
+      thumb: null,
+      formats: [{ name: "Vinyl", qty: "2", text: "Ruby Red", descriptions: ["LP"] }],
+      tracklist: [
+        {
+          position: "A1",
+          title: "Alpha Overture",
+          duration: "3:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/alpha-a1.m4a",
+        },
+      ],
+      price_history: [],
+    };
+    const albumB: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 920,
+      title: "Album Beta",
+      cover_image: null,
+      thumb: null,
+      formats: [{ name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP"] }],
+      tracklist: [
+        {
+          position: "A1",
+          title: "Alpha Overture",
+          duration: "3:00",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/beta-a1.m4a",
+        },
+      ],
+      price_history: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/collection/910") {
+          return new Response(JSON.stringify(albumA), { status: 200 });
+        }
+        if (url === "/api/collection/920") {
+          return new Response(JSON.stringify(albumB), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const onOpenPlayingRelease = vi.fn();
+    function Wrapper({ activeId }: { activeId: number }) {
+      const globalPreview = useGlobalTrackPreview();
+      return (
+        <ReleaseDetailPage
+          releaseId={activeId}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+          globalPreview={globalPreview}
+          onOpenPlayingRelease={onOpenPlayingRelease}
+        />
+      );
+    }
+
+    const user = userEvent.setup();
+    try {
+      const { container, rerender } = render(<Wrapper activeId={910} />);
+      expect(await screen.findByRole("heading", { name: "Album Alpha" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Alpha Overture" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+
+      rerender(<Wrapper activeId={920} />);
+      expect(await screen.findByRole("heading", { name: "Album Beta" })).toBeInTheDocument();
+
+      const otherBar = await screen.findByTestId("now-playing-bar-stage");
+      expect(otherBar).toHaveAttribute("data-now-playing-other-album", "true");
+      expect(otherBar).toHaveAttribute("data-now-playing-release", "910");
+      expect(otherBar).toHaveTextContent("Playing · Other Album · LP 1 · Side A");
+      expect(otherBar).toHaveTextContent("Album Alpha");
+
+      // Track on Album Beta sharing identical position/title must NOT falsely highlight
+      expect(container.querySelector('[data-preview-active="true"]')).toBeNull();
+      // Album Beta's disc stays idle
+      expect(container.querySelector('[data-disc-idx="0"]')).toHaveAttribute(
+        "data-disc-spinning",
+        "idle",
+      );
+
+      await user.click(within(otherBar).getByTestId("now-playing-focus-btn"));
+      expect(onOpenPlayingRelease).toHaveBeenCalledWith(910, 0, "front");
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();

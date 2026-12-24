@@ -19,6 +19,7 @@ interface LayoutProps {
   overlayScrollRef?: RefObject<HTMLDivElement>;
   overlayState?: "closed" | "opening" | "open" | "closing";
   hideHeader?: boolean;
+  floatingPlayerVisible?: boolean;
   authUsername?: string | null;
   showLogout?: boolean;
   onLogout?: () => void;
@@ -48,6 +49,7 @@ export function Layout({
   overlayScrollRef,
   overlayState = "closed",
   hideHeader = false,
+  floatingPlayerVisible = false,
   authUsername,
   showLogout = false,
   onLogout,
@@ -314,7 +316,11 @@ export function Layout({
               el.scrollTop = 0;
             }
           }}
-          className={`back-to-top-btn fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-7 ${
+          className={`back-to-top-btn fixed right-4 z-[15] inline-flex items-center gap-1.5 rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.09em] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] transition-[opacity,transform,border-color,color] duration-200 hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-7 ${
+            floatingPlayerVisible
+              ? "bottom-[calc(88px+env(safe-area-inset-bottom,0px))]"
+              : "bottom-[calc(20px+env(safe-area-inset-bottom,0px))]"
+          } ${
             backToTopVisible
               ? "translate-y-0 opacity-100"
               : "pointer-events-none translate-y-3 opacity-0"
