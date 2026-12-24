@@ -59,8 +59,6 @@ import {
 } from "../lib/vinylPressing";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin, TrackItem } from "../types";
-import { capturePlayingDiscCircleRect } from "./FloatingVinylPuck";
-import { type NowPlayingBarProps, NowPlayingSlot } from "./NowPlayingBar";
 import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
@@ -179,6 +177,8 @@ interface ShowcaseReleaseDetailProps {
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
   globalPreview?: GlobalTrackPreviewController;
+  focusPlayingDiscSeq?: number;
+  onPlayingDiscFocusedChange?: (focused: boolean) => void;
 }
 
 export function ShowcaseReleaseDetail({
@@ -195,6 +195,8 @@ export function ShowcaseReleaseDetail({
   onFilterSeries,
   onFilterArtist,
   globalPreview,
+  focusPlayingDiscSeq,
+  onPlayingDiscFocusedChange,
 }: ShowcaseReleaseDetailProps) {
   const releaseId = release.release_id;
   const [discSelection, setDiscSelection] = useState<{ releaseId: number; idx: number }>({
@@ -429,26 +431,17 @@ export function ShowcaseReleaseDetail({
       : null;
   const playingDiscFace: DiscFace =
     isPlayingThisRelease && activeNowPlayingMeta ? activeNowPlayingMeta.face : "front";
-  const pendingAutoFocusPlaying =
-    autoFocusReleaseId === releaseId &&
-    autoFocusDoneForReleaseRef.current !== releaseId &&
-    !isClosing &&
-    siblingExitDir === null &&
-    previewAudio.playingKey !== null &&
-    isPlayingThisRelease &&
-    activeNowPlayingMeta !== null;
-  const showDetailNowPlaying = Boolean(
+  const isFocusedOnPlayingDisc = Boolean(
     !isClosing &&
       siblingExitDir === null &&
-      previewAudio.playingKey !== null &&
       isPlayingThisRelease &&
-      activeNowPlayingMeta !== null &&
-      playingDiscIdx !== activeDiscIdx &&
-      !pendingAutoFocusPlaying,
+      playingDiscIdx !== null &&
+      activeDiscIdx === playingDiscIdx,
   );
-  const receivingPuckHandoff = Boolean(
-    globalPreview?.returningToReleaseId === releaseId && showDetailNowPlaying,
-  );
+  useEffect(() => {
+    onPlayingDiscFocusedChange?.(isFocusedOnPlayingDisc);
+  }, [isFocusedOnPlayingDisc, onPlayingDiscFocusedChange]);
+  useEffect(() => () => onPlayingDiscFocusedChange?.(false), [onPlayingDiscFocusedChange]);
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && isPlayingThisRelease && activeNowPlayingMeta?.discIdx === shownDiscIdx,
   );
@@ -702,9 +695,6 @@ export function ShowcaseReleaseDetail({
       autoFocusDoneForReleaseRef.current = releaseId;
       setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
-      if (playingDiscIdx === nextIdx && globalPreview?.returningToReleaseId === releaseId) {
-        globalPreview?.endFloatingToDetail?.();
-      }
       if (nextIdx === -1) {
         setDiscSelection({ releaseId, idx: -1 });
         setDiscFace("front");
@@ -729,8 +719,6 @@ export function ShowcaseReleaseDetail({
     },
     [
       captureMobileStackSnapshot,
-      playingDiscIdx,
-      globalPreview,
       releaseId,
       previewAudio.playingKey,
       isPlayingThisRelease,
@@ -738,40 +726,22 @@ export function ShowcaseReleaseDetail({
     ],
   );
 
-  const handleFocusPlayingDisc = useCallback(() => {
-    if (isClosing || siblingExitDir !== null || !activeNowPlayingMeta || !isPlayingThisRelease) {
-      return;
+  const lastFocusReqSeqRef = useRef(focusPlayingDiscSeq ?? 0);
+  useEffect(() => {
+    const seq = focusPlayingDiscSeq ?? 0;
+    if (seq <= lastFocusReqSeqRef.current) return;
+    lastFocusReqSeqRef.current = seq;
+    if (!isClosing && siblingExitDir === null && isPlayingThisRelease && activeNowPlayingMeta) {
+      handleSelectDisc(activeNowPlayingMeta.discIdx);
     }
-    handleSelectDisc(activeNowPlayingMeta.discIdx);
-  }, [isClosing, siblingExitDir, activeNowPlayingMeta, isPlayingThisRelease, handleSelectDisc]);
-
-  const handleDismissNowPlaying = useCallback(() => {
-    if (globalPreview) {
-      globalPreview.clear();
-    } else {
-      previewAudio.stop();
-    }
-  }, [globalPreview, previewAudio]);
-
-  const buildDetailBarProps = (variant: "stage" | "sheet"): NowPlayingBarProps | null =>
-    activeNowPlayingMeta && isPlayingThisRelease
-      ? {
-          releaseId: activeNowPlayingMeta.releaseId,
-          discIdx: activeNowPlayingMeta.discIdx,
-          disc: activeNowPlayingMeta.disc,
-          sideLabel: activeNowPlayingMeta.sideLabel,
-          coverSrc: activeNowPlayingMeta.coverSrc,
-          preview: previewAudio,
-          trackTitle:
-            activeNowPlayingMeta.title ||
-            previewAudio.playingTitle ||
-            activeNowPlayingMeta.disc.label,
-          trackPosition: activeNowPlayingMeta.position,
-          onFocusPlayingDisc: handleFocusPlayingDisc,
-          onDismiss: handleDismissNowPlaying,
-          variant,
-        }
-      : null;
+  }, [
+    focusPlayingDiscSeq,
+    isClosing,
+    siblingExitDir,
+    isPlayingThisRelease,
+    activeNowPlayingMeta,
+    handleSelectDisc,
+  ]);
 
   useEffect(() => {
     const prevIdx = prevActiveDiscIdxRef.current;
@@ -1108,17 +1078,6 @@ export function ShowcaseReleaseDetail({
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
       if (isClosing || siblingExitDir !== null) return;
-      if (
-        globalPreview?.meta &&
-        globalPreview.meta.releaseId === releaseId &&
-        !prefersReducedMotion()
-      ) {
-        const handoff = capturePlayingDiscCircleRect(
-          pageRootRef.current,
-          globalPreview.meta.discIdx,
-        );
-        globalPreview.captureDetailToFloating?.(handoff);
-      }
       if (!globalPreview) {
         localPreviewAudio.stop();
       }
@@ -1703,14 +1662,6 @@ export function ShowcaseReleaseDetail({
               isPlayingPreview={previewAudio.isPlaying}
               onPortalFlightChange={handlePortalFlightChange}
             />
-
-            <NowPlayingSlot
-              open={showDetailNowPlaying}
-              skipExit={isClosing || siblingExitDir !== null}
-              receivingHandoff={receivingPuckHandoff}
-              className={`w-full max-w-[492px] ${sheetOpen ? "stage-slot-hide-mobile" : ""}`}
-              barProps={buildDetailBarProps("stage")}
-            />
           </div>
 
           {sheetOpen && shownDisc && (
@@ -1811,12 +1762,6 @@ export function ShowcaseReleaseDetail({
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4 pt-2.5">
                 {renderTracklistBody()}
               </div>
-              <NowPlayingSlot
-                open={showDetailNowPlaying}
-                skipExit={isClosing || siblingExitDir !== null}
-                receivingHandoff={receivingPuckHandoff}
-                barProps={buildDetailBarProps("sheet")}
-              />
             </div>
           )}
 

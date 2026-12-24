@@ -31,9 +31,7 @@ import { createPortal } from "react-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
-import { capturePlayingDiscCircleRect } from "../components/FloatingVinylPuck";
 import { FxShippingCalc } from "../components/FxShippingCalc";
-import { type NowPlayingBarProps, NowPlayingSlot } from "../components/NowPlayingBar";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
@@ -206,6 +204,8 @@ interface ReleaseDetailPageProps {
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
   globalPreview?: GlobalTrackPreviewController;
+  focusPlayingDiscSeq?: number;
+  onPlayingDiscFocusedChange?: (focused: boolean) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -244,6 +244,8 @@ export function ReleaseDetailPage({
   onFilterSeries,
   onFilterArtist,
   globalPreview,
+  focusPlayingDiscSeq,
+  onPlayingDiscFocusedChange,
 }: ReleaseDetailPageProps) {
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [palette, setPalette] = useState<CoverPaletteInfo | null>(null);
@@ -885,17 +887,6 @@ export function ReleaseDetailPage({
   const navigateSibling = useCallback(
     async (id: number, dir: "prev" | "next") => {
       if (isClosing || siblingExitDir !== null) return;
-      if (
-        globalPreview?.meta &&
-        globalPreview.meta.releaseId === releaseId &&
-        !prefersReducedMotion()
-      ) {
-        const handoff = capturePlayingDiscCircleRect(
-          pageRootRef.current,
-          globalPreview.meta.discIdx,
-        );
-        globalPreview.captureDetailToFloating?.(handoff);
-      }
       if (!globalPreview) {
         localPreviewAudio.stop();
       }
@@ -1100,26 +1091,18 @@ export function ReleaseDetailPage({
       : null;
   const playingDiscFace: DiscFace =
     isPlayingThisRelease && activeNowPlayingMeta ? activeNowPlayingMeta.face : "front";
-  const pendingAutoFocusPlaying =
-    autoFocusReleaseId === releaseId &&
-    autoFocusDoneForReleaseRef.current !== releaseId &&
-    !isClosing &&
-    siblingExitDir === null &&
-    previewAudio.playingKey !== null &&
-    isPlayingThisRelease &&
-    activeNowPlayingMeta !== null;
-  const showDetailNowPlaying = Boolean(
+  const isFocusedOnPlayingDisc = Boolean(
     !isClosing &&
       siblingExitDir === null &&
-      previewAudio.playingKey !== null &&
       isPlayingThisRelease &&
-      activeNowPlayingMeta !== null &&
-      playingDiscIdx !== activeDiscIdx &&
-      !pendingAutoFocusPlaying,
+      playingDiscIdx !== null &&
+      activeDiscIdx === playingDiscIdx &&
+      activeTab === "overview",
   );
-  const receivingPuckHandoff = Boolean(
-    globalPreview?.returningToReleaseId === releaseId && showDetailNowPlaying,
-  );
+  useEffect(() => {
+    onPlayingDiscFocusedChange?.(isFocusedOnPlayingDisc);
+  }, [isFocusedOnPlayingDisc, onPlayingDiscFocusedChange]);
+  useEffect(() => () => onPlayingDiscFocusedChange?.(false), [onPlayingDiscFocusedChange]);
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && isPlayingThisRelease && activeNowPlayingMeta?.discIdx === shownDiscIdx,
   );
@@ -1375,9 +1358,6 @@ export function ReleaseDetailPage({
       autoFocusDoneForReleaseRef.current = releaseId;
       setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
-      if (playingDiscIdx === nextIdx && globalPreview?.returningToReleaseId === releaseId) {
-        globalPreview?.endFloatingToDetail?.();
-      }
       if (nextIdx === -1) {
         setDiscSelection({ releaseId, idx: -1 });
         setDiscFace("front");
@@ -1403,8 +1383,6 @@ export function ReleaseDetailPage({
     },
     [
       captureMobileStackSnapshot,
-      playingDiscIdx,
-      globalPreview,
       releaseId,
       previewAudio.playingKey,
       isPlayingThisRelease,
@@ -1412,40 +1390,22 @@ export function ReleaseDetailPage({
     ],
   );
 
-  const handleFocusPlayingDisc = useCallback(() => {
-    if (isClosing || siblingExitDir !== null || !activeNowPlayingMeta || !isPlayingThisRelease) {
-      return;
+  const lastFocusReqSeqRef = useRef(focusPlayingDiscSeq ?? 0);
+  useEffect(() => {
+    const seq = focusPlayingDiscSeq ?? 0;
+    if (seq <= lastFocusReqSeqRef.current) return;
+    lastFocusReqSeqRef.current = seq;
+    if (!isClosing && siblingExitDir === null && isPlayingThisRelease && activeNowPlayingMeta) {
+      handleSelectDisc(activeNowPlayingMeta.discIdx);
     }
-    handleSelectDisc(activeNowPlayingMeta.discIdx);
-  }, [isClosing, siblingExitDir, activeNowPlayingMeta, isPlayingThisRelease, handleSelectDisc]);
-
-  const handleDismissNowPlaying = useCallback(() => {
-    if (globalPreview) {
-      globalPreview.clear();
-    } else {
-      previewAudio.stop();
-    }
-  }, [globalPreview, previewAudio]);
-
-  const buildDetailBarProps = (variant: "stage" | "sheet"): NowPlayingBarProps | null =>
-    activeNowPlayingMeta && isPlayingThisRelease
-      ? {
-          releaseId: activeNowPlayingMeta.releaseId,
-          discIdx: activeNowPlayingMeta.discIdx,
-          disc: activeNowPlayingMeta.disc,
-          sideLabel: activeNowPlayingMeta.sideLabel,
-          coverSrc: activeNowPlayingMeta.coverSrc,
-          preview: previewAudio,
-          trackTitle:
-            activeNowPlayingMeta.title ||
-            previewAudio.playingTitle ||
-            activeNowPlayingMeta.disc.label,
-          trackPosition: activeNowPlayingMeta.position,
-          onFocusPlayingDisc: handleFocusPlayingDisc,
-          onDismiss: handleDismissNowPlaying,
-          variant,
-        }
-      : null;
+  }, [
+    focusPlayingDiscSeq,
+    isClosing,
+    siblingExitDir,
+    isPlayingThisRelease,
+    activeNowPlayingMeta,
+    handleSelectDisc,
+  ]);
 
   // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet
   useEffect(() => {
@@ -2068,14 +2028,6 @@ export function ReleaseDetailPage({
                 onPortalFlightChange={handlePortalFlightChange}
               />
 
-              <NowPlayingSlot
-                open={showDetailNowPlaying}
-                skipExit={isClosing || siblingExitDir !== null}
-                receivingHandoff={receivingPuckHandoff}
-                className={`w-full max-w-[492px] ${sheetOpen ? "stage-slot-hide-mobile" : ""}`}
-                barProps={buildDetailBarProps("stage")}
-              />
-
               <div
                 data-testid="stage-cover-actions"
                 data-collapsed={hideOverviewForFocus ? "true" : "false"}
@@ -2209,12 +2161,6 @@ export function ReleaseDetailPage({
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4 pt-2.5">
                   {renderTracklistBody()}
                 </div>
-                <NowPlayingSlot
-                  open={showDetailNowPlaying}
-                  skipExit={isClosing || siblingExitDir !== null}
-                  receivingHandoff={receivingPuckHandoff}
-                  barProps={buildDetailBarProps("sheet")}
-                />
               </div>
             )}
 

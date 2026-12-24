@@ -2,10 +2,7 @@ import { ExternalLink, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
-import {
-  capturePlayingDiscCircleRect,
-  FloatingVinylPuck,
-} from "./components/FloatingVinylPuck";
+import { FloatingVinylPuck } from "./components/FloatingVinylPuck";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
@@ -156,13 +153,10 @@ export function App() {
     initialRoute.releaseId !== null ? "open" : "closed",
   );
   const [discFocused, setDiscFocused] = useState(false);
+  const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
+  const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
   const globalPreview = useGlobalTrackPreview();
   const clearGlobalPreview = globalPreview.clear;
-  const globalPreviewMetaRef = useRef(globalPreview.meta);
-  globalPreviewMetaRef.current = globalPreview.meta;
-  const globalPreviewPlayingKeyRef = useRef(globalPreview.preview.playingKey);
-  globalPreviewPlayingKeyRef.current = globalPreview.preview.playingKey;
-  const showFloatingVinylPuckRef = useRef(false);
   const overlayStateRef = useRef(overlayState);
   overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
@@ -265,18 +259,6 @@ export function App() {
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
-    globalPreview.endFloatingToDetail?.();
-    if (
-      globalPreviewMetaRef.current !== null &&
-      selectedReleaseIdRef.current === globalPreviewMetaRef.current.releaseId &&
-      !prefersReducedMotion()
-    ) {
-      const handoff = capturePlayingDiscCircleRect(
-        overlayScrollRef.current,
-        globalPreviewMetaRef.current.discIdx,
-      );
-      globalPreview.captureDetailToFloating?.(handoff);
-    }
     setPageDirection("none");
     setOverlayState("closing");
     const targetPath =
@@ -286,13 +268,7 @@ export function App() {
           ? `#/purchases/${purchasesSubTab}`
           : "#/";
     setHashSilently(targetPath);
-  }, [
-    returnTab,
-    purchasesSubTab,
-    setHashSilently,
-    globalPreview.captureDetailToFloating,
-    globalPreview.endFloatingToDetail,
-  ]);
+  }, [returnTab, purchasesSubTab, setHashSilently]);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -322,16 +298,6 @@ export function App() {
 
       const next = parseHashRoute();
       if (next.releaseId !== null) {
-        if (
-          showFloatingVinylPuckRef.current &&
-          globalPreviewMetaRef.current?.releaseId === next.releaseId &&
-          globalPreviewPlayingKeyRef.current !== null &&
-          !prefersReducedMotion()
-        ) {
-          globalPreview.startFloatingToDetail?.(next.releaseId);
-        } else if (globalPreviewMetaRef.current?.releaseId !== next.releaseId) {
-          globalPreview.endFloatingToDetail?.();
-        }
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
         setSelectedReleaseId(next.releaseId);
         return;
@@ -369,13 +335,7 @@ export function App() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [
-    purchasesSubTab,
-    updatePeerTabDirection,
-    cancelPageTransition,
-    globalPreview.startFloatingToDetail,
-    globalPreview.endFloatingToDetail,
-  ]);
+  }, [purchasesSubTab, updatePeerTabDirection, cancelPageTransition]);
 
   useLayoutEffect(() => {
     if (pendingPageTransitionRef.current && pageStageRef.current && pageBodyRef.current) {
@@ -440,16 +400,6 @@ export function App() {
       const pending = pendingOriginRef.current;
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
-      if (
-        showFloatingVinylPuckRef.current &&
-        globalPreviewMetaRef.current?.releaseId === releaseId &&
-        globalPreviewPlayingKeyRef.current !== null &&
-        !prefersReducedMotion()
-      ) {
-        globalPreview.startFloatingToDetail?.(releaseId);
-      } else if (globalPreviewMetaRef.current?.releaseId !== releaseId) {
-        globalPreview.endFloatingToDetail?.();
-      }
       if (selectedReleaseIdRef.current === null) {
         const resolvedReturn =
           fromTab ?? (activeTabRef.current === "stats" || activeTabRef.current === "purchases" ? activeTabRef.current : "collection");
@@ -461,7 +411,7 @@ export function App() {
       setHashSilently(`#/release/${releaseId}`);
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently, globalPreview.startFloatingToDetail, globalPreview.endFloatingToDetail],
+    [setHashSilently],
   );
 
   const selectedSummary = useMemo(
@@ -805,21 +755,35 @@ export function App() {
           : "";
 
   const isViewingPlayingAlbum = Boolean(
-    globalPreview.meta !== null &&
+    selectedReleaseId !== null &&
+      globalPreview.meta !== null &&
       selectedReleaseId === globalPreview.meta.releaseId &&
       (overlayState === "opening" || overlayState === "open"),
   );
   const showFloatingVinylPuck = Boolean(
-    globalPreview.meta !== null &&
-      globalPreview.preview.playingKey !== null &&
-      !isViewingPlayingAlbum,
+    globalPreview.meta !== null && globalPreview.preview.playingKey !== null,
   );
-  showFloatingVinylPuckRef.current = showFloatingVinylPuck;
-  const returningPuckToDetail = Boolean(
-    globalPreview.returningToReleaseId !== null &&
-      globalPreview.returningToReleaseId === globalPreview.meta?.releaseId &&
-      isViewingPlayingAlbum,
+  const canJumpToPlaying = Boolean(
+    globalPreview.meta !== null && !(isViewingPlayingAlbum && playingDiscFocused),
   );
+  const jumpLabel = isViewingPlayingAlbum
+    ? "Focus playing vinyl"
+    : `Open ${globalPreview.meta?.releaseTitle || "playing album"}`;
+  const handleJumpToPlaying = () => {
+    if (!globalPreview.meta) return;
+    if (isViewingPlayingAlbum) {
+      setFocusPlayingDiscSeq((s) => s + 1);
+    } else {
+      pendingOriginRef.current = null;
+      const fallbackTab =
+        selectedReleaseId !== null
+          ? returnTab
+          : activeTab === "stats" || activeTab === "purchases"
+            ? activeTab
+            : "collection";
+      openRelease(globalPreview.meta.releaseId, fallbackTab);
+    }
+  };
 
   const releaseOverlay =
     selectedReleaseId !== null ? (
@@ -852,6 +816,8 @@ export function App() {
         onFilterSeries={handleFilterSeries}
         onFilterArtist={handleFilterArtist}
         globalPreview={globalPreview}
+        focusPlayingDiscSeq={focusPlayingDiscSeq}
+        onPlayingDiscFocusedChange={setPlayingDiscFocused}
       />
     ) : null;
 
@@ -961,10 +927,12 @@ export function App() {
       open={showFloatingVinylPuck}
       meta={globalPreview.meta}
       preview={globalPreview.preview}
+      hasNext={globalPreview.hasNext}
+      onNext={globalPreview.skipNext}
+      canJump={canJumpToPlaying}
+      jumpLabel={jumpLabel}
+      onJump={handleJumpToPlaying}
       onDismiss={globalPreview.clear}
-      consumeHandoff={globalPreview.consumeDetailToFloating}
-      returningToDetail={returningPuckToDetail}
-      onReturnComplete={globalPreview.endFloatingToDetail}
     />
     {restockToasts.length > 0 && (
       <div

@@ -13,10 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  capturePlayingDiscCircleRect,
-  FloatingVinylPuck,
-} from "./components/FloatingVinylPuck";
+import { FloatingVinylPuck } from "./components/FloatingVinylPuck";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
@@ -126,12 +123,9 @@ export function ShowcaseApp() {
   );
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
   const [discFocused, setDiscFocused] = useState(false);
+  const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
+  const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
   const globalPreview = useGlobalTrackPreview();
-  const globalPreviewMetaRef = useRef(globalPreview.meta);
-  globalPreviewMetaRef.current = globalPreview.meta;
-  const globalPreviewPlayingKeyRef = useRef(globalPreview.preview.playingKey);
-  globalPreviewPlayingKeyRef.current = globalPreview.preview.playingKey;
-  const showFloatingVinylPuckRef = useRef(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const overlayScrollRef = useRef<HTMLDivElement>(null);
@@ -230,16 +224,6 @@ export function ShowcaseApp() {
       const origin = pendingOriginRef.current;
       pendingOriginRef.current = null;
       const isAlreadyOpen = selectedReleaseIdRef.current !== null;
-      if (
-        showFloatingVinylPuckRef.current &&
-        globalPreviewMetaRef.current?.releaseId === releaseId &&
-        globalPreviewPlayingKeyRef.current !== null &&
-        !prefersReducedMotion()
-      ) {
-        globalPreview.startFloatingToDetail?.(releaseId);
-      } else if (globalPreviewMetaRef.current?.releaseId !== releaseId) {
-        globalPreview.endFloatingToDetail?.();
-      }
       setTransitionOrigin(
         !isAlreadyOpen && origin && origin.releaseId === releaseId ? origin : null,
       );
@@ -247,30 +231,14 @@ export function ShowcaseApp() {
       setOverlayState(isAlreadyOpen ? "open" : "opening");
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently, globalPreview.startFloatingToDetail, globalPreview.endFloatingToDetail],
+    [setHashSilently],
   );
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
-    globalPreview.endFloatingToDetail?.();
-    if (
-      globalPreviewMetaRef.current !== null &&
-      selectedReleaseIdRef.current === globalPreviewMetaRef.current.releaseId &&
-      !prefersReducedMotion()
-    ) {
-      const handoff = capturePlayingDiscCircleRect(
-        overlayScrollRef.current,
-        globalPreviewMetaRef.current.discIdx,
-      );
-      globalPreview.captureDetailToFloating?.(handoff);
-    }
     setOverlayState("closing");
     setHashSilently("#/");
-  }, [
-    setHashSilently,
-    globalPreview.captureDetailToFloating,
-    globalPreview.endFloatingToDetail,
-  ]);
+  }, [setHashSilently]);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -294,16 +262,6 @@ export function ShowcaseApp() {
       setTransitionOrigin(null);
       const nextId = parseReleaseHash();
       if (nextId !== null) {
-        if (
-          showFloatingVinylPuckRef.current &&
-          globalPreviewMetaRef.current?.releaseId === nextId &&
-          globalPreviewPlayingKeyRef.current !== null &&
-          !prefersReducedMotion()
-        ) {
-          globalPreview.startFloatingToDetail?.(nextId);
-        } else if (globalPreviewMetaRef.current?.releaseId !== nextId) {
-          globalPreview.endFloatingToDetail?.();
-        }
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
         setSelectedReleaseId(nextId);
         return;
@@ -316,7 +274,7 @@ export function ShowcaseApp() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [globalPreview.startFloatingToDetail, globalPreview.endFloatingToDetail]);
+  }, []);
 
   const cancelActiveShelfTransition = useCallback((unlock = true) => {
     transitionSeqRef.current += 1;
@@ -692,21 +650,29 @@ export function ShowcaseApp() {
 
   const backToTopVisible = showBackToTop && overlayState === "closed";
   const isViewingPlayingAlbum = Boolean(
-    globalPreview.meta !== null &&
+    selectedReleaseId !== null &&
+      globalPreview.meta !== null &&
       selectedReleaseId === globalPreview.meta.releaseId &&
       (overlayState === "opening" || overlayState === "open"),
   );
   const showFloatingVinylPuck = Boolean(
-    globalPreview.meta !== null &&
-      globalPreview.preview.playingKey !== null &&
-      !isViewingPlayingAlbum,
+    globalPreview.meta !== null && globalPreview.preview.playingKey !== null,
   );
-  showFloatingVinylPuckRef.current = showFloatingVinylPuck;
-  const returningPuckToDetail = Boolean(
-    globalPreview.returningToReleaseId !== null &&
-      globalPreview.returningToReleaseId === globalPreview.meta?.releaseId &&
-      isViewingPlayingAlbum,
+  const canJumpToPlaying = Boolean(
+    globalPreview.meta !== null && !(isViewingPlayingAlbum && playingDiscFocused),
   );
+  const jumpLabel = isViewingPlayingAlbum
+    ? "Focus playing vinyl"
+    : `Open ${globalPreview.meta?.releaseTitle || "playing album"}`;
+  const handleJumpToPlaying = () => {
+    if (!globalPreview.meta) return;
+    if (isViewingPlayingAlbum) {
+      setFocusPlayingDiscSeq((s) => s + 1);
+    } else {
+      pendingOriginRef.current = null;
+      openRelease(globalPreview.meta.releaseId);
+    }
+  };
   const selectCls =
     "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
 
@@ -1386,6 +1352,8 @@ export function ShowcaseApp() {
                   setGroupBy("none");
                 }}
                 globalPreview={globalPreview}
+                focusPlayingDiscSeq={focusPlayingDiscSeq}
+                onPlayingDiscFocusedChange={setPlayingDiscFocused}
               />
             </main>
           </div>
@@ -1395,10 +1363,12 @@ export function ShowcaseApp() {
           open={showFloatingVinylPuck}
           meta={globalPreview.meta}
           preview={globalPreview.preview}
+          hasNext={globalPreview.hasNext}
+          onNext={globalPreview.skipNext}
+          canJump={canJumpToPlaying}
+          jumpLabel={jumpLabel}
+          onJump={handleJumpToPlaying}
           onDismiss={globalPreview.clear}
-          consumeHandoff={globalPreview.consumeDetailToFloating}
-          returningToDetail={returningPuckToDetail}
-          onReturnComplete={globalPreview.endFloatingToDetail}
         />
 
         <button

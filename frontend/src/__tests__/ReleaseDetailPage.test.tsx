@@ -2177,9 +2177,10 @@ describe("ReleaseDetailPage", () => {
       expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveAttribute(
-        "data-now-playing-disc",
-        "1",
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-swatch-idx="1"]')).toHaveAttribute(
+        "data-swatch-playing",
+        "playing",
       );
       expect(
         screen.getAllByRole("button", { name: "Pause Midnight" }).every((btn) =>
@@ -2425,7 +2426,7 @@ describe("ReleaseDetailPage", () => {
     }
   });
 
-  it("shows docked NowPlayingBar and spinning LP indicators when another disc or Overview is focused", async () => {
+  it("tracks spinning LP indicators, onPlayingDiscFocusedChange, and focusPlayingDiscSeq across discs and Manage tab with zero NowPlayingBar", async () => {
     class FakeAudio {
       static instances: FakeAudio[] = [];
       src = "";
@@ -2498,9 +2499,10 @@ describe("ReleaseDetailPage", () => {
       vi.fn(async () => new Response(JSON.stringify(multiLpDetail), { status: 200 })),
     );
 
+    const onFocusedChange = vi.fn();
     const user = userEvent.setup();
     try {
-      const { container } = render(
+      const renderPage = (seq: number) => (
         <ReleaseDetailPage
           releaseId={901}
           backLabel="Collection"
@@ -2512,24 +2514,26 @@ describe("ReleaseDetailPage", () => {
           onBack={vi.fn()}
           onSelectRelease={vi.fn()}
           onChanged={vi.fn()}
-        />,
+          focusPlayingDiscSeq={seq}
+          onPlayingDiscFocusedChange={onFocusedChange}
+        />
       );
+      const { container, rerender } = render(renderPage(0));
 
       expect(await screen.findByRole("heading", { name: "Boxset Echoes" })).toBeInTheDocument();
+      expect(onFocusedChange).toHaveBeenLastCalledWith(false);
 
-      // Play LP 1 -> NowPlayingBar is NOT shown while LP 1 is focused
+      // Play LP 1 -> zero NowPlayingBar, focused flag becomes true
       await user.click(screen.getByRole("button", { name: "Preview Dawn" }));
       const desktopPanel = await screen.findByTestId("disc-focus-panel");
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(onFocusedChange).toHaveBeenLastCalledWith(true);
 
-      // Switch to LP 2 -> NowPlayingBar appears with LP 1's info + spinning swatch & switcher pill
+      // Switch to LP 2 -> zero NowPlayingBar, spinning LP 1 swatch & switcher pill intact, focused flag becomes false
       await user.click(desktopPanel.querySelector('[data-tracklist-lp="1"]')!);
       expect(desktopPanel).toHaveTextContent("LP 2 of 2");
-      const stageBar = await screen.findByTestId("now-playing-bar-stage");
-      expect(stageBar).toHaveAttribute("data-now-playing-disc", "0");
-      expect(stageBar).toHaveAttribute("data-now-playing-state", "playing");
-      expect(stageBar).toHaveTextContent("Playing · LP 1 · Side A");
-      expect(stageBar).toHaveTextContent("A1 · Dawn");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(onFocusedChange).toHaveBeenLastCalledWith(false);
 
       const lp0Swatch = container.querySelector<HTMLElement>('[data-swatch-idx="0"]')!;
       expect(lp0Swatch).toHaveAttribute("data-swatch-playing", "playing");
@@ -2539,26 +2543,19 @@ describe("ReleaseDetailPage", () => {
         "playing",
       );
 
-      // Pause from NowPlayingBar -> stays visible in paused state without changing foreground disc
-      await user.click(within(stageBar).getByTestId("now-playing-toggle-btn"));
-      expect(desktopPanel).toHaveTextContent("LP 2 of 2");
-      expect(stageBar).toHaveAttribute("data-now-playing-state", "paused");
-      expect(stageBar).toHaveTextContent("Paused · LP 1 · Side A");
-      expect(lp0Swatch).toHaveAttribute("data-swatch-playing", "paused");
-      expect(desktopPanel.querySelector('[data-tracklist-lp="0"]')).toHaveAttribute(
-        "data-tracklist-lp-playing",
-        "paused",
-      );
+      // Incrementing focusPlayingDiscSeq brings LP 1 back to foreground and flips focused flag back to true
+      rerender(renderPage(1));
+      await waitFor(() => expect(screen.getByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2"));
+      expect(onFocusedChange).toHaveBeenLastCalledWith(true);
 
-      // Clicking focus button brings LP 1 back to foreground and squeezes NowPlayingBar away
-      await user.click(within(stageBar).getByTestId("now-playing-focus-btn"));
-      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
-      expect(
-        screen.getByTestId("now-playing-bar-stage").closest(".now-playing-collapse"),
-      ).toHaveAttribute("data-state", "exiting");
-      await waitFor(() =>
-        expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument(),
-      );
+      // Switch to Manage & Ledger tab -> focused flag becomes false; incrementing seq returns to Overview + focuses LP 1
+      await user.click(screen.getByRole("button", { name: /Put Disc Back/i }));
+      await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+      await waitFor(() => expect(onFocusedChange).toHaveBeenLastCalledWith(false));
+
+      rerender(renderPage(2));
+      await waitFor(() => expect(screen.getByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2"));
+      expect(onFocusedChange).toHaveBeenLastCalledWith(true);
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();
@@ -2875,19 +2872,31 @@ describe("ReleaseDetailPage", () => {
       const panelAgain = screen.getByTestId("disc-focus-panel");
       fireEvent.click(within(panelAgain).getByRole("button", { name: "Put Disc Back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
-      const stageBar = screen.getByTestId("now-playing-bar-stage");
-      expect(stageBar).toHaveTextContent("A1 · Dawn");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-swatch-idx="0"]')).toHaveAttribute(
+        "data-swatch-playing",
+        "playing",
+      );
 
       act(() => {
         audio.emit("ended");
       });
+      expect(audio.src).toContain("/a3.m4a");
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("A3 · Morning");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-swatch-idx="0"]')).toHaveAttribute(
+        "data-swatch-playing",
+        "paused",
+      );
 
       // Inspect LP 2 while LP 1 plays -> advancing to B1 must NOT hijack LP 2 focus
       act(() => {
         vi.advanceTimersByTime(500);
       });
+      expect(container.querySelector('[data-swatch-idx="0"]')).toHaveAttribute(
+        "data-swatch-playing",
+        "playing",
+      );
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="1"]')!);
       const inspectingLp2 = screen.getByTestId("disc-focus-panel");
       expect(inspectingLp2).toHaveTextContent("LP 2 of 2");
@@ -2895,9 +2904,9 @@ describe("ReleaseDetailPage", () => {
         audio.emit("ended");
       });
       expect(inspectingLp2).toHaveTextContent("LP 2 of 2");
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("B1 · Noon");
+      expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
-      // Now advancing from B1 onto C1 (the LP user is already inspecting) squeezes NowPlayingBar away
+      // Now advancing from B1 onto C1 (the LP user is already inspecting) moves spinning indicator to LP 2
       act(() => {
         vi.advanceTimersByTime(500);
       });
@@ -2905,9 +2914,18 @@ describe("ReleaseDetailPage", () => {
         audio.emit("ended");
       });
       expect(inspectingLp2).toHaveTextContent("LP 2 of 2");
-      expect(
-        screen.getByTestId("now-playing-bar-stage").closest(".now-playing-collapse"),
-      ).toHaveAttribute("data-state", "exiting");
+      expect(audio.src).toContain("/c1.m4a");
+      expect(container.querySelector('[data-swatch-idx="1"]')).toHaveAttribute(
+        "data-swatch-playing",
+        "paused",
+      );
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(container.querySelector('[data-swatch-idx="1"]')).toHaveAttribute(
+        "data-swatch-playing",
+        "playing",
+      );
     } finally {
       vi.useRealTimers();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
@@ -3031,18 +3049,18 @@ describe("ReleaseDetailPage", () => {
       ).toHaveAttribute("data-disc-face", "back");
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
 
-      // Put Disc Back reveals NowPlayingBar and never re-triggers auto-focus
+      // Put Disc Back never renders NowPlayingBar and never re-triggers auto-focus
       await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
       await waitFor(() =>
         expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
       );
-      expect(await screen.findByTestId("now-playing-bar-stage")).toHaveTextContent("B1 · Nocturne");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
 
       await act(async () => {
         await new Promise((r) => window.setTimeout(r, 900));
       });
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
-      expect(screen.getByTestId("now-playing-bar-stage")).toHaveTextContent("B1 · Nocturne");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();
