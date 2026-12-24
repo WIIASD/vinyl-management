@@ -129,6 +129,9 @@ export function ShowcaseApp() {
   const globalPreview = useGlobalTrackPreview();
   const globalPreviewMetaRef = useRef(globalPreview.meta);
   globalPreviewMetaRef.current = globalPreview.meta;
+  const globalPreviewPlayingKeyRef = useRef(globalPreview.preview.playingKey);
+  globalPreviewPlayingKeyRef.current = globalPreview.preview.playingKey;
+  const showFloatingVinylPuckRef = useRef(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const overlayScrollRef = useRef<HTMLDivElement>(null);
@@ -227,6 +230,16 @@ export function ShowcaseApp() {
       const origin = pendingOriginRef.current;
       pendingOriginRef.current = null;
       const isAlreadyOpen = selectedReleaseIdRef.current !== null;
+      if (
+        showFloatingVinylPuckRef.current &&
+        globalPreviewMetaRef.current?.releaseId === releaseId &&
+        globalPreviewPlayingKeyRef.current !== null &&
+        !prefersReducedMotion()
+      ) {
+        globalPreview.startFloatingToDetail?.(releaseId);
+      } else if (globalPreviewMetaRef.current?.releaseId !== releaseId) {
+        globalPreview.endFloatingToDetail?.();
+      }
       setTransitionOrigin(
         !isAlreadyOpen && origin && origin.releaseId === releaseId ? origin : null,
       );
@@ -234,11 +247,12 @@ export function ShowcaseApp() {
       setOverlayState(isAlreadyOpen ? "open" : "opening");
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently],
+    [setHashSilently, globalPreview.startFloatingToDetail, globalPreview.endFloatingToDetail],
   );
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
+    globalPreview.endFloatingToDetail?.();
     if (
       globalPreviewMetaRef.current !== null &&
       selectedReleaseIdRef.current === globalPreviewMetaRef.current.releaseId &&
@@ -252,7 +266,11 @@ export function ShowcaseApp() {
     }
     setOverlayState("closing");
     setHashSilently("#/");
-  }, [setHashSilently, globalPreview.captureDetailToFloating]);
+  }, [
+    setHashSilently,
+    globalPreview.captureDetailToFloating,
+    globalPreview.endFloatingToDetail,
+  ]);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -276,6 +294,16 @@ export function ShowcaseApp() {
       setTransitionOrigin(null);
       const nextId = parseReleaseHash();
       if (nextId !== null) {
+        if (
+          showFloatingVinylPuckRef.current &&
+          globalPreviewMetaRef.current?.releaseId === nextId &&
+          globalPreviewPlayingKeyRef.current !== null &&
+          !prefersReducedMotion()
+        ) {
+          globalPreview.startFloatingToDetail?.(nextId);
+        } else if (globalPreviewMetaRef.current?.releaseId !== nextId) {
+          globalPreview.endFloatingToDetail?.();
+        }
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
         setSelectedReleaseId(nextId);
         return;
@@ -288,7 +316,7 @@ export function ShowcaseApp() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [globalPreview.startFloatingToDetail, globalPreview.endFloatingToDetail]);
 
   const cancelActiveShelfTransition = useCallback((unlock = true) => {
     transitionSeqRef.current += 1;
@@ -672,6 +700,12 @@ export function ShowcaseApp() {
     globalPreview.meta !== null &&
       globalPreview.preview.playingKey !== null &&
       !isViewingPlayingAlbum,
+  );
+  showFloatingVinylPuckRef.current = showFloatingVinylPuck;
+  const returningPuckToDetail = Boolean(
+    globalPreview.returningToReleaseId !== null &&
+      globalPreview.returningToReleaseId === globalPreview.meta?.releaseId &&
+      isViewingPlayingAlbum,
   );
   const selectCls =
     "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
@@ -1363,6 +1397,8 @@ export function ShowcaseApp() {
           preview={globalPreview.preview}
           onDismiss={globalPreview.clear}
           consumeHandoff={globalPreview.consumeDetailToFloating}
+          returningToDetail={returningPuckToDetail}
+          onReturnComplete={globalPreview.endFloatingToDetail}
         />
 
         <button

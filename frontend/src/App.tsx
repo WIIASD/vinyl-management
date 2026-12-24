@@ -160,6 +160,9 @@ export function App() {
   const clearGlobalPreview = globalPreview.clear;
   const globalPreviewMetaRef = useRef(globalPreview.meta);
   globalPreviewMetaRef.current = globalPreview.meta;
+  const globalPreviewPlayingKeyRef = useRef(globalPreview.preview.playingKey);
+  globalPreviewPlayingKeyRef.current = globalPreview.preview.playingKey;
+  const showFloatingVinylPuckRef = useRef(false);
   const overlayStateRef = useRef(overlayState);
   overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
@@ -262,6 +265,7 @@ export function App() {
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
+    globalPreview.endFloatingToDetail?.();
     if (
       globalPreviewMetaRef.current !== null &&
       selectedReleaseIdRef.current === globalPreviewMetaRef.current.releaseId &&
@@ -282,7 +286,13 @@ export function App() {
           ? `#/purchases/${purchasesSubTab}`
           : "#/";
     setHashSilently(targetPath);
-  }, [returnTab, purchasesSubTab, setHashSilently, globalPreview.captureDetailToFloating]);
+  }, [
+    returnTab,
+    purchasesSubTab,
+    setHashSilently,
+    globalPreview.captureDetailToFloating,
+    globalPreview.endFloatingToDetail,
+  ]);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -312,6 +322,16 @@ export function App() {
 
       const next = parseHashRoute();
       if (next.releaseId !== null) {
+        if (
+          showFloatingVinylPuckRef.current &&
+          globalPreviewMetaRef.current?.releaseId === next.releaseId &&
+          globalPreviewPlayingKeyRef.current !== null &&
+          !prefersReducedMotion()
+        ) {
+          globalPreview.startFloatingToDetail?.(next.releaseId);
+        } else if (globalPreviewMetaRef.current?.releaseId !== next.releaseId) {
+          globalPreview.endFloatingToDetail?.();
+        }
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
         setSelectedReleaseId(next.releaseId);
         return;
@@ -349,7 +369,13 @@ export function App() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [purchasesSubTab, updatePeerTabDirection, cancelPageTransition]);
+  }, [
+    purchasesSubTab,
+    updatePeerTabDirection,
+    cancelPageTransition,
+    globalPreview.startFloatingToDetail,
+    globalPreview.endFloatingToDetail,
+  ]);
 
   useLayoutEffect(() => {
     if (pendingPageTransitionRef.current && pageStageRef.current && pageBodyRef.current) {
@@ -414,6 +440,16 @@ export function App() {
       const pending = pendingOriginRef.current;
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
+      if (
+        showFloatingVinylPuckRef.current &&
+        globalPreviewMetaRef.current?.releaseId === releaseId &&
+        globalPreviewPlayingKeyRef.current !== null &&
+        !prefersReducedMotion()
+      ) {
+        globalPreview.startFloatingToDetail?.(releaseId);
+      } else if (globalPreviewMetaRef.current?.releaseId !== releaseId) {
+        globalPreview.endFloatingToDetail?.();
+      }
       if (selectedReleaseIdRef.current === null) {
         const resolvedReturn =
           fromTab ?? (activeTabRef.current === "stats" || activeTabRef.current === "purchases" ? activeTabRef.current : "collection");
@@ -425,7 +461,7 @@ export function App() {
       setHashSilently(`#/release/${releaseId}`);
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently],
+    [setHashSilently, globalPreview.startFloatingToDetail, globalPreview.endFloatingToDetail],
   );
 
   const selectedSummary = useMemo(
@@ -778,6 +814,12 @@ export function App() {
       globalPreview.preview.playingKey !== null &&
       !isViewingPlayingAlbum,
   );
+  showFloatingVinylPuckRef.current = showFloatingVinylPuck;
+  const returningPuckToDetail = Boolean(
+    globalPreview.returningToReleaseId !== null &&
+      globalPreview.returningToReleaseId === globalPreview.meta?.releaseId &&
+      isViewingPlayingAlbum,
+  );
 
   const releaseOverlay =
     selectedReleaseId !== null ? (
@@ -921,6 +963,8 @@ export function App() {
       preview={globalPreview.preview}
       onDismiss={globalPreview.clear}
       consumeHandoff={globalPreview.consumeDetailToFloating}
+      returningToDetail={returningPuckToDetail}
+      onReturnComplete={globalPreview.endFloatingToDetail}
     />
     {restockToasts.length > 0 && (
       <div

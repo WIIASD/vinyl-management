@@ -1008,4 +1008,148 @@ describe("ShowcaseApp", () => {
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
+
+  it("runs reverse puck-to-NowPlayingBar handoff when returning to the playing album and settles with zero stuck puck", async () => {
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        MockAudio.instances.push(this);
+      }
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      emit(evt: string) {
+        for (const cb of this.listeners[evt] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const originalInnerWidth = window.innerWidth;
+    const originalAnimate = Element.prototype.animate;
+    const originalGetRect = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const animFinishers: Array<() => void> = [];
+    Element.prototype.animate = vi.fn(() => {
+      let cb: (() => void) | null = null;
+      const anim = {
+        cancel: vi.fn(),
+        finished: Promise.resolve(),
+        set onfinish(fn: (() => void) | null) {
+          cb = fn;
+          if (fn) animFinishers.push(fn);
+        },
+        get onfinish() {
+          return cb;
+        },
+      };
+      return anim as unknown as Animation;
+    }) as unknown as typeof Element.prototype.animate;
+
+    HTMLElement.prototype.getBoundingClientRect = vi.fn(function (this: HTMLElement) {
+      if (this.getAttribute("data-testid") === "floating-vinyl-puck") {
+        return makeRect(1198, 818, 54, 54);
+      }
+      if (this.getAttribute("data-now-playing-mini-disc") === "true") {
+        return makeRect(120, 480, 34, 34);
+      }
+      return makeRect(80, 100, 200, 200);
+    });
+
+    const user = userEvent.setup();
+    try {
+      render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      // Open Album A and start playing LP 1
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Lumiere" }));
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+
+      // Close back to Collection -> FloatingVinylPuck appears
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      expect(await screen.findByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-state",
+        "open",
+      );
+
+      // Navigate back into playing Album A -> reverse puck flight & strip dock-in unfurl
+      await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+      expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+      const returningPuck = screen.getByTestId("floating-vinyl-puck");
+      expect(returningPuck).toHaveAttribute("data-state", "returning");
+      expect(returningPuck).toHaveAttribute("data-handoff", "reverse");
+      const stageBar = screen.getByTestId("now-playing-bar-stage");
+      expect(stageBar.closest(".now-playing-collapse")).toHaveAttribute(
+        "data-handoff-receiving",
+        "true",
+      );
+      expect(stageBar.parentElement).toHaveClass("now-playing-dock-in");
+
+      // Wait for safety timer / animation finish to settle cleanly with zero stuck puck
+      await waitFor(
+        () => expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+        { timeout: 1500 },
+      );
+      expect(stageBar.closest(".now-playing-collapse")).toHaveAttribute("data-state", "open");
+      expect(stageBar.closest(".now-playing-collapse")).not.toHaveAttribute(
+        "data-handoff-receiving",
+      );
+      expect(stageBar.parentElement).not.toHaveClass("now-playing-dock-in");
+      expect(stageBar.parentElement).not.toHaveClass("now-playing-pop-in");
+      const realErrors = consoleErrorSpy.mock.calls.filter(
+        (args) => !String(args[0] ?? "").includes("HTMLCanvasElement.prototype.getContext"),
+      );
+      expect(realErrors).toEqual([]);
+    } finally {
+      Element.prototype.animate = originalAnimate;
+      HTMLElement.prototype.getBoundingClientRect = originalGetRect;
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
 });

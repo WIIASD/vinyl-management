@@ -13,7 +13,50 @@ const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function clampScale(value: number): number {
   if (!Number.isFinite(value)) return 1;
-  return Math.max(0.65, Math.min(1.55, value));
+  return Math.max(0.55, Math.min(1.55, value));
+}
+
+function isNearViewport(r: DOMRect): boolean {
+  const vh = typeof window !== "undefined" ? window.innerHeight || 900 : 900;
+  return r.width > 0 && r.height > 0 && r.top < vh + 120 && r.bottom > -120;
+}
+
+function unrotatedRect(el: HTMLElement, r: DOMRect): { left: number; top: number; width: number; height: number } {
+  const width = el.offsetWidth > 0 ? el.offsetWidth : r.width;
+  const height = el.offsetHeight > 0 ? el.offsetHeight : r.height;
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  return { left: cx - width / 2, top: cy - height / 2, width, height };
+}
+
+export function findDetailReturnTargetRect(
+  discIdx?: number,
+): { left: number; top: number; width: number; height: number } | null {
+  if (typeof document === "undefined") return null;
+
+  const miniDiscEls = document.querySelectorAll<HTMLElement>(
+    '[data-testid="layout-overlay-scroll"] [data-now-playing-mini-disc="true"]',
+  );
+  for (const el of miniDiscEls) {
+    const r = el.getBoundingClientRect();
+    if (isNearViewport(r)) {
+      return unrotatedRect(el, r);
+    }
+  }
+
+  if (discIdx !== undefined && discIdx >= 0) {
+    const discSurface = document.querySelector<HTMLElement>(
+      `[data-testid="layout-overlay-scroll"] [data-disc-idx="${discIdx}"] .vinyl-disc-surface`,
+    );
+    if (discSurface) {
+      const r = discSurface.getBoundingClientRect();
+      if (isNearViewport(r)) {
+        return unrotatedRect(discSurface, r);
+      }
+    }
+  }
+
+  return null;
 }
 
 export function capturePlayingDiscCircleRect(
@@ -79,6 +122,8 @@ export interface FloatingVinylPuckProps {
   preview: TrackPreviewState;
   onDismiss: () => void;
   consumeHandoff?: () => NowPlayingHandoff | null;
+  returningToDetail?: boolean;
+  onReturnComplete?: () => void;
 }
 
 export function FloatingVinylPuck({
@@ -87,10 +132,13 @@ export function FloatingVinylPuck({
   preview,
   onDismiss,
   consumeHandoff,
+  returningToDetail = false,
+  onReturnComplete,
 }: FloatingVinylPuckProps) {
-  const { mounted, exiting } = useAnimatedMount(open, 250);
+  const activeReturn = Boolean(!open && returningToDetail && !prefersReducedMotion());
+  const { mounted, exiting: standardExiting } = useAnimatedMount(open, activeReturn ? 0 : 250);
   const lastMetaRef = useRef<NowPlayingMeta | null>(null);
-  if (open && meta) {
+  if ((open || activeReturn) && meta) {
     lastMetaRef.current = meta;
   }
   const liveShowDismiss = open && !preview.isPlaying && !preview.isLoading;
@@ -98,10 +146,10 @@ export function FloatingVinylPuck({
   if (open) {
     lastShowDismissRef.current = liveShowDismiss;
   }
-  const showDismiss = open ? liveShowDismiss : lastShowDismissRef.current;
+  const showDismiss = open ? liveShowDismiss : activeReturn ? false : lastShowDismissRef.current;
 
-  const activeMeta = open && meta ? meta : lastMetaRef.current;
-  const isRendered = Boolean(mounted && activeMeta);
+  const activeMeta = (open || activeReturn) && meta ? meta : lastMetaRef.current;
+  const isRendered = Boolean((mounted || activeReturn) && activeMeta);
 
   const animRef = useRef<HTMLDivElement>(null);
   const handoffAnimRef = useRef<Animation | null>(null);
@@ -109,6 +157,10 @@ export function FloatingVinylPuck({
   const wasOpenRef = useRef(false);
   const consumeHandoffRef = useRef(consumeHandoff);
   consumeHandoffRef.current = consumeHandoff;
+  const onReturnCompleteRef = useRef(onReturnComplete);
+  onReturnCompleteRef.current = onReturnComplete;
+  const activeDiscIdxRef = useRef<number | undefined>(activeMeta?.discIdx);
+  activeDiscIdxRef.current = activeMeta?.discIdx;
 
   useEffect(
     () => () => {
@@ -177,11 +229,111 @@ export function FloatingVinylPuck({
     if (!open) {
       wasOpenRef.current = false;
     }
-    if (exiting) {
+    if (standardExiting) {
       handoffAnimRef.current?.cancel();
       handoffAnimRef.current = null;
     }
-  }, [isRendered, open, exiting]);
+  }, [isRendered, open, standardExiting]);
+
+  useLayoutEffect(() => {
+    if (!activeReturn || !isRendered) return;
+    const el = animRef.current;
+    handoffAnimRef.current?.cancel();
+    handoffAnimRef.current = null;
+
+    if (!el || typeof el.animate !== "function") {
+      onReturnCompleteRef.current?.();
+      return;
+    }
+
+    el.classList.remove("floating-puck-pop-in", "floating-puck-slide-out");
+    el.style.transform = "translate3d(0, 0, 0)";
+
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    const discIdx = activeDiscIdxRef.current;
+
+    const launchFlight = (attempt: number) => {
+      if (cancelled) return;
+      const node = animRef.current;
+      if (!node) {
+        onReturnCompleteRef.current?.();
+        return;
+      }
+      const toRect = findDetailReturnTargetRect(discIdx);
+      if (!toRect) {
+        if (attempt < 2) {
+          raf2 = window.requestAnimationFrame(() => launchFlight(attempt + 1));
+          return;
+        }
+        onReturnCompleteRef.current?.();
+        return;
+      }
+      const fromRect = node.getBoundingClientRect();
+      if (
+        fromRect.width <= 0 ||
+        fromRect.height <= 0 ||
+        typeof node.animate !== "function"
+      ) {
+        onReturnCompleteRef.current?.();
+        return;
+      }
+      const dx = toRect.left + toRect.width / 2 - (fromRect.left + fromRect.width / 2);
+      const dy = toRect.top + toRect.height / 2 - (fromRect.top + fromRect.height / 2);
+      const scale = clampScale(toRect.width / fromRect.width);
+      node.style.transform = "";
+      handoffAnimRef.current?.cancel();
+      handoffAnimRef.current = null;
+      const anim = node.animate(
+        [
+          {
+            transform: "translate3d(0, 0, 0) scale(1)",
+            opacity: 1,
+            offset: 0,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          },
+          {
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`,
+            opacity: 1,
+            offset: 0.82,
+            easing: "linear",
+          },
+          {
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`,
+            opacity: 0,
+            offset: 1,
+          },
+        ],
+        {
+          duration: 380,
+          easing: "linear",
+          fill: "forwards",
+        },
+      );
+      handoffAnimRef.current = anim;
+      anim.onfinish = () => {
+        if (handoffAnimRef.current === anim) {
+          handoffAnimRef.current = null;
+        }
+        anim.cancel();
+        if (!cancelled) {
+          onReturnCompleteRef.current?.();
+        }
+      };
+    };
+
+    raf1 = window.requestAnimationFrame(() => launchFlight(0));
+
+    return () => {
+      cancelled = true;
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      el.style.transform = "";
+      handoffAnimRef.current?.cancel();
+      handoffAnimRef.current = null;
+    };
+  }, [activeReturn, isRendered]);
 
   if (!isRendered || !activeMeta) {
     return null;
@@ -193,11 +345,13 @@ export function FloatingVinylPuck({
     1,
     Math.max(0, Number.isFinite(preview.progress) ? preview.progress : 0),
   );
-  const animClass = exiting
-    ? "floating-puck-slide-out"
-    : usedHandoff
-      ? ""
-      : "floating-puck-pop-in";
+  const animClass = activeReturn
+    ? ""
+    : standardExiting
+      ? "floating-puck-slide-out"
+      : usedHandoff
+        ? ""
+        : "floating-puck-pop-in";
 
   return (
     <div className="pointer-events-none fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-4 z-[28] sm:bottom-7 sm:right-7">
@@ -207,10 +361,10 @@ export function FloatingVinylPuck({
         data-playing-release={activeMeta.releaseId}
         data-playing-disc={activeMeta.discIdx}
         data-puck-state={preview.isPlaying ? "playing" : "paused"}
-        data-state={exiting ? "exiting" : "open"}
-        data-handoff={usedHandoff ? "true" : undefined}
+        data-state={activeReturn ? "returning" : standardExiting ? "exiting" : "open"}
+        data-handoff={activeReturn ? "reverse" : usedHandoff ? "true" : undefined}
         style={{ ["--puck-accent" as string]: activeMeta.accentColor || "#d6a054" }}
-        className={`pointer-events-auto relative inline-flex ${animClass}`.trim()}
+        className={`${activeReturn ? "pointer-events-none" : "pointer-events-auto"} relative inline-flex ${animClass}`.trim()}
       >
         <button
           type="button"

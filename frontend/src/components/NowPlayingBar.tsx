@@ -155,6 +155,7 @@ export function NowPlayingBar({
 export interface NowPlayingSlotProps {
   open: boolean;
   skipExit?: boolean;
+  receivingHandoff?: boolean;
   barProps: NowPlayingBarProps | null;
   className?: string;
 }
@@ -162,6 +163,7 @@ export interface NowPlayingSlotProps {
 export function NowPlayingSlot({
   open,
   skipExit = false,
+  receivingHandoff = false,
   barProps,
   className = "",
 }: NowPlayingSlotProps) {
@@ -176,19 +178,30 @@ export function NowPlayingSlot({
   const isRendered = !((!open && skipExit) || !mounted || !activeBarProps);
   const variant = activeBarProps?.variant ?? "stage";
   const isFromBottom = variant === "sheet";
+  const isDocking = Boolean(receivingHandoff && open && !exiting && !prefersReducedMotion());
 
   const [collapseOpen, setCollapseOpen] = useState(false);
+  const [usedDockHandoff, setUsedDockHandoff] = useState(() =>
+    Boolean(open && receivingHandoff && !prefersReducedMotion()),
+  );
   const wasRenderedRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!isRendered) {
       wasRenderedRef.current = false;
       setCollapseOpen(false);
+      setUsedDockHandoff(false);
       return;
     }
 
     if (!wasRenderedRef.current && open) {
       wasRenderedRef.current = true;
+      if (receivingHandoff && !prefersReducedMotion()) {
+        setUsedDockHandoff(true);
+        setCollapseOpen(true);
+        return;
+      }
+      setUsedDockHandoff(false);
       if (prefersReducedMotion()) {
         setCollapseOpen(true);
         return;
@@ -199,22 +212,31 @@ export function NowPlayingSlot({
       });
       return () => window.cancelAnimationFrame(rafId);
     }
-  }, [isRendered, open]);
+
+    if (receivingHandoff && open && !prefersReducedMotion()) {
+      setUsedDockHandoff(true);
+    }
+  }, [isRendered, open, receivingHandoff]);
 
   if (!isRendered || !activeBarProps) {
     return null;
   }
 
-  const slotState = exiting ? "exiting" : collapseOpen ? "open" : "entering";
+  const slotState = exiting ? "exiting" : collapseOpen || isDocking ? "open" : "entering";
   const animClass = exiting
     ? isFromBottom
       ? "now-playing-squeeze-out from-bottom"
       : "now-playing-squeeze-out"
-    : "now-playing-pop-in";
+    : isDocking
+      ? "now-playing-dock-in"
+      : usedDockHandoff
+        ? ""
+        : "now-playing-pop-in";
 
   return (
     <div
       data-state={slotState}
+      data-handoff-receiving={isDocking ? "true" : undefined}
       className={`now-playing-collapse ${className}`.trim()}
     >
       <div className="now-playing-collapse-inner">
