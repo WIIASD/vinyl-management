@@ -224,6 +224,7 @@ def test_showcase_exporter_syncs_and_prunes_stale_files(tmp_path: Path) -> None:
     assert status["bundle_synced"] is True
     assert status["record_count"] == 2
     assert status["cover_count"] == 1
+    assert status["stub_count"] == 2
     assert status["last_error"] is None
 
     assert (export_dir / "index.html").is_file()
@@ -246,6 +247,123 @@ def test_showcase_exporter_syncs_and_prunes_stale_files(tmp_path: Path) -> None:
     assert bad_payload["github_url"] is None
 
 
+def test_showcase_release_stubs_with_public_url_and_pruning(tmp_path: Path) -> None:
+    store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
+    store.replace_release_track_previews(
+        101,
+        {"status": "matched", "total_tracks": 2, "matched_tracks": 1},
+        [
+            {
+                "track_index": 0,
+                "position": "A1",
+                "track_title": "Opening",
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+            }
+        ],
+    )
+    stale_dir = export_dir / "release" / "999"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / "index.html").write_text("stale", "utf-8")
+    stray_file = export_dir / "release" / "old.txt"
+    stray_file.write_text("stale", "utf-8")
+
+    exporter = ShowcaseExporter(
+        store,
+        covers_dir=covers_dir,
+        dist_dir=dist_dir,
+        export_dir=export_dir,
+        title="Public Shelf",
+        public_url="https://showcase.example.com/",
+    )
+    status = exporter.export_now()
+    assert status["stub_count"] == 2
+    assert not stale_dir.exists()
+    assert not stray_file.exists()
+
+    stub_101 = (export_dir / "release" / "101" / "index.html").read_text("utf-8")
+    stub_202 = (export_dir / "release" / "202" / "index.html").read_text("utf-8")
+
+    assert 'property="og:title" content="Zebra Soundtrack — Composer A"' in stub_101
+    assert "2×LP · 2024 · Zebra Series · Video Game Music · 2 tracks · 30s previews" in stub_101
+    assert (
+        'property="og:image" content="https://showcase.example.com/covers/101.jpg?v=' in stub_101
+    )
+    assert 'name="twitter:card" content="summary_large_image"' in stub_101
+    assert (
+        'name="twitter:image" content="https://showcase.example.com/covers/101.jpg?v=' in stub_101
+    )
+    assert 'property="og:url" content="https://showcase.example.com/release/101/"' in stub_101
+    assert 'rel="canonical" href="https://showcase.example.com/release/101/"' in stub_101
+    assert 'name="theme-color" content="#274e6c"' in stub_101
+    assert 'content="0;url=../../#/release/101"' in stub_101
+    assert '#/release/101' in stub_101
+
+    assert 'property="og:title" content="Alpha Score — Composer B"' in stub_202
+    assert 'property="og:image" content="https://example.invalid/discogs-202.jpg"' in stub_202
+    assert 'property="og:url" content="https://showcase.example.com/release/202/"' in stub_202
+    assert 'name="theme-color" content="#171411"' in stub_202
+    assert "LP · 2021 · Soundtrack · 1 track" in stub_202
+    assert "30s previews" not in stub_202
+
+    for stub_html in (stub_101, stub_202):
+        assert "/api/" not in stub_html
+        for canary in (
+            "987.65",
+            "123.45",
+            "CANARY_",
+            "canary_receipt.pdf",
+            "2026-06-06",
+        ):
+            assert canary not in stub_html
+
+    # Relative fallback when public_url is None and safe escaping on hostile metadata
+    store.upsert_releases_bulk(
+        [
+            {
+                "instance_id": 1003,
+                "release_id": 303,
+                "folder_id": 7,
+                "date_added": "2026-06-06T00:00:00Z",
+                "title": 'Evil <script>"& Album',
+                "artists": ["Various"],
+                "year": 2023,
+                "genres": [],
+                "styles": [],
+                "labels": [],
+                "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+                "cover_image": None,
+                "thumb": None,
+                "tracklist": [],
+                "videos": [],
+            }
+        ]
+    )
+    rel_exporter = ShowcaseExporter(
+        store,
+        covers_dir=covers_dir,
+        dist_dir=dist_dir,
+        export_dir=export_dir,
+        title='Shelf "<&"',
+        public_url="javascript:alert(1)",
+    )
+    rel_status = rel_exporter.export_now()
+    assert rel_status["stub_count"] == 3
+
+    rel_101 = (export_dir / "release" / "101" / "index.html").read_text("utf-8")
+    assert 'property="og:image" content="/covers/101.jpg?v=' in rel_101
+    assert 'property="og:url"' not in rel_101
+    assert 'rel="canonical"' not in rel_101
+
+    rel_303 = (export_dir / "release" / "303" / "index.html").read_text("utf-8")
+    assert "<script>alert" not in rel_303
+    assert "&lt;script&gt;&quot;&amp; Album" in rel_303
+    assert 'property="og:site_name" content="Shelf &quot;&lt;&amp;&quot;"' in rel_303
+    assert 'property="og:title" content="Evil &lt;script&gt;&quot;&amp; Album"' in rel_303
+    assert 'name="twitter:card" content="summary"' in rel_303
+    assert 'property="og:image"' not in rel_303
+    assert "/api/" not in rel_303
+
+
 def test_showcase_api_endpoints(tmp_path: Path) -> None:
     store, _, dist_dir, export_dir = _seed_store(tmp_path)
     settings = Settings(
@@ -260,6 +378,7 @@ def test_showcase_api_endpoints(tmp_path: Path) -> None:
         showcase_dist_dir=dist_dir,
         showcase_export_dir=export_dir,
         showcase_title="Public Shelf",
+        showcase_public_url="https://showcase.example.com",
     )
     app = create_app(settings=settings, store=store)
     with TestClient(app) as client:
@@ -268,6 +387,7 @@ def test_showcase_api_endpoints(tmp_path: Path) -> None:
         body = st.json()
         assert body["enabled"] is True
         assert body["record_count"] == 2
+        assert body["stub_count"] == 2
         assert body["bundle_synced"] is True
         assert "showcase-site" not in json.dumps(body)
 

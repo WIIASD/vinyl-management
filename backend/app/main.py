@@ -67,6 +67,7 @@ def create_app(
         export_dir=resolved_settings.showcase_export_dir,
         title=resolved_settings.showcase_title,
         github_url=resolved_settings.showcase_github_url,
+        public_url=resolved_settings.showcase_public_url,
     )
     resolved_llm = llm_client or LLMClient(
         resolved_settings.llm_api_key,

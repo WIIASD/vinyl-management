@@ -60,6 +60,7 @@ export interface ShowcaseStatusResponse {
   bundle_synced: boolean;
   record_count: number;
   cover_count: number;
+  stub_count?: number;
   last_exported_at: string | null;
   last_error: string | null;
 }

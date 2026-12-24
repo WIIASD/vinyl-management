@@ -141,6 +141,7 @@ class Settings:
     showcase_export_dir: Path | None = None
     showcase_title: str = "Vinyl Archive"
     showcase_github_url: str | None = None
+    showcase_public_url: str | None = None
 
     @property
     def llm_configured(self) -> bool:
@@ -248,6 +249,8 @@ def load_settings() -> Settings:
     showcase_export_dir = Path(showcase_export_raw) if showcase_export_raw else None
     showcase_title = os.environ.get("SHOWCASE_TITLE", "").strip() or "Vinyl Archive"
     showcase_github_url = _sanitize_http_url(os.environ.get("SHOWCASE_GITHUB_URL"))
+    raw_showcase_public_url = _sanitize_http_url(os.environ.get("SHOWCASE_PUBLIC_URL"))
+    showcase_public_url = raw_showcase_public_url.rstrip("/") if raw_showcase_public_url else None
 
     return Settings(
         data_dir=data_dir,
@@ -280,4 +283,5 @@ def load_settings() -> Settings:
         showcase_export_dir=showcase_export_dir,
         showcase_title=showcase_title,
         showcase_github_url=showcase_github_url,
+        showcase_public_url=showcase_public_url,
     )
