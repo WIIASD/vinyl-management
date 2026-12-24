@@ -12,6 +12,7 @@ from app.models import (
     PreviewSongSearchResponse,
     PreviewStatusResponse,
     PreviewStorefront,
+    PreviewUpgradeExtendedResponse,
     ResolvePreviewResponse,
     SetExternalLinkInput,
     SetTrackPreviewInput,
@@ -77,6 +78,22 @@ async def backfill_preview_matched_artists(request: Request) -> dict[str, int]:
         return await request.app.state.preview_service.backfill_matched_artists()
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"iTunes lookup failed: {exc}") from exc
+
+
+@router.post("/upgrade-extended", response_model=PreviewUpgradeExtendedResponse)
+async def upgrade_extended_previews(
+    request: Request,
+    release_id: int | None = Query(default=None),
+) -> PreviewUpgradeExtendedResponse:
+    try:
+        result = await request.app.state.preview_service.upgrade_extended_previews(
+            release_id=release_id
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"iTunes lookup failed: {exc}") from exc
+    return PreviewUpgradeExtendedResponse(**result)
 
 
 @router.get("/ai-assist/status", response_model=AIAssistProgress)

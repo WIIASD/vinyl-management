@@ -125,8 +125,8 @@ export function TracklistView({
                 isError
                   ? "Preview unavailable"
                   : isPlaying
-                    ? "Pause 30s preview"
-                    : "Play 30s preview"
+                    ? "Pause preview"
+                    : "Play preview"
               }
               onClick={() => {
                 const startingPlayback = !isPlaying;

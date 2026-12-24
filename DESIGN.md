@@ -111,7 +111,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 
 ---
 
-## 6. Gatefold Vinyl Detail, Disc-Focused Mode & 30s Previews
+## 6. Gatefold Vinyl Detail, Disc-Focused Mode & Audio Previews
 
 - **4-layer album-world bloom:** Full-bleed CSS gradient built from the cover's extracted palette (edge vignette + left/right radial glows + deep linear base) blooming seamlessly past viewport edges.
 - **Desktop `47% / 53%` Gatefold:** Left vinyl stage stays pinned with `lg:sticky lg:top-8 lg:self-start` while the right editorial column scrolls naturally past a center hairline divider (`[data-testid="gatefold-divider"]`). The detail top action bar (`Back`, `< N / M >` + `Shuffle` random spin, showcase `Share` link copy, `Discogs`) scrolls naturally with the page rather than sticking.
@@ -129,8 +129,8 @@ Clicking a disc crescent, swatch chip, any `LP 1..N` pill (under the vinyl or in
   - **`ALL` header consistency (multi-LP only):** When `All` is selected inside Disc-Focused Mode, the focused disc remains pulled out while the header switches from the single-disc pressing label to album scope: desktop shows `All N LPs` + muted `Inspecting LP K` pill + album title `<h2>`; mobile shows `All N LPs · Inspecting LP K` + album title. Selecting an `LP` pill restores `LP K of N` + `Side …` + pressing label.
 - **Controls:** `Flip to Side …` is disabled while that disc is actively playing a preview (`"Pause preview before flipping disc"`). `Put Disc Back`, `← Full Album Overview` / `← Full Album Details`, or `Escape` tucks the disc back and restores Overview.
 
-### 30s Track Audio Previews
-- Subtle `30s Preview` mono eyebrow label when any track carries a preview URL.
+### Track Audio Previews
+- Subtle `Audio Preview` mono eyebrow label when any track carries a preview URL.
 - Circular `999px` play/pause/loading buttons (`24px`), active brass row highlight with `elapsed / total` timer and `1.5px` progress rule, and muted `aria-disabled` unavailable tracks with zero-blur callout (`Preview not available`).
 - Consistent fade envelopes (`420ms` fade-in, `280ms` pause fade-out, `260ms` track-switch fade-out, `320ms` stop/unmount fade-out, `1.2s` end-tail fade).
 - **Spin speed:** Only the actively playing disc spins fast (`playbackRate = 9.5` over `38s` → **`4s/rev`**); all idle discs spin gently at **`38s/rev`**. Clicking `Put Disc Back` keeps playback alive uninterrupted on the tucked playing disc (still spinning fast on its playing face).
@@ -167,7 +167,7 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 - **Portfolio (`StatsPage`):** Flat hairline KPI rule strip (`Releases`, `Cost Basis`, `Market Value`, `Net Return`), brass collection value curve, editorial return ledger + genre/retailer/year breakdowns.
 - **Purchases (`PurchasesPage`):** Hairline KPI strip, sliding brass underline sub-tabs (`Receipt Intake`, `Pre-Orders & Unassigned`, `Triage`). Dropzone & bundle match review cards sit on `#1d1915`; verified orders, pre-orders, and triage queues sit flat on hairline rows.
 - **Wantlist (`WantlistPage` + `WantlistDrawer`):** Clean editorial ledger (never on walnut planks), hairline KPI strip, quiet sage left-accented alert bar, sliding filter tabs (`All`, `Target Hits`, `Grails`, `In Stock`), and slide-over `#1d1915` Watch Drawer. Defaults to **restock-only alerts (`0 → 1+`)** (configurable in Settings via `wantlist_restock_only_alerts`) with live background polling, a zero-blur bottom-corner in-app toast stack (`z-[35]`), and opt-in browser Web Notifications (with a Test button). Uses **`Tracked Low` / `Tracked High`** terminology: badges and `new_low` alerts require `>= 2` priced observations and a real downward spread (`>= $2.00` or `>= 5%`), displaying range and `tracking_since` / observation-count context.
-- **Settings & Modals:** Flat hairline-ruled configuration sections including **Track Previews (30s iTunes)** curation and **Static Showcase Export** status/manual rebuild (when `SHOWCASE_EXPORT_DIR` is configured). Modals (`CoverAuditModal`, `CoverPickerModal`, `SeriesManagerModal`, `ReleasePickerModal`, `ConfirmDialog`) share `#1d1915` rectangular surfaces, `1px` borders, and brass primary CTAs.
+- **Settings & Modals:** Flat hairline-ruled configuration sections including **Track Previews (Apple Music)** curation and **Static Showcase Export** status/manual rebuild (when `SHOWCASE_EXPORT_DIR` is configured). Modals (`CoverAuditModal`, `CoverPickerModal`, `SeriesManagerModal`, `ReleasePickerModal`, `ConfirmDialog`) share `#1d1915` rectangular surfaces, `1px` borders, and brass primary CTAs.
 
 ---
 
@@ -178,5 +178,5 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 | **Top Bar Right** | Horizontal nav tabs + inline metrics + `Sync` button | `N Records · M LPs` + optional `GitHub` link |
 | **Shelf Caption** | `Format · Market Value` + Gain % (or `No Cost`) | `Format` + `Release Year` |
 | **Table Columns** | `Release \| Format \| Year \| Retailer \| Paid \| Market \| Delta \| Rating` | `Release \| Format \| Year \| Style \| Franchise` |
-| **Detail Right Column** | Overview, Tracklist, 30s Previews, Videos, Notes, Valuation, plus `Manage & Ledger` tab | Tracklist, 30s Previews, Videos, `Share` link copy (`release/<id>/`), and public pressing metadata only |
+| **Detail Right Column** | Overview, Tracklist, Audio Previews, Videos, Notes, Valuation, plus `Manage & Ledger` tab | Tracklist, Audio Previews, Videos, `Share` link copy (`release/<id>/`), and public pressing metadata only |
 | **Data & Network** | Live FastAPI backend + SQLite + Discogs/iTunes sync | Zero-API static bundle (`./data/collection.json`, `./covers/`, and `release/<id>/index.html` OG stubs); **0** `/api/` strings in `dist-showcase/assets/*.js` or `release/*/index.html`, and `TracklistView.tsx`, `NowPlayingBar.tsx`, `FloatingVinylPuck.tsx`, `useTrackPreviewAudio.ts`, `randomSpin.ts`, `ShowcaseApp.tsx`, and `ShowcaseReleaseDetail.tsx` never import `api.ts` |

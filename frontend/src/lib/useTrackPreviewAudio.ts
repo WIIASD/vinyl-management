@@ -194,6 +194,16 @@ export function formatPreviewTime(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
+export function isExtendedPreviewUrl(url: string | null | undefined): boolean {
+  const clean = (url || "").trim();
+  if (!clean.startsWith("https://")) return false;
+  try {
+    return new URL(clean).pathname.toLowerCase().endsWith(".ep.m4a");
+  } catch {
+    return false;
+  }
+}
+
 export function useTrackPreviewAudio(
   releaseKey: string | number,
   isClosing = false,
@@ -465,7 +475,7 @@ export function useTrackPreviewAudio(
       setPlayingKey(key);
       setPlayingTitle(title ?? null);
       setCurrentTime(0);
-      setDuration(30);
+      setDuration(isExtendedPreviewUrl(cleanUrl) ? 90 : 30);
       setErrorKey(null);
       setIsLoading(true);
       setIsPlaying(false);

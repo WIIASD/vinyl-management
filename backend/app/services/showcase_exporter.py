@@ -283,7 +283,7 @@ def _build_release_stub_html(
         for t in playable_tracks
     )
     if has_previews:
-        desc_parts.append("30s previews")
+        desc_parts.append("audio previews")
 
     og_desc = " · ".join(desc_parts)
 

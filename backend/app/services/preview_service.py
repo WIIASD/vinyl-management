@@ -214,7 +214,51 @@ _APPLE_URL_RE = re.compile(
     r"https?://(?:music|itunes)\.apple\.com/(?:([a-z]{2})/)?album/(?:[^/?#]+/)?(?:id)?(\d{6,13})",
     re.I,
 )
+_APPLE_SONG_URL_RE = re.compile(
+    r"https?://(?:music|itunes)\.apple\.com/(?:([a-z]{2})/)?song/(?:[^/?#]+/)?(?:id)?(\d{6,13})",
+    re.I,
+)
+_APPLE_ALBUM_SONG_URL_RE = re.compile(
+    r"https?://(?:music|itunes)\.apple\.com/(?:([a-z]{2})/)?album/[^?#]*[?&]i=(\d{6,13})",
+    re.I,
+)
 _BARE_COLLECTION_ID_RE = re.compile(r"^(?:id)?(\d{6,13})$", re.I)
+_VARIANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "instrumental",
+        re.compile(
+            r"(?<![a-z])(?:instrumental|off[\s_-]?vocal|karaoke)(?![a-z])"
+            r"|(?<![a-z])inst\.?(?=\s*[\)\]\-–—]|$)"
+            r"|オフボーカル|インストゥルメンタル",
+            re.I,
+        ),
+    ),
+    ("stripped", re.compile(r"(?<![a-z])stripped(?![a-z])", re.I)),
+    (
+        "acoustic",
+        re.compile(r"(?<![a-z])acoustic(?![a-z])|アコースティック", re.I),
+    ),
+    (
+        "remix",
+        re.compile(r"(?<![a-z])(?:remix|rmx)(?![a-z])|リミックス", re.I),
+    ),
+    (
+        "live",
+        re.compile(
+            r"[\(\[\-–—]\s*live\b|(?<![a-z])live\s+(?:ver(?:sion)?|recording|at)(?![a-z])",
+            re.I,
+        ),
+    ),
+    (
+        "edit",
+        re.compile(
+            r"(?<![a-z])(?:tv\s*size|short\s*ver(?:sion)?|movie\s*edit|radio\s*edit)(?![a-z])"
+            r"|tvサイズ|ショート",
+            re.I,
+        ),
+    ),
+    ("demo", re.compile(r"(?<![a-z])demo(?![a-z])", re.I)),
+)
 _STATUS_RANK = {
     "unmatched": 0,
     "partial": 1,
@@ -248,6 +292,88 @@ def _extract_itunes_collection_id(raw: str) -> tuple[int | None, str | None]:
         sf = sf_raw if sf_raw in _VALID_STOREFRONTS else None
         return int(url_match.group(2)), sf
     return None, None
+
+
+def _extract_itunes_song_id(raw: str) -> tuple[int | None, str | None]:
+    text = (raw or "").strip()
+    if not text:
+        return None, None
+    bare = _BARE_COLLECTION_ID_RE.match(text)
+    if bare:
+        return int(bare.group(1)), None
+    song_match = _APPLE_SONG_URL_RE.search(text)
+    if song_match:
+        sf_raw = (song_match.group(1) or "").lower()
+        sf = sf_raw if sf_raw in _VALID_STOREFRONTS else None
+        return int(song_match.group(2)), sf
+    album_song_match = _APPLE_ALBUM_SONG_URL_RE.search(text)
+    if album_song_match:
+        sf_raw = (album_song_match.group(1) or "").lower()
+        sf = sf_raw if sf_raw in _VALID_STOREFRONTS else None
+        return int(album_song_match.group(2)), sf
+    return None, None
+
+
+def _is_extended_preview_url(url: str | None) -> bool:
+    if not is_valid_preview_url(url):
+        return False
+    assert isinstance(url, str)
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    return parsed.path.lower().endswith(".ep.m4a")
+
+
+def _merge_itunes_and_web_tracks(
+    itunes_tracks: list[dict[str, Any]],
+    web_tracks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = [dict(t) for t in itunes_tracks if isinstance(t, dict)]
+    if not web_tracks:
+        return merged
+
+    by_tid: dict[int, int] = {}
+    by_pos: dict[tuple[int, int], int] = {}
+    for idx, row in enumerate(merged):
+        tid = _parse_positive_int(row.get("trackId"))
+        if tid is not None and tid not in by_tid:
+            by_tid[tid] = idx
+        t_num = _parse_positive_int(row.get("trackNumber"))
+        if t_num is not None:
+            d_num = _parse_positive_int(row.get("discNumber")) or 1
+            by_pos.setdefault((d_num, t_num), idx)
+
+    for w in web_tracks:
+        if not isinstance(w, dict):
+            continue
+        w_tid = _parse_positive_int(w.get("trackId"))
+        w_disc = _parse_positive_int(w.get("discNumber")) or 1
+        w_num = _parse_positive_int(w.get("trackNumber"))
+        w_url = str(w.get("previewUrl") or "").strip()
+
+        target_idx: int | None = None
+        if w_tid is not None and w_tid in by_tid:
+            target_idx = by_tid[w_tid]
+        elif w_num is not None and (w_disc, w_num) in by_pos:
+            target_idx = by_pos[(w_disc, w_num)]
+
+        if target_idx is not None:
+            existing = merged[target_idx]
+            e_url = str(existing.get("previewUrl") or "").strip()
+            if _is_extended_preview_url(w_url) and not _is_extended_preview_url(e_url):
+                existing["previewUrl"] = w_url
+            elif is_valid_preview_url(w_url) and not is_valid_preview_url(e_url):
+                existing["previewUrl"] = w_url
+        else:
+            new_idx = len(merged)
+            merged.append(dict(w))
+            if w_tid is not None and w_tid not in by_tid:
+                by_tid[w_tid] = new_idx
+            if w_num is not None:
+                by_pos.setdefault((w_disc, w_num), new_idx)
+
+    return merged
 
 
 def _sort_itunes_tracks(itunes_tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -336,6 +462,34 @@ def _strip_variant_suffix(text: str) -> str:
     base = _PAREN_SUFFIX_RE.sub(" ", text)
     base = _EDITION_TAIL_RE.sub("", base)
     return re.sub(r"\s+", " ", base).strip(" -–—:·")
+
+
+def _variant_tags(title: str) -> set[str]:
+    norm = _normalize_text(title)
+    if not norm:
+        return set()
+    return {tag for tag, pattern in _VARIANT_PATTERNS if pattern.search(norm)}
+
+
+def _variant_penalty(discogs_title: str, candidate_title: str) -> float:
+    d_tags = _variant_tags(discogs_title)
+    c_tags = _variant_tags(candidate_title)
+    if d_tags == c_tags:
+        d_norm = _normalize_text(discogs_title)
+        c_norm = _normalize_text(candidate_title)
+        if _PAREN_SUFFIX_RE.search(c_norm) and not _PAREN_SUFFIX_RE.search(d_norm):
+            return -0.02
+        return 0.0
+    penalty = 0.0
+    added = c_tags - d_tags
+    missing = d_tags - c_tags
+    if "instrumental" in added:
+        penalty -= 0.28
+    if added - {"instrumental"}:
+        penalty -= 0.18
+    if missing:
+        penalty -= 0.14
+    return penalty
 
 
 def _title_forms(text: str) -> list[str]:
@@ -1340,6 +1494,8 @@ def match_tracks_to_itunes(
                     if abs(rel_pos - cand_pos) <= 0.12:
                         score += 0.04
 
+            score = min(1.0, score) + _variant_penalty(d_title, c_title)
+
             if score > best_score:
                 best_score = score
                 best_cand = cand
@@ -1575,6 +1731,7 @@ def _match_single_song_candidate_with_item(
         if d_dur_ms and isinstance(c_dur_raw, (int, float)) and c_dur_raw > 0:
             if abs(d_dur_ms - c_dur_raw) <= 8000:
                 score += 0.07
+        score = min(1.0, score) + _variant_penalty(d_title, c_title)
         if score > best_score:
             best_score = score
             best_cand = cand
@@ -1714,7 +1871,7 @@ def attach_previews_to_tracklist(
 
 
 class PreviewService:
-    """Resolves official 30-second iTunes preview URLs and caches them in SQLite."""
+    """Resolves official Apple Music/iTunes preview URLs and caches them in SQLite."""
 
     def __init__(
         self,
@@ -1736,6 +1893,8 @@ class PreviewService:
         self._on_previews_changed = on_previews_changed
         self._rate_lock = asyncio.Lock()
         self._last_request_at = 0.0
+        self._web_rate_lock = asyncio.Lock()
+        self._last_web_request_at = 0.0
         self._backfill_task: asyncio.Task[None] | None = None
         self.progress = BackfillProgress()
         self._ai_assist_task: asyncio.Task[None] | None = None
@@ -2174,14 +2333,15 @@ class PreviewService:
         url: str,
         params: dict[str, Any] | None = None,
     ) -> str | None:
+        web_interval = min(self._min_interval, 0.4) if self._min_interval > 0 else 0.0
         try:
-            async with self._rate_lock:
-                if self._min_interval > 0:
-                    elapsed = time.monotonic() - self._last_request_at
-                    wait_for = self._min_interval - elapsed
+            async with self._web_rate_lock:
+                if web_interval > 0:
+                    elapsed = time.monotonic() - self._last_web_request_at
+                    wait_for = web_interval - elapsed
                     if wait_for > 0:
                         await asyncio.sleep(wait_for)
-                self._last_request_at = time.monotonic()
+                self._last_web_request_at = time.monotonic()
             resp = await client.get(
                 url,
                 params=params,
@@ -2215,6 +2375,46 @@ class PreviewService:
         except (ValueError, TypeError, KeyError) as exc:
             logger.debug("Apple Music album parse failed for %s (%s): %s", collection_id, sf, exc)
             return None, []
+
+    async def _lookup_album_tracks_with_web(
+        self,
+        client: httpx.AsyncClient,
+        collection_id: int,
+        storefront: str,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        sf = _normalize_storefront(storefront)
+        cid = int(collection_id)
+        data = await self._itunes_get_json(
+            client,
+            ITUNES_LOOKUP_URL,
+            {"id": cid, "entity": "song", "country": sf, "limit": 200},
+        )
+        results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
+        album_row = next((r for r in results if r.get("wrapperType") == "collection"), None)
+        tracks = [
+            r for r in results if r.get("wrapperType") == "track" or r.get("kind") == "song"
+        ]
+        web_album, web_tracks = await self._fetch_apple_music_album_tracks(client, cid, sf)
+        if web_tracks:
+            tracks = _merge_itunes_and_web_tracks(tracks, web_tracks)
+        if web_album is not None:
+            if album_row is None:
+                album_row = web_album
+            else:
+                updated = dict(album_row)
+                if not str(updated.get("collectionName") or "").strip() and web_album.get(
+                    "collectionName"
+                ):
+                    updated["collectionName"] = web_album.get("collectionName")
+                if not str(updated.get("artistName") or "").strip() and web_album.get(
+                    "artistName"
+                ):
+                    updated["artistName"] = web_album.get("artistName")
+                web_tc = _parse_positive_int(web_album.get("trackCount")) or 0
+                if web_tc > int(updated.get("trackCount") or 0):
+                    updated["trackCount"] = web_tc
+                album_row = updated
+        return album_row, tracks
 
     async def _search_apple_music_web_albums(
         self,
@@ -2357,28 +2557,13 @@ class PreviewService:
 
         for score, sf, alb in eval_queue:
             cid = int(alb["collectionId"])
-            data = await self._itunes_get_json(
-                client,
-                ITUNES_LOOKUP_URL,
-                {"id": cid, "entity": "song", "country": sf, "limit": 200},
-            )
-            tracks = [
-                r
-                for r in (data.get("results") or [])
-                if r.get("wrapperType") == "track" or r.get("kind") == "song"
-            ]
-            if not any(is_valid_preview_url(t.get("previewUrl")) for t in tracks):
-                web_album, web_tracks = await self._fetch_apple_music_album_tracks(
-                    client, cid, sf
-                )
-                if web_tracks:
-                    tracks = web_tracks
-                if web_album and not str(alb.get("collectionName") or "").strip():
-                    alb = {
-                        **alb,
-                        "collectionName": web_album.get("collectionName"),
-                        "artistName": alb.get("artistName") or web_album.get("artistName"),
-                    }
+            web_album_row, tracks = await self._lookup_album_tracks_with_web(client, cid, sf)
+            if web_album_row is not None and not str(alb.get("collectionName") or "").strip():
+                alb = {
+                    **alb,
+                    "collectionName": web_album_row.get("collectionName"),
+                    "artistName": alb.get("artistName") or web_album_row.get("artistName"),
+                }
             matched = match_tracks_to_itunes(rel, tracks)
             entry = (score, sf, alb, matched)
             evaluated.append(entry)
@@ -2751,11 +2936,117 @@ class PreviewService:
         if not clean_query:
             return {"query": "", "storefront": sf, "candidates": []}
 
+        song_id, url_sf = _extract_itunes_song_id(clean_query)
+        effective_sf = url_sf or sf
+
         async with httpx.AsyncClient(
             transport=self._transport,
             timeout=self._timeout,
             headers={"User-Agent": "VinylManagement/1.0"},
         ) as client:
+            if song_id is not None:
+                data = await self._itunes_get_json(
+                    client,
+                    ITUNES_LOOKUP_URL,
+                    {"id": song_id, "country": effective_sf},
+                )
+                rows = [r for r in (data.get("results") or []) if isinstance(r, dict)]
+                target_row = next(
+                    (
+                        r
+                        for r in rows
+                        if _parse_positive_int(r.get("trackId")) == song_id
+                        and str(r.get("trackName") or "").strip()
+                    ),
+                    None,
+                )
+                if target_row is None:
+                    target_row = next(
+                        (
+                            r
+                            for r in rows
+                            if (r.get("wrapperType") == "track" or r.get("kind") == "song")
+                            and _parse_positive_int(r.get("trackId")) is not None
+                            and str(r.get("trackName") or "").strip()
+                        ),
+                        None,
+                    )
+                if target_row is None:
+                    return {
+                        "query": clean_query,
+                        "storefront": effective_sf,
+                        "candidates": [],
+                    }
+                tid = int(target_row["trackId"])
+                preview_url = str(target_row.get("previewUrl") or "").strip()
+                coll_id = _parse_positive_int(target_row.get("collectionId"))
+                if coll_id is not None:
+                    _web_album, web_tracks = await self._fetch_apple_music_album_tracks(
+                        client, coll_id, effective_sf
+                    )
+                    if web_tracks:
+                        t_disc = _parse_positive_int(target_row.get("discNumber")) or 1
+                        t_num = _parse_positive_int(target_row.get("trackNumber"))
+                        matched_web = next(
+                            (
+                                wt
+                                for wt in web_tracks
+                                if _parse_positive_int(wt.get("trackId")) == tid
+                            ),
+                            None,
+                        )
+                        if matched_web is None and t_num is not None:
+                            matched_web = next(
+                                (
+                                    wt
+                                    for wt in web_tracks
+                                    if (_parse_positive_int(wt.get("discNumber")) or 1) == t_disc
+                                    and _parse_positive_int(wt.get("trackNumber")) == t_num
+                                ),
+                                None,
+                            )
+                        if matched_web is not None:
+                            web_url = str(matched_web.get("previewUrl") or "").strip()
+                            if _is_extended_preview_url(web_url) and not _is_extended_preview_url(
+                                preview_url
+                            ):
+                                preview_url = web_url
+                            elif is_valid_preview_url(web_url) and not is_valid_preview_url(
+                                preview_url
+                            ):
+                                preview_url = web_url
+                if not is_valid_preview_url(preview_url):
+                    return {
+                        "query": clean_query,
+                        "storefront": effective_sf,
+                        "candidates": [],
+                    }
+                art = str(
+                    target_row.get("artworkUrl100") or target_row.get("artworkUrl60") or ""
+                ).strip()
+                dur_raw = target_row.get("trackTimeMillis")
+                duration_ms = (
+                    int(dur_raw) if isinstance(dur_raw, (int, float)) and dur_raw > 0 else None
+                )
+                return {
+                    "query": clean_query,
+                    "storefront": effective_sf,
+                    "candidates": [
+                        {
+                            "track_id": tid,
+                            "track_name": str(target_row.get("trackName") or "").strip(),
+                            "artist_name": str(target_row.get("artistName") or "").strip(),
+                            "collection_name": (
+                                str(target_row.get("collectionName") or "").strip() or None
+                            ),
+                            "duration_ms": duration_ms,
+                            "artwork_url": art if _is_https_url(art) else None,
+                            "preview_url": preview_url,
+                            "storefront": effective_sf,
+                        }
+                    ],
+                }
+
             data = await self._itunes_get_json(
                 client,
                 ITUNES_SEARCH_URL,
@@ -2763,7 +3054,7 @@ class PreviewService:
                     "term": clean_query,
                     "media": "music",
                     "entity": "song",
-                    "country": sf,
+                    "country": effective_sf,
                     "limit": safe_limit,
                 },
             )
@@ -2796,7 +3087,7 @@ class PreviewService:
                     "duration_ms": duration_ms,
                     "artwork_url": art if _is_https_url(art) else None,
                     "preview_url": preview_url,
-                    "storefront": sf,
+                    "storefront": effective_sf,
                 }
             )
             if len(candidates) >= safe_limit:
@@ -2804,7 +3095,7 @@ class PreviewService:
 
         return {
             "query": clean_query,
-            "storefront": sf,
+            "storefront": effective_sf,
             "candidates": candidates,
         }
 
@@ -2831,45 +3122,9 @@ class PreviewService:
             timeout=self._timeout,
             headers={"User-Agent": "VinylManagement/1.0"},
         ) as client:
-            data = await self._itunes_get_json(
-                client,
-                ITUNES_LOOKUP_URL,
-                {
-                    "id": int(itunes_collection_id),
-                    "entity": "song",
-                    "country": sf,
-                    "limit": 200,
-                },
+            album_row, tracks = await self._lookup_album_tracks_with_web(
+                client, int(itunes_collection_id), sf
             )
-            results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
-            album_row = next(
-                (r for r in results if r.get("wrapperType") == "collection"),
-                None,
-            )
-            tracks = [
-                r
-                for r in results
-                if r.get("wrapperType") == "track" or r.get("kind") == "song"
-            ]
-            if not any(is_valid_preview_url(t.get("previewUrl")) for t in tracks):
-                web_album, web_tracks = await self._fetch_apple_music_album_tracks(
-                    client, int(itunes_collection_id), sf
-                )
-                if web_tracks:
-                    tracks = web_tracks
-                if album_row is None and web_album is not None:
-                    album_row = web_album
-                elif album_row is not None and web_album is not None:
-                    if not str(album_row.get("collectionName") or "").strip():
-                        album_row = {
-                            **album_row,
-                            "collectionName": web_album.get("collectionName"),
-                        }
-                    if not str(album_row.get("artistName") or "").strip():
-                        album_row = {
-                            **album_row,
-                            "artistName": web_album.get("artistName"),
-                        }
 
         if album_row is None and not tracks:
             raise ValueError(
@@ -3520,18 +3775,9 @@ class PreviewService:
         is_relevant: bool = True,
     ) -> tuple[str | None, str | None, list[dict[str, Any]]]:
         self.ai_assist.itunes_calls += 1
-        data = await self._itunes_get_json(
-            client,
-            ITUNES_LOOKUP_URL,
-            {
-                "id": int(collection_id),
-                "entity": "song",
-                "country": storefront,
-                "limit": 200,
-            },
+        album_row, tracks = await self._lookup_album_tracks_with_web(
+            client, int(collection_id), storefront
         )
-        results = [r for r in (data.get("results") or []) if isinstance(r, dict)]
-        album_row = next((r for r in results if r.get("wrapperType") == "collection"), None)
         album_name = (
             str((album_row or {}).get("collectionName") or "").strip()
             or (str(fallback_name).strip() if fallback_name else "")
@@ -3542,24 +3788,6 @@ class PreviewService:
             or (str(fallback_artist).strip() if fallback_artist else "")
             or None
         )
-        tracks = [
-            r for r in results if r.get("wrapperType") == "track" or r.get("kind") == "song"
-        ]
-        if remaining and not any(is_valid_preview_url(t.get("previewUrl")) for t in tracks):
-            web_album, web_tracks = await self._fetch_apple_music_album_tracks(
-                client, int(collection_id), storefront
-            )
-            if web_tracks:
-                tracks = web_tracks
-            if web_album is not None:
-                if not str((album_row or {}).get("collectionName") or "").strip():
-                    album_name = (
-                        str(web_album.get("collectionName") or "").strip() or album_name
-                    )
-                if not str((album_row or {}).get("artistName") or "").strip():
-                    album_artist = (
-                        str(web_album.get("artistName") or "").strip() or album_artist
-                    )
         if not tracks or not remaining:
             return album_name, album_artist, []
 
@@ -4326,6 +4554,162 @@ class PreviewService:
             "skipped": skipped,
             "unresolved": len(unresolved_rows),
             "requests": requests,
+        }
+
+    async def upgrade_extended_previews(
+        self,
+        release_id: int | None = None,
+    ) -> dict[str, int]:
+        if release_id is not None and not self.store.get_release_by_id(release_id):
+            raise KeyError(f"Release {release_id} not found")
+
+        rows = self.store.list_track_previews_for_upgrade(release_id=release_id)
+        checked = len(rows)
+        already_extended = 0
+        candidates: list[dict[str, Any]] = []
+        for row in rows:
+            if _is_extended_preview_url(row.get("preview_url")):
+                already_extended += 1
+            else:
+                candidates.append(row)
+
+        if not candidates:
+            return {
+                "checked": checked,
+                "already_extended": already_extended,
+                "upgraded": 0,
+                "unchanged": 0,
+                "albums_fetched": 0,
+            }
+
+        by_storefront: dict[str, list[dict[str, Any]]] = {}
+        for row in candidates:
+            sf = _normalize_storefront(row.get("storefront"))
+            by_storefront.setdefault(sf, []).append(row)
+
+        resolved_album: dict[tuple[int, int], tuple[int, str]] = {}
+        tried_sfs: dict[tuple[int, int], set[str]] = {}
+        unresolved_rows: list[dict[str, Any]] = []
+
+        async def _resolve_batch(
+            client: httpx.AsyncClient,
+            sf: str,
+            batch_rows: list[dict[str, Any]],
+        ) -> list[dict[str, Any]]:
+            still_missing: list[dict[str, Any]] = []
+            unique_ids: list[str] = []
+            seen_ids: set[int] = set()
+            for r in batch_rows:
+                tid = int(r["itunes_track_id"])
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    unique_ids.append(str(tid))
+            for offset in range(0, len(unique_ids), 100):
+                chunk_ids = unique_ids[offset : offset + 100]
+                chunk_id_set = {int(cid) for cid in chunk_ids}
+                chunk_rows = [r for r in batch_rows if int(r["itunes_track_id"]) in chunk_id_set]
+                try:
+                    data = await self._itunes_get_json(
+                        client,
+                        ITUNES_LOOKUP_URL,
+                        {"id": ",".join(chunk_ids), "country": sf},
+                    )
+                except httpx.HTTPError as exc:
+                    logger.warning("extended preview lookup failed (%s): %s", sf, exc)
+                    still_missing.extend(chunk_rows)
+                    continue
+
+                cid_by_tid: dict[int, int] = {}
+                for item in data.get("results") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    tid_val = _parse_positive_int(item.get("trackId"))
+                    cid_val = _parse_positive_int(item.get("collectionId"))
+                    if tid_val is not None and cid_val is not None:
+                        cid_by_tid[tid_val] = cid_val
+
+                for r in chunk_rows:
+                    key = (int(r["release_id"]), int(r["track_index"]))
+                    tried_sfs.setdefault(key, set()).add(sf)
+                    cid_val = cid_by_tid.get(int(r["itunes_track_id"]))
+                    if cid_val is not None:
+                        resolved_album[key] = (cid_val, sf)
+                    else:
+                        still_missing.append(r)
+            return still_missing
+
+        albums_fetched = 0
+        updates: list[tuple[str, str, int, int]] = []
+        now = utc_now_iso()
+
+        async with httpx.AsyncClient(
+            transport=self._transport,
+            timeout=self._timeout,
+            headers={"User-Agent": "VinylManagement/1.0"},
+        ) as client:
+            for sf, batch_rows in by_storefront.items():
+                unresolved_rows.extend(await _resolve_batch(client, sf, batch_rows))
+
+            for fallback_sf in ("us", "jp"):
+                if not unresolved_rows:
+                    break
+                retry_rows = [
+                    r
+                    for r in unresolved_rows
+                    if fallback_sf
+                    not in tried_sfs.get((int(r["release_id"]), int(r["track_index"])), set())
+                ]
+                kept_out = [
+                    r
+                    for r in unresolved_rows
+                    if fallback_sf
+                    in tried_sfs.get((int(r["release_id"]), int(r["track_index"])), set())
+                ]
+                if retry_rows:
+                    unresolved_rows = kept_out + await _resolve_batch(
+                        client, fallback_sf, retry_rows
+                    )
+
+            for r in unresolved_rows:
+                key = (int(r["release_id"]), int(r["track_index"]))
+                fallback_cid = _parse_positive_int(r.get("itunes_collection_id"))
+                if fallback_cid is not None:
+                    resolved_album[key] = (fallback_cid, _normalize_storefront(r.get("storefront")))
+
+            unique_albums = list(dict.fromkeys(resolved_album.values()))
+            ep_urls_by_album: dict[tuple[int, str], dict[int, str]] = {}
+            for cid, sf in unique_albums:
+                albums_fetched += 1
+                _web_album, web_tracks = await self._fetch_apple_music_album_tracks(
+                    client, cid, sf
+                )
+                ep_map: dict[int, str] = {}
+                for wt in web_tracks:
+                    wt_tid = _parse_positive_int(wt.get("trackId"))
+                    wt_url = str(wt.get("previewUrl") or "").strip()
+                    if wt_tid is not None and _is_extended_preview_url(wt_url):
+                        ep_map[wt_tid] = wt_url
+                ep_urls_by_album[(cid, sf)] = ep_map
+
+        for r in candidates:
+            key = (int(r["release_id"]), int(r["track_index"]))
+            album_pair = resolved_album.get(key)
+            if album_pair is None:
+                continue
+            new_url = ep_urls_by_album.get(album_pair, {}).get(int(r["itunes_track_id"]))
+            if new_url and _is_extended_preview_url(new_url):
+                updates.append((new_url, now, key[0], key[1]))
+
+        upgraded = self.store.update_track_preview_urls(updates)
+        if upgraded > 0:
+            self._notify_changed()
+
+        return {
+            "checked": checked,
+            "already_extended": already_extended,
+            "upgraded": upgraded,
+            "unchanged": len(candidates) - upgraded,
+            "albums_fetched": albums_fetched,
         }
 
     def _collect_backfill_targets(self, *, force: bool = False) -> list[dict[str, Any]]:

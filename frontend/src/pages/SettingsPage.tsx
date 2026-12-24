@@ -615,7 +615,7 @@ export function SettingsPage({
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
                   <Music2 className="h-4 w-4 text-accent" />
-                  Track Previews (30s iTunes)
+                  Track Previews (Apple Music)
                 </h2>
                 {previewNotice && (
                   <span

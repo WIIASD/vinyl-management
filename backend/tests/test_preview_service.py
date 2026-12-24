@@ -16,15 +16,20 @@ from app.services.preview_service import (
     _build_storefronts,
     _combine_collection_names,
     _extract_itunes_collection_id,
+    _extract_itunes_song_id,
     _has_noise_mismatch,
     _is_album_relevant_to_release,
+    _is_extended_preview_url,
     _is_generic_track_title,
     _is_plausible_llm_track_pair,
     _is_single_song_artist_or_album_plausible,
     _match_single_song_candidate_with_item,
+    _merge_itunes_and_web_tracks,
     _parse_apple_music_serialized_data,
     _text_similarity,
     _title_forms,
+    _variant_penalty,
+    _variant_tags,
     attach_previews_to_tracklist,
     infer_external_listen_label,
     is_valid_external_listen_url,
@@ -3600,4 +3605,644 @@ def test_apple_music_web_ssr_graceful_errors(tmp_path: Path) -> None:
     )
     sr_conn = asyncio.run(service_err.search_albums("Gundam UC", storefront="us", limit=5))
     assert sr_conn["candidates"] == []
+
+
+def _make_apple_album_html(
+    collection_id: int,
+    collection_name: str,
+    artist_name: str,
+    tracks: list[dict[str, object]],
+) -> str:
+    payload = [
+        {
+            "data": {
+                "sections": [
+                    {
+                        "items": [
+                            {
+                                "title": collection_name,
+                                "subtitleLinks": [{"title": artist_name}],
+                                "trackCount": len(tracks),
+                                "contentDescriptor": {
+                                    "kind": "album",
+                                    "identifiers": {"storeAdamID": str(collection_id)},
+                                    "url": (
+                                        f"https://music.apple.com/jp/album/_/{collection_id}"
+                                    ),
+                                },
+                            },
+                            *tracks,
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+    return (
+        "<html><head>"
+        f'<script id="serialized-server-data">{json.dumps(payload)}</script>'
+        "</head><body></body></html>"
+    )
+
+
+def test_extended_preview_helper_and_partial_album_web_merge(tmp_path: Path) -> None:
+    p_url = "https://audio-ssl.itunes.apple.com/itunes-assets/track1.p.m4a"
+    ep_url = "https://audio-ssl.itunes.apple.com/itunes-assets/track1.ep.m4a"
+    assert not _is_extended_preview_url(p_url)
+    assert _is_extended_preview_url(ep_url)
+    assert _is_extended_preview_url(f"{ep_url}?foo=bar")
+    assert not _is_extended_preview_url("https://evil.example/track1.ep.m4a")
+    assert not _is_extended_preview_url(None)
+
+    itunes_tracks = [
+        {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": 1001,
+            "collectionId": 555000,
+            "collectionName": "Album JP",
+            "artistName": "Original Artist",
+            "trackName": "Track 1",
+            "discNumber": 1,
+            "trackNumber": 1,
+            "trackTimeMillis": 210000,
+            "previewUrl": p_url,
+        },
+        {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": 1002,
+            "collectionId": 555000,
+            "collectionName": "Album JP",
+            "artistName": "Original Artist",
+            "trackName": "Track 2",
+            "discNumber": 1,
+            "trackNumber": 2,
+            "trackTimeMillis": 185000,
+            "previewUrl": (
+                "https://audio-ssl.itunes.apple.com/itunes-assets/track2.p.m4a"
+            ),
+        },
+    ]
+    web_tracks = [
+        {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": 1001,
+            "collectionId": 555000,
+            "collectionName": "Web Album",
+            "artistName": "Web Artist",
+            "trackName": "Track 1 Web",
+            "discNumber": 1,
+            "trackNumber": 1,
+            "trackTimeMillis": 999,
+            "previewUrl": ep_url,
+        },
+        # Track 2 only has .p.m4a on web -> should not overwrite existing .p.m4a
+        {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": 1002,
+            "collectionId": 555000,
+            "discNumber": 1,
+            "trackNumber": 2,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/web2.p.m4a",
+        },
+        # Track 3 silently omitted from iTunes lookup -> appended
+        {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": 1003,
+            "collectionId": 555000,
+            "collectionName": "Web Album",
+            "artistName": "Original Artist",
+            "trackName": "Track 3 Bonus",
+            "discNumber": 1,
+            "trackNumber": 3,
+            "trackTimeMillis": 240000,
+            "previewUrl": (
+                "https://audio-ssl.itunes.apple.com/itunes-assets/track3.ep.m4a"
+            ),
+        },
+    ]
+
+    merged = _merge_itunes_and_web_tracks(itunes_tracks, web_tracks)
+    assert len(merged) == 3
+    assert merged[0]["previewUrl"] == ep_url
+    assert merged[0]["trackTimeMillis"] == 210000
+    assert merged[0]["artistName"] == "Original Artist"
+    assert merged[0]["collectionName"] == "Album JP"
+    assert merged[1]["previewUrl"].endswith("/track2.p.m4a")
+    assert merged[2]["trackId"] == 1003
+    assert merged[2]["previewUrl"].endswith("/track3.ep.m4a")
+
+    # End-to-end apply_album + _expand_collection merges omitted track & upgrades .ep.m4a
+    store = VinylStore(tmp_path / "merge.db")
+    store.upsert_release(
+        {
+            "instance_id": 10,
+            "release_id": 555000,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "Album JP",
+            "artists": ["Original Artist"],
+            "year": 2024,
+            "genres": ["Pop"],
+            "styles": ["J-Pop"],
+            "labels": [],
+            "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "Track 1", "duration": "3:30", "type": "track"},
+                {"position": "A2", "title": "Track 2", "duration": "3:05", "type": "track"},
+                {"position": "B1", "title": "Track 3 Bonus", "duration": "4:00", "type": "track"},
+            ],
+        }
+    )
+
+    album_html = _make_apple_album_html(
+        555000,
+        "Album JP",
+        "Original Artist",
+        [
+            {
+                "id": "track-lockup-555000-1001",
+                "title": "Track 1",
+                "artistName": "Original Artist",
+                "trackNumber": 1,
+                "discNumber": 1,
+                "duration": 210000,
+                "previewUrl": ep_url,
+            },
+            {
+                "id": "track-lockup-555000-1003",
+                "title": "Track 3 Bonus",
+                "artistName": "Original Artist",
+                "trackNumber": 3,
+                "discNumber": 1,
+                "duration": 240000,
+                "previewUrl": (
+                    "https://audio-ssl.itunes.apple.com/itunes-assets/track3.ep.m4a"
+                ),
+            },
+        ],
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "itunes.apple.com" and request.url.path == "/lookup":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 555000,
+                            "collectionName": "Album JP",
+                            "artistName": "Original Artist",
+                            "trackCount": 3,
+                        },
+                        *itunes_tracks,
+                    ]
+                },
+            )
+        if request.url.host == "music.apple.com" and "/album/_/555000" in request.url.path:
+            return httpx.Response(200, text=album_html)
+        return httpx.Response(404, text="not found")
+
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    applied = asyncio.run(
+        service.apply_album(555000, 555000, storefront="jp", match_mode="smart")
+    )
+    assert applied["meta"]["status"] == "matched"
+    assert applied["meta"]["matched_tracks"] == 3
+    by_title = {t["title"]: t for t in applied["tracklist"]}
+    assert by_title["Track 1"]["preview_url"] == ep_url
+    assert by_title["Track 2"]["preview_url"].endswith("/track2.p.m4a")
+    assert by_title["Track 3 Bonus"]["preview_url"].endswith("/track3.ep.m4a")
+
+    # _expand_collection counts only 1 iTunes API call (not the web HTML fetch)
+    service.ai_assist.itunes_calls = 0
+
+    async def _check_calls() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            rel = store.get_release_by_id(555000)
+            assert rel is not None
+            await service._expand_collection(
+                client,
+                rel,
+                555000,
+                "jp",
+                [(0, rel["tracklist"][0]), (2, rel["tracklist"][2])],
+                set(),
+            )
+
+    asyncio.run(_check_calls())
+    assert service.ai_assist.itunes_calls == 1
+
+
+def test_search_songs_parses_apple_music_urls_and_bare_ids(tmp_path: Path) -> None:
+    assert _extract_itunes_song_id("1659029356") == (1659029356, None)
+    assert _extract_itunes_song_id("id1659029356") == (1659029356, None)
+    assert _extract_itunes_song_id(
+        "https://music.apple.com/jp/song/seishun-complex/1659029356"
+    ) == (1659029356, "jp")
+    assert _extract_itunes_song_id(
+        "https://music.apple.com/us/album/kessoku-band/1659029354?i=1659029356"
+    ) == (1659029356, "us")
+    assert _extract_itunes_song_id("ordinary song title") == (None, None)
+
+    store = VinylStore(tmp_path / "songs.db")
+    p_url = "https://audio-ssl.itunes.apple.com/itunes-assets/s1.p.m4a"
+    ep_url = "https://audio-ssl.itunes.apple.com/itunes-assets/s1.ep.m4a"
+    album_html = _make_apple_album_html(
+        1659029354,
+        "Kessoku Band",
+        "Kessoku Band",
+        [
+            {
+                "id": "track-lockup-1659029354-1659029356",
+                "title": "Seishun Complex",
+                "artistName": "Kessoku Band",
+                "trackNumber": 1,
+                "discNumber": 1,
+                "duration": 203000,
+                "previewUrl": ep_url,
+            }
+        ],
+    )
+
+    omit_preview = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "itunes.apple.com" and request.url.path == "/lookup":
+            assert request.url.params.get("id") == "1659029356"
+            row: dict[str, object] = {
+                "wrapperType": "track",
+                "kind": "song",
+                "trackId": 1659029356,
+                "collectionId": 1659029354,
+                "collectionName": "Kessoku Band",
+                "artistName": "Kessoku Band",
+                "trackName": "Seishun Complex",
+                "trackNumber": 1,
+                "discNumber": 1,
+                "trackTimeMillis": 203000,
+            }
+            if not omit_preview:
+                row["previewUrl"] = p_url
+            return httpx.Response(200, json={"results": [row]})
+        if request.url.host == "music.apple.com" and "/album/_/1659029354" in request.url.path:
+            return httpx.Response(200, text=album_html)
+        return httpx.Response(404, text="not found")
+
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    for q, expected_sf in (
+        ("https://music.apple.com/jp/song/seishun-complex/1659029356", "jp"),
+        ("https://music.apple.com/hk/album/kessoku-band/1659029354?i=1659029356", "hk"),
+        ("1659029356", "us"),
+    ):
+        res = asyncio.run(service.search_songs(q, storefront="us", limit=5))
+        assert res["storefront"] == expected_sf
+        assert len(res["candidates"]) == 1
+        assert res["candidates"][0]["track_id"] == 1659029356
+        assert res["candidates"][0]["preview_url"] == ep_url
+        assert res["candidates"][0]["storefront"] == expected_sf
+
+    # Fallback to Apple Music album page when iTunes lookup omits previewUrl
+    omit_preview = True
+    res_fallback = asyncio.run(
+        service.search_songs(
+            "https://music.apple.com/jp/song/seishun-complex/1659029356",
+            storefront="us",
+            limit=5,
+        )
+    )
+    assert len(res_fallback["candidates"]) == 1
+    assert res_fallback["candidates"][0]["preview_url"] == ep_url
+
+
+def test_variant_mismatch_penalty_in_album_and_song_matching() -> None:
+    assert _variant_tags("Wonderland Reverie (Instrumental)") == {"instrumental"}
+    assert _variant_tags("Come Alive (Stripped)") == {"stripped"}
+    assert _variant_tags("Theme (Movie Edit)") == {"edit"}
+    assert _variant_penalty("Come Alive (Stripped)", "Come Alive (Instrumental)") == pytest.approx(
+        -0.42
+    )
+    assert _variant_penalty("Wonderland Reverie", "Wonderland Reverie (Instrumental)") == (
+        pytest.approx(-0.28)
+    )
+    assert _variant_penalty("Theme (Movie Edit)", "Theme (Movie Edit)") == 0.0
+    assert _variant_penalty("Main Song", "Main Song (1st Take Ver.)") == pytest.approx(-0.02)
+
+    rel = {
+        "title": "Test Album",
+        "artists": ["Artist A"],
+        "tracklist": [
+            {"position": "A1", "title": "Wonderland Reverie", "duration": "3:30", "type": "track"},
+            {
+                "position": "A2",
+                "title": "Come Alive (Stripped)",
+                "duration": "3:15",
+                "type": "track",
+            },
+            {"position": "A3", "title": "Theme (Movie Edit)", "duration": "2:00", "type": "track"},
+            {"position": "A4", "title": "Sparkle", "duration": "4:00", "type": "track"},
+        ],
+    }
+    itunes_tracks = [
+        {
+            "trackId": 1,
+            "trackName": "Wonderland Reverie (Instrumental)",
+            "artistName": "Artist A",
+            "trackTimeMillis": 210000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/1-inst.m4a",
+        },
+        {
+            "trackId": 2,
+            "trackName": "Wonderland Reverie",
+            "artistName": "Artist A",
+            "trackTimeMillis": 210000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/1-vocal.m4a",
+        },
+        {
+            "trackId": 3,
+            "trackName": "Come Alive (Instrumental)",
+            "artistName": "Artist A",
+            "trackTimeMillis": 195000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/2-inst.m4a",
+        },
+        {
+            "trackId": 4,
+            "trackName": "Theme",
+            "artistName": "Artist A",
+            "trackTimeMillis": 120000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/3-full.m4a",
+        },
+        {
+            "trackId": 5,
+            "trackName": "Theme (Movie Edit)",
+            "artistName": "Artist A",
+            "trackTimeMillis": 120000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/3-edit.m4a",
+        },
+        {
+            "trackId": 6,
+            "trackName": "Sparkle (1st Take Ver.)",
+            "artistName": "Artist A",
+            "trackTimeMillis": 240000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/4-1st.m4a",
+        },
+        {
+            "trackId": 7,
+            "trackName": "Sparkle",
+            "artistName": "Artist A",
+            "trackTimeMillis": 240000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/4-orig.m4a",
+        },
+    ]
+
+    matches = match_tracks_to_itunes(rel, itunes_tracks)
+    by_title = {m["track_title"]: m for m in matches}
+    assert by_title["Wonderland Reverie"]["itunes_track_id"] == 2
+    assert "Come Alive (Stripped)" not in by_title
+    assert by_title["Theme (Movie Edit)"]["itunes_track_id"] == 5
+    assert by_title["Sparkle"]["itunes_track_id"] == 7
+
+    # Single-song fallback also rejects instrumental mismatch for (Stripped) and prefers vocal
+    song_hit_vocal = _match_single_song_candidate_with_item(
+        rel,
+        0,
+        rel["tracklist"][0],
+        [
+            {**itunes_tracks[0], "collectionName": "Test Album"},
+            {**itunes_tracks[1], "collectionName": "Test Album"},
+        ],
+    )
+    assert song_hit_vocal is not None
+    assert song_hit_vocal[1]["itunes_track_id"] == 2
+
+    song_hit_stripped = _match_single_song_candidate_with_item(
+        rel,
+        1,
+        rel["tracklist"][1],
+        [{**itunes_tracks[2], "collectionName": "Test Album"}],
+    )
+    assert song_hit_stripped is None
+
+
+def test_upgrade_extended_previews_endpoint_preserves_metadata(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "upgrade.db")
+    store.upsert_release(
+        {
+            "instance_id": 1,
+            "release_id": 888,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "Upgrade Album",
+            "artists": ["Artist U"],
+            "year": 2025,
+            "genres": ["Pop"],
+            "styles": [],
+            "labels": [],
+            "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {
+                    "position": "A1",
+                    "title": "Already Extended",
+                    "duration": "3:00",
+                    "type": "track",
+                },
+                {"position": "A2", "title": "Upgradable", "duration": "3:20", "type": "track"},
+                {"position": "A3", "title": "Only Standard", "duration": "2:50", "type": "track"},
+            ],
+        }
+    )
+
+    already_ep = "https://audio-ssl.itunes.apple.com/itunes-assets/a1.ep.m4a"
+    old_p = "https://audio-ssl.itunes.apple.com/itunes-assets/a2.p.m4a"
+    new_ep = "https://audio-ssl.itunes.apple.com/itunes-assets/a2.ep.m4a"
+    stay_p = "https://audio-ssl.itunes.apple.com/itunes-assets/a3.p.m4a"
+
+    store.replace_release_track_previews(
+        888,
+        {
+            "release_id": 888,
+            "status": "matched",
+            "provider": "itunes",
+            "itunes_collection_id": 999000,
+            "itunes_collection_name": "Upgrade Album",
+            "storefront": "jp",
+            "matched_tracks": 3,
+            "total_tracks": 3,
+            "manual": True,
+        },
+        [
+            {
+                "track_index": 0,
+                "position": "A1",
+                "track_title": "Already Extended",
+                "preview_url": already_ep,
+                "itunes_track_id": 7001,
+                "matched_title": "Keep Title 1",
+                "matched_artist": "Keep Artist 1",
+                "match_score": 1.0,
+            },
+            {
+                "track_index": 1,
+                "position": "A2",
+                "track_title": "Upgradable",
+                "preview_url": old_p,
+                "itunes_track_id": 7002,
+                "matched_title": "Keep Title 2",
+                "matched_artist": "Keep Artist 2",
+                "match_score": 0.92,
+            },
+            {
+                "track_index": 2,
+                "position": "A3",
+                "track_title": "Only Standard",
+                "preview_url": stay_p,
+                "itunes_track_id": 7003,
+                "matched_title": "Keep Title 3",
+                "matched_artist": "Keep Artist 3",
+                "match_score": 0.85,
+            },
+        ],
+    )
+
+    album_html = _make_apple_album_html(
+        999000,
+        "Upgrade Album",
+        "Artist U",
+        [
+            {
+                "id": "track-lockup-999000-7001",
+                "title": "Different Web Title 1",
+                "artistName": "Different Artist 1",
+                "trackNumber": 1,
+                "discNumber": 1,
+                "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/a1-down.p.m4a",
+            },
+            {
+                "id": "track-lockup-999000-7002",
+                "title": "Different Web Title 2",
+                "artistName": "Different Artist 2",
+                "trackNumber": 2,
+                "discNumber": 1,
+                "previewUrl": new_ep,
+            },
+            {
+                "id": "track-lockup-999000-7003",
+                "title": "Different Web Title 3",
+                "artistName": "Different Artist 3",
+                "trackNumber": 3,
+                "discNumber": 1,
+                "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/a3-alt.p.m4a",
+            },
+        ],
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "itunes.apple.com" and request.url.path == "/lookup":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {"trackId": 7002, "collectionId": 999000},
+                        {"trackId": 7003, "collectionId": 999000},
+                    ]
+                },
+            )
+        if request.url.host == "music.apple.com" and "/album/_/999000" in request.url.path:
+            return httpx.Response(200, text=album_html)
+        return httpx.Response(404, text="not found")
+
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "upgrade.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings)
+    changed_calls = 0
+
+    def _on_changed() -> None:
+        nonlocal changed_calls
+        changed_calls += 1
+
+    app.state.preview_service = PreviewService(
+        app.state.store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+        on_previews_changed=_on_changed,
+    )
+    client = TestClient(app)
+
+    # Cross-origin write is rejected by CSRF baseline
+    bad = client.post(
+        "/api/previews/upgrade-extended?release_id=888",
+        headers={"Origin": "https://evil.example"},
+    )
+    assert bad.status_code == 403
+
+    # Unknown release_id returns 404
+    missing = client.post("/api/previews/upgrade-extended?release_id=123456")
+    assert missing.status_code == 404
+
+    resp = client.post("/api/previews/upgrade-extended?release_id=888")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "checked": 3,
+        "already_extended": 1,
+        "upgraded": 1,
+        "unchanged": 1,
+        "albums_fetched": 1,
+    }
+    assert changed_calls == 1
+
+    rows = app.state.store.get_release_track_previews(888)
+    # Track 0: not downgraded
+    assert rows[0]["preview_url"] == already_ep
+    assert rows[0]["matched_title"] == "Keep Title 1"
+    assert rows[0]["matched_artist"] == "Keep Artist 1"
+    assert rows[0]["itunes_track_id"] == 7001
+    # Track 1: upgraded URL only; metadata untouched
+    assert rows[1]["preview_url"] == new_ep
+    assert rows[1]["matched_title"] == "Keep Title 2"
+    assert rows[1]["matched_artist"] == "Keep Artist 2"
+    assert rows[1]["itunes_track_id"] == 7002
+    assert rows[1]["track_index"] == 1
+    # Track 2: unchanged (.p.m4a not replaced by another .p.m4a)
+    assert rows[2]["preview_url"] == stay_p
+    assert rows[2]["matched_title"] == "Keep Title 3"
+
+    # Re-running reports 0 upgrades and does not fire on_previews_changed again
+    resp2 = client.post("/api/previews/upgrade-extended")
+    assert resp2.status_code == 200
+    assert resp2.json() == {
+        "checked": 3,
+        "already_extended": 2,
+        "upgraded": 0,
+        "unchanged": 1,
+        "albums_fetched": 1,
+    }
+    assert changed_calls == 1
 

@@ -3320,3 +3320,52 @@ class VinylStore:
                 )
                 updated += int(cur.rowcount or 0)
         return updated
+
+    def list_track_previews_for_upgrade(
+        self,
+        release_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        params: tuple[Any, ...] = ()
+        where_clause = "WHERE tp.itunes_track_id IS NOT NULL"
+        if release_id is not None:
+            where_clause += " AND tp.release_id = ?"
+            params = (int(release_id),)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT tp.release_id, tp.track_index, tp.itunes_track_id,
+                       tp.preview_url, rpm.itunes_collection_id, rpm.storefront
+                FROM track_previews tp
+                LEFT JOIN release_preview_meta rpm
+                    ON rpm.release_id = tp.release_id
+                {where_clause}
+                ORDER BY tp.release_id ASC, tp.track_index ASC
+                """,
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_track_preview_urls(
+        self,
+        updates: list[tuple[str, str, int, int]],
+    ) -> int:
+        if not updates:
+            return 0
+        updated = 0
+        with self.connect() as conn:
+            for preview_url, updated_at, release_id, track_index in updates:
+                cleaned = str(preview_url or "").strip()
+                if not cleaned:
+                    continue
+                cur = conn.execute(
+                    """
+                    UPDATE track_previews
+                    SET preview_url = ?,
+                        updated_at = ?
+                    WHERE release_id = ?
+                      AND track_index = ?
+                    """,
+                    (cleaned, str(updated_at), int(release_id), int(track_index)),
+                )
+                updated += int(cur.rowcount or 0)
+        return updated
