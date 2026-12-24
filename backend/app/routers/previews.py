@@ -6,13 +6,16 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.models import (
     AIAssistProgress,
     AIAssistRequest,
+    ApplyAIAssistInput,
     ApplyPreviewAlbumInput,
     PreviewSearchResponse,
     PreviewSongSearchResponse,
     PreviewStatusResponse,
     PreviewStorefront,
     ResolvePreviewResponse,
+    SetExternalLinkInput,
     SetTrackPreviewInput,
+    SetUnavailableInput,
 )
 from app.services.llm_client import LLMError, LLMNotConfiguredError
 
@@ -76,6 +79,65 @@ async def get_ai_assist_status(request: Request) -> AIAssistProgress:
 @router.post("/ai-assist/cancel", response_model=AIAssistProgress)
 async def cancel_ai_assist(request: Request) -> AIAssistProgress:
     return AIAssistProgress(**request.app.state.preview_service.cancel_ai_assist())
+
+
+@router.post("/ai-assist/discard", response_model=AIAssistProgress)
+async def discard_ai_assist(request: Request) -> AIAssistProgress:
+    return AIAssistProgress(**request.app.state.preview_service.discard_ai_assist_proposal())
+
+
+@router.post("/{release_id}/ai-assist/apply", response_model=ResolvePreviewResponse)
+async def apply_release_ai_assist(
+    release_id: int,
+    payload: ApplyAIAssistInput,
+    request: Request,
+) -> ResolvePreviewResponse:
+    try:
+        result = request.app.state.preview_service.apply_ai_assist_proposal(
+            release_id,
+            payload.track_indices,
+            merge=payload.merge,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ResolvePreviewResponse(**result)
+
+
+@router.post("/{release_id}/unavailable", response_model=ResolvePreviewResponse)
+async def set_release_unavailable(
+    release_id: int,
+    payload: SetUnavailableInput,
+    request: Request,
+) -> ResolvePreviewResponse:
+    try:
+        result = request.app.state.preview_service.set_unavailable(
+            release_id,
+            unavailable=payload.unavailable,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    return ResolvePreviewResponse(**result)
+
+
+@router.put("/{release_id}/external-link", response_model=ResolvePreviewResponse)
+async def set_release_external_link(
+    release_id: int,
+    payload: SetExternalLinkInput,
+    request: Request,
+) -> ResolvePreviewResponse:
+    try:
+        result = request.app.state.preview_service.set_external_link(
+            release_id,
+            payload.url,
+            label=payload.label,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ResolvePreviewResponse(**result)
 
 
 @router.post("/{release_id}/ai-assist", response_model=AIAssistProgress, status_code=202)

@@ -22,6 +22,8 @@ from app.services.preview_service import (
     _text_similarity,
     _title_forms,
     attach_previews_to_tracklist,
+    infer_external_listen_label,
+    is_valid_external_listen_url,
     is_valid_preview_url,
     match_tracks_by_order,
     match_tracks_smart_manual,
@@ -1540,20 +1542,33 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
     assert not any("Crimson Echoes" in term for term in song_search_terms)
     assert lookup_counts == {"8001": 1, "8002": 1}
 
-    meta = store.get_release_preview_meta(4001)
-    assert meta is not None
-    assert meta["manual"] is True
-    assert meta["matched_tracks"] == 4
-    assert (
-        meta["itunes_collection_name"]
-        == "Obscure Collector Vol 1 + Obscure Collector Vol 2"
-    )
+    # Zero silent DB writes during _run_ai_assist — all results live in proposed_matches
+    assert store.get_release_preview_meta(4001) is None
+    assert store.get_release_track_previews(4001) == {}
+
+    proposed = final["proposed_matches"]
+    assert [p["track_index"] for p in proposed] == [1, 2, 4, 5]
+    by_idx = {p["track_index"]: p for p in proposed}
+    assert by_idx[1]["source_album_name"] == "Obscure Collector Vol 1"
+    assert by_idx[1]["match_source"] == "deterministic"
+    assert by_idx[4]["source_album_name"] == "Obscure Collector Vol 2"
+    assert by_idx[4]["match_source"] == "ai"
+    assert by_idx[5]["source_album_name"] == "Obscure Collector Vol 2"
+    assert by_idx[5]["match_source"] == "ai"
+    assert by_idx[5]["match_score"] == 0.92
+
+    # Apply only tracks from Vol 1 (indices 1, 2) -> Vol 2 name must NOT be combined
+    applied = service.apply_ai_assist_proposal(4001, [1, 2], merge=True)
+    assert applied["meta"]["manual"] is True
+    assert applied["meta"]["matched_tracks"] == 2
+    assert applied["meta"]["itunes_collection_name"] == "Obscure Collector Vol 1"
+    assert service.get_ai_assist_status()["proposed_matches"] == []
+    assert service.get_ai_assist_status()["phase"] == "idle"
+
     previews = store.get_release_track_previews(4001)
+    assert sorted(previews.keys()) == [1, 2]
     assert previews[1]["preview_url"].endswith("/a1.m4a")
     assert previews[2]["preview_url"].endswith("/a2.m4a")
-    assert previews[4]["preview_url"].endswith("/b1.m4a")
-    assert previews[5]["preview_url"].endswith("/b2.m4a")
-    assert previews[5]["match_score"] == 0.92
 
 
 def test_apply_album_ai_mode_rejects_hallucinated_ids_and_unconfigured_503(tmp_path: Path) -> None:
@@ -1721,6 +1736,7 @@ def test_ai_assist_routes_compilation_fallback_conflict_and_cancel(tmp_path: Pat
     app.state.preview_service = service
 
     # Single-track compilation fallback skips album lookup when len(remaining) == 1
+    # and does NOT write to SQLite until explicitly applied
     async def _run_single() -> dict:
         service.start_ai_assist(1002, merge=True, max_itunes_calls=10)
         assert service._ai_assist_task is not None
@@ -1731,11 +1747,27 @@ def test_ai_assist_routes_compilation_fallback_conflict_and_cancel(tmp_path: Pat
     assert single_status["phase"] == "done"
     assert single_status["matched_now"] == 1
     assert single_status["itunes_calls"] == 1
-    assert store.get_release_track_previews(1002)[0]["preview_url"].endswith("/hidden.m4a")
+    assert store.get_release_track_previews(1002) == {}
+    assert len(single_status["proposed_matches"]) == 1
+    assert single_status["proposed_matches"][0]["source_album_name"] == "Single Comp"
+    assert single_status["proposed_matches"][0]["source_artist_name"] == "Obscure Composer"
+
+    # Discard clears draft proposal and leaves SQLite untouched
+    discarded = service.discard_ai_assist_proposal()
+    assert discarded["phase"] == "idle"
+    assert discarded["proposed_matches"] == []
+    assert store.get_release_track_previews(1002) == {}
 
     hold_requests = True
     with TestClient(app) as client:
         assert client.post("/api/previews/999999/ai-assist", json={}).status_code == 404
+        assert (
+            client.post(
+                "/api/previews/1002/ai-assist/apply",
+                json={"track_indices": [0], "merge": True},
+            ).status_code
+            == 400
+        )
 
         started = client.post("/api/previews/1001/ai-assist", json={"merge": True})
         assert started.status_code == 202
@@ -1752,6 +1784,30 @@ def test_ai_assist_routes_compilation_fallback_conflict_and_cancel(tmp_path: Pat
         cancelled = client.post("/api/previews/ai-assist/cancel")
         assert cancelled.status_code == 200
         assert cancelled.json()["phase"] == "cancelled"
+
+        discard_resp = client.post("/api/previews/ai-assist/discard")
+        assert discard_resp.status_code == 200
+        assert discard_resp.json()["phase"] == "idle"
+        assert discard_resp.json()["proposed_matches"] == []
+
+    # Re-run single track non-held and apply via API route
+    hold_requests = False
+    with TestClient(app) as client:
+        done = asyncio.run(_run_single())
+        assert len(done["proposed_matches"]) == 1
+        apply_wrong = client.post(
+            "/api/previews/1001/ai-assist/apply",
+            json={"track_indices": [0], "merge": True},
+        )
+        assert apply_wrong.status_code == 400
+        apply_ok = client.post(
+            "/api/previews/1002/ai-assist/apply",
+            json={"track_indices": [0], "merge": True},
+        )
+        assert apply_ok.status_code == 200
+        assert apply_ok.json()["tracklist"][0]["preview_url"].endswith("/hidden.m4a")
+        assert store.get_release_track_previews(1002)[0]["preview_url"].endswith("/hidden.m4a")
+        assert service.get_ai_assist_status()["proposed_matches"] == []
 
 
 def test_text_similarity_rejects_suffix_rhymes_and_keeps_typos() -> None:
@@ -2107,3 +2163,281 @@ def test_match_meta_private_only_and_excluded_from_showcase(tmp_path: Path) -> N
     assert item_1001["tracklist"][1]["preview_url"].endswith("/a1.m4a")
     assert "matched_title" not in item_1001["tracklist"][1]
     assert "match_score" not in item_1001["tracklist"][1]
+
+
+def test_segment_prefix_matching_and_expanded_noise_keywords() -> None:
+    rel = {
+        "title": "Expedition OST",
+        "artists": ["Composer"],
+        "tracklist": [
+            {"position": "A1", "title": "Lampmaster", "duration": "3:30", "type": "track"},
+            {
+                "position": "A2",
+                "title": "Boss - Locomotress Agnes",
+                "duration": "3:30",
+                "type": "track",
+            },
+            {
+                "position": "A3",
+                "title": "Cinematic - Set Sail",
+                "duration": "2:30",
+                "type": "track",
+            },
+            {"position": "A4", "title": "Theme", "duration": "2:00", "type": "track"},
+            {"position": "B1", "title": "Rain", "duration": "2:00", "type": "track"},
+        ],
+    }
+    itunes = [
+        {
+            "trackId": 1,
+            "trackName": "Stone Wave Cliffs - Lampmaster",
+            "trackTimeMillis": 210000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/s1.m4a",
+        },
+        {
+            "trackId": 2,
+            "trackName": "Locomotress Agnes",
+            "trackTimeMillis": 210000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/s2.m4a",
+        },
+        {
+            "trackId": 3,
+            "trackName": "Set Sail",
+            "trackTimeMillis": 150000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/s3.m4a",
+        },
+        {
+            "trackId": 4,
+            "trackName": "Random - Theme",
+            "trackTimeMillis": 180000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/s4.m4a",
+        },
+        {
+            "trackId": 5,
+            "trackName": "Cold - Rain",
+            "trackTimeMillis": 180000,
+            "previewUrl": "https://audio-ssl.itunes.apple.com/s5.m4a",
+        },
+    ]
+    matched = match_tracks_to_itunes(rel, itunes)
+    by_idx = {m["track_index"]: m for m in matched}
+    assert sorted(by_idx.keys()) == [0, 1, 2]
+    assert by_idx[0]["match_score"] >= 0.86
+    assert by_idx[1]["match_score"] >= 0.86
+    assert by_idx[2]["match_score"] >= 0.86
+
+    for noisy in (
+        "Main Theme (オルゴール)",
+        "Boss Battle (Metal Version)",
+        "Opening (Rock Version)",
+        "Menu Theme (Classic Mode)",
+        "Main Theme (Remix)",
+        "Finale (Live Recording)",
+        "Overture (Film Concert)",
+    ):
+        assert _has_noise_mismatch(noisy, "Main Theme"), f"Expected noise mismatch for {noisy!r}"
+
+
+def test_slim_planner_caps_anchors_and_queries(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    remaining = [
+        (i, {"position": f"A{i+1}", "title": f"Track {i}", "duration": "3:00", "type": "track"})
+        for i in range(40)
+    ]
+    rel = {"release_id": 7001, "title": "Huge Boxset", "artists": ["Composer"]}
+
+    def llm_handler(_system_prompt: str, _user_payload: dict):
+        return (
+            {
+                "seed_albums": [
+                    {"query": f"Seed {i}", "storefront": "jp"} for i in range(6)
+                ],
+                "anchor_order": list(range(25)),
+                "track_queries": [
+                    {"i": i, "query": f"Q {i}", "alt_query": None, "storefront": "jp"}
+                    for i in range(30)
+                ],
+            },
+            {"cost_usd": 0.0001},
+        )
+
+    fake = _FakeLLMClient(llm_handler)
+    service = PreviewService(store, llm_client=fake, min_interval_seconds=0.0)  # type: ignore[arg-type]
+    seeds, anchors, queries = asyncio.run(service._llm_plan_release(rel, remaining))
+    assert len(seeds) == 3
+    assert len(anchors) == 10
+    assert len(queries) == 12
+    assert "max 12" in fake.calls[0]["system"]
+    assert "up to 10" in fake.calls[0]["system"]
+
+
+def test_unavailable_status_and_external_listen_links(tmp_path: Path) -> None:
+    store = _seed_store(tmp_path)
+    covers_dir = tmp_path / "covers"
+    covers_dir.mkdir()
+
+    # Validate URL allowlist and label inference
+    assert is_valid_external_listen_url("https://open.spotify.com/album/abc123")
+    assert infer_external_listen_label("https://open.spotify.com/album/abc123") == "Spotify"
+    assert is_valid_external_listen_url("https://music.youtube.com/playlist?list=PL123")
+    assert (
+        infer_external_listen_label("https://music.youtube.com/playlist?list=PL123")
+        == "YouTube Music"
+    )
+    assert is_valid_external_listen_url("https://youtu.be/dQw4w9WgXcQ")
+    assert infer_external_listen_label("https://youtu.be/dQw4w9WgXcQ") == "YouTube"
+    assert is_valid_external_listen_url("https://myartist.bandcamp.com/album/demo")
+    assert infer_external_listen_label("https://myartist.bandcamp.com/album/demo") == "Bandcamp"
+    assert is_valid_external_listen_url("https://music.apple.com/us/album/foo/123456")
+    assert infer_external_listen_label("https://soundcloud.com/artist/set") == "SoundCloud"
+
+    for bad_url in (
+        "http://open.spotify.com/album/abc",
+        "javascript:alert(1)",
+        "https://evil.example/listen",
+        "https://bandcamp.com.evil.example/album/x",
+        "https://.bandcamp.com/album/x",
+        "https://open.spotify.com@evil.example/album/x",
+    ):
+        assert not is_valid_external_listen_url(bad_url), f"Should reject {bad_url!r}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/lookup" and request.url.params.get("id") == "555":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "wrapperType": "collection",
+                            "collectionId": 555,
+                            "collectionName": "Digital Album",
+                        },
+                        {
+                            "wrapperType": "track",
+                            "kind": "song",
+                            "trackId": 901,
+                            "trackNumber": 1,
+                            "trackName": "Hidden Track",
+                            "trackTimeMillis": 180000,
+                            "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/h1.m4a",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "missing-static",
+        discogs_token=None,
+        discogs_username=None,
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store)
+    service = PreviewService(
+        store,
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+    app.state.preview_service = service
+
+    with TestClient(app) as client:
+        # Reject invalid URLs with 400
+        assert (
+            client.put(
+                "/api/previews/1002/external-link",
+                json={"url": "http://open.spotify.com/album/x"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.put(
+                "/api/previews/1002/external-link",
+                json={"url": "javascript:alert(1)"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.put(
+                "/api/previews/1002/external-link",
+                json={"url": "https://evil.example/track"},
+            ).status_code
+            == 400
+        )
+
+        # Set valid Spotify link on unchecked release 1002
+        link_resp = client.put(
+            "/api/previews/1002/external-link",
+            json={"url": "https://open.spotify.com/album/abc123"},
+        )
+        assert link_resp.status_code == 200
+        assert link_resp.json()["meta"]["external_listen_url"] == (
+            "https://open.spotify.com/album/abc123"
+        )
+        assert link_resp.json()["meta"]["external_listen_label"] == "Spotify"
+
+        # Apply album & clear previews MUST preserve external_listen_url / label
+        applied = client.post(
+            "/api/previews/1002/apply-album",
+            json={"itunes_collection_id": 555, "storefront": "us", "match_mode": "smart"},
+        )
+        assert applied.status_code == 200
+        assert applied.json()["meta"]["external_listen_label"] == "Spotify"
+        assert applied.json()["tracklist"][0]["preview_url"].endswith("/h1.m4a")
+
+        # Mark unavailable -> preserves existing tracks & external link, excludes from unmatched
+        unavail = client.post("/api/previews/1002/unavailable", json={"unavailable": True})
+        assert unavail.status_code == 200
+        assert unavail.json()["meta"]["status"] == "unavailable"
+        assert unavail.json()["meta"]["external_listen_label"] == "Spotify"
+        assert unavail.json()["tracklist"][0]["preview_url"].endswith("/h1.m4a")
+
+        st = client.get("/api/previews/status").json()
+        assert st["unavailable_releases"] == 1
+        assert all(u["release_id"] != 1002 for u in st["unmatched"])
+        assert all(
+            int(r["release_id"]) != 1002
+            for r in service._collect_backfill_targets(force=False)
+        )
+        assert all(
+            int(r["release_id"]) != 1002
+            for r in service._collect_backfill_targets(force=True)
+        )
+        rel_1002 = next(r for r in st["releases"] if r["release_id"] == 1002)
+        assert rel_1002["external_listen_label"] == "Spotify"
+        assert st["releases"][-1]["release_id"] == 1002  # ranked after matched
+
+        # Clear previews preserves external link
+        cleared = client.delete("/api/previews/1002")
+        assert cleared.status_code == 200
+        assert cleared.json()["meta"]["external_listen_url"] == (
+            "https://open.spotify.com/album/abc123"
+        )
+
+        # Restore from unavailable recalculates status from track counts
+        service.set_unavailable(1002, True)
+        restored = client.post("/api/previews/1002/unavailable", json={"unavailable": False})
+        assert restored.status_code == 200
+        assert restored.json()["meta"]["status"] == "unmatched"
+        assert restored.json()["meta"]["external_listen_label"] == "Spotify"
+
+        # Collection detail includes external link
+        detail = client.get("/api/collection/1002")
+        assert detail.status_code == 200
+        assert detail.json()["external_listen_url"] == "https://open.spotify.com/album/abc123"
+        assert detail.json()["external_listen_label"] == "Spotify"
+
+        # Showcase export includes validated external link and zero match_score/matched_title
+        payload, _ = build_showcase_payload(store, covers_dir=covers_dir, title="Archive")
+        item_1002 = next(i for i in payload["items"] if i["release_id"] == 1002)
+        assert item_1002["external_listen_url"] == "https://open.spotify.com/album/abc123"
+        assert item_1002["external_listen_label"] == "Spotify"
+
+        # Clear external link
+        clear_link = client.put("/api/previews/1002/external-link", json={"url": ""})
+        assert clear_link.status_code == 200
+        assert clear_link.json()["meta"]["external_listen_url"] is None
+        assert clear_link.json()["meta"]["external_listen_label"] is None

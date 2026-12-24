@@ -65,6 +65,13 @@ _NOISE_KEYWORDS = (
     "originally performed by",
     "ringtone",
     "in the style of",
+    "オルゴール",
+    "metal version",
+    "rock version",
+    "classic mode",
+    "remix",
+    "live recording",
+    "film concert",
 )
 _GENERIC_ALBUM_STOPWORDS = frozenset(
     {
@@ -118,6 +125,8 @@ _MAX_FALLBACK_TRACKS = 15
 _FALLBACK_MAX_PLAYABLE = 25
 _VALID_STOREFRONTS = ("us", "jp", "hk", "tw", "gb")
 _AI_MAX_PLAN_TRACKS = 80
+_AI_MAX_PLAN_ANCHORS = 10
+_AI_MAX_PLAN_QUERIES = 12
 _AI_ALIGN_CHUNK_SIZE = 40
 _AI_MAX_SEED_ALBUMS = 3
 _AI_MAX_EXPAND_SEEDS = 2
@@ -125,6 +134,18 @@ _AI_MAX_ANCHOR_CANDIDATES = 6
 _AI_ANCHOR_AUTO_SCORE = 0.78
 _AI_MAX_LOGS = 40
 _AI_CONFIDENCE_SCORES = {"high": 0.92, "medium": 0.80}
+_EXTERNAL_LISTEN_HOST_LABELS = {
+    "open.spotify.com": "Spotify",
+    "music.youtube.com": "YouTube Music",
+    "youtube.com": "YouTube",
+    "www.youtube.com": "YouTube",
+    "m.youtube.com": "YouTube",
+    "youtu.be": "YouTube",
+    "bandcamp.com": "Bandcamp",
+    "music.apple.com": "Apple Music",
+    "soundcloud.com": "SoundCloud",
+    "www.soundcloud.com": "SoundCloud",
+}
 _GENERIC_TRACK_TITLES = frozenset(
     {
         "intro",
@@ -186,7 +207,13 @@ _APPLE_URL_RE = re.compile(
     re.I,
 )
 _BARE_COLLECTION_ID_RE = re.compile(r"^(?:id)?(\d{6,13})$", re.I)
-_STATUS_RANK = {"unmatched": 0, "partial": 1, "unchecked": 2, "matched": 3}
+_STATUS_RANK = {
+    "unmatched": 0,
+    "partial": 1,
+    "unchecked": 2,
+    "matched": 3,
+    "unavailable": 4,
+}
 
 
 def _normalize_storefront(storefront: str | None) -> str:
@@ -248,6 +275,47 @@ def is_valid_preview_url(url: str | None) -> bool:
     )
 
 
+def _external_listen_host(url: str | None) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned.startswith("https://") or any(ch.isspace() for ch in cleaned):
+        return None
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme.lower() != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return None
+    if host in _EXTERNAL_LISTEN_HOST_LABELS:
+        return host
+    if host.endswith(".bandcamp.com") and len(host) > len(".bandcamp.com"):
+        return host
+    return None
+
+
+def is_valid_external_listen_url(url: str | None) -> bool:
+    return _external_listen_host(url) is not None
+
+
+def infer_external_listen_label(url: str) -> str:
+    host = _external_listen_host(url)
+    if not host:
+        return "External"
+    if host in _EXTERNAL_LISTEN_HOST_LABELS:
+        return _EXTERNAL_LISTEN_HOST_LABELS[host]
+    if host.endswith(".bandcamp.com"):
+        return "Bandcamp"
+    return "External"
+
+
 def _normalize_text(text: str) -> str:
     norm = unicodedata.normalize("NFKC", text or "").strip().lower()
     norm = _LEAD_NUM_RE.sub("", norm)
@@ -296,6 +364,30 @@ def _normalize_preview_row(row: dict[str, Any]) -> dict[str, Any]:
         "itunes_track_id": int(tid_raw) if tid_raw is not None else None,
         "matched_title": matched_title,
         "match_score": round(float(row.get("match_score") or 0.0), 3),
+    }
+
+
+def _build_proposal_item(
+    row: dict[str, Any],
+    *,
+    source_album_id: int | None,
+    source_album_name: str | None,
+    source_artist_name: str | None,
+    storefront: str,
+    match_source: str = "deterministic",
+) -> dict[str, Any]:
+    base = _normalize_preview_row(row)
+    return {
+        **base,
+        "source_album_id": int(source_album_id) if source_album_id is not None else None,
+        "source_album_name": (
+            str(source_album_name).strip() or None if source_album_name else None
+        ),
+        "source_artist_name": (
+            str(source_artist_name).strip() or None if source_artist_name else None
+        ),
+        "storefront": _normalize_storefront(storefront),
+        "match_source": "ai" if match_source == "ai" else "deterministic",
     }
 
 
@@ -683,6 +775,8 @@ def match_tracks_to_itunes(
     for order_idx, (track_index, tr) in enumerate(playable):
         d_title = str(tr.get("title") or "").strip()
         d_forms = _title_forms(d_title)
+        d_norm = _normalize_text(d_title)
+        d_segs = [seg.strip() for seg in d_norm.split(" - ") if seg.strip()]
         d_dur_ms = _parse_duration_ms(tr.get("duration"))
         ref_ctx = f"{rel_title_ctx} {d_title}"
 
@@ -698,6 +792,20 @@ def match_tracks_to_itunes(
                 continue
             c_forms = _title_forms(c_title)
             score = _text_similarity(d_forms, c_forms)
+            c_norm = _normalize_text(c_title)
+            c_segs = [seg.strip() for seg in c_norm.split(" - ") if seg.strip()]
+            if (
+                len(c_segs) >= 2
+                and len(d_norm) >= 5
+                and not _is_generic_track_title(d_norm)
+                and d_norm in c_segs
+            ) or (
+                len(d_segs) >= 2
+                and len(c_norm) >= 5
+                and not _is_generic_track_title(c_norm)
+                and c_norm in d_segs
+            ):
+                score = max(score, 0.86)
 
             # Duration match bonus (within ±8s); only boost non-capped pairs
             if score > 0.45:
@@ -1008,6 +1116,7 @@ class AIAssistProgressData:
     release_title: str | None = None
     phase: str = "idle"
     step_message: str | None = None
+    merge: bool = True
     matched_before: int = 0
     matched_now: int = 0
     total_tracks: int = 0
@@ -1016,6 +1125,7 @@ class AIAssistProgressData:
     llm_calls: int = 0
     cost_usd: float = 0.0
     discovered_albums: list[str] = field(default_factory=list)
+    proposed_matches: list[dict[str, Any]] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)
     last_error: str | None = None
     started_at: str | None = None
@@ -1028,6 +1138,7 @@ class AIAssistProgressData:
             "release_title": self.release_title,
             "phase": self.phase,
             "step_message": self.step_message,
+            "merge": self.merge,
             "matched_before": self.matched_before,
             "matched_now": self.matched_now,
             "total_tracks": self.total_tracks,
@@ -1036,6 +1147,7 @@ class AIAssistProgressData:
             "llm_calls": self.llm_calls,
             "cost_usd": round(self.cost_usd, 6),
             "discovered_albums": list(self.discovered_albums),
+            "proposed_matches": list(self.proposed_matches),
             "logs": list(self.logs),
             "last_error": self.last_error,
             "started_at": self.started_at,
@@ -1164,9 +1276,10 @@ class PreviewService:
                     '- "seed_albums": up to 3 objects {"query": str, '
                     '"storefront": "us"|"jp"|"hk"|"tw"|"gb"} for the best matching digital '
                     "album(s) (especially when a vinyl boxset combines multiple OSTs).\n"
-                    '- "anchor_order": array of track indices "i" to search first '
+                    '- "anchor_order": up to 10 track indices "i" to search first '
                     "(pick distinctive non-generic titles spread across sides/discs).\n"
-                    '- "track_queries": array of {"i": int, "query": str, "alt_query": str|null, '
+                    '- "track_queries": ONLY for those anchor indices (max 12), array of '
+                    '{"i": int, "query": str, "alt_query": str|null, '
                     '"storefront": "us"|"jp"|"hk"|"tw"|"gb"} with clean song search terms.'
                 ),
             },
@@ -1207,15 +1320,23 @@ class PreviewService:
             if raw_idx in valid_indices and raw_idx not in seen_anchors:
                 seen_anchors.add(raw_idx)
                 anchor_order.append(raw_idx)
+                if len(anchor_order) >= _AI_MAX_PLAN_ANCHORS:
+                    break
 
+        anchor_set = set(anchor_order)
+        raw_tqs = parsed.get("track_queries") or []
+        prioritized_tqs = sorted(
+            (item for item in raw_tqs if isinstance(item, dict)),
+            key=lambda item: (0 if item.get("i") in anchor_set else 1),
+        )
         track_queries: dict[int, dict[str, Any]] = {}
-        for raw_tq in parsed.get("track_queries") or []:
-            if not isinstance(raw_tq, dict):
-                continue
+        for raw_tq in prioritized_tqs:
+            if len(track_queries) >= _AI_MAX_PLAN_QUERIES:
+                break
             raw_idx = raw_tq.get("i")
             if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
                 continue
-            if raw_idx not in valid_indices:
+            if raw_idx not in valid_indices or raw_idx in track_queries:
                 continue
             query = str(raw_tq.get("query") or "").strip()[:180]
             if not query:
@@ -1456,6 +1577,7 @@ class PreviewService:
                         "itunes_track_id": tid,
                         "matched_title": c_title or None,
                         "match_score": _AI_CONFIDENCE_SCORES[conf],
+                        "match_source": "ai",
                     }
                 )
             if rejected_hallucinations > 0:
@@ -1718,10 +1840,11 @@ class PreviewService:
         meta["manual"] = False
         self.store.replace_release_track_previews(release_id, meta, matches)
         self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
         previews = self.store.get_release_track_previews(release_id)
         return {
             "release_id": release_id,
-            "meta": meta,
+            "meta": saved_meta,
             "tracklist": attach_previews_to_tracklist(
                 rel.get("tracklist") or [], previews, include_match_meta=True
             ),
@@ -2007,10 +2130,11 @@ class PreviewService:
         }
         self.store.replace_release_track_previews(release_id, meta, matches)
         self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
         previews = self.store.get_release_track_previews(release_id)
         return {
             "release_id": release_id,
-            "meta": meta,
+            "meta": saved_meta,
             "tracklist": attach_previews_to_tracklist(
                 rel.get("tracklist") or [], previews, include_match_meta=True
             ),
@@ -2077,10 +2201,11 @@ class PreviewService:
         }
         self.store.replace_release_track_previews(release_id, meta, rows)
         self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
         previews = self.store.get_release_track_previews(release_id)
         return {
             "release_id": int(release_id),
-            "meta": meta,
+            "meta": saved_meta,
             "tracklist": attach_previews_to_tracklist(
                 tracklist, previews, include_match_meta=True
             ),
@@ -2117,10 +2242,134 @@ class PreviewService:
         }
         self.store.replace_release_track_previews(release_id, meta, rows)
         self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
         previews = self.store.get_release_track_previews(release_id)
         return {
             "release_id": int(release_id),
-            "meta": meta,
+            "meta": saved_meta,
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
+        }
+
+    def set_unavailable(self, release_id: int, unavailable: bool = True) -> dict[str, Any]:
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+        existing_previews = self.store.get_release_track_previews(release_id)
+        existing_meta = self.store.get_release_preview_meta(release_id)
+        rows = [
+            _normalize_preview_row(existing_previews[idx])
+            for idx in sorted(existing_previews)
+        ]
+        total_tracks = len(_playable_tracks(rel))
+        matched_count = len(rows)
+        status = (
+            "unavailable"
+            if unavailable
+            else self._preview_status_for_counts(matched_count, total_tracks)
+        )
+        meta = {
+            "release_id": int(release_id),
+            "status": status,
+            "provider": str(existing_meta.get("provider") or "itunes")
+            if existing_meta
+            else "itunes",
+            "itunes_collection_id": (
+                existing_meta.get("itunes_collection_id") if existing_meta else None
+            ),
+            "itunes_collection_name": (
+                existing_meta.get("itunes_collection_name") if existing_meta else None
+            ),
+            "storefront": existing_meta.get("storefront") if existing_meta else None,
+            "matched_tracks": matched_count,
+            "total_tracks": total_tracks,
+            "manual": True,
+            "checked_at": utc_now_iso(),
+        }
+        self.store.replace_release_track_previews(release_id, meta, rows)
+        self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
+        previews = self.store.get_release_track_previews(release_id)
+        return {
+            "release_id": int(release_id),
+            "meta": saved_meta,
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
+        }
+
+    def set_external_link(
+        self,
+        release_id: int,
+        url: str | None,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+        cleaned_url = (url or "").strip() or None
+        if cleaned_url is not None:
+            if not is_valid_external_listen_url(cleaned_url):
+                raise ValueError(
+                    "Invalid external listen URL: must be an HTTPS Spotify, YouTube, "
+                    "Bandcamp, Apple Music, or SoundCloud link"
+                )
+            cleaned_label = (label or "").strip()[:60] or infer_external_listen_label(
+                cleaned_url
+            )
+        else:
+            cleaned_label = None
+
+        existing_previews = self.store.get_release_track_previews(release_id)
+        existing_meta = self.store.get_release_preview_meta(release_id)
+        rows = [
+            _normalize_preview_row(existing_previews[idx])
+            for idx in sorted(existing_previews)
+        ]
+        total_tracks = len(_playable_tracks(rel))
+        matched_count = len(rows)
+        meta = {
+            "release_id": int(release_id),
+            "status": str(existing_meta.get("status") or "unchecked")
+            if existing_meta
+            else "unchecked",
+            "provider": str(existing_meta.get("provider") or "itunes")
+            if existing_meta
+            else "itunes",
+            "itunes_collection_id": (
+                existing_meta.get("itunes_collection_id") if existing_meta else None
+            ),
+            "itunes_collection_name": (
+                existing_meta.get("itunes_collection_name") if existing_meta else None
+            ),
+            "storefront": existing_meta.get("storefront") if existing_meta else None,
+            "matched_tracks": (
+                int(existing_meta.get("matched_tracks") or matched_count)
+                if existing_meta
+                else matched_count
+            ),
+            "total_tracks": (
+                int(existing_meta.get("total_tracks") or total_tracks)
+                if existing_meta
+                else total_tracks
+            ),
+            "manual": bool(existing_meta.get("manual")) if existing_meta else False,
+            "external_listen_url": cleaned_url,
+            "external_listen_label": cleaned_label,
+            "checked_at": (
+                str(existing_meta.get("checked_at") or utc_now_iso())
+                if existing_meta
+                else utc_now_iso()
+            ),
+        }
+        self.store.replace_release_track_previews(release_id, meta, rows)
+        self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
+        previews = self.store.get_release_track_previews(release_id)
+        return {
+            "release_id": int(release_id),
+            "meta": saved_meta,
             "tracklist": attach_previews_to_tracklist(
                 rel.get("tracklist") or [], previews, include_match_meta=True
             ),
@@ -2142,6 +2391,8 @@ class PreviewService:
                 "matched_tracks": 0,
                 "total_tracks": len(_playable_tracks(rel)),
                 "manual": False,
+                "external_listen_url": None,
+                "external_listen_label": None,
                 "checked_at": utc_now_iso(),
             }
         previews = self.store.get_release_track_previews(release_id)
@@ -2172,9 +2423,10 @@ class PreviewService:
         }
         self.store.replace_release_track_previews(release_id, meta, [])
         self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
         return {
             "release_id": int(release_id),
-            "meta": meta,
+            "meta": saved_meta,
             "tracklist": attach_previews_to_tracklist(
                 rel.get("tracklist") or [], {}, include_match_meta=True
             ),
@@ -2188,6 +2440,7 @@ class PreviewService:
         partial_rel = 0
         unmatched_rel = 0
         unchecked_rel = 0
+        unavailable_rel = 0
         total_tracks = 0
         matched_tracks = 0
         unmatched_list: list[dict[str, Any]] = []
@@ -2235,6 +2488,8 @@ class PreviewService:
                         "itunes_collection_name": None,
                         "storefront": None,
                         "manual": False,
+                        "external_listen_url": None,
+                        "external_listen_label": None,
                         "has_youtube_videos": has_yt,
                         "checked_at": None,
                     }
@@ -2244,10 +2499,24 @@ class PreviewService:
             status = str(meta.get("status") or "unmatched")
             m_cnt = int(meta.get("matched_tracks") or 0)
             matched_tracks += m_cnt
+            raw_ext_url = meta.get("external_listen_url")
+            ext_url = (
+                str(raw_ext_url).strip()
+                if is_valid_external_listen_url(raw_ext_url)
+                else None
+            )
+            raw_ext_label = meta.get("external_listen_label")
+            ext_label = (
+                (str(raw_ext_label).strip() or infer_external_listen_label(ext_url))
+                if ext_url
+                else None
+            )
             if status == "matched":
                 matched_rel += 1
             elif status == "partial":
                 partial_rel += 1
+            elif status == "unavailable":
+                unavailable_rel += 1
             else:
                 unmatched_rel += 1
                 unmatched_list.append(
@@ -2273,6 +2542,8 @@ class PreviewService:
                     "itunes_collection_name": meta.get("itunes_collection_name"),
                     "storefront": meta.get("storefront"),
                     "manual": bool(meta.get("manual")),
+                    "external_listen_url": ext_url,
+                    "external_listen_label": ext_label,
                     "has_youtube_videos": has_yt,
                     "checked_at": meta.get("checked_at"),
                 }
@@ -2292,6 +2563,7 @@ class PreviewService:
             "partial_releases": partial_rel,
             "unmatched_releases": unmatched_rel,
             "unchecked_releases": unchecked_rel,
+            "unavailable_releases": unavailable_rel,
             "total_tracks": total_tracks,
             "matched_tracks": matched_tracks,
             "progress": self.progress.to_dict(),
@@ -2313,6 +2585,94 @@ class PreviewService:
             self._append_ai_log("Cancellation requested")
         return self.ai_assist.to_dict()
 
+    def discard_ai_assist_proposal(self) -> dict[str, Any]:
+        if self._ai_assist_task is not None and not self._ai_assist_task.done():
+            self._ai_assist_task.cancel()
+        self.ai_assist = AIAssistProgressData()
+        return self.ai_assist.to_dict()
+
+    def apply_ai_assist_proposal(
+        self,
+        release_id: int,
+        track_indices: list[int],
+        *,
+        merge: bool = True,
+    ) -> dict[str, Any]:
+        rel = self.store.get_release_by_id(release_id)
+        if not rel:
+            raise KeyError(f"Release {release_id} not found")
+        if self.ai_assist.running:
+            raise ValueError("AI assist is still running")
+        if self.ai_assist.release_id != int(release_id):
+            raise ValueError("No AI assist proposal available for this release")
+
+        selected_indices = {int(idx) for idx in track_indices}
+        selected = [
+            item
+            for item in self.ai_assist.proposed_matches
+            if int(item["track_index"]) in selected_indices
+            and is_valid_preview_url(item.get("preview_url"))
+        ]
+        if not selected:
+            raise ValueError("No valid proposed matches selected")
+
+        existing_meta = self.store.get_release_preview_meta(release_id)
+        existing_previews = self.store.get_release_track_previews(release_id) if merge else {}
+        merged_by_index = {
+            idx: _normalize_preview_row(row) for idx, row in existing_previews.items()
+        }
+        for item in selected:
+            merged_by_index[int(item["track_index"])] = _normalize_preview_row(item)
+        rows = [merged_by_index[idx] for idx in sorted(merged_by_index)]
+
+        combined_name = (
+            existing_meta.get("itunes_collection_name") if merge and existing_meta else None
+        )
+        last_collection_id: int | None = (
+            int(existing_meta["itunes_collection_id"])
+            if merge and existing_meta and existing_meta.get("itunes_collection_id") is not None
+            else None
+        )
+        last_storefront: str | None = (
+            str(existing_meta.get("storefront"))
+            if merge and existing_meta and existing_meta.get("storefront")
+            else None
+        )
+        for item in selected:
+            combined_name = _combine_collection_names(
+                combined_name, item.get("source_album_name")
+            )
+            if item.get("source_album_id") is not None:
+                last_collection_id = int(item["source_album_id"])
+            if item.get("storefront"):
+                last_storefront = _normalize_storefront(item["storefront"])
+
+        total_tracks = len(_playable_tracks(rel))
+        meta = {
+            "release_id": int(release_id),
+            "status": self._preview_status_for_counts(len(rows), total_tracks),
+            "provider": "itunes",
+            "itunes_collection_id": last_collection_id,
+            "itunes_collection_name": combined_name,
+            "storefront": last_storefront,
+            "matched_tracks": len(rows),
+            "total_tracks": total_tracks,
+            "manual": True,
+            "checked_at": utc_now_iso(),
+        }
+        self.store.replace_release_track_previews(release_id, meta, rows)
+        self.ai_assist = AIAssistProgressData()
+        self._notify_changed()
+        saved_meta = self.store.get_release_preview_meta(release_id) or meta
+        previews = self.store.get_release_track_previews(release_id)
+        return {
+            "release_id": int(release_id),
+            "meta": saved_meta,
+            "tracklist": attach_previews_to_tracklist(
+                rel.get("tracklist") or [], previews, include_match_meta=True
+            ),
+        }
+
     async def _expand_collection(
         self,
         client: httpx.AsyncClient,
@@ -2323,9 +2683,10 @@ class PreviewService:
         excluded_track_ids: set[int],
         *,
         fallback_name: str | None = None,
+        fallback_artist: str | None = None,
         allow_llm: bool = True,
         is_relevant: bool = True,
-    ) -> tuple[str | None, list[dict[str, Any]]]:
+    ) -> tuple[str | None, str | None, list[dict[str, Any]]]:
         self.ai_assist.itunes_calls += 1
         data = await self._itunes_get_json(
             client,
@@ -2344,11 +2705,16 @@ class PreviewService:
             or (str(fallback_name).strip() if fallback_name else "")
             or None
         )
+        album_artist = (
+            str((album_row or {}).get("artistName") or "").strip()
+            or (str(fallback_artist).strip() if fallback_artist else "")
+            or None
+        )
         tracks = [
             r for r in results if r.get("wrapperType") == "track" or r.get("kind") == "song"
         ]
         if not tracks or not remaining:
-            return album_name, []
+            return album_name, album_artist, []
 
         det_matches = match_tracks_to_itunes(
             rel,
@@ -2357,6 +2723,8 @@ class PreviewService:
             target_playable=remaining,
             excluded_track_ids=excluded_track_ids,
         )
+        for m in det_matches:
+            m["match_source"] = "deterministic"
         matched_indices = {int(m["track_index"]) for m in det_matches}
         used_tids = set(excluded_track_ids)
         used_tids.update(
@@ -2380,7 +2748,7 @@ class PreviewService:
             )
             combined.extend(ai_matches)
         combined.sort(key=lambda m: int(m["track_index"]))
-        return album_name, combined
+        return album_name, album_artist, combined
 
     async def _run_ai_assist(
         self,
@@ -2394,24 +2762,11 @@ class PreviewService:
         playable_map = dict(playable)
         total_tracks = len(playable)
         existing_previews = self.store.get_release_track_previews(release_id) if merge else {}
-        existing_meta = self.store.get_release_preview_meta(release_id) if merge else None
         matched_by_index: dict[int, dict[str, Any]] = {
             idx: _normalize_preview_row(row) for idx, row in existing_previews.items()
         }
-        base_collection_name = (
-            existing_meta.get("itunes_collection_name") if merge and existing_meta else None
-        )
-        last_collection_id: int | None = (
-            int(existing_meta["itunes_collection_id"])
-            if merge and existing_meta and existing_meta.get("itunes_collection_id") is not None
-            else None
-        )
+        proposed_by_index: dict[int, dict[str, Any]] = {}
         default_sfs = _build_storefronts(rel)
-        last_storefront = (
-            str(existing_meta.get("storefront"))
-            if merge and existing_meta and existing_meta.get("storefront")
-            else (default_sfs[0] if default_sfs else "us")
-        )
         visited_collections: set[int] = set()
         skipped_collections: set[int] = set()
         discovered_albums: list[str] = []
@@ -2437,26 +2792,31 @@ class PreviewService:
             discovered_albums.append(cleaned)
             self.ai_assist.discovered_albums = list(discovered_albums)
 
-        def _save_snapshot() -> None:
-            rows = [matched_by_index[idx] for idx in sorted(matched_by_index)]
-            combined_name = base_collection_name
-            for name in discovered_albums:
-                combined_name = _combine_collection_names(combined_name, name)
-            meta = {
-                "release_id": int(release_id),
-                "status": self._preview_status_for_counts(len(rows), total_tracks),
-                "provider": "itunes",
-                "itunes_collection_id": last_collection_id,
-                "itunes_collection_name": combined_name,
-                "storefront": last_storefront,
-                "matched_tracks": len(rows),
-                "total_tracks": total_tracks,
-                "manual": True,
-                "checked_at": utc_now_iso(),
-            }
-            self.store.replace_release_track_previews(release_id, meta, rows)
-            self.ai_assist.matched_now = len(rows)
-            self._notify_changed()
+        def _sync_proposals() -> None:
+            self.ai_assist.proposed_matches = [
+                proposed_by_index[idx] for idx in sorted(proposed_by_index)
+            ]
+            self.ai_assist.matched_now = self.ai_assist.matched_before + len(proposed_by_index)
+
+        def _add_proposal(
+            row: dict[str, Any],
+            *,
+            source_album_id: int | None,
+            source_album_name: str | None,
+            source_artist_name: str | None,
+            storefront: str,
+            match_source: str,
+        ) -> None:
+            t_idx = int(row["track_index"])
+            matched_by_index[t_idx] = _normalize_preview_row(row)
+            proposed_by_index[t_idx] = _build_proposal_item(
+                row,
+                source_album_id=source_album_id,
+                source_album_name=source_album_name,
+                source_artist_name=source_artist_name,
+                storefront=storefront,
+                match_source=match_source,
+            )
 
         try:
             remaining = _remaining()
@@ -2556,7 +2916,7 @@ class PreviewService:
                             f"Expanding seed album: {best_alb.get('collectionName') or cid}"
                         )
                         try:
-                            album_name, expanded = await self._expand_collection(
+                            album_name, album_artist, expanded = await self._expand_collection(
                                 client,
                                 rel,
                                 cid,
@@ -2564,6 +2924,7 @@ class PreviewService:
                                 rem,
                                 _used_tids(),
                                 fallback_name=best_alb.get("collectionName"),
+                                fallback_artist=best_alb.get("artistName"),
                                 allow_llm=self._llm_configured,
                                 is_relevant=True,
                             )
@@ -2579,16 +2940,21 @@ class PreviewService:
                                 continue
                             if tid is not None and int(tid) in _used_tids():
                                 continue
-                            matched_by_index[t_idx] = _normalize_preview_row(row)
+                            _add_proposal(
+                                row,
+                                source_album_id=cid,
+                                source_album_name=album_name or best_alb.get("collectionName"),
+                                source_artist_name=album_artist or best_alb.get("artistName"),
+                                storefront=s_sf,
+                                match_source=str(row.get("match_source") or "deterministic"),
+                            )
                             added += 1
 
                         if added > 0:
-                            last_collection_id = cid
-                            last_storefront = s_sf
                             _record_album_name(album_name)
-                            _save_snapshot()
+                            _sync_proposals()
                         self._append_ai_log(
-                            f"Seed '{album_name or s_query}': +{added} track(s) "
+                            f"Seed '{album_name or s_query}': +{added} draft track(s) "
                             f"({len(matched_by_index)}/{total_tracks})"
                         )
 
@@ -2620,8 +2986,10 @@ class PreviewService:
                         )
                     else:
                         clean_track = _clean_title_for_search(d_title) or d_title
-                        query = f"{clean_track} {first_artist}".strip() if first_artist else (
-                            clean_track
+                        query = (
+                            f"{clean_track} {first_artist}".strip()
+                            if first_artist
+                            else clean_track
                         )
                         sf = default_sfs[0] if default_sfs else "us"
                         alt_pair = (
@@ -2705,6 +3073,7 @@ class PreviewService:
 
                     chosen_song: dict[str, Any] | None = None
                     chosen_score = 0.85
+                    chosen_by_ai = False
                     det_hit = _match_single_song_candidate_with_item(
                         rel,
                         anchor_idx,
@@ -2721,6 +3090,7 @@ class PreviewService:
                         chosen_song = await self._llm_pick_anchor_song(
                             rel, tr, valid_songs[:_AI_MAX_ANCHOR_CANDIDATES]
                         )
+                        chosen_by_ai = chosen_song is not None
                     elif det_hit is not None:
                         chosen_song = det_hit[0]
                         chosen_score = float(det_hit[1]["match_score"])
@@ -2731,6 +3101,7 @@ class PreviewService:
 
                     chosen_tid_raw = chosen_song.get("trackId")
                     chosen_tid = int(chosen_tid_raw) if chosen_tid_raw is not None else None
+                    anchor_source = "ai" if chosen_by_ai else "deterministic"
                     anchor_row = {
                         "track_index": anchor_idx,
                         "position": str(tr.get("position") or "").strip(),
@@ -2793,11 +3164,15 @@ class PreviewService:
                             if keep_anchor and (
                                 chosen_tid is None or chosen_tid not in _used_tids()
                             ):
-                                matched_by_index[anchor_idx] = _normalize_preview_row(
-                                    anchor_row
+                                _add_proposal(
+                                    anchor_row,
+                                    source_album_id=cid,
+                                    source_album_name=coll_name or None,
+                                    source_artist_name=coll_artist or None,
+                                    storefront=sf,
+                                    match_source=anchor_source,
                                 )
-                                last_storefront = sf
-                                _save_snapshot()
+                                _sync_proposals()
                                 self._append_ai_log(
                                     f"Anchor '{d_title}' -> single "
                                     f"'{anchor_row['matched_title']}' "
@@ -2807,7 +3182,7 @@ class PreviewService:
 
                         self.ai_assist.step_message = f"Expanding album from '{d_title}'..."
                         try:
-                            album_name, expanded = await self._expand_collection(
+                            album_name, album_artist, expanded = await self._expand_collection(
                                 client,
                                 rel,
                                 cid,
@@ -2815,12 +3190,13 @@ class PreviewService:
                                 _remaining(),
                                 _used_tids(),
                                 fallback_name=coll_name or None,
+                                fallback_artist=coll_artist or None,
                                 allow_llm=self._llm_configured,
                                 is_relevant=True,
                             )
                         except httpx.HTTPError as exc:
                             self._append_ai_log(f"Album lookup failed ({cid}): {exc}")
-                            album_name, expanded = None, []
+                            album_name, album_artist, expanded = None, None, []
 
                         added = 0
                         for row in expanded:
@@ -2830,51 +3206,76 @@ class PreviewService:
                                 continue
                             if tid is not None and int(tid) in _used_tids():
                                 continue
-                            matched_by_index[t_idx] = _normalize_preview_row(row)
+                            _add_proposal(
+                                row,
+                                source_album_id=cid,
+                                source_album_name=album_name or coll_name or None,
+                                source_artist_name=album_artist or coll_artist or None,
+                                storefront=sf,
+                                match_source=str(row.get("match_source") or "deterministic"),
+                            )
                             added += 1
 
                         if anchor_idx not in matched_by_index and (
                             chosen_tid is None or chosen_tid not in _used_tids()
                         ):
-                            matched_by_index[anchor_idx] = _normalize_preview_row(anchor_row)
+                            _add_proposal(
+                                anchor_row,
+                                source_album_id=cid,
+                                source_album_name=album_name or coll_name or None,
+                                source_artist_name=album_artist or coll_artist or None,
+                                storefront=sf,
+                                match_source=anchor_source,
+                            )
                             added += 1
 
                         if added > 0:
-                            last_collection_id = cid
-                            last_storefront = sf
                             _record_album_name(album_name or coll_name or None)
-                            _save_snapshot()
+                            _sync_proposals()
                         self._append_ai_log(
                             f"Anchor '{d_title}' -> '{album_name or cid}': "
-                            f"+{added} track(s) ({len(matched_by_index)}/{total_tracks})"
+                            f"+{added} draft track(s) ({len(matched_by_index)}/{total_tracks})"
                         )
                     else:
                         if cid is not None and cid in skipped_collections:
                             continue
                         if chosen_tid is None or chosen_tid not in _used_tids():
-                            matched_by_index[anchor_idx] = _normalize_preview_row(anchor_row)
-                            last_storefront = sf
-                            _save_snapshot()
+                            _add_proposal(
+                                anchor_row,
+                                source_album_id=cid,
+                                source_album_name=coll_name or None,
+                                source_artist_name=coll_artist or None,
+                                storefront=sf,
+                                match_source=anchor_source,
+                            )
+                            _sync_proposals()
                             self._append_ai_log(
                                 f"Anchor '{d_title}' -> single "
                                 f"'{anchor_row['matched_title']}' "
                                 f"({len(matched_by_index)}/{total_tracks})"
                             )
 
-            final_count = len(matched_by_index)
+            draft_count = len(proposed_by_index)
+            final_count = self.ai_assist.matched_before + draft_count
             self.ai_assist.matched_now = final_count
             self.ai_assist.phase = "done"
-            self.ai_assist.step_message = f"Done: {final_count}/{total_tracks} tracks matched"
+            self.ai_assist.step_message = (
+                f"Ready to review: {draft_count} proposed match(es)"
+                if draft_count > 0
+                else f"Done: 0 new matches found ({final_count}/{total_tracks} matched)"
+            )
             self._append_ai_log(
-                f"Finished: {final_count}/{total_tracks} matched "
+                f"Finished draft scan: +{draft_count} proposed "
                 f"({self.ai_assist.itunes_calls} iTunes, {self.ai_assist.llm_calls} LLM)"
             )
         except asyncio.CancelledError:
+            _sync_proposals()
+            draft_count = len(proposed_by_index)
             self.ai_assist.phase = "cancelled"
             self.ai_assist.step_message = (
-                f"Cancelled ({self.ai_assist.matched_now}/{total_tracks} matched)"
+                f"Cancelled ({draft_count} draft match(es) ready to review)"
             )
-            self._append_ai_log("Cancelled — kept saved progress")
+            self._append_ai_log("Cancelled — kept draft proposals for review")
             raise
         except Exception as exc:
             self.ai_assist.phase = "error"
@@ -2911,6 +3312,7 @@ class PreviewService:
             release_title=title,
             phase="planning",
             step_message="Planning search strategy...",
+            merge=merge,
             matched_before=matched_before,
             matched_now=matched_before,
             total_tracks=total_tracks,
@@ -2919,6 +3321,7 @@ class PreviewService:
             llm_calls=0,
             cost_usd=0.0,
             discovered_albums=[],
+            proposed_matches=[],
             logs=[],
             last_error=None,
             started_at=utc_now_iso(),
@@ -2950,6 +3353,8 @@ class PreviewService:
                 continue
             seen.add(rid)
             existing = meta_map.get(rid)
+            if existing and existing.get("status") == "unavailable":
+                continue
             if existing and existing.get("manual"):
                 continue
             if not force and existing is not None and existing.get("status") == "matched":

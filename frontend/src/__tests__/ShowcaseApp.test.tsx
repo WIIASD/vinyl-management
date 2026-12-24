@@ -45,6 +45,8 @@ const MOCK_DATA: ShowcaseCollectionData = {
       ],
       videos: [],
       disc_count: 2,
+      external_listen_url: "https://open.spotify.com/album/demo123",
+      external_listen_label: "Spotify",
     },
     {
       release_id: 302,
@@ -134,6 +136,9 @@ describe("ShowcaseApp", () => {
       expect(screen.queryByText(/Manage & Ledger/i)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Change Cover/i })).not.toBeInTheDocument();
       expect(screen.queryByText(/Paid/i)).not.toBeInTheDocument();
+      const listenLink = screen.getByRole("link", { name: /Listen on Spotify/i });
+      expect(listenLink).toHaveAttribute("href", "https://open.spotify.com/album/demo123");
+      expect(listenLink).toHaveAttribute("rel", "noopener noreferrer");
 
       // Desktop (>= 640px) keeps top chrome visible when disc is focused
       const playSpy = vi.fn(() => Promise.resolve());

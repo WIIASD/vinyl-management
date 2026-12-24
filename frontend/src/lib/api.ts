@@ -470,4 +470,29 @@ export const api = {
     request<AIAssistProgress>("/api/previews/ai-assist/cancel", {
       method: "POST",
     }),
+  discardPreviewAIAssist: () =>
+    request<AIAssistProgress>("/api/previews/ai-assist/discard", {
+      method: "POST",
+    }),
+  applyPreviewAIAssist: (
+    releaseId: number,
+    payload: { track_indices: number[]; merge?: boolean },
+  ) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/ai-assist/apply`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  setReleasePreviewUnavailable: (releaseId: number, unavailable: boolean) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/unavailable`, {
+      method: "POST",
+      body: JSON.stringify({ unavailable }),
+    }),
+  setReleaseExternalListenLink: (
+    releaseId: number,
+    payload: { url: string | null; label?: string | null },
+  ) =>
+    request<ResolvePreviewResponse>(`/api/previews/${releaseId}/external-link`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 };

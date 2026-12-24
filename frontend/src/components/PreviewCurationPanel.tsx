@@ -1,9 +1,13 @@
 import {
+  Ban,
+  Check,
   ExternalLink,
+  Link2,
   Loader2,
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   Square,
@@ -15,6 +19,7 @@ import { api } from "../lib/api";
 import { formatPreviewTime, useTrackPreviewAudio } from "../lib/useTrackPreviewAudio";
 import type {
   AIAssistProgress,
+  AIAssistProposalItem,
   ItunesAlbumCandidate,
   ItunesSongCandidate,
   PreviewMatchMode,
@@ -26,7 +31,7 @@ import type {
 } from "../types";
 import { TracklistView } from "./TracklistView";
 
-type FilterTab = "attention" | "unmatched" | "partial" | "matched" | "all";
+type FilterTab = "attention" | "unmatched" | "partial" | "matched" | "unavailable" | "all";
 type ApplyMode = "merge" | "replace";
 
 interface PickerTrackTarget {
@@ -97,7 +102,64 @@ function statusBadgeClass(status: PreviewReleaseOverview["status"]): string {
   if (status === "matched") return "border-gain/40 text-gain";
   if (status === "partial") return "border-accent/45 text-accent";
   if (status === "unmatched") return "border-loss/45 text-loss";
+  if (status === "unavailable") return "border-ink/[0.22] text-muted";
   return "border-ink/[0.16] text-dim";
+}
+
+interface ProposalGroup {
+  key: string;
+  albumName: string;
+  artistName: string;
+  storefront: string;
+  label: string;
+  items: AIAssistProposalItem[];
+}
+
+function groupProposalMatches(items: AIAssistProposalItem[]): ProposalGroup[] {
+  const map = new Map<string, ProposalGroup>();
+  for (const item of items) {
+    const albumName = (item.source_album_name || "Single Track Matches").trim();
+    const artistName = (item.source_artist_name || "").trim();
+    const storefront = (item.storefront || "us").toUpperCase();
+    const key = `${item.source_album_id ?? "none"}:${albumName}:${artistName}:${storefront}`;
+    let group = map.get(key);
+    if (!group) {
+      const label = [albumName, artistName, storefront].filter(Boolean).join(" · ");
+      group = { key, albumName, artistName, storefront, label, items: [] };
+      map.set(key, group);
+    }
+    group.items.push(item);
+  }
+  return Array.from(map.values());
+}
+
+function ProposalGroupCheckbox({
+  checked,
+  indeterminate,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  label: string;
+  onChange: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = indeterminate;
+    }
+  }, [indeterminate]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      onChange={onChange}
+      className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+    />
+  );
 }
 
 export function PreviewCurationPanel({
@@ -131,10 +193,14 @@ export function PreviewCurationPanel({
   const [songCandidates, setSongCandidates] = useState<ItunesSongCandidate[]>([]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [externalLinkDraft, setExternalLinkDraft] = useState("");
   const [aiAssist, setAiAssist] = useState<AIAssistProgress | null>(status.ai_assist ?? null);
   const [aiStarting, setAiStarting] = useState(false);
   const [aiCancelling, setAiCancelling] = useState(false);
-  const lastAiMatchedRef = useRef<number>(status.ai_assist?.matched_now ?? 0);
+  const [selectedProposalIndices, setSelectedProposalIndices] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const proposalKeyRef = useRef<string | null>(null);
   const lastAiFinishedRef = useRef<string | null>(status.ai_assist?.finished_at ?? null);
   const wasAiRunningRef = useRef<boolean>(Boolean(status.ai_assist?.running));
 
@@ -143,25 +209,31 @@ export function PreviewCurationPanel({
     let unmatched = 0;
     let partial = 0;
     let matched = 0;
+    let unavailable = 0;
     for (const r of releases) {
       if (r.status === "matched") {
         matched += 1;
+      } else if (r.status === "unavailable") {
+        unavailable += 1;
       } else {
         attention += 1;
         if (r.status === "unmatched") unmatched += 1;
         if (r.status === "partial") partial += 1;
       }
     }
-    return { attention, unmatched, partial, matched, all: releases.length };
+    return { attention, unmatched, partial, matched, unavailable, all: releases.length };
   }, [releases]);
 
   const filteredReleases = useMemo(() => {
     const q = releaseFilter.trim().toLowerCase();
     return releases.filter((r) => {
-      if (filterTab === "attention" && r.status === "matched") return false;
+      if (filterTab === "attention" && (r.status === "matched" || r.status === "unavailable")) {
+        return false;
+      }
       if (filterTab === "unmatched" && r.status !== "unmatched") return false;
       if (filterTab === "partial" && r.status !== "partial") return false;
       if (filterTab === "matched" && r.status !== "matched") return false;
+      if (filterTab === "unavailable" && r.status !== "unavailable") return false;
       if (!q) return true;
       return (
         r.title.toLowerCase().includes(q) ||
@@ -186,6 +258,7 @@ export function PreviewCurationPanel({
     if (!selectedRelease) {
       setSelectedMeta(null);
       setSelectedTracklist([]);
+      setExternalLinkDraft("");
       setPickerTrack(null);
       setSongCandidates([]);
       setSongSearchAttempted(false);
@@ -194,6 +267,7 @@ export function PreviewCurationPanel({
     setSearchQuery(defaultSearchQueryFor(selectedRelease));
     setStorefront(defaultStorefrontFor(selectedRelease));
     setApplyMode(defaultApplyModeFor(selectedRelease));
+    setExternalLinkDraft(selectedRelease.external_listen_url ?? "");
     setCandidates([]);
     setSearchAttempted(false);
     setPickerTrack(null);
@@ -209,6 +283,7 @@ export function PreviewCurationPanel({
         if (!active) return;
         setSelectedMeta(res.meta);
         setSelectedTracklist(res.tracklist);
+        setExternalLinkDraft(res.meta.external_listen_url ?? "");
       })
       .catch((err) => {
         if (!active) return;
@@ -231,22 +306,11 @@ export function PreviewCurationPanel({
     }
   };
 
-  const refreshSelectedTracks = async (releaseId: number) => {
-    try {
-      const res = await api.getReleasePreviewTracks(releaseId);
-      setSelectedMeta(res.meta);
-      setSelectedTracklist(res.tracklist);
-    } catch {
-      // Ignore transient refresh failure while polling
-    }
-  };
-
   // Sync external ai_assist snapshot when parent status refreshes
   useEffect(() => {
     if (!status.ai_assist) return;
     if (status.ai_assist.running || aiAssist === null) {
       setAiAssist(status.ai_assist);
-      lastAiMatchedRef.current = status.ai_assist.matched_now;
       wasAiRunningRef.current = status.ai_assist.running;
       if (status.ai_assist.finished_at) {
         lastAiFinishedRef.current = status.ai_assist.finished_at;
@@ -254,7 +318,24 @@ export function PreviewCurationPanel({
     }
   }, [status.ai_assist]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Poll AI assist status every 1.5s while running
+  // Default all proposed matches checked on arrival of a new proposal
+  useEffect(() => {
+    const proposed = aiAssist?.proposed_matches ?? [];
+    if (!aiAssist || aiAssist.running || proposed.length === 0) {
+      if (!aiAssist || aiAssist.phase === "idle" || proposed.length === 0) {
+        proposalKeyRef.current = null;
+        setSelectedProposalIndices((prev) => (prev.size === 0 ? prev : new Set()));
+      }
+      return;
+    }
+    const key = `${aiAssist.release_id}:${aiAssist.started_at ?? ""}`;
+    if (proposalKeyRef.current !== key) {
+      proposalKeyRef.current = key;
+      setSelectedProposalIndices(new Set(proposed.map((item) => item.track_index)));
+    }
+  }, [aiAssist]);
+
+  // Poll AI assist status every 1.5s while running (draft-only — zero DB refreshes)
   useEffect(() => {
     if (!aiAssist?.running) return;
     let active = true;
@@ -263,25 +344,18 @@ export function PreviewCurationPanel({
         const next = await api.getPreviewAIAssistStatus();
         if (!active) return;
         setAiAssist(next);
-        const increased = next.matched_now > lastAiMatchedRef.current;
-        if (increased) {
-          lastAiMatchedRef.current = next.matched_now;
-          if (selectedRelease && next.release_id === selectedRelease.release_id) {
-            void refreshSelectedTracks(next.release_id);
-          }
-          void refreshOverview();
-        }
         const justFinished = wasAiRunningRef.current && !next.running;
         if (justFinished) {
           wasAiRunningRef.current = false;
           if (next.finished_at && next.finished_at !== lastAiFinishedRef.current) {
             lastAiFinishedRef.current = next.finished_at;
-            if (selectedRelease && next.release_id === selectedRelease.release_id) {
-              void refreshSelectedTracks(next.release_id);
-            }
-            void refreshOverview();
             if (next.phase === "done") {
-              onToast(`AI assist done: ${next.matched_now}/${next.total_tracks} tracks matched`);
+              const found = next.proposed_matches?.length ?? 0;
+              onToast(
+                found > 0
+                  ? `AI draft ready: ${found} proposed match${found === 1 ? "" : "es"} to review`
+                  : "No reliable Apple Music matches found",
+              );
             } else if (next.phase === "error" && next.last_error) {
               onError(next.last_error);
             }
@@ -308,13 +382,10 @@ export function PreviewCurationPanel({
         max_itunes_calls: 28,
       });
       setAiAssist(started);
-      lastAiMatchedRef.current = started.matched_now;
+      proposalKeyRef.current = null;
+      setSelectedProposalIndices(new Set());
       wasAiRunningRef.current = started.running;
       lastAiFinishedRef.current = started.finished_at;
-      if (!started.running) {
-        await refreshSelectedTracks(selectedRelease.release_id);
-        await refreshOverview();
-      }
     } catch (err) {
       onError(err instanceof Error ? err.message : "Failed to start AI assist");
     } finally {
@@ -331,6 +402,131 @@ export function PreviewCurationPanel({
       onError(err instanceof Error ? err.message : "Failed to cancel AI assist");
     } finally {
       setAiCancelling(false);
+    }
+  };
+
+  const handleApplyProposal = async () => {
+    if (!selectedRelease || !aiAssist || selectedProposalIndices.size === 0) return;
+    setBusyAction("proposal-apply");
+    if (preview.playingKey?.startsWith("proposal:")) preview.stop();
+    try {
+      const indices = Array.from(selectedProposalIndices).sort((a, b) => a - b);
+      const res = await api.applyPreviewAIAssist(selectedRelease.release_id, {
+        track_indices: indices,
+        merge: aiAssist.merge ?? applyMode === "merge",
+      });
+      setSelectedMeta(res.meta);
+      setSelectedTracklist(res.tracklist);
+      setAiAssist(null);
+      proposalKeyRef.current = null;
+      setSelectedProposalIndices(new Set());
+      onToast(
+        `Applied ${indices.length} match${indices.length === 1 ? "" : "es"} (${res.meta.matched_tracks}/${res.meta.total_tracks} tracks)`,
+      );
+      await refreshOverview();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to apply proposed matches");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDiscardProposal = async () => {
+    setBusyAction("proposal-discard");
+    if (preview.playingKey?.startsWith("proposal:")) preview.stop();
+    try {
+      const next = await api.discardPreviewAIAssist();
+      setAiAssist(next);
+      proposalKeyRef.current = null;
+      setSelectedProposalIndices(new Set());
+      onToast("Discarded draft matches");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to discard draft matches");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const toggleProposalTrack = (trackIndex: number) => {
+    setSelectedProposalIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(trackIndex)) next.delete(trackIndex);
+      else next.add(trackIndex);
+      return next;
+    });
+  };
+
+  const toggleProposalGroup = (group: ProposalGroup) => {
+    setSelectedProposalIndices((prev) => {
+      const next = new Set(prev);
+      const allSelected = group.items.every((item) => next.has(item.track_index));
+      for (const item of group.items) {
+        if (allSelected) next.delete(item.track_index);
+        else next.add(item.track_index);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleUnavailable = async (unavailable: boolean) => {
+    if (!selectedRelease) return;
+    setBusyAction("unavailable");
+    try {
+      const res = await api.setReleasePreviewUnavailable(selectedRelease.release_id, unavailable);
+      setSelectedMeta(res.meta);
+      setSelectedTracklist(res.tracklist);
+      onToast(
+        unavailable
+          ? "Marked as Not on Apple Music"
+          : "Restored release to Apple Music curation",
+      );
+      await refreshOverview();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to update availability status");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveExternalLink = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!selectedRelease) return;
+    const trimmed = externalLinkDraft.trim();
+    setBusyAction("external-link-save");
+    try {
+      const res = await api.setReleaseExternalListenLink(selectedRelease.release_id, {
+        url: trimmed || null,
+      });
+      setSelectedMeta(res.meta);
+      setExternalLinkDraft(res.meta.external_listen_url ?? "");
+      onToast(
+        res.meta.external_listen_url
+          ? `Saved ${res.meta.external_listen_label || "external"} link`
+          : "Cleared external listen link",
+      );
+      await refreshOverview();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to save external listen link");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClearExternalLink = async () => {
+    if (!selectedRelease) return;
+    setBusyAction("external-link-clear");
+    try {
+      const res = await api.setReleaseExternalListenLink(selectedRelease.release_id, {
+        url: "",
+      });
+      setSelectedMeta(res.meta);
+      setExternalLinkDraft("");
+      onToast("Cleared external listen link");
+      await refreshOverview();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to clear external listen link");
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -511,6 +707,25 @@ export function PreviewCurationPanel({
     () => selectedTracklist.filter((t) => t.type !== "heading" && t.title.trim().length > 0).length,
     [selectedTracklist],
   );
+  const selectedStatus = selectedMeta?.status ?? selectedRelease?.status ?? "unchecked";
+  const savedExternalUrl =
+    selectedMeta?.external_listen_url ?? selectedRelease?.external_listen_url ?? null;
+  const savedExternalLabel =
+    selectedMeta?.external_listen_label ?? selectedRelease?.external_listen_label ?? null;
+  const activeProposals = useMemo(
+    () =>
+      aiAssist &&
+      !aiAssist.running &&
+      selectedRelease &&
+      aiAssist.release_id === selectedRelease.release_id
+        ? (aiAssist.proposed_matches ?? [])
+        : [],
+    [aiAssist, selectedRelease],
+  );
+  const proposalGroups = useMemo(
+    () => groupProposalMatches(activeProposals),
+    [activeProposals],
+  );
 
   if (releases.length === 0) {
     return (
@@ -525,6 +740,7 @@ export function PreviewCurationPanel({
     { id: "unmatched", label: "Unmatched", count: counts.unmatched },
     { id: "partial", label: "Partial", count: counts.partial },
     { id: "matched", label: "Matched", count: counts.matched },
+    { id: "unavailable", label: "Unavailable", count: counts.unavailable },
     { id: "all", label: "All", count: counts.all },
   ];
 
@@ -679,6 +895,24 @@ export function PreviewCurationPanel({
                 <button
                   type="button"
                   disabled={busyAction !== null || Boolean(aiAssist?.running)}
+                  onClick={() => handleToggleUnavailable(selectedStatus !== "unavailable")}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:border-ink/[0.34] hover:text-ink disabled:opacity-40"
+                >
+                  {selectedStatus === "unavailable" ? (
+                    <>
+                      <RotateCcw className="h-3 w-3" />
+                      Restore
+                    </>
+                  ) : (
+                    <>
+                      <Ban className="h-3 w-3" />
+                      Not on Apple Music
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null || Boolean(aiAssist?.running)}
                   onClick={handleClear}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.14] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
                 >
@@ -687,6 +921,51 @@ export function PreviewCurationPanel({
                 </button>
               </div>
             </div>
+
+            {/* External Listen Link Bar */}
+            <form
+              onSubmit={handleSaveExternalLink}
+              className="flex flex-wrap items-center gap-2 rounded-[2px] border border-ink/[0.1] bg-canvas-deep/55 px-2.5 py-2"
+            >
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-dim" />
+              <input
+                type="url"
+                aria-label="External listen link"
+                value={externalLinkDraft}
+                onChange={(e) => setExternalLinkDraft(e.target.value)}
+                placeholder="Paste Spotify, YouTube, or Bandcamp link..."
+                className="min-w-[180px] flex-1 bg-transparent text-xs text-ink placeholder:text-dim focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={busyAction !== null || (!externalLinkDraft.trim() && !savedExternalUrl)}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.18] px-2 py-1 font-mono text-[10px] text-ink/90 transition hover:border-accent hover:text-accent disabled:opacity-40"
+              >
+                <Check className="h-3 w-3" />
+                Save
+              </button>
+              {savedExternalUrl && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={handleClearExternalLink}
+                    className="rounded-[2px] border border-ink/[0.14] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
+                  >
+                    Clear
+                  </button>
+                  <a
+                    href={savedExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-accent/40 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/10"
+                  >
+                    <span>Open{savedExternalLabel ? ` ${savedExternalLabel}` : ""}</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                </>
+              )}
+            </form>
 
             {/* Apply mode toggle for multi-album boxsets / compilations */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -958,8 +1237,158 @@ export function PreviewCurationPanel({
                       ))}
                     </ul>
                   )}
+
+                  {!aiAssist.running &&
+                    aiAssist.release_id === selectedRelease.release_id &&
+                    (aiAssist.phase === "done" || aiAssist.phase === "cancelled") &&
+                    activeProposals.length === 0 && (
+                      <p className="font-mono text-[10.5px] text-muted">
+                        No reliable Apple Music matches found — consider marking Not on Apple Music
+                      </p>
+                    )}
                 </div>
               )}
+
+            {/* Draft Match Review Report */}
+            {proposalGroups.length > 0 && aiAssist && (
+              <div
+                aria-label="Review proposed matches"
+                className="space-y-3 rounded-[2px] border border-accent/45 bg-canvas-deep/85 p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/[0.1] pb-2.5">
+                  <div>
+                    <h4 className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-accent">
+                      Review Proposed Matches
+                    </h4>
+                    <p className="mt-0.5 font-mono text-[10px] text-dim tabular-nums">
+                      Not saved yet · {selectedProposalIndices.size} of {activeProposals.length}{" "}
+                      selected
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={selectedProposalIndices.size === 0 || busyAction !== null}
+                      onClick={handleApplyProposal}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+                    >
+                      {busyAction === "proposal-apply" && (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      )}
+                      Apply Selected ({selectedProposalIndices.size})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={handleDiscardProposal}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
+                  {proposalGroups.map((group) => {
+                    const checkedCount = group.items.filter((item) =>
+                      selectedProposalIndices.has(item.track_index),
+                    ).length;
+                    const allChecked = checkedCount === group.items.length;
+                    const someChecked = checkedCount > 0 && !allChecked;
+                    return (
+                      <div
+                        key={group.key}
+                        className="rounded-[2px] border border-ink/[0.1] bg-canvas/70"
+                      >
+                        <label className="flex cursor-pointer items-center gap-2 border-b border-ink/[0.08] px-2.5 py-1.5 text-[11px]">
+                          <ProposalGroupCheckbox
+                            checked={allChecked}
+                            indeterminate={someChecked}
+                            label={`Toggle all tracks from ${group.label}`}
+                            onChange={() => toggleProposalGroup(group)}
+                          />
+                          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] font-medium text-ink">
+                            {group.label}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-dim tabular-nums">
+                            {checkedCount}/{group.items.length}
+                          </span>
+                        </label>
+                        <ul className="divide-y divide-ink/[0.06]">
+                          {group.items.map((item) => {
+                            const playKey = `proposal:${item.track_index}`;
+                            const isActive = preview.playingKey === playKey;
+                            const isPlaying = isActive && preview.isPlaying;
+                            const isLoading = isActive && preview.isLoading;
+                            const isChecked = selectedProposalIndices.has(item.track_index);
+                            return (
+                              <li
+                                key={item.track_index}
+                                className="flex items-center gap-2 px-2.5 py-1.5 text-xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select ${item.track_title}`}
+                                  checked={isChecked}
+                                  onChange={() => toggleProposalTrack(item.track_index)}
+                                  className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={
+                                    isPlaying
+                                      ? `Pause draft ${item.track_title}`
+                                      : `Preview draft ${item.track_title}`
+                                  }
+                                  onClick={() =>
+                                    preview.toggleTrack(
+                                      playKey,
+                                      item.preview_url,
+                                      item.matched_title || item.track_title,
+                                    )
+                                  }
+                                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                                    isActive
+                                      ? "border-accent bg-accent text-canvas"
+                                      : "border-ink/[0.2] text-ink/85 hover:border-accent hover:text-accent"
+                                  }`}
+                                >
+                                  {isLoading ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : isPlaying ? (
+                                    <Pause className="h-3 w-3 fill-current" />
+                                  ) : (
+                                    <Play className="ml-0.5 h-3 w-3 fill-current" />
+                                  )}
+                                </button>
+                                <span className="w-7 shrink-0 font-mono text-[10px] text-dim tabular-nums">
+                                  {item.position || `#${item.track_index + 1}`}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs text-ink">
+                                    {item.track_title}
+                                  </div>
+                                  {item.matched_title && (
+                                    <div className="flex items-center gap-1.5 truncate font-mono text-[10px] text-muted">
+                                      <span className="truncate">→ {item.matched_title}</span>
+                                      {item.match_source === "ai" && (
+                                        <span className="shrink-0 rounded-[2px] border border-accent/45 bg-accent/10 px-1 py-px text-[8.5px] uppercase tracking-[0.06em] text-accent">
+                                          AI
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Inline Track Tryout */}
             <div className="border-t border-ink/[0.1] pt-3.5">

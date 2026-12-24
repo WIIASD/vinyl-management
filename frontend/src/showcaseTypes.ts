@@ -33,6 +33,8 @@ export interface ShowcaseRelease {
   tracklist: TrackItem[];
   videos: VideoItem[];
   disc_count: number;
+  external_listen_url?: string | null;
+  external_listen_label?: string | null;
 }
 
 export interface ShowcaseFacets {

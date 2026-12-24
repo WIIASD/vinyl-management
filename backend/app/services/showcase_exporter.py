@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from app.db import VinylStore, utc_now_iso
-from app.services.preview_service import is_valid_preview_url
+from app.services.preview_service import (
+    infer_external_listen_label,
+    is_valid_external_listen_url,
+    is_valid_preview_url,
+)
 from app.services.valuation import extract_clean_artists, extract_format_tags
 
 logger = logging.getLogger(__name__)
@@ -223,6 +227,7 @@ def build_showcase_payload(
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
     previews_map = store.list_all_track_previews()
+    meta_map = store.list_release_preview_meta()
 
     items: list[dict[str, Any]] = []
     covers_to_sync: dict[str, Path] = {}
@@ -307,6 +312,20 @@ def build_showcase_payload(
             parsed = int(raw_year.strip())
             year = parsed if parsed > 0 else None
 
+        preview_meta = meta_map.get(rid)
+        raw_ext_url = preview_meta.get("external_listen_url") if preview_meta else None
+        ext_url = (
+            str(raw_ext_url).strip()
+            if is_valid_external_listen_url(raw_ext_url)
+            else None
+        )
+        raw_ext_label = preview_meta.get("external_listen_label") if preview_meta else None
+        ext_label = (
+            (str(raw_ext_label).strip() or infer_external_listen_label(ext_url))
+            if ext_url
+            else None
+        )
+
         # Strict allowlist: zero financial, pricing, rating, date_added, condition, note,
         # receipt, folder, instance, community, wantlist, or preorder fields.
         items.append(
@@ -328,6 +347,8 @@ def build_showcase_payload(
                 "tracklist": tracklist,
                 "videos": videos,
                 "disc_count": disc_count,
+                "external_listen_url": ext_url,
+                "external_listen_label": ext_label,
             }
         )
 
