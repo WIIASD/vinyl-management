@@ -2164,10 +2164,15 @@ describe("ReleaseDetailPage", () => {
       expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
-      expect(screen.getByRole("button", { name: "Pause Midnight" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveAttribute(
+        "data-now-playing-disc",
+        "1",
       );
+      expect(
+        screen.getAllByRole("button", { name: "Pause Midnight" }).every((btn) =>
+          btn.getAttribute("aria-pressed") === "true",
+        ),
+      ).toBe(true);
       expect(screen.getByText("Midnight")).toBeInTheDocument();
       expect(screen.queryByText("Dawn")).not.toBeInTheDocument();
       const postBackSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
@@ -2402,6 +2407,140 @@ describe("ReleaseDetailPage", () => {
       unmount();
       expect(themeMeta).toHaveAttribute("content", DEFAULT_ROOM_THEME_COLOR);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows docked NowPlayingBar and spinning LP indicators when another disc or Overview is focused", async () => {
+    class FakeAudio {
+      static instances: FakeAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        FakeAudio.instances.push(this);
+      }
+      addEventListener(event: string, cb: () => void) {
+        (this.listeners[event] ??= []).push(cb);
+      }
+      emit(event: string) {
+        for (const cb of this.listeners[event] ?? []) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    vi.stubGlobal("Audio", FakeAudio);
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    const multiLpDetail: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 901,
+      title: "Boxset Echoes",
+      cover_image: null,
+      thumb: null,
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Ruby Red", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "Cobalt Blue", descriptions: ["LP"] },
+      ],
+      tracklist: [
+        {
+          position: "A1",
+          title: "Dawn",
+          duration: "3:01",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/a1.m4a",
+        },
+        {
+          position: "C1",
+          title: "Dusk",
+          duration: "3:23",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/c1.m4a",
+        },
+      ],
+      price_history: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(multiLpDetail), { status: 200 })),
+    );
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(
+        <ReleaseDetailPage
+          releaseId={901}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByRole("heading", { name: "Boxset Echoes" })).toBeInTheDocument();
+
+      // Play LP 1 -> NowPlayingBar is NOT shown while LP 1 is focused
+      await user.click(screen.getByRole("button", { name: "Preview Dawn" }));
+      const desktopPanel = await screen.findByTestId("disc-focus-panel");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+
+      // Switch to LP 2 -> NowPlayingBar appears with LP 1's info + spinning swatch & switcher pill
+      await user.click(desktopPanel.querySelector('[data-tracklist-lp="1"]')!);
+      expect(desktopPanel).toHaveTextContent("LP 2 of 2");
+      const stageBar = await screen.findByTestId("now-playing-bar-stage");
+      expect(stageBar).toHaveAttribute("data-now-playing-disc", "0");
+      expect(stageBar).toHaveAttribute("data-now-playing-state", "playing");
+      expect(stageBar).toHaveTextContent("Playing · LP 1 · Side A");
+      expect(stageBar).toHaveTextContent("A1 · Dawn");
+
+      const lp0Swatch = container.querySelector<HTMLElement>('[data-swatch-idx="0"]')!;
+      expect(lp0Swatch).toHaveAttribute("data-swatch-playing", "playing");
+      expect(lp0Swatch.querySelector(".now-playing-dot")).toHaveAttribute("data-playing", "true");
+      expect(desktopPanel.querySelector('[data-tracklist-lp="0"]')).toHaveAttribute(
+        "data-tracklist-lp-playing",
+        "playing",
+      );
+
+      // Pause from NowPlayingBar -> stays visible in paused state without changing foreground disc
+      await user.click(within(stageBar).getByTestId("now-playing-toggle-btn"));
+      expect(desktopPanel).toHaveTextContent("LP 2 of 2");
+      expect(stageBar).toHaveAttribute("data-now-playing-state", "paused");
+      expect(stageBar).toHaveTextContent("Paused · LP 1 · Side A");
+      expect(lp0Swatch).toHaveAttribute("data-swatch-playing", "paused");
+      expect(desktopPanel.querySelector('[data-tracklist-lp="0"]')).toHaveAttribute(
+        "data-tracklist-lp-playing",
+        "paused",
+      );
+
+      // Clicking focus button brings LP 1 back to foreground and hides NowPlayingBar
+      await user.click(within(stageBar).getByTestId("now-playing-focus-btn"));
+      expect(desktopPanel).toHaveTextContent("LP 1 of 2");
+      expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
       vi.unstubAllGlobals();
     }
   });

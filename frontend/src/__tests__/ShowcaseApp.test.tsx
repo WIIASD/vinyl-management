@@ -592,10 +592,15 @@ describe("ShowcaseApp", () => {
       expect(disc1).toHaveAttribute("data-disc-layer", "sleeve");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
-      expect(screen.getByRole("button", { name: "Pause Midnight" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
+      expect(screen.getByTestId("now-playing-bar-stage")).toHaveAttribute(
+        "data-now-playing-disc",
+        "1",
       );
+      expect(
+        screen.getAllByRole("button", { name: "Pause Midnight" }).every((btn) =>
+          btn.getAttribute("aria-pressed") === "true",
+        ),
+      ).toBe(true);
       expect(screen.getByText("Midnight")).toBeInTheDocument();
       expect(screen.queryByText("Dawn")).not.toBeInTheDocument();
       const postBackSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });

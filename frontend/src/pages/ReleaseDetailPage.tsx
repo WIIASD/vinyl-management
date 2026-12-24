@@ -32,6 +32,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { NowPlayingBar } from "../components/NowPlayingBar";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
@@ -250,6 +251,9 @@ export function ReleaseDetailPage({
   const [playingTrackLoc, setPlayingTrackLoc] = useState<{
     discIdx: number;
     face: DiscFace;
+    sideLabel: string;
+    position: string;
+    title: string;
   } | null>(null);
   const [videosOpen, setVideosOpen] = useState(false);
   const [subTabTrack, setSubTabTrack] = useState<{
@@ -959,6 +963,16 @@ export function ReleaseDetailPage({
       ? playingTrackLoc.discIdx
       : null;
   const playingDiscFace: DiscFace = playingTrackLoc?.face ?? "front";
+  const playingDisc =
+    playingDiscIdx !== null ? pressing.discs[playingDiscIdx] ?? null : null;
+  const showBackgroundNowPlaying = Boolean(
+    !isClosing &&
+      siblingExitDir === null &&
+      previewAudio.playingKey !== null &&
+      playingTrackLoc !== null &&
+      playingDisc !== null &&
+      playingDiscIdx !== activeDiscIdx,
+  );
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && playingTrackLoc?.discIdx === shownDiscIdx,
   );
@@ -1032,8 +1046,14 @@ export function ReleaseDetailPage({
   const handleTrackPlay = useCallback(
     (track: TrackItem) => {
       captureMobileStackSnapshot();
-      const { discIdx, face } = resolveTrackDiscAndSide(track, pressing.discs.length);
-      setPlayingTrackLoc({ discIdx, face });
+      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(track, pressing.discs.length);
+      setPlayingTrackLoc({
+        discIdx,
+        face,
+        sideLabel,
+        position: (track.position || "").trim(),
+        title: track.title,
+      });
       setDiscSelection({ releaseId, idx: discIdx });
       setPreviewDiscIdx(discIdx);
       setShowAllTracks(false);
@@ -1068,6 +1088,11 @@ export function ReleaseDetailPage({
     },
     [captureMobileStackSnapshot, releaseId, previewAudio.playingKey, playingTrackLoc],
   );
+
+  const handleFocusPlayingDisc = useCallback(() => {
+    if (isClosing || siblingExitDir !== null || playingDiscIdx === null) return;
+    handleSelectDisc(playingDiscIdx);
+  }, [isClosing, siblingExitDir, playingDiscIdx, handleSelectDisc]);
 
   // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet
   useEffect(() => {
@@ -1356,12 +1381,17 @@ export function ReleaseDetailPage({
       >
         {pressing.discs.map((disc, idx) => {
           const selected = !showAllTracks && shownDiscIdx === idx;
+          const isLoadedPlaying = playingDiscIdx === idx;
+          const isSpinningPlaying = isLoadedPlaying && previewAudio.isPlaying;
           return (
             <button
               key={`lp-pill-${mode}-${releaseId}-${idx}`}
               type="button"
               aria-pressed={selected}
               data-tracklist-lp={idx}
+              data-tracklist-lp-playing={
+                isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
+              }
               onClick={() => handleSelectDisc(idx)}
               className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
                 isFocusedSwitcher
@@ -1370,10 +1400,27 @@ export function ReleaseDetailPage({
               } ${
                 selected
                   ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
-                  : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                  : isLoadedPlaying
+                    ? "border-[var(--detail-accent)]/55 bg-[var(--detail-accent)]/10 text-[#f6f1e8]"
+                    : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
-              {renderDiscSwatchDot(disc)}
+              {isLoadedPlaying ? (
+                <span
+                  className="now-playing-mini-spin h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-[var(--detail-accent)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                  data-spin-state={isSpinningPlaying ? "running" : "paused"}
+                >
+                  <VinylDiscSvg
+                    disc={disc}
+                    uid={`switcher-${mode}-${releaseId}-${idx}`}
+                    patternSeed={`${releaseId}-${idx}`}
+                    coverSrc={coverSrc}
+                    mini
+                  />
+                </span>
+              ) : (
+                renderDiscSwatchDot(disc)
+              )}
               <span>LP {idx + 1}</span>
             </button>
           );
@@ -1667,6 +1714,27 @@ export function ReleaseDetailPage({
                 onPortalFlightChange={handlePortalFlightChange}
               />
 
+              {showBackgroundNowPlaying && playingDisc && playingTrackLoc && (
+                <div
+                  className={`w-full max-w-[492px] ${sheetOpen ? "hidden lg:block" : "block"} ${metaAnimClass}`}
+                >
+                  <NowPlayingBar
+                    releaseId={releaseId}
+                    discIdx={playingTrackLoc.discIdx}
+                    disc={playingDisc}
+                    sideLabel={playingTrackLoc.sideLabel}
+                    coverSrc={coverSrc}
+                    preview={previewAudio}
+                    trackTitle={
+                      playingTrackLoc.title || previewAudio.playingTitle || playingDisc.label
+                    }
+                    trackPosition={playingTrackLoc.position}
+                    onFocusPlayingDisc={handleFocusPlayingDisc}
+                    variant="stage"
+                  />
+                </div>
+              )}
+
               <div
                 data-testid="stage-cover-actions"
                 data-collapsed={hideOverviewForFocus ? "true" : "false"}
@@ -1800,6 +1868,22 @@ export function ReleaseDetailPage({
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4 pt-2.5">
                   {renderTracklistBody()}
                 </div>
+                {showBackgroundNowPlaying && playingDisc && playingTrackLoc && (
+                  <NowPlayingBar
+                    releaseId={releaseId}
+                    discIdx={playingTrackLoc.discIdx}
+                    disc={playingDisc}
+                    sideLabel={playingTrackLoc.sideLabel}
+                    coverSrc={coverSrc}
+                    preview={previewAudio}
+                    trackTitle={
+                      playingTrackLoc.title || previewAudio.playingTitle || playingDisc.label
+                    }
+                    trackPosition={playingTrackLoc.position}
+                    onFocusPlayingDisc={handleFocusPlayingDisc}
+                    variant="sheet"
+                  />
+                )}
               </div>
             )}
 

@@ -2168,27 +2168,50 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         <div className="collapse-inner">
           <div className={`flex w-full flex-col items-center gap-2 ${animateMetaClass}`}>
             <div className="flex flex-wrap justify-center gap-1.5">
-              {pressing.discs.map((disc, i) => (
-                <button
-                  key={`${releaseId}-swatch-${i}`}
-                  type="button"
-                  data-swatch-idx={i}
-                  aria-label={`Highlight LP ${i + 1}: ${disc.label}`}
-                  aria-pressed={activeDiscIdx === i}
-                  onClick={() => {
-                    if (isClosing) return;
-                    onSelectDisc(activeDiscIdx === i ? -1 : i);
-                  }}
-                  className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
-                    activeDiscIdx === i ? "active" : ""
-                  }`}
-                >
-                  <span className="swatch-mini">
-                    <VinylDiscSvg disc={disc} uid={`${releaseId}-${i}`} coverSrc={coverSrc} mini />
-                  </span>
-                  <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
-                </button>
-              ))}
+              {pressing.discs.map((disc, i) => {
+                const isLoadedPlaying = playingDiscIdx === i;
+                const isSpinningPlaying = isLoadedPlaying && isPlayingPreview;
+                return (
+                  <button
+                    key={`${releaseId}-swatch-${i}`}
+                    type="button"
+                    data-swatch-idx={i}
+                    data-swatch-playing={
+                      isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
+                    }
+                    aria-label={`Highlight LP ${i + 1}: ${disc.label}`}
+                    aria-pressed={activeDiscIdx === i}
+                    onClick={() => {
+                      if (isClosing) return;
+                      onSelectDisc(activeDiscIdx === i ? -1 : i);
+                    }}
+                    className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
+                      activeDiscIdx === i ? "active" : ""
+                    } ${isLoadedPlaying ? "is-playing" : ""}`}
+                  >
+                    <span
+                      className={`swatch-mini ${isLoadedPlaying ? "is-spinning" : ""}`}
+                      data-spin-state={isSpinningPlaying ? "running" : "paused"}
+                    >
+                      <VinylDiscSvg
+                        disc={disc}
+                        uid={`${releaseId}-${i}`}
+                        patternSeed={`${releaseId}-${i}`}
+                        coverSrc={coverSrc}
+                        mini
+                      />
+                    </span>
+                    <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
+                    {isLoadedPlaying && activeDiscIdx !== i && (
+                      <span
+                        className="now-playing-dot"
+                        data-playing={isSpinningPlaying ? "true" : "false"}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
             <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
               {readout}
