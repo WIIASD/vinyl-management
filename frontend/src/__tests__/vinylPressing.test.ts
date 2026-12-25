@@ -422,6 +422,20 @@ describe("vinylPressing", () => {
     expect(liqMini.container.querySelector(".liquid-drift")).toBeNull();
     expect(liqMini.container.querySelectorAll("animate")).toHaveLength(0);
 
+    // Explicit liveLiquid: true enables live 144x144 canvas on mini liquid discs
+    const liqMiniLive = render(
+      createElement(VinylDiscSvg, {
+        disc: samples.liquid,
+        uid: "39120312-0",
+        mini: true,
+        liveLiquid: true,
+      }),
+    );
+    const miniCanvas = liqMiniLive.container.querySelector<HTMLCanvasElement>(".vinyl-liquid-canvas");
+    expect(miniCanvas).not.toBeNull();
+    expect(miniCanvas?.getAttribute("width")).toBe("144");
+    expect(miniCanvas?.getAttribute("height")).toBe("144");
+
     // Striped renders distinct band markup separate from swirl
     const stFull = render(createElement(VinylDiscSvg, { disc: samples.striped, uid: "33638781-0", discIdx: 0 }));
     const swFull = render(createElement(VinylDiscSvg, { disc: samples.swirl, uid: "33638781-0", discIdx: 0 }));

@@ -1318,9 +1318,11 @@ export function ShowcaseReleaseDetail({
         background:
           disc.finish === "split"
             ? `linear-gradient(135deg, ${disc.base} 50%, ${disc.secondary} 50%)`
-            : disc.finish === "picture"
-              ? `radial-gradient(circle, #181614 26%, var(--detail-accent) 62%, ${disc.base} 100%)`
-              : disc.base,
+            : disc.finish === "liquid"
+              ? `linear-gradient(180deg, ${disc.base} 42%, ${disc.secondary} 52%)`
+              : disc.finish === "picture"
+                ? `radial-gradient(circle, #181614 26%, var(--detail-accent) 62%, ${disc.base} 100%)`
+                : disc.base,
       }}
     />
   );
@@ -1365,7 +1367,7 @@ export function ShowcaseReleaseDetail({
             >
               {isLoadedPlaying ? (
                 <span
-                  className="now-playing-mini-spin h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-[var(--detail-accent)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                  className={`${disc.finish === "liquid" ? "" : "now-playing-mini-spin "}h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-[var(--detail-accent)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
                   data-spin-state={isSpinningPlaying ? "running" : "paused"}
                 >
                   <VinylDiscSvg
@@ -1374,6 +1376,8 @@ export function ShowcaseReleaseDetail({
                     patternSeed={`${releaseId}-${idx}`}
                     coverSrc={coverSrc}
                     mini
+                    liveLiquid
+                    miniSpinState={isSpinningPlaying ? "running" : "paused"}
                   />
                 </span>
               ) : (
@@ -1686,7 +1690,10 @@ export function ShowcaseReleaseDetail({
                         <VinylDiscSvg
                           disc={shownDisc}
                           uid={`${releaseId}-${shownDiscIdx}-sheet`}
+                          patternSeed={`${releaseId}-${shownDiscIdx}`}
                           coverSrc={coverSrc}
+                          isBackFace={discFace === "back"}
+                          liveLiquid
                           mini
                         />
                       </div>
@@ -1715,7 +1722,10 @@ export function ShowcaseReleaseDetail({
                           <VinylDiscSvg
                             disc={shownDisc}
                             uid={`${releaseId}-${shownDiscIdx}-sheet`}
+                            patternSeed={`${releaseId}-${shownDiscIdx}`}
                             coverSrc={coverSrc}
+                            isBackFace={discFace === "back"}
+                            liveLiquid
                             mini
                           />
                         </div>
@@ -1824,7 +1834,10 @@ export function ShowcaseReleaseDetail({
                     <VinylDiscSvg
                       disc={shownDisc}
                       uid={`${releaseId}-${shownDiscIdx}-focus`}
+                      patternSeed={`${releaseId}-${shownDiscIdx}`}
                       coverSrc={coverSrc}
+                      isBackFace={discFace === "back"}
+                      liveLiquid
                       mini
                     />
                   </div>

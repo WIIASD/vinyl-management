@@ -962,6 +962,9 @@ body.is-vinyl-dragging * {
   will-change: transform;
   box-shadow: 0 0 0 1.5px var(--detail-accent, var(--accent));
 }
+.swatch-mini.is-liquid-playing {
+  box-shadow: 0 0 0 1.5px var(--detail-accent, var(--accent));
+}
 .now-playing-mini-spin {
   animation: vinylSpin 3.2s linear infinite;
   will-change: transform;

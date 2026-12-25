@@ -1488,4 +1488,48 @@ describe("ShowcaseApp", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it("renders live liquid canvas on the focused showcase title vinyl for liquid pressings", async () => {
+    const liquidData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          release_id: 942,
+          title: "Liquid Showcase 2LP",
+          formats: [
+            {
+              name: "Vinyl",
+              qty: "2",
+              text: "Magenta Transparent, Blue Liquid Filled",
+              descriptions: ["LP"],
+            },
+          ],
+        },
+        MOCK_DATA.items[1],
+      ],
+    };
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => liquidData,
+    } as Response);
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Liquid Showcase 2LP" }));
+      expect(await screen.findByRole("heading", { name: "Liquid Showcase 2LP" })).toBeInTheDocument();
+      await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      const titleCanvas = focusPanel.querySelector<HTMLCanvasElement>(".vinyl-liquid-canvas");
+      expect(titleCanvas).not.toBeNull();
+      expect(titleCanvas?.getAttribute("width")).toBe("144");
+      expect(titleCanvas?.getAttribute("height")).toBe("144");
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
 });

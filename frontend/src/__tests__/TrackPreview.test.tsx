@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTrackPreviewKey, TracklistView } from "../components/TracklistView";
 import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
+import * as liquidSim from "../lib/liquidSim";
 import {
   AUTO_ADVANCE_GAP_MS,
   buildAlbumPreviewQueue,
@@ -1668,6 +1669,189 @@ describe("TrackPreview", () => {
     } finally {
       Element.prototype.animate = origAnimate;
       window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("renders live upright liquid FloatingVinylPuck and pushes impulses on expand, hover, swap, and non-stage flip", async () => {
+    const pushSpy = vi.spyOn(liquidSim, "pushLiquidMotion").mockImplementation(() => {});
+    const flipSpy = vi.spyOn(liquidSim, "flipLiquidSim").mockImplementation(() => {});
+    const perfSpy = vi.spyOn(performance, "now");
+    let nowMs = 1000;
+    perfSpy.mockImplementation(() => nowMs);
+
+    const liquidDisc1: VinylDiscSpec = {
+      label: "Magenta Transparent, Blue Liquid Filled",
+      finish: "liquid",
+      base: "#a83878",
+      secondary: "#2d5f94",
+      tertiary: "#72a8db",
+      labelColor: "#9cb89c",
+    };
+    const liquidDisc2: VinylDiscSpec = {
+      ...liquidDisc1,
+      label: "Clear With Black Liquid Fill (Oil Effect)",
+      base: "#c4c9cf",
+      secondary: "#121418",
+      tertiary: "#3e4552",
+    };
+    const metaA = {
+      releaseId: 777,
+      releaseTitle: "Liquid LP",
+      discIdx: 0,
+      discCount: 2,
+      disc: liquidDisc1,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Opening Ripple",
+      coverSrc: null,
+      accentColor: "#72a8db",
+    };
+    const metaB = { ...metaA, face: "back" as const, sideLabel: "Side B", position: "B1", title: "Flip Wave" };
+    const metaC = { ...metaA, discIdx: 1, disc: liquidDisc2, face: "front" as const, sideLabel: "Side C", position: "C1", title: "Second Oil" };
+    const preview: TrackPreviewState = {
+      playingKey: "777:Side A:Opening Ripple:0",
+      playingTitle: "Opening Ripple",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.4,
+      currentTime: 12,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const calls: Array<{ getOnFinish: () => (() => void) | null }> = [];
+    Element.prototype.animate = vi.fn(function () {
+      let onfinish: (() => void) | null = null;
+      calls.push({ getOnFinish: () => onfinish });
+      return {
+        cancel: vi.fn(),
+        set onfinish(cb: (() => void) | null) {
+          onfinish = cb;
+        },
+        get onfinish() {
+          return onfinish;
+        },
+      } as unknown as Animation;
+    }) as unknown as typeof Element.prototype.animate;
+
+    try {
+      const user = userEvent.setup();
+      const { container, rerender } = render(
+        <FloatingVinylPuck
+          open
+          meta={metaA}
+          preview={preview}
+          isViewingPlayingAlbum={false}
+          onDismiss={vi.fn()}
+        />,
+      );
+
+      // Liquid canvas renders upright (outer wrapper omits .now-playing-mini-spin, keeps data-spin-state)
+      const canvas = container.querySelector<HTMLCanvasElement>(".vinyl-liquid-canvas");
+      expect(canvas).not.toBeNull();
+      expect(canvas?.getAttribute("width")).toBe("144");
+      expect(canvas?.getAttribute("height")).toBe("144");
+      const spinWrapper = container.querySelector<HTMLElement>("[data-spin-state]");
+      expect(spinWrapper).toHaveAttribute("data-spin-state", "running");
+      expect(spinWrapper).not.toHaveClass("now-playing-mini-spin");
+
+      // Expand / collapse toggle pushes opposing slosh impulses
+      const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+      await user.click(toggleBtn);
+      expect(pushSpy).toHaveBeenLastCalledWith("777-0", {
+        discAccelX: -6.5,
+        discAccelY: 0,
+        kickX: -1.3,
+      });
+      await user.click(toggleBtn);
+      expect(pushSpy).toHaveBeenLastCalledWith("777-0", {
+        discAccelX: 6.5,
+        discAccelY: 0,
+        kickX: 1.3,
+      });
+
+      // Hover pointerMove pushes throttled velocity impulse + tiltDeg
+      fireEvent.pointerLeave(toggleBtn);
+      pushSpy.mockClear();
+      const emitPointerMove = (clientX: number, clientY: number) => {
+        const evt = new MouseEvent("pointermove", { bubbles: true, cancelable: true, clientX, clientY });
+        toggleBtn.dispatchEvent(evt);
+      };
+      emitPointerMove(100, 100);
+      nowMs = 1032;
+      emitPointerMove(132, 116);
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+      expect(pushSpy).toHaveBeenCalledWith("777-0", {
+        discAccelX: 3.8,
+        discAccelY: 1.9,
+        tiltDeg: 2.5,
+      });
+      fireEvent.pointerLeave(toggleBtn);
+      expect(pushSpy).toHaveBeenLastCalledWith("777-0", {
+        discAccelX: 0,
+        discAccelY: 0,
+        tiltDeg: 0,
+      });
+
+      // Flip when NOT viewing playing album flips the liquid sim once at midpoint
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={metaB}
+          preview={preview}
+          isViewingPlayingAlbum={false}
+          onDismiss={vi.fn()}
+        />,
+      );
+      expect(calls).toHaveLength(1);
+      act(() => calls[0].getOnFinish()?.());
+      expect(flipSpy).toHaveBeenCalledTimes(1);
+      expect(flipSpy).toHaveBeenCalledWith("777-0", 1, true);
+      act(() => calls[1].getOnFinish()?.());
+
+      // Flip when viewing playing album skips flipLiquidSim (VinylStage owns the flip)
+      flipSpy.mockClear();
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={metaA}
+          preview={preview}
+          isViewingPlayingAlbum
+          onDismiss={vi.fn()}
+        />,
+      );
+      act(() => calls[2].getOnFinish()?.());
+      expect(flipSpy).not.toHaveBeenCalled();
+      act(() => calls[3].getOnFinish()?.());
+
+      // Disc swap pushes horizontal slosh impulse onto the incoming liquid disc
+      pushSpy.mockClear();
+      rerender(
+        <FloatingVinylPuck
+          open
+          meta={metaC}
+          preview={preview}
+          isViewingPlayingAlbum={false}
+          onDismiss={vi.fn()}
+        />,
+      );
+      act(() => calls[4].getOnFinish()?.());
+      expect(pushSpy).toHaveBeenCalledWith("777-1", {
+        discAccelX: -7.5,
+        discAccelY: 0,
+        kickX: -1.5,
+      });
+      act(() => calls[5].getOnFinish()?.());
+    } finally {
+      Element.prototype.animate = origAnimate;
+      pushSpy.mockRestore();
+      flipSpy.mockRestore();
+      perfSpy.mockRestore();
     }
   });
 });
