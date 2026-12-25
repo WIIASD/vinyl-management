@@ -547,6 +547,9 @@ describe("CollectionPage", () => {
       expect(dialog).not.toHaveClass("is-open");
       expect(backdrop).not.toHaveClass("is-open");
       expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(trigger.querySelector("span")).toHaveClass("hidden", "sm:inline");
+      expect(screen.getByRole("button", { name: "By Franchise" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "By Artist" })).toBeInTheDocument();
 
       // Open via Filters button
       await user.click(trigger);
@@ -559,6 +562,7 @@ describe("CollectionPage", () => {
       await user.selectOptions(screen.getByLabelText("Filter by format"), "2×LP");
       expect(dialog).toHaveClass("is-open");
       expect(screen.getByText("1 / 2 shown")).toBeInTheDocument();
+      expect(trigger).toHaveAttribute("aria-label", "Filters (1 active)");
 
       // Dismiss via backdrop click
       await user.click(backdrop);

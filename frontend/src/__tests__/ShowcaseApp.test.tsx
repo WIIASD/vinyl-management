@@ -1009,6 +1009,9 @@ describe("ShowcaseApp", () => {
     const filtersBtn = screen.getByRole("button", { name: /^Filters$/i });
     expect(filtersBtn).toHaveTextContent("Filters");
     expect(filtersBtn).not.toHaveTextContent("1");
+    expect(within(filtersBtn).getByText("Filters")).toHaveClass("hidden", "sm:inline");
+    expect(screen.getByRole("button", { name: "By Franchise" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "By Artist" })).toBeInTheDocument();
 
     await user.click(filtersBtn);
     const sortSelect = screen.getByLabelText("Sort by") as HTMLSelectElement;
@@ -1022,6 +1025,7 @@ describe("ShowcaseApp", () => {
     // Switch to Title (direction remains desc -> 302 Nier Automata, 301 Clair Obscur OST)
     await user.selectOptions(sortSelect, "title");
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
+    expect(filtersBtn).toHaveAttribute("aria-label", "Filters (1 active)");
 
     // Toggle to asc -> 301 Clair Obscur OST, 302 Nier Automata
     await user.click(screen.getByRole("button", { name: "Toggle sort direction" }));
