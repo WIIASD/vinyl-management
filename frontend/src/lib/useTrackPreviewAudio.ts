@@ -713,14 +713,17 @@ export function useTrackPreviewAudio(
         }
       };
 
-      const onPointerDown = (event: Event) => {
+      const onClick = (event: Event) => {
         const target = event.target;
         if (
           typeof Element !== "undefined" &&
           target instanceof Element &&
-          target.closest('[data-testid="floating-vinyl-puck"], [data-track-preview-control]')
+          target.closest(
+            '[data-testid="floating-vinyl-puck"], [data-preview-btn], [data-track-preview-control]',
+          )
         ) {
           disarmGestureResume();
+          emitPersistTick(audio);
           return;
         }
         resumeFromGesture();
@@ -731,12 +734,12 @@ export function useTrackPreviewAudio(
       };
 
       const cleanup = () => {
-        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("click", onClick, true);
         window.removeEventListener("keydown", onKeyDown, true);
       };
 
       gestureCleanupRef.current = cleanup;
-      window.addEventListener("pointerdown", onPointerDown, { capture: true });
+      window.addEventListener("click", onClick, { capture: true });
       window.addEventListener("keydown", onKeyDown, { capture: true });
       emitPersistTick(audio);
     },
@@ -815,7 +818,13 @@ export function useTrackPreviewAudio(
 
     audio.addEventListener("loadstart", () => {
       if (audioRef.current !== audio) return;
-      if (activeKeyRef.current !== null) setIsLoading(true);
+      if (
+        activeKeyRef.current !== null &&
+        !isFadingOutRef.current &&
+        (!audio.paused || autoAdvanceTimerRef.current !== null)
+      ) {
+        setIsLoading(true);
+      }
     });
     audio.addEventListener("playing", () => {
       if (audioRef.current !== audio) {
@@ -844,7 +853,9 @@ export function useTrackPreviewAudio(
     });
     audio.addEventListener("waiting", () => {
       if (audioRef.current !== audio) return;
-      if (activeKeyRef.current !== null && !isFadingOutRef.current) setIsLoading(true);
+      if (activeKeyRef.current !== null && !isFadingOutRef.current && !audio.paused) {
+        setIsLoading(true);
+      }
     });
     audio.addEventListener("pause", () => {
       if (audioRef.current !== audio) return;
@@ -862,10 +873,21 @@ export function useTrackPreviewAudio(
         setDuration(audio.duration);
       }
       applyPendingSeek(audio);
+      if (audio.paused && autoAdvanceTimerRef.current === null) {
+        setIsLoading(false);
+      }
     });
     audio.addEventListener("canplay", () => {
       if (audioRef.current !== audio) return;
       applyPendingSeek(audio);
+      if (audio.paused && autoAdvanceTimerRef.current === null) {
+        setIsLoading(false);
+      }
+    });
+    audio.addEventListener("suspend", () => {
+      if (audioRef.current === audio && audio.paused && autoAdvanceTimerRef.current === null) {
+        setIsLoading(false);
+      }
     });
     audio.addEventListener("timeupdate", () => {
       if (audioRef.current !== audio) return;

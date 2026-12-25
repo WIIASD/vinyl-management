@@ -349,6 +349,7 @@ export function FloatingVinylPuck({
         data-state={exiting ? "exiting" : "open"}
         data-expanded={expanded ? "true" : "false"}
         data-puck-state={preview.isPlaying ? "playing" : "paused"}
+        data-puck-loading={preview.isLoading ? "true" : "false"}
         data-playing-release={activeMeta.releaseId}
         data-playing-disc={activeMeta.discIdx}
         data-playing-face={activeMeta.face}
