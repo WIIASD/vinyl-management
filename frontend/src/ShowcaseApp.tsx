@@ -974,7 +974,7 @@ export function ShowcaseApp() {
             <div className="space-y-6">
               <div
                 data-testid="collection-utility-bar"
-                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2.5 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2.5 pt-3 sm:-mx-9 sm:-mt-5 sm:px-9 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2.5 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
               >
                 <div className="flex flex-1 items-center gap-2 border-b border-transparent py-0.5 transition focus-within:border-[#d6a054]/55 md:max-w-[340px]">
                   <Search className="h-3.5 w-3.5 shrink-0 text-[#796d5e]" />
@@ -998,8 +998,8 @@ export function ShowcaseApp() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end md:gap-5">
-                  <div ref={groupPillRef} className="relative flex items-center gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 sm:gap-3 md:justify-end md:gap-5">
+                  <div ref={groupPillRef} className="relative flex items-center gap-2.5 sm:gap-4">
                     {groupPill.width > 0 && (
                       <span
                         aria-hidden="true"
@@ -1016,28 +1016,30 @@ export function ShowcaseApp() {
                     )}
                     {(
                       [
-                        { value: "none", label: "All" },
-                        { value: "series", label: "By Franchise" },
-                        { value: "artist", label: "By Artist" },
+                        { value: "none", label: "All", prefix: null, text: "All" },
+                        { value: "series", label: "By Franchise", prefix: "By ", text: "Franchise" },
+                        { value: "artist", label: "By Artist", prefix: "By ", text: "Artist" },
                       ] as const
                     ).map((opt) => (
                       <button
                         key={opt.value}
                         ref={setGroupItemRef(opt.value)}
                         type="button"
+                        aria-label={opt.label}
                         onClick={() => handleGroupSwitch(opt.value)}
-                        className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] transition active:scale-[0.97] ${
+                        className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition active:scale-[0.97] sm:text-[10.5px] sm:tracking-[0.08em] ${
                           groupBy === opt.value
                             ? "text-[#f2ece1]"
                             : "text-[#796d5e] hover:text-[#d8ccb9]"
                         }`}
                       >
-                        {opt.label}
+                        {opt.prefix && <span className="hidden sm:inline">{opt.prefix}</span>}
+                        {opt.text}
                       </button>
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 sm:gap-2">
                     <div className="flex items-center rounded-[2px] border border-[rgba(242,236,225,0.13)]">
                       <button
                         type="button"
@@ -1071,10 +1073,9 @@ export function ShowcaseApp() {
                       onClick={handleRandomSpin}
                       aria-label="Random spin"
                       title={hasActiveFilters ? "Random spin from filtered records" : "Random spin"}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:h-auto sm:w-auto sm:px-2.5 sm:py-1"
                     >
-                      <Shuffle className="h-3 w-3" />
-                      <span className="sm:hidden">Spin</span>
+                      <Shuffle className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       <span className="hidden sm:inline">Random Spin</span>
                     </button>
 
@@ -1082,21 +1083,30 @@ export function ShowcaseApp() {
                       <button
                         ref={filterButtonRef}
                         type="button"
+                        aria-label={
+                          activeFilterCount > 0
+                            ? `Filters (${activeFilterCount} active)`
+                            : "Filters"
+                        }
+                        title="Filters & sort"
                         aria-expanded={filterOpen}
                         onClick={(e) => {
                           e.stopPropagation();
                           setFilterOpen((cur) => !cur);
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition ${
+                        className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
                           filterOpen
                             ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#f2ece1]"
                             : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
                         }`}
                       >
-                        <SlidersHorizontal className="h-3 w-3" />
-                        <span>Filters</span>
+                        <SlidersHorizontal className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                        <span className="hidden sm:inline">Filters</span>
                         {activeFilterCount > 0 && (
-                          <span className="rounded-[2px] bg-[#d6a054] px-1 py-px text-[9px] font-semibold leading-none text-[#161310] tabular-nums">
+                          <span
+                            aria-hidden="true"
+                            className="absolute -right-1 -top-1 rounded-[2px] bg-[#d6a054] px-1 py-px text-[9px] font-semibold leading-none text-[#161310] tabular-nums sm:static"
+                          >
                             {activeFilterCount}
                           </span>
                         )}
