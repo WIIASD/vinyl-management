@@ -97,17 +97,17 @@ export function StatsPage({
   }
 
   return (
-    <div className="space-y-8 pb-8">
+    <div className="space-y-5 pb-8 sm:space-y-8">
       {/* Flat hairline KPI strip */}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-b border-ink/[0.12] pb-6 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.12] pb-4 sm:gap-x-6 sm:gap-y-5 sm:pb-6 lg:grid-cols-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
             Total Cost
           </div>
-          <div className="mt-1.5 font-serif text-3xl font-medium text-ink tabular-nums">
+          <div className="mt-0.5 font-serif text-[22px] font-medium text-ink tabular-nums sm:mt-1.5 sm:text-3xl">
             {formatUsd(stats.total_cost_usd)}
           </div>
-          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
+          <div className="mt-0.5 font-mono text-[9.5px] leading-snug text-muted tabular-nums sm:mt-1 sm:text-[10px]">
             Avg {formatUsd(stats.avg_cost_usd)} · {stats.records_with_purchase}/{stats.total_records} priced
           </div>
         </div>
@@ -116,10 +116,10 @@ export function StatsPage({
           <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
             Portfolio Value (Fallback)
           </div>
-          <div className="mt-1.5 font-serif text-3xl font-medium text-accent tabular-nums">
+          <div className="mt-0.5 font-serif text-[22px] font-medium text-accent tabular-nums sm:mt-1.5 sm:text-3xl">
             {formatUsd(stats.fallback_value_usd)}
           </div>
-          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
+          <div className="mt-0.5 font-mono text-[9.5px] leading-snug text-muted tabular-nums sm:mt-1 sm:text-[10px]">
             Real-time listings: {formatUsd(stats.realtime_listings_usd)}
           </div>
         </div>
@@ -129,13 +129,13 @@ export function StatsPage({
             Net Gain (Traded)
           </div>
           <div
-            className={`mt-1.5 font-serif text-3xl font-medium tabular-nums ${
+            className={`mt-0.5 font-serif text-[22px] font-medium tabular-nums sm:mt-1.5 sm:text-3xl ${
               stats.traded_gain_usd >= 0 ? "text-gain" : "text-loss"
             }`}
           >
             {formatUsd(stats.traded_gain_usd, true)}
           </div>
-          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
+          <div className="mt-0.5 font-mono text-[9.5px] leading-snug text-muted tabular-nums sm:mt-1 sm:text-[10px]">
             {formatPct(stats.traded_gain_pct)} on {formatUsd(stats.traded_cost_usd)} basis
           </div>
         </div>
@@ -144,10 +144,10 @@ export function StatsPage({
           <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
             Discogs Official Value
           </div>
-          <div className="mt-1.5 font-serif text-3xl font-medium text-ink tabular-nums">
+          <div className="mt-0.5 font-serif text-[22px] font-medium text-ink tabular-nums sm:mt-1.5 sm:text-3xl">
             {stats.discogs_median_usd ? formatUsd(stats.discogs_median_usd) : "Run Sync"}
           </div>
-          <div className="mt-1 font-mono text-[10px] text-muted tabular-nums">
+          <div className="mt-0.5 font-mono text-[9.5px] leading-snug text-muted tabular-nums sm:mt-1 sm:text-[10px]">
             {stats.discogs_min_usd !== null && stats.discogs_max_usd !== null
               ? `Min ${formatUsd(stats.discogs_min_usd)} · Max ${formatUsd(stats.discogs_max_usd)}`
               : "Median from /collection/value"}
@@ -156,10 +156,12 @@ export function StatsPage({
       </div>
 
       {/* Portfolio value over time */}
-      <section className="border-b border-ink/[0.12] pb-7">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
+        <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 sm:mb-4 sm:gap-3">
           <div>
-            <h2 className="font-serif text-xl font-medium text-ink">Portfolio Value Over Time</h2>
+            <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+              Portfolio Value Over Time
+            </h2>
             <p className="mt-0.5 font-mono text-[11px] text-muted">
               {stats.series.length} daily snapshots (ignores junk listings ≤ $
               {stats.price_floor_usd.toFixed(2)})
@@ -203,11 +205,11 @@ export function StatsPage({
           </div>
         </div>
 
-        <div className="mb-4 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.05em]">
+        <div className="mb-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto font-mono text-[10px] uppercase tracking-[0.05em] sm:mb-4 sm:flex-wrap sm:gap-2">
           <button
             type="button"
             onClick={() => setShowFallback((v) => !v)}
-            className={`rounded-[2px] border px-2.5 py-1 transition ${
+            className={`shrink-0 whitespace-nowrap rounded-[2px] border px-2 py-0.5 transition sm:px-2.5 sm:py-1 ${
               showFallback
                 ? "border-accent/55 bg-accent/10 text-accent"
                 : "border-ink/[0.14] text-dim hover:text-muted"
@@ -218,7 +220,7 @@ export function StatsPage({
           <button
             type="button"
             onClick={() => setShowRealtime((v) => !v)}
-            className={`rounded-[2px] border px-2.5 py-1 transition ${
+            className={`shrink-0 whitespace-nowrap rounded-[2px] border px-2 py-0.5 transition sm:px-2.5 sm:py-1 ${
               showRealtime
                 ? "border-[#89b4c4]/55 bg-[#89b4c4]/10 text-[#89b4c4]"
                 : "border-ink/[0.14] text-dim hover:text-muted"
@@ -229,7 +231,7 @@ export function StatsPage({
           <button
             type="button"
             onClick={() => setShowCost((v) => !v)}
-            className={`rounded-[2px] border px-2.5 py-1 transition ${
+            className={`shrink-0 whitespace-nowrap rounded-[2px] border px-2 py-0.5 transition sm:px-2.5 sm:py-1 ${
               showCost
                 ? "border-gain/55 bg-gain/10 text-gain"
                 : "border-ink/[0.14] text-dim hover:text-muted"
@@ -241,7 +243,7 @@ export function StatsPage({
             <button
               type="button"
               onClick={() => setShowDiscogsMedian((v) => !v)}
-              className={`rounded-[2px] border px-2.5 py-1 transition ${
+              className={`shrink-0 whitespace-nowrap rounded-[2px] border px-2 py-0.5 transition sm:px-2.5 sm:py-1 ${
                 showDiscogsMedian
                   ? "border-[#c49cd8]/55 bg-[#c49cd8]/10 text-[#c49cd8]"
                   : "border-ink/[0.14] text-dim hover:text-muted"
@@ -253,7 +255,7 @@ export function StatsPage({
         </div>
 
         {stats.flatline_start && stats.flatline_end && flatlineMeta.inView && (
-          <div className="mb-4 flex items-center gap-2.5 border-l-2 border-accent bg-surface/60 px-3.5 py-2.5 text-[11px] text-muted">
+          <div className="mb-3 flex items-center gap-2.5 border-l-2 border-accent bg-surface/60 px-3 py-2 text-[11px] text-muted sm:mb-4 sm:px-3.5 sm:py-2.5 sm:text-xs">
             <Info
               className={`h-3.5 w-3.5 shrink-0 ${
                 flatlineMeta.isCurrentStall ? "text-accent" : "text-dim"

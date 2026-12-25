@@ -1029,7 +1029,7 @@ export function CollectionPage({
       {/* Compact editorial utility bar (sticky for instant search while browsing) */}
       <div
         data-testid="collection-utility-bar"
-        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-3 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
       >
         <div
           ref={searchBarRef}

@@ -240,7 +240,7 @@ export function PurchasesPage({
   ]);
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-4 pb-8 sm:space-y-6">
       {error && (
         <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
           {error}
@@ -265,7 +265,7 @@ export function PurchasesPage({
       )}
 
       {/* Sub-tab bar + flat hairline summary strip */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ink/[0.12]">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1.5 border-b border-ink/[0.12] sm:gap-4">
         <div
           ref={subTabPillRef}
           role="tablist"
@@ -292,7 +292,7 @@ export function PurchasesPage({
             role="tab"
             aria-selected={currentSubTab === "receipts"}
             onClick={() => selectSubTab("receipts")}
-            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2.5 font-mono text-[10px] uppercase tracking-[0.03em] transition active:scale-[0.97] sm:text-[11px] sm:tracking-[0.05em] ${
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10px] uppercase tracking-[0.03em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] sm:tracking-[0.05em] ${
               currentSubTab === "receipts"
                 ? subTabPill.width > 0
                   ? "text-ink"
@@ -323,7 +323,7 @@ export function PurchasesPage({
             role="tab"
             aria-selected={currentSubTab === "orders"}
             onClick={() => selectSubTab("orders")}
-            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2.5 font-mono text-[10px] uppercase tracking-[0.03em] transition active:scale-[0.97] sm:text-[11px] sm:tracking-[0.05em] ${
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10px] uppercase tracking-[0.03em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] sm:tracking-[0.05em] ${
               currentSubTab === "orders"
                 ? subTabPill.width > 0
                   ? "text-ink"
@@ -355,7 +355,7 @@ export function PurchasesPage({
             role="tab"
             aria-selected={currentSubTab === "triage"}
             onClick={() => selectSubTab("triage")}
-            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2.5 font-mono text-[10px] uppercase tracking-[0.03em] transition active:scale-[0.97] sm:text-[11px] sm:tracking-[0.05em] ${
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10px] uppercase tracking-[0.03em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] sm:tracking-[0.05em] ${
               currentSubTab === "triage"
                 ? subTabPill.width > 0
                   ? "text-ink"
@@ -381,7 +381,7 @@ export function PurchasesPage({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2.5 font-mono text-[10px] uppercase tracking-[0.06em] text-dim tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-dim tabular-nums sm:pb-2.5 sm:text-[10px]">
           {coverage && coverage.total_priced > 0 && (
             <span>
               Receipts{" "}

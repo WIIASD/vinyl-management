@@ -105,12 +105,12 @@ export function Layout({
             data-immersive={immersiveHeader ? "true" : "false"}
             className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
           >
-        <div className="mx-auto flex max-w-[1160px] flex-col gap-3 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5">
+        <div className="mx-auto flex max-w-[1160px] flex-col gap-2 border-b border-[rgba(242,236,225,0.13)] pb-2 pt-2.5 transition-colors duration-300 md:flex-row md:items-baseline md:justify-between md:gap-5 md:pb-3.5 md:pt-5">
           <div className="flex min-w-0 items-baseline justify-between gap-4 md:justify-start">
             <button
               type="button"
               onClick={() => onNavigate("collection")}
-              className="whitespace-nowrap font-serif text-[23px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] md:text-[25px]"
+              className="whitespace-nowrap font-serif text-[20px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] sm:text-[23px] md:text-[25px]"
             >
               Vinyl Archive
             </button>
@@ -283,7 +283,7 @@ export function Layout({
           }`}
         >
           <main
-            className={`mx-auto max-w-[1160px] px-4 pb-10 pt-4 sm:px-9 sm:pt-5 ${
+            className={`mx-auto max-w-[1160px] px-4 pb-10 pt-3 sm:px-9 sm:pt-5 ${
               overlayState === "opening" ? "base-depth-recede" : ""
             }`}
           >
