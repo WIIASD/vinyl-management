@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowDownWideNarrow,
+  ArrowLeft,
   ArrowUpNarrowWide,
   ChevronDown,
   ChevronRight,
@@ -221,12 +222,14 @@ export function CollectionPage({
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
   const [tableSwitchDir, setTableSwitchDir] = useState<"left" | "right" | "none">("none");
   const [isShelfTransitioning, setIsShelfTransitioning] = useState(false);
+  const searchBarRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
@@ -305,7 +308,7 @@ export function CollectionPage({
     containerRef: groupPillRef,
     setItemRef: setGroupItemRef,
     pill: groupPill,
-  } = useSlidingPill<GroupMode>(groupBy);
+  } = useSlidingPill<GroupMode>(groupBy, [mobileSearchOpen]);
 
   useEffect(() => {
     const syncViewport = () => {
@@ -327,6 +330,11 @@ export function CollectionPage({
         mq.removeEventListener("change", syncViewport);
       }
     };
+  }, []);
+
+  const openMobileSearch = useCallback(() => {
+    setMobileSearchOpen(true);
+    window.requestAnimationFrame(() => searchRef.current?.focus());
   }, []);
 
   const closeFilters = useCallback((restoreFocus = false) => {
@@ -410,7 +418,9 @@ export function CollectionPage({
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setMobileSearchOpen(true);
         searchRef.current?.focus();
+        window.requestAnimationFrame(() => searchRef.current?.focus());
       } else if (
         e.key === "/" &&
         document.activeElement?.tagName !== "INPUT" &&
@@ -418,7 +428,9 @@ export function CollectionPage({
         document.activeElement?.tagName !== "SELECT"
       ) {
         e.preventDefault();
+        setMobileSearchOpen(true);
         searchRef.current?.focus();
+        window.requestAnimationFrame(() => searchRef.current?.focus());
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1017,22 +1029,55 @@ export function CollectionPage({
       {/* Compact editorial utility bar (sticky for instant search while browsing) */}
       <div
         data-testid="collection-utility-bar"
-        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2.5 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
       >
-        <div className="flex flex-1 items-center gap-2 border-b border-transparent py-0.5 transition focus-within:border-[#d6a054]/55 md:max-w-[340px]">
+        <div
+          ref={searchBarRef}
+          data-testid="collection-search-box"
+          className={`${
+            mobileSearchOpen ? "flex" : "hidden sm:flex"
+          } h-[28px] flex-none items-center gap-2 border-b border-transparent transition focus-within:border-[#d6a054]/55 sm:h-auto sm:flex-1 sm:py-0.5 md:max-w-[340px]`}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileSearchOpen(false)}
+            aria-label="Close search"
+            title="Close search"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-[#a39686] transition hover:text-[#f2ece1] sm:hidden"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
           <Search className="h-3.5 w-3.5 shrink-0 text-[#796d5e]" />
           <input
             ref={searchRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+                setMobileSearchOpen(false);
+              }
+            }}
+            onBlur={(e) => {
+              if (
+                mobileSearchOpen &&
+                query.trim() === "" &&
+                !searchBarRef.current?.contains(e.relatedTarget as Node | null)
+              ) {
+                setMobileSearchOpen(false);
+              }
+            }}
             placeholder="Search title, artist, label, catalog #, track, or notes... (/ or ⌘K)"
             className="w-full bg-transparent text-[13px] text-[#f2ece1] placeholder:text-[#796d5e] focus:outline-none"
           />
           {query && (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
               aria-label="Clear search"
               className="text-[#796d5e] hover:text-[#f2ece1]"
             >
@@ -1041,9 +1086,13 @@ export function CollectionPage({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-2 sm:gap-3 md:justify-end md:gap-5">
+        <div
+          className={`${
+            mobileSearchOpen ? "hidden sm:flex" : "flex"
+          } flex-wrap items-center justify-between gap-x-1.5 gap-y-2 sm:gap-3 md:justify-end md:gap-5`}
+        >
           {/* Sliding brass underline group switcher */}
-          <div ref={groupPillRef} className="relative flex items-center gap-2.5 sm:gap-4">
+          <div ref={groupPillRef} className="relative flex items-center gap-2 sm:gap-4">
             {groupPill.width > 0 && (
               <span
                 aria-hidden="true"
@@ -1084,6 +1133,28 @@ export function CollectionPage({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              onClick={openMobileSearch}
+              aria-label={
+                query.trim() ? `Search (active: ${query.trim()})` : "Search collection"
+              }
+              title={query.trim() ? `Search: ${query.trim()}` : "Search collection"}
+              className={`relative inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[2px] border p-0 transition active:scale-[0.97] sm:hidden ${
+                query.trim()
+                  ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#d6a054]"
+                  : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              {query.trim() && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-[2px] bg-[#d6a054]"
+                />
+              )}
+            </button>
+
             <div className="flex items-center rounded-[2px] border border-[rgba(242,236,225,0.13)]">
               <button
                 type="button"

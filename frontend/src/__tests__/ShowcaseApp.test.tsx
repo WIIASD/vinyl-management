@@ -1536,4 +1536,66 @@ describe("ShowcaseApp", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it("collapses and expands mobile search inline while preserving active query state", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    const searchBox = screen.getByTestId("collection-search-box");
+    const searchToggle = screen.getByRole("button", { name: "Search collection" });
+    const searchInput = screen.getByPlaceholderText(/Search title/i);
+
+    // Default collapsed on mobile (CSS hidden sm:flex), desktop stays flex
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    expect(searchToggle).toHaveClass("sm:hidden");
+
+    // Open mobile search
+    await user.click(searchToggle);
+    expect(searchBox).toHaveClass("flex");
+    expect(searchBox).not.toHaveClass("hidden");
+
+    // Close search when empty via Close search button
+    await user.click(screen.getByRole("button", { name: "Close search" }));
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+
+    // Re-open, type a query, and close -> preserves query & updates toggle label/filter
+    await user.click(screen.getByRole("button", { name: "Search collection" }));
+    await user.type(searchInput, "Nier");
+    expect(screen.getByRole("button", { name: "Nier Automata" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clair Obscur OST" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close search" }));
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    const activeToggle = screen.getByRole("button", { name: "Search (active: Nier)" });
+    expect(activeToggle).toHaveClass("text-[#d6a054]");
+    expect(screen.getByRole("button", { name: "Nier Automata" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clair Obscur OST" })).not.toBeInTheDocument();
+
+    // Re-open via toggle, press Escape -> closes while keeping query active
+    await user.click(activeToggle);
+    expect(searchBox).not.toHaveClass("hidden");
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    expect(screen.getByRole("button", { name: "Search (active: Nier)" })).toBeInTheDocument();
+
+    // Re-open, clear search via Clear search button, then Escape -> clears active state
+    await user.click(screen.getByRole("button", { name: "Search (active: Nier)" }));
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(searchInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    expect(screen.getByRole("button", { name: "Search collection" })).toBeInTheDocument();
+
+    // Keyboard shortcut "/" opens mobile search
+    fireEvent.keyDown(window, { key: "/" });
+    expect(searchBox).toHaveClass("flex");
+    expect(searchBox).not.toHaveClass("hidden");
+  });
 });
