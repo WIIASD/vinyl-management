@@ -797,12 +797,14 @@ export function ReceiptScannerPanel({
   const formattedScanCost = queueState ? formatScanCost(queueState.usage.cost_usd) : null;
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+    <div className="space-y-4 sm:space-y-6">
+      <section className="space-y-3 sm:space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
             <Sparkles className="h-4 w-4 text-accent" />
-            <h2 className="font-serif text-xl font-medium text-ink">Receipt Intake (AI)</h2>
+            <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+              Receipt Intake (AI)
+            </h2>
             {llmConfigured ? (
               <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-2 py-0.5 font-mono text-[10px] text-gain">
                 {llmModel || "Vision LLM"}
@@ -835,7 +837,7 @@ export function ReceiptScannerPanel({
               <button
                 type="button"
                 onClick={() => setScanScope("missing_receipts")}
-                className={`rounded-[2px] px-2.5 py-1 transition ${
+                className={`rounded-[2px] px-2 py-1 text-[9.5px] transition sm:px-2.5 sm:text-[10px] ${
                   scanScope === "missing_receipts"
                     ? "bg-accent font-semibold text-canvas"
                     : "text-muted hover:text-ink"
@@ -846,7 +848,7 @@ export function ReceiptScannerPanel({
               <button
                 type="button"
                 onClick={() => setScanScope("missing_dates")}
-                className={`rounded-[2px] px-2.5 py-1 transition ${
+                className={`rounded-[2px] px-2 py-1 text-[9.5px] transition sm:px-2.5 sm:text-[10px] ${
                   scanScope === "missing_dates"
                     ? "bg-accent font-semibold text-canvas"
                     : "text-muted hover:text-ink"
@@ -888,7 +890,7 @@ export function ReceiptScannerPanel({
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
-              className={`flex flex-col gap-3 rounded-[3px] border border-dashed px-4 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+              className={`flex flex-col gap-2.5 rounded-[3px] border border-dashed px-3 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-4 ${
                 isDragging
                   ? "border-accent bg-accent/10"
                   : "border-accent/45 bg-surface"

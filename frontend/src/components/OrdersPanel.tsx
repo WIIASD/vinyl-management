@@ -173,7 +173,7 @@ export function OrdersPanel({
   const unassignedTotal = unassigned.reduce((acc, u) => acc + u.price_usd, 0);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       {error && (
         <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
           {error}
@@ -188,30 +188,31 @@ export function OrdersPanel({
 
       {/* Preorders */}
       <section>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/[0.12] pb-3">
-          <div className="flex flex-wrap items-baseline gap-3">
-            <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
+        <div className="flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2 sm:gap-3 sm:pb-3">
+          <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
+            <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
               <Package className="h-4 w-4 text-accent" />
               Preorders ({preorders.length})
             </h2>
-            <span className="font-mono text-[11px] text-accent tabular-nums">
+            <span className="font-mono text-[10.5px] text-accent tabular-nums sm:text-[11px]">
               Active spend: {formatUsd(activePreordersTotal)}
             </span>
           </div>
           <button
             type="button"
+            aria-label={showPreorderForm ? "Cancel" : "Add Preorder"}
             onClick={() => setShowPreorderForm((v) => !v)}
             className={
               showPreorderForm
-                ? "rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-muted transition hover:text-ink"
-                : "inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66]"
+                ? "shrink-0 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:text-ink sm:px-3 sm:text-[11px]"
+                : "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] sm:px-3 sm:text-[11px]"
             }
           >
             {showPreorderForm ? (
               "Cancel"
             ) : (
               <>
-                <Plus className="h-3.5 w-3.5" /> Add Preorder
+                <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Preorder</span>
               </>
             )}
           </button>
@@ -276,7 +277,7 @@ export function OrdersPanel({
           {preorders.map((po) => (
             <div
               key={po.id}
-              className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center"
+              className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-3.5"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -342,8 +343,8 @@ export function OrdersPanel({
 
       {/* Unassigned Purchases */}
       {unassigned.length === 0 && !showUnassignedForm ? (
-        <section className="flex flex-wrap items-center justify-between gap-3 border-t border-ink/[0.12] pt-5">
-          <div className="flex flex-wrap items-baseline gap-3">
+        <section className="flex items-center justify-between gap-2 border-t border-ink/[0.12] pt-4 sm:gap-3 sm:pt-5">
+          <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
             <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
               <Unlink className="h-4 w-4 text-accent" />
               Unassigned Purchases (0)
@@ -352,38 +353,40 @@ export function OrdersPanel({
           </div>
           <button
             type="button"
+            aria-label="Add Unassigned"
             onClick={() => setShowUnassignedForm(true)}
-            className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20 sm:px-3 sm:text-[11px]"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Unassigned
+            <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Unassigned</span>
           </button>
         </section>
       ) : (
-        <section className="border-t border-ink/[0.12] pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/[0.08] pb-3">
-            <div className="flex flex-wrap items-baseline gap-3">
-              <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
+        <section className="border-t border-ink/[0.12] pt-4 sm:pt-5">
+          <div className="flex items-center justify-between gap-2 border-b border-ink/[0.08] pb-2 sm:gap-3 sm:pb-3">
+            <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
+              <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
                 <Unlink className="h-4 w-4 text-accent" />
                 Unassigned Purchases ({unassigned.length})
               </h2>
-              <span className="font-mono text-[11px] text-accent tabular-nums">
+              <span className="font-mono text-[10.5px] text-accent tabular-nums sm:text-[11px]">
                 Total: {formatUsd(unassignedTotal)}
               </span>
             </div>
             <button
               type="button"
+              aria-label={showUnassignedForm ? "Cancel" : "Add Unassigned"}
               onClick={() => setShowUnassignedForm((v) => !v)}
               className={
                 showUnassignedForm
-                  ? "rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-muted transition hover:text-ink"
-                  : "inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66]"
+                  ? "shrink-0 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:text-ink sm:px-3 sm:text-[11px]"
+                  : "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] sm:px-3 sm:text-[11px]"
               }
             >
               {showUnassignedForm ? (
                 "Cancel"
               ) : (
                 <>
-                  <Plus className="h-3.5 w-3.5" /> Add Unassigned
+                  <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Unassigned</span>
                 </>
               )}
             </button>
@@ -449,7 +452,7 @@ export function OrdersPanel({
               {unassigned.map((ua) => (
                 <div
                   key={ua.id}
-                  className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center"
+                  className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-3.5"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="font-serif text-[15px] text-ink">{ua.title}</div>

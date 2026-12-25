@@ -380,4 +380,139 @@ describe("WantlistPage", () => {
     expect(screen.getByRole("button", { name: /Browser Alerts Blocked/i })).toBeDisabled();
     vi.unstubAllGlobals();
   });
+
+  it("renders direct Discogs release and marketplace links in grid cards and table rows", async () => {
+    const user = userEvent.setup();
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    const assertLinks = () => {
+      for (const item of ITEMS) {
+        const releaseLink = screen.getByRole("link", { name: `View ${item.title} on Discogs` });
+        expect(releaseLink).toHaveAttribute(
+          "href",
+          `https://www.discogs.com/release/${item.release_id}`,
+        );
+        expect(releaseLink).toHaveAttribute("target", "_blank");
+        expect(releaseLink).toHaveAttribute("rel", "noopener noreferrer");
+
+        const marketLink = screen.getByRole("link", {
+          name: `Open Discogs Marketplace for ${item.title}`,
+        });
+        expect(marketLink).toHaveAttribute(
+          "href",
+          `https://www.discogs.com/sell/release/${item.release_id}?sort=price%2Casc&ev=rb`,
+        );
+        expect(marketLink).toHaveAttribute("target", "_blank");
+        expect(marketLink).toHaveAttribute("rel", "noopener noreferrer");
+      }
+    };
+
+    assertLinks();
+    await user.click(screen.getByRole("button", { name: "Table view" }));
+    assertLinks();
+  });
+
+  it("renders Discogs release links in WantlistDrawer header and hero metadata", async () => {
+    const detail: WantlistDetail = { ...ITEMS[0], price_events: [], alerts: [] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/wantlist/101") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByText("Grail Soundtrack", { selector: "h3" }));
+    expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
+
+    const headerLink = screen.getByRole("link", { name: "View release on Discogs" });
+    expect(headerLink).toHaveAttribute("href", "https://www.discogs.com/release/101");
+    expect(headerLink).toHaveAttribute("target", "_blank");
+    expect(headerLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(headerLink).toHaveTextContent("#101");
+
+    const heroLink = screen.getByRole("link", { name: /^Discogs$/i });
+    expect(heroLink).toHaveAttribute("href", "https://www.discogs.com/release/101");
+    expect(heroLink).toHaveAttribute("target", "_blank");
+    expect(heroLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("collapses and expands mobile search inline while preserving and clearing query", async () => {
+    const user = userEvent.setup();
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    const searchBox = screen.getByTestId("wantlist-search-box");
+    const searchToggle = screen.getByRole("button", { name: "Search wantlist" });
+    const searchInput = screen.getByPlaceholderText(/Search wantlist/i);
+
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    expect(searchToggle).toHaveClass("sm:hidden");
+
+    // Expand and close cleanly when empty
+    await user.click(searchToggle);
+    expect(searchBox).toHaveClass("flex");
+    expect(searchBox).not.toHaveClass("hidden");
+
+    await user.click(screen.getByRole("button", { name: "Close search" }));
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+
+    // Re-open, type query, close -> preserves active filter & accessible name
+    await user.click(screen.getByRole("button", { name: "Search wantlist" }));
+    await user.type(searchInput, "Passive");
+    expect(screen.getByText("Passive LP")).toBeInTheDocument();
+    expect(screen.queryByText("Grail Soundtrack")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close search" }));
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    const activeToggle = screen.getByRole("button", {
+      name: "Search wantlist (active: Passive)",
+    });
+    expect(activeToggle).toBeInTheDocument();
+    expect(screen.getByText("Passive LP")).toBeInTheDocument();
+    expect(screen.queryByText("Grail Soundtrack")).not.toBeInTheDocument();
+
+    // Re-open and clear query
+    await user.click(activeToggle);
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(searchInput).toHaveValue("");
+    expect(screen.getByText("Grail Soundtrack")).toBeInTheDocument();
+    expect(screen.getByText("Passive LP")).toBeInTheDocument();
+
+    // Escape closes mobile search cleanly
+    await user.keyboard("{Escape}");
+    expect(searchBox).toHaveClass("hidden", "sm:flex");
+    expect(screen.getByRole("button", { name: "Search wantlist" })).toBeInTheDocument();
+  });
 });

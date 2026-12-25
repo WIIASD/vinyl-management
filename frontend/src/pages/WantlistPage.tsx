@@ -1,8 +1,10 @@
 import {
+  ArrowLeft,
   Bell,
   BellOff,
   BellRing,
   CheckCheck,
+  Disc3,
   ExternalLink,
   Flame,
   Grid3x3,
@@ -10,10 +12,11 @@ import {
   PauseCircle,
   RefreshCw,
   Search,
+  ShoppingBag,
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverArt } from "../components/CoverArt";
 import { WantlistDrawer } from "../components/WantlistDrawer";
@@ -127,6 +130,9 @@ export function WantlistPage({
   const [styleFilter, setStyleFilter] = useState("ALL");
   const [sortBy, setSortBy] = useState<SortKey>("date_added");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const searchBarRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [removeTarget, setRemoveTarget] = useState<WantlistItemWithTracking | null>(null);
   const [checkingId, setCheckingId] = useState<number | null>(null);
@@ -173,6 +179,11 @@ export function WantlistPage({
   };
 
   const handleCloseDrawer = useCallback(() => setSelectedId(null), []);
+
+  const openMobileSearch = useCallback(() => {
+    setMobileSearchOpen(true);
+    window.requestAnimationFrame(() => searchRef.current?.focus());
+  }, []);
 
   const running = monitorStatus?.progress.running ?? false;
   const pct =
@@ -312,7 +323,7 @@ export function WantlistPage({
   };
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-4 pb-8 sm:space-y-6">
       {error && (
         <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
           {error}
@@ -320,72 +331,93 @@ export function WantlistPage({
       )}
 
       {/* Flat hairline KPI strip */}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-4 border-b border-ink/[0.12] pb-5 lg:grid-cols-5">
+      <div className="grid grid-cols-4 gap-x-2 gap-y-2.5 border-b border-ink/[0.12] pb-3 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-4 sm:pb-5 lg:grid-cols-5">
         <div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">Wanted</div>
-          <div className="mt-1 font-serif text-3xl font-medium text-ink tabular-nums">
+          <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-dim sm:text-[10px] sm:tracking-[0.1em]">
+            Wanted
+          </div>
+          <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:mt-1 sm:text-3xl">
             {items.length}
           </div>
-          <div className="font-mono text-[10px] text-muted tabular-nums">
+          <div className="hidden font-mono text-[10px] text-muted tabular-nums sm:block">
             {monitorStatus?.priced_count ?? 0}/{items.length} priced
           </div>
         </div>
         <div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">In Stock</div>
-          <div className="mt-1 font-serif text-3xl font-medium text-[#89b4c4] tabular-nums">
+          <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-dim sm:text-[10px] sm:tracking-[0.1em]">
+            In Stock
+          </div>
+          <div className="mt-0.5 font-serif text-xl font-medium text-[#89b4c4] tabular-nums sm:mt-1 sm:text-3xl">
             {kpis.inStock}
           </div>
-          <div className="font-mono text-[10px] text-muted">Active Discogs listings</div>
+          <div className="hidden font-mono text-[10px] text-muted sm:block">
+            Active Discogs listings
+          </div>
         </div>
         <div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
-            Target Hits
+          <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-dim sm:text-[10px] sm:tracking-[0.1em]">
+            <span className="hidden sm:inline">Target </span>Hits
           </div>
-          <div className="mt-1 font-serif text-3xl font-medium text-gain tabular-nums">
+          <div className="mt-0.5 font-serif text-xl font-medium text-gain tabular-nums sm:mt-1 sm:text-3xl">
             {kpis.deals}
           </div>
-          <div className="font-mono text-[10px] text-muted">At or below target</div>
+          <div className="hidden font-mono text-[10px] text-muted sm:block">
+            At or below target
+          </div>
         </div>
         <div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
-            Grails (High)
+          <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-dim sm:text-[10px] sm:tracking-[0.1em]">
+            Grails<span className="hidden sm:inline"> (High)</span>
           </div>
-          <div className="mt-1 font-serif text-3xl font-medium text-accent tabular-nums">
+          <div className="mt-0.5 font-serif text-xl font-medium text-accent tabular-nums sm:mt-1 sm:text-3xl">
             {kpis.highCount}
           </div>
-          <div className="font-mono text-[10px] text-muted">
+          <div className="hidden font-mono text-[10px] text-muted sm:block">
             Monitor {monitorStatus?.monitor_active ? "active" : "paused"}
           </div>
         </div>
-        <div className="col-span-2 flex flex-col justify-between lg:col-span-1">
-          <div>
-            <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+        <div className="col-span-4 flex items-center justify-between gap-2 pt-0.5 sm:col-span-2 sm:flex-col sm:items-stretch sm:justify-between sm:pt-0 lg:col-span-1">
+          <div className="min-w-0">
+            <div className="hidden font-mono text-[10px] uppercase tracking-[0.1em] text-dim sm:block">
               Last Checked
             </div>
-            <div className="mt-1 font-mono text-xs text-ink">
+            <div className="truncate font-mono text-[10px] text-ink sm:mt-1 sm:text-xs">
+              <span className="text-dim sm:hidden">Checked </span>
               {formatRelativeTime(monitorStatus?.last_checked_at)}
             </div>
           </div>
-          <div className="mt-2 flex flex-col gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:mt-2 sm:flex-col sm:items-stretch">
             <button
               type="button"
               disabled={running || !discogsConfigured}
+              aria-label="Refresh Prices"
               onClick={() => onRefreshAllPrices({ silent: false })}
-              className="inline-flex items-center justify-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-accent px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40 sm:px-3 sm:py-1.5 sm:text-[11px]"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
-              {running ? `Checking ${pct}%` : "Refresh Prices"}
+              <RefreshCw className={`h-3 w-3 sm:h-3.5 sm:w-3.5 ${running ? "animate-spin" : ""}`} />
+              <span>
+                {running ? (
+                  `${pct}%`
+                ) : (
+                  <>
+                    Refresh<span className="hidden sm:inline"> Prices</span>
+                  </>
+                )}
+              </span>
             </button>
             {browserNotifSupported &&
               (notifPermission === "denied" ? (
                 <button
                   type="button"
                   disabled
+                  aria-label="Browser Alerts Blocked"
                   title="Browser notifications are blocked in your site settings."
-                  className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.1] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-dim opacity-70"
+                  className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-ink/[0.1] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-dim opacity-70 sm:gap-1.5 sm:px-2.5"
                 >
-                  <BellOff className="h-3 w-3" />
-                  Browser Alerts Blocked
+                  <BellOff className="h-3 w-3 shrink-0" />
+                  <span>
+                    <span className="hidden sm:inline">Browser </span>Alerts Blocked
+                  </span>
                 </button>
               ) : notifEnabled ? (
                 <div className="flex items-center gap-1.5">
@@ -394,15 +426,17 @@ export function WantlistPage({
                     onClick={handleToggleBrowserAlerts}
                     aria-label="Browser Alerts: On"
                     title="Browser alerts are on — click to turn off"
-                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-gain/40 bg-gain/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-gain transition hover:bg-gain/15"
+                    className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-gain/40 bg-gain/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-gain transition hover:bg-gain/15 sm:min-w-0 sm:flex-1"
                   >
                     <BellRing className="h-3 w-3 shrink-0" />
-                    <span>Alerts: On</span>
+                    <span>
+                      <span className="hidden sm:inline">Alerts: </span>On
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={handleTestBrowserAlerts}
-                    className="shrink-0 rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
+                    className="shrink-0 whitespace-nowrap rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
                   >
                     Test
                   </button>
@@ -411,10 +445,13 @@ export function WantlistPage({
                 <button
                   type="button"
                   onClick={handleToggleBrowserAlerts}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
+                  aria-label="Enable Browser Alerts"
+                  className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink sm:gap-1.5 sm:px-2.5"
                 >
-                  <Bell className="h-3 w-3" />
-                  Enable Browser Alerts
+                  <Bell className="h-3 w-3 shrink-0" />
+                  <span>
+                    Enable <span className="hidden sm:inline">Browser </span>Alerts
+                  </span>
                 </button>
               ))}
           </div>
@@ -520,25 +557,94 @@ export function WantlistPage({
       {/* Flat editorial utility strip */}
       <div
         data-testid="wantlist-utility-bar"
-        className="sticky-utility-bar sticky top-0 z-10 -mx-4 space-y-3 border-b border-ink/[0.1] px-4 pb-3 pt-2.5 sm:-mx-9 sm:px-9"
+        className="sticky-utility-bar sticky top-0 z-10 -mx-4 space-y-2 border-b border-ink/[0.1] px-4 pb-2 pt-2 sm:-mx-9 sm:space-y-3 sm:px-9 sm:pb-3 sm:pt-2.5"
       >
-        <div className="flex flex-col gap-3 md:flex-row md:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+        <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
+          <div
+            ref={searchBarRef}
+            data-testid="wantlist-search-box"
+            className={`${
+              mobileSearchOpen ? "flex" : "hidden sm:flex"
+            } h-[28px] flex-none items-center gap-2 border-b border-ink/[0.18] transition focus-within:border-accent sm:h-auto sm:flex-1 sm:py-0.5`}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen(false)}
+              aria-label="Close search"
+              title="Close search"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-muted transition hover:text-ink sm:hidden"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <Search className="h-3.5 w-3.5 shrink-0 text-dim" />
             <input
+              ref={searchRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.blur();
+                  setMobileSearchOpen(false);
+                }
+              }}
+              onBlur={(e) => {
+                if (
+                  mobileSearchOpen &&
+                  query.trim() === "" &&
+                  !searchBarRef.current?.contains(e.relatedTarget as Node | null)
+                ) {
+                  setMobileSearchOpen(false);
+                }
+              }}
               placeholder="Search wantlist by title, artist, notes, or ID..."
-              className="w-full border-b border-ink/[0.18] bg-transparent py-1.5 pl-6 pr-2 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+              className="w-full bg-transparent py-0.5 text-xs text-ink placeholder:text-dim focus:outline-none sm:py-1"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                className="shrink-0 text-dim hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            className={`${
+              mobileSearchOpen ? "hidden sm:flex" : "flex"
+            } items-center gap-1.5 sm:flex-wrap sm:gap-2`}
+          >
+            <button
+              type="button"
+              onClick={openMobileSearch}
+              aria-label={
+                query.trim() ? `Search wantlist (active: ${query.trim()})` : "Search wantlist"
+              }
+              title={query.trim() ? `Search: ${query.trim()}` : "Search wantlist"}
+              className={`relative inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[2px] border p-0 transition active:scale-[0.97] sm:hidden ${
+                query.trim()
+                  ? "border-accent/55 bg-accent/10 text-accent"
+                  : "border-ink/[0.15] text-muted hover:border-accent/50 hover:text-ink"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              {query.trim() && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-[2px] bg-accent"
+                />
+              )}
+            </button>
             <select
               aria-label="Filter by style"
               value={styleFilter}
               onChange={(e) => setStyleFilter(e.target.value)}
-              className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink/90 focus:border-accent focus:outline-none"
+              className="h-[28px] min-w-0 flex-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0 text-[11px] text-ink/90 focus:border-accent focus:outline-none sm:h-auto sm:flex-none sm:px-2.5 sm:py-1.5 sm:text-xs"
             >
               <option value="ALL">All Styles</option>
               {styles.map((s) => (
@@ -551,7 +657,7 @@ export function WantlistPage({
               aria-label="Sort wantlist"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink/90 focus:border-accent focus:outline-none"
+              className="h-[28px] min-w-0 flex-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0 text-[11px] text-ink/90 focus:border-accent focus:outline-none sm:h-auto sm:flex-none sm:px-2.5 sm:py-1.5 sm:text-xs"
             >
               <option value="date_added">Recently Added</option>
               <option value="best_deal">Best Deal vs Target</option>
@@ -561,12 +667,12 @@ export function WantlistPage({
               <option value="title">Title</option>
               <option value="year">Year</option>
             </select>
-            <div className="flex rounded-[2px] border border-ink/[0.15] bg-canvas-deep p-0.5">
+            <div className="flex h-[28px] shrink-0 items-center rounded-[2px] border border-ink/[0.15] bg-canvas-deep p-0.5 sm:h-auto">
               <button
                 type="button"
                 onClick={() => setViewMode("grid")}
                 aria-label="Grid view"
-                className={`rounded-[2px] p-1.5 transition ${
+                className={`inline-flex h-full items-center justify-center rounded-[2px] px-1.5 transition sm:p-1.5 ${
                   viewMode === "grid"
                     ? "bg-accent text-canvas"
                     : "text-muted hover:text-ink"
@@ -578,7 +684,7 @@ export function WantlistPage({
                 type="button"
                 onClick={() => setViewMode("table")}
                 aria-label="Table view"
-                className={`rounded-[2px] p-1.5 transition ${
+                className={`inline-flex h-full items-center justify-center rounded-[2px] px-1.5 transition sm:p-1.5 ${
                   viewMode === "table"
                     ? "bg-accent text-canvas"
                     : "text-muted hover:text-ink"
@@ -587,13 +693,13 @@ export function WantlistPage({
                 <List className="h-3.5 w-3.5" />
               </button>
             </div>
-            <span className="font-mono text-[11px] text-dim tabular-nums">
+            <span className="hidden font-mono text-[11px] text-dim tabular-nums sm:inline">
               {filtered.length}/{items.length}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 font-mono text-[10px] uppercase tracking-[0.06em]">
+        <div className="flex flex-nowrap items-center gap-x-3.5 overflow-x-auto pb-0.5 font-mono text-[10px] uppercase tracking-[0.06em] sm:flex-wrap sm:gap-x-4 sm:gap-y-2 sm:pt-1">
           {(
             [
               ["ALL", "All"],
@@ -609,7 +715,7 @@ export function WantlistPage({
               key={mode}
               type="button"
               onClick={() => setFilterMode(mode)}
-              className={`border-b-2 pb-1 transition ${
+              className={`shrink-0 whitespace-nowrap border-b-2 pb-1 transition ${
                 filterMode === mode
                   ? "border-accent text-ink"
                   : "border-transparent text-muted hover:text-ink"
@@ -723,13 +829,24 @@ export function WantlistPage({
                       />
                     </button>
                     <a
+                      href={`https://www.discogs.com/release/${item.release_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`View ${item.title} on Discogs`}
+                      title="View release on Discogs"
+                      className="rounded-[2px] p-1 text-dim transition hover:bg-surface hover:text-accent"
+                    >
+                      <Disc3 className="h-3.5 w-3.5" />
+                    </a>
+                    <a
                       href={`https://www.discogs.com/sell/release/${item.release_id}?sort=price%2Casc&ev=rb`}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
+                      aria-label={`Open Discogs Marketplace for ${item.title}`}
                       title="Open Discogs Marketplace (Lowest First)"
                       className="rounded-[2px] p-1 text-dim transition hover:bg-surface hover:text-accent"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <ShoppingBag className="h-3.5 w-3.5" />
                     </a>
                     <button
                       type="button"
@@ -834,12 +951,24 @@ export function WantlistPage({
                           />
                         </button>
                         <a
-                          href={`https://www.discogs.com/sell/release/${item.release_id}?sort=price%2Casc&ev=rb`}
+                          href={`https://www.discogs.com/release/${item.release_id}`}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
+                          aria-label={`View ${item.title} on Discogs`}
+                          title="View release on Discogs"
                           className="rounded-[2px] p-1 text-dim transition hover:bg-surface hover:text-accent"
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
+                          <Disc3 className="h-3.5 w-3.5" />
+                        </a>
+                        <a
+                          href={`https://www.discogs.com/sell/release/${item.release_id}?sort=price%2Casc&ev=rb`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open Discogs Marketplace for ${item.title}`}
+                          title="Open Discogs Marketplace (Lowest First)"
+                          className="rounded-[2px] p-1 text-dim transition hover:bg-surface hover:text-accent"
+                        >
+                          <ShoppingBag className="h-3.5 w-3.5" />
                         </a>
                         <button
                           type="button"

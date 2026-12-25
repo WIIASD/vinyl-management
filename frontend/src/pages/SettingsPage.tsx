@@ -183,7 +183,7 @@ export function SettingsPage({
   };
 
   return (
-    <div className="space-y-8 pb-8">
+    <div className="space-y-5 pb-8 sm:space-y-8">
       {error && (
         <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
           {error}
@@ -191,10 +191,10 @@ export function SettingsPage({
       )}
 
       {/* Sync Controls */}
-      <section className="border-b border-ink/[0.12] pb-7">
+      <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="font-serif text-xl font-medium text-ink">
+            <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
               Discogs Sync &amp; Price Refresh
             </h2>
             <p className="mt-1 font-mono text-[11px] text-muted">
@@ -210,12 +210,12 @@ export function SettingsPage({
               </span>
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:gap-2">
             <button
               type="button"
               disabled={running || !syncStatus?.discogs_configured}
               onClick={() => onTriggerSync("light")}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2 py-1.5 font-mono text-[10px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40 sm:px-3 sm:py-2 sm:text-[11px]"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               Light Sync (~5s)
@@ -224,7 +224,7 @@ export function SettingsPage({
               type="button"
               disabled={running || !syncStatus?.discogs_configured}
               onClick={() => onTriggerSync("prices")}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-2 font-mono text-[11px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-2 py-1.5 font-mono text-[10px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40 sm:px-3 sm:py-2 sm:text-[11px]"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Refresh All Prices (~2m)
@@ -233,7 +233,7 @@ export function SettingsPage({
               type="button"
               disabled={running || !syncStatus?.discogs_configured}
               onClick={() => onTriggerSync("full")}
-              className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40 sm:col-span-1 sm:py-2"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               Full Sync + Prices
@@ -261,9 +261,9 @@ export function SettingsPage({
 
       {/* Settings Form */}
       {form && (
-        <section className="border-b border-ink/[0.12] pb-7">
-          <div className="mb-5 flex items-center justify-between gap-2">
-            <h2 className="font-serif text-xl font-medium text-ink">
+        <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
+          <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5">
+            <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
               Scheduler &amp; Valuation Settings
             </h2>
             {toast && (
@@ -273,8 +273,8 @@ export function SettingsPage({
             )}
           </div>
           <form onSubmit={handleSave} className="space-y-6">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              <label className="order-1 col-span-2 flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90 sm:order-none sm:col-span-1">
                 <input
                   type="checkbox"
                   checked={form.scheduler_enabled}
@@ -284,7 +284,7 @@ export function SettingsPage({
                 Enable daily auto-sync ({syncStatus?.timezone || "local"})
               </label>
 
-              <label className="block">
+              <label className="order-2 block sm:order-none">
                 <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                   Daily Sync Time (HH:MM)
                 </span>
@@ -297,7 +297,7 @@ export function SettingsPage({
                     onChange={(e) =>
                       setForm({ ...form, daily_sync_hour: Number(e.target.value) })
                     }
-                    className="w-20 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                    className="min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none sm:w-20 sm:flex-none"
                   />
                   <input
                     type="number"
@@ -307,12 +307,12 @@ export function SettingsPage({
                     onChange={(e) =>
                       setForm({ ...form, daily_sync_minute: Number(e.target.value) })
                     }
-                    className="w-20 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                    className="min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none sm:w-20 sm:flex-none"
                   />
                 </div>
               </label>
 
-              <label className="block">
+              <label className="order-4 col-span-2 block sm:order-none sm:col-span-1">
                 <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                   Price Refresh Cadence
                 </span>
@@ -329,7 +329,7 @@ export function SettingsPage({
                 </select>
               </label>
 
-              <label className="block">
+              <label className="order-3 block sm:order-none">
                 <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                   Placeholder Floor (USD)
                 </span>
@@ -346,7 +346,7 @@ export function SettingsPage({
               </label>
 
               {form.price_refresh_mode === "weekly" && (
-                <label className="block">
+                <label className="order-5 col-span-2 block sm:order-none sm:col-span-1">
                   <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                     Weekly Refresh Day
                   </span>
@@ -367,7 +367,7 @@ export function SettingsPage({
               )}
 
               {form.price_refresh_mode === "rolling" && (
-                <label className="block">
+                <label className="order-5 col-span-2 block sm:order-none sm:col-span-1">
                   <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                     Rolling Batch Size
                   </span>
@@ -551,8 +551,10 @@ export function SettingsPage({
       )}
 
       {/* Backup & Export */}
-      <section className="border-b border-ink/[0.12] pb-7">
-        <h2 className="mb-1 font-serif text-xl font-medium text-ink">Backup &amp; Export</h2>
+      <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
+        <h2 className="mb-1 font-serif text-lg font-medium text-ink sm:text-xl">
+          Backup &amp; Export
+        </h2>
         <p className="mb-4 text-xs text-muted">
           Download portable snapshots of your purchase ledger, preorders, unassigned purchases, and price history.
         </p>
@@ -577,10 +579,12 @@ export function SettingsPage({
       </section>
 
       {showcaseStatus?.enabled && (
-        <section className="border-b border-ink/[0.12] pb-7">
+        <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h2 className="font-serif text-xl font-medium text-ink">Static Showcase Export</h2>
+              <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                Static Showcase Export
+              </h2>
               <p className="mt-1 font-mono text-[11px] text-muted tabular-nums">
                 {showcaseStatus.record_count} records · {showcaseStatus.cover_count} local covers ·{" "}
                 Bundle:{" "}
@@ -609,11 +613,11 @@ export function SettingsPage({
       )}
 
       {previewStatus && (
-        <section className="border-b border-ink/[0.12] pb-7">
+        <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="flex items-center gap-2 font-serif text-xl font-medium text-ink">
+                <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
                   <Music2 className="h-4 w-4 text-accent" />
                   Track Previews (Apple Music)
                 </h2>
@@ -702,7 +706,9 @@ export function SettingsPage({
 
       {/* Sync Run Log */}
       <section>
-        <h2 className="mb-3 font-serif text-xl font-medium text-ink">Recent Sync Runs</h2>
+        <h2 className="mb-3 font-serif text-lg font-medium text-ink sm:text-xl">
+          Recent Sync Runs
+        </h2>
         {runs.length === 0 ? (
           <p className="py-6 text-center text-xs text-dim">No sync runs recorded yet.</p>
         ) : (
