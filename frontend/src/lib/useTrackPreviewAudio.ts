@@ -38,12 +38,28 @@ export interface NowPlayingMeta {
 }
 
 export const AUTO_ADVANCE_GAP_MS = 500;
+export const PLAYBACK_STORAGE_KEY = "vinyl_preview_playback_v1";
+const PLAYBACK_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const PERSIST_THROTTLE_MS = 750;
 
 export interface PreviewQueueItem {
   key: string;
   url: string;
   title: string;
   meta: NowPlayingMeta;
+}
+
+export interface PersistedPlaybackSnapshot {
+  version: 1;
+  key: string;
+  url: string;
+  title: string | null;
+  meta: NowPlayingMeta;
+  queue: PreviewQueueItem[];
+  currentTime: number;
+  duration: number;
+  wasPlaying: boolean;
+  savedAt: number;
 }
 
 export interface AutoAdvanceEvent {
@@ -56,6 +72,22 @@ export interface UseTrackPreviewAudioOptions {
   onTrackEnded?: (endedKey: string) => { key: string; url: string; title?: string } | null;
   onAutoAdvanceStart?: (nextKey: string) => void;
   autoAdvanceGapMs?: number;
+  initialPlayback?: {
+    key: string;
+    url: string;
+    title: string | null;
+    currentTime: number;
+    duration: number;
+    autoPlay: boolean;
+  } | null;
+  onPersistTick?: (snap: {
+    key: string;
+    url: string;
+    title: string | null;
+    currentTime: number;
+    duration: number;
+    wasPlaying: boolean;
+  }) => void;
 }
 
 export interface GlobalTrackPreviewController {
@@ -80,6 +112,134 @@ const BG_INITIAL_FADE_IN_VOLUME = 0.05;
 
 const detachedFadeCleanups = new Map<HTMLAudioElement, () => void>();
 let activeInstanceStop: (() => void) | null = null;
+
+function isValidNowPlayingMeta(value: unknown): value is NowPlayingMeta {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const meta = value as Record<string, unknown>;
+  return (
+    typeof meta.releaseId === "number" &&
+    Number.isFinite(meta.releaseId) &&
+    typeof meta.discIdx === "number" &&
+    Number.isFinite(meta.discIdx) &&
+    meta.discIdx >= 0 &&
+    typeof meta.disc === "object" &&
+    meta.disc !== null &&
+    !Array.isArray(meta.disc) &&
+    (meta.face === "front" || meta.face === "back")
+  );
+}
+
+export function clearPersistedPlayback(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(PLAYBACK_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors (private browsing / restricted contexts)
+  }
+}
+
+export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
+  if (typeof window === "undefined") return null;
+  let raw: string | null = null;
+  try {
+    raw = window.sessionStorage.getItem(PLAYBACK_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    clearPersistedPlayback();
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    clearPersistedPlayback();
+    return null;
+  }
+
+  const snap = parsed as Record<string, unknown>;
+  const savedAt = snap.savedAt;
+  const isSavedAtValid = typeof savedAt === "number" && Number.isFinite(savedAt) && savedAt > 0;
+  if (!isSavedAtValid || Date.now() - savedAt > PLAYBACK_MAX_AGE_MS) {
+    clearPersistedPlayback();
+    return null;
+  }
+
+  const cleanUrl = typeof snap.url === "string" ? snap.url.trim() : "";
+  const isValidCore =
+    snap.version === 1 &&
+    typeof snap.key === "string" &&
+    snap.key.trim().length > 0 &&
+    cleanUrl.startsWith("https://") &&
+    (snap.title === null || typeof snap.title === "string") &&
+    isValidNowPlayingMeta(snap.meta) &&
+    typeof snap.currentTime === "number" &&
+    Number.isFinite(snap.currentTime) &&
+    snap.currentTime >= 0 &&
+    typeof snap.duration === "number" &&
+    Number.isFinite(snap.duration) &&
+    snap.duration > 0 &&
+    typeof snap.wasPlaying === "boolean";
+
+  if (!isValidCore) {
+    clearPersistedPlayback();
+    return null;
+  }
+
+  const sanitizedQueue: PreviewQueueItem[] = [];
+  if (Array.isArray(snap.queue)) {
+    for (const item of snap.queue) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+      const entry = item as Record<string, unknown>;
+      const entryUrl = typeof entry.url === "string" ? entry.url.trim() : "";
+      if (
+        typeof entry.key === "string" &&
+        entry.key.trim().length > 0 &&
+        entryUrl.startsWith("https://") &&
+        typeof entry.title === "string" &&
+        isValidNowPlayingMeta(entry.meta)
+      ) {
+        sanitizedQueue.push({
+          key: entry.key,
+          url: entryUrl,
+          title: entry.title,
+          meta: entry.meta,
+        });
+      }
+    }
+  }
+
+  return {
+    version: 1,
+    key: snap.key as string,
+    url: cleanUrl,
+    title: snap.title as string | null,
+    meta: snap.meta as NowPlayingMeta,
+    queue: sanitizedQueue,
+    currentTime: snap.currentTime as number,
+    duration: snap.duration as number,
+    wasPlaying: snap.wasPlaying as boolean,
+    savedAt: savedAt as number,
+  };
+}
+
+export function writePersistedPlayback(snapshot: PersistedPlaybackSnapshot): void {
+  if (typeof window === "undefined") return;
+  const cleanUrl = (snapshot.url || "").trim();
+  if (!snapshot.key.trim() || !cleanUrl.startsWith("https://")) return;
+  try {
+    window.sessionStorage.setItem(
+      PLAYBACK_STORAGE_KEY,
+      JSON.stringify({ ...snapshot, url: cleanUrl }),
+    );
+  } catch {
+    // Ignore quota or storage access errors
+  }
+}
 
 function isDocumentHidden(): boolean {
   return typeof document !== "undefined" && document.hidden === true;
@@ -398,28 +558,87 @@ export function useTrackPreviewAudio(
   isClosing = false,
   options?: UseTrackPreviewAudioOptions,
 ): TrackPreviewState {
+  const initialPlaybackRef = useRef<
+    | {
+        key: string;
+        url: string;
+        title: string | null;
+        currentTime: number;
+        duration: number;
+        autoPlay: boolean;
+      }
+    | null
+    | undefined
+  >(undefined);
+  if (initialPlaybackRef.current === undefined) {
+    const candidate = options?.initialPlayback;
+    const cleanUrl = candidate && typeof candidate.url === "string" ? candidate.url.trim() : "";
+    if (
+      candidate &&
+      typeof candidate.key === "string" &&
+      candidate.key.trim().length > 0 &&
+      cleanUrl.startsWith("https://") &&
+      Number.isFinite(candidate.currentTime) &&
+      candidate.currentTime >= 0 &&
+      Number.isFinite(candidate.duration) &&
+      candidate.duration > 0
+    ) {
+      const safeSeek = Math.max(
+        0,
+        Math.min(candidate.currentTime, Math.max(0, candidate.duration - 1.5)),
+      );
+      initialPlaybackRef.current = {
+        key: candidate.key,
+        url: cleanUrl,
+        title: candidate.title ?? null,
+        currentTime: safeSeek,
+        duration: candidate.duration,
+        autoPlay: Boolean(candidate.autoPlay),
+      };
+    } else {
+      initialPlaybackRef.current = null;
+    }
+  }
+  const validInitial = initialPlaybackRef.current;
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const activeKeyRef = useRef<string | null>(null);
-  const activeUrlRef = useRef<string | null>(null);
-  const activeTitleRef = useRef<string | null>(null);
+  const activeKeyRef = useRef<string | null>(validInitial?.key ?? null);
+  const activeUrlRef = useRef<string | null>(validInitial?.url ?? null);
+  const activeTitleRef = useRef<string | null>(validInitial?.title ?? null);
+  const activeDurationRef = useRef<number>(validInitial?.duration ?? 30);
   const cancelActiveFadeRef = useRef<(() => void) | null>(null);
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const fadeTokenRef = useRef(0);
   const isFadingOutRef = useRef(false);
+  const prevReleaseKeyRef = useRef(releaseKey);
+  const restoredOnceRef = useRef(false);
+  const userMutatedRef = useRef(false);
+  const pendingSeekRef = useRef<number | null>(null);
+  const pendingAutoResumeRef = useRef(false);
+  const gestureCleanupRef = useRef<(() => void) | null>(null);
+  const lastPersistMsRef = useRef(-Infinity);
   const onTrackEndedRef = useRef(options?.onTrackEnded);
   onTrackEndedRef.current = options?.onTrackEnded;
   const onAutoAdvanceStartRef = useRef(options?.onAutoAdvanceStart);
   onAutoAdvanceStartRef.current = options?.onAutoAdvanceStart;
   const autoAdvanceGapMsRef = useRef(options?.autoAdvanceGapMs);
   autoAdvanceGapMsRef.current = options?.autoAdvanceGapMs;
+  const onPersistTickRef = useRef(options?.onPersistTick);
+  onPersistTickRef.current = options?.onPersistTick;
 
-  const [playingKey, setPlayingKey] = useState<string | null>(null);
-  const [playingTitle, setPlayingTitle] = useState<string | null>(null);
+  const [playingKey, setPlayingKey] = useState<string | null>(validInitial?.key ?? null);
+  const [playingTitle, setPlayingTitle] = useState<string | null>(validInitial?.title ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(30);
+  const [currentTime, setCurrentTime] = useState(validInitial?.currentTime ?? 0);
+  const [duration, setDuration] = useState(validInitial?.duration ?? 30);
   const [errorKey, setErrorKey] = useState<string | null>(null);
+
+  const disarmGestureResume = useCallback(() => {
+    pendingAutoResumeRef.current = false;
+    gestureCleanupRef.current?.();
+    gestureCleanupRef.current = null;
+  }, []);
 
   const cancelAutoAdvance = useCallback(() => {
     if (autoAdvanceTimerRef.current !== null && typeof window !== "undefined") {
@@ -435,6 +654,115 @@ export function useTrackPreviewAudio(
     isFadingOutRef.current = false;
   }, []);
 
+  const emitPersistTick = useCallback((audioOverride?: HTMLAudioElement | null) => {
+    const cb = onPersistTickRef.current;
+    const key = activeKeyRef.current;
+    const url = activeUrlRef.current;
+    const audio = audioOverride ?? audioRef.current;
+    if (!cb || !key || !url || !audio) return;
+    const rawDur =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : activeDurationRef.current;
+    const ct =
+      pendingSeekRef.current !== null
+        ? pendingSeekRef.current
+        : Number.isFinite(audio.currentTime) && audio.currentTime >= 0
+          ? audio.currentTime
+          : 0;
+    const wasPlaying =
+      (!audio.paused && !isFadingOutRef.current) ||
+      autoAdvanceTimerRef.current !== null ||
+      pendingAutoResumeRef.current;
+    cb({
+      key,
+      url,
+      title: activeTitleRef.current,
+      currentTime: ct,
+      duration: rawDur > 0 ? rawDur : 30,
+      wasPlaying,
+    });
+  }, []);
+
+  const armGestureResume = useCallback(
+    (audio: HTMLAudioElement, key: string) => {
+      disarmGestureResume();
+      if (typeof window === "undefined") return;
+      pendingAutoResumeRef.current = true;
+
+      const resumeFromGesture = () => {
+        if (audioRef.current !== audio || activeKeyRef.current !== key) {
+          disarmGestureResume();
+          return;
+        }
+        disarmGestureResume();
+        cancelAutoAdvance();
+        cancelActiveFade();
+        setErrorKey(null);
+        setIsLoading(true);
+        setSafeVolume(audio, isDocumentHidden() ? BG_INITIAL_FADE_IN_VOLUME : 0);
+        const p = audio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (audioRef.current === audio && activeKeyRef.current === key) {
+              setIsLoading(false);
+              setIsPlaying(false);
+              emitPersistTick(audio);
+            }
+          });
+        }
+      };
+
+      const onPointerDown = (event: Event) => {
+        const target = event.target;
+        if (
+          typeof Element !== "undefined" &&
+          target instanceof Element &&
+          target.closest('[data-testid="floating-vinyl-puck"], [data-track-preview-control]')
+        ) {
+          disarmGestureResume();
+          return;
+        }
+        resumeFromGesture();
+      };
+
+      const onKeyDown = () => {
+        resumeFromGesture();
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("keydown", onKeyDown, true);
+      };
+
+      gestureCleanupRef.current = cleanup;
+      window.addEventListener("pointerdown", onPointerDown, { capture: true });
+      window.addEventListener("keydown", onKeyDown, { capture: true });
+      emitPersistTick(audio);
+    },
+    [cancelActiveFade, cancelAutoAdvance, disarmGestureResume, emitPersistTick],
+  );
+
+  const applyPendingSeek = useCallback((audio: HTMLAudioElement) => {
+    const pending = pendingSeekRef.current;
+    if (pending === null || audioRef.current !== audio) return;
+    const rawDur =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : activeDurationRef.current;
+    const target = Math.max(0, Math.min(pending, Math.max(0, rawDur - 1)));
+    try {
+      audio.currentTime = target;
+      const ready = typeof audio.readyState !== "number" || audio.readyState >= 1;
+      if (ready) {
+        pendingSeekRef.current = null;
+        setCurrentTime(target);
+      }
+    } catch {
+      // Retry on loadedmetadata / canplay
+    }
+  }, []);
+
   const stopRef = useRef<(immediate?: boolean) => void>(() => {});
   const selfStop = useCallback(() => {
     stopRef.current(false);
@@ -442,6 +770,9 @@ export function useTrackPreviewAudio(
 
   const stop = useCallback(
     (immediate = false) => {
+      userMutatedRef.current = true;
+      disarmGestureResume();
+      pendingSeekRef.current = null;
       if (activeInstanceStop === selfStop) {
         activeInstanceStop = null;
       }
@@ -464,6 +795,8 @@ export function useTrackPreviewAudio(
       activeKeyRef.current = null;
       activeUrlRef.current = null;
       activeTitleRef.current = null;
+      activeDurationRef.current = 30;
+      lastPersistMsRef.current = -Infinity;
       setPlayingKey(null);
       setPlayingTitle(null);
       setIsPlaying(false);
@@ -471,7 +804,7 @@ export function useTrackPreviewAudio(
       setCurrentTime(0);
       setDuration(30);
     },
-    [cancelAutoAdvance, cancelActiveFade, selfStop],
+    [cancelAutoAdvance, cancelActiveFade, disarmGestureResume, selfStop],
   );
   stopRef.current = stop;
 
@@ -495,6 +828,7 @@ export function useTrackPreviewAudio(
       setIsLoading(false);
       setIsPlaying(true);
       setErrorKey(null);
+      emitPersistTick(audio);
 
       cancelActiveFade();
       const token = ++fadeTokenRef.current;
@@ -519,21 +853,36 @@ export function useTrackPreviewAudio(
       if (autoAdvanceTimerRef.current === null) {
         setIsLoading(false);
       }
+      emitPersistTick(audio);
     });
     audio.addEventListener("loadedmetadata", () => {
       if (audioRef.current !== audio) return;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        activeDurationRef.current = audio.duration;
         setDuration(audio.duration);
       }
+      applyPendingSeek(audio);
+    });
+    audio.addEventListener("canplay", () => {
+      if (audioRef.current !== audio) return;
+      applyPendingSeek(audio);
     });
     audio.addEventListener("timeupdate", () => {
       if (audioRef.current !== audio) return;
       if (activeKeyRef.current === null) return;
       const ct = audio.currentTime || 0;
-      setCurrentTime(ct);
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
       if (dur > 0) {
+        activeDurationRef.current = dur;
         setDuration(dur);
+      }
+      if (pendingSeekRef.current === null) {
+        setCurrentTime(ct);
+        const now = nowMs();
+        if (now - lastPersistMsRef.current >= PERSIST_THROTTLE_MS) {
+          lastPersistMsRef.current = now;
+          emitPersistTick(audio);
+        }
       }
       if (!isFadingOutRef.current && dur > 2 && ct > 1) {
         const remaining = dur - ct;
@@ -545,18 +894,23 @@ export function useTrackPreviewAudio(
     });
     audio.addEventListener("ended", () => {
       if (audioRef.current !== audio) return;
+      disarmGestureResume();
+      pendingSeekRef.current = null;
       cancelAutoAdvance();
       cancelActiveFade();
       const endedKey = activeKeyRef.current;
       const next = endedKey ? (onTrackEndedRef.current?.(endedKey) ?? null) : null;
       const cleanNextUrl = (next?.url || "").trim();
       if (!next || !cleanNextUrl.startsWith("https://")) {
+        userMutatedRef.current = true;
         if (activeInstanceStop === selfStop) {
           activeInstanceStop = null;
         }
         activeKeyRef.current = null;
         activeUrlRef.current = null;
         activeTitleRef.current = null;
+        activeDurationRef.current = 30;
+        lastPersistMsRef.current = -Infinity;
         setPlayingKey(null);
         setPlayingTitle(null);
         setIsPlaying(false);
@@ -565,14 +919,17 @@ export function useTrackPreviewAudio(
         return;
       }
 
+      const nextDur = initialPreviewDuration(cleanNextUrl);
       activeInstanceStop = selfStop;
       activeKeyRef.current = next.key;
       activeUrlRef.current = cleanNextUrl;
       activeTitleRef.current = next.title ?? null;
+      activeDurationRef.current = nextDur;
+      lastPersistMsRef.current = -Infinity;
       setPlayingKey(next.key);
       setPlayingTitle(next.title ?? null);
       setCurrentTime(0);
-      setDuration(initialPreviewDuration(cleanNextUrl));
+      setDuration(nextDur);
       setErrorKey(null);
       setIsLoading(true);
       setIsPlaying(false);
@@ -580,6 +937,7 @@ export function useTrackPreviewAudio(
       const hidden = isDocumentHidden();
       setSafeVolume(audio, hidden ? BG_INITIAL_FADE_IN_VOLUME : 0);
       audio.src = cleanNextUrl;
+      emitPersistTick(audio);
 
       const startNextPlayback = () => {
         if (audioRef.current !== audio || activeKeyRef.current !== next.key) return;
@@ -603,10 +961,14 @@ export function useTrackPreviewAudio(
           autoAdvanceTimerRef.current = null;
           startNextPlayback();
         }, gapMs);
+        emitPersistTick(audio);
       }
     });
     audio.addEventListener("error", () => {
       if (audioRef.current !== audio) return;
+      userMutatedRef.current = true;
+      disarmGestureResume();
+      pendingSeekRef.current = null;
       if (activeInstanceStop === selfStop) {
         activeInstanceStop = null;
       }
@@ -616,6 +978,8 @@ export function useTrackPreviewAudio(
       activeKeyRef.current = null;
       activeUrlRef.current = null;
       activeTitleRef.current = null;
+      activeDurationRef.current = 30;
+      lastPersistMsRef.current = -Infinity;
       setIsPlaying(false);
       setIsLoading(false);
       setPlayingKey(null);
@@ -626,12 +990,21 @@ export function useTrackPreviewAudio(
 
     audioRef.current = audio;
     return audio;
-  }, [cancelAutoAdvance, cancelActiveFade, selfStop]);
+  }, [
+    applyPendingSeek,
+    cancelAutoAdvance,
+    cancelActiveFade,
+    disarmGestureResume,
+    emitPersistTick,
+    selfStop,
+  ]);
 
   const toggleTrack = useCallback(
     (key: string, url: string, title?: string) => {
       const cleanUrl = (url || "").trim();
       if (!cleanUrl.startsWith("https://")) return;
+      userMutatedRef.current = true;
+      disarmGestureResume();
 
       if (activeKeyRef.current === key && audioRef.current) {
         const audio = audioRef.current;
@@ -643,6 +1016,7 @@ export function useTrackPreviewAudio(
           }
           setIsLoading(false);
           setIsPlaying(false);
+          emitPersistTick(audio);
           return;
         }
         if (!audio.paused && !isFadingOutRef.current) {
@@ -651,6 +1025,7 @@ export function useTrackPreviewAudio(
           setIsPlaying(false);
           setIsLoading(false);
           isFadingOutRef.current = true;
+          emitPersistTick(audio);
           const token = ++fadeTokenRef.current;
           const startVol = getSafeVolume(audio);
           cancelActiveFadeRef.current = animateAudioVolume(
@@ -681,6 +1056,7 @@ export function useTrackPreviewAudio(
           cancelActiveFade();
           setIsPlaying(true);
           setErrorKey(null);
+          emitPersistTick(audio);
           const token = ++fadeTokenRef.current;
           const startVol = getSafeVolume(audio);
           cancelActiveFadeRef.current = animateAudioVolume(audio, startVol, 1, FADE_RESUME_MS, {
@@ -710,6 +1086,7 @@ export function useTrackPreviewAudio(
               setIsLoading(false);
               setIsPlaying(false);
               setErrorKey(key);
+              emitPersistTick(audio);
             }
           });
         }
@@ -725,6 +1102,7 @@ export function useTrackPreviewAudio(
 
       cancelAutoAdvance();
       cancelActiveFade();
+      pendingSeekRef.current = null;
       const prev = audioRef.current;
       let audio: HTMLAudioElement | null = null;
       if (prev && !prev.paused) {
@@ -738,18 +1116,22 @@ export function useTrackPreviewAudio(
       }
       if (!audio) return;
 
+      const nextDur = initialPreviewDuration(cleanUrl);
       activeKeyRef.current = key;
       activeUrlRef.current = cleanUrl;
       activeTitleRef.current = title ?? null;
+      activeDurationRef.current = nextDur;
+      lastPersistMsRef.current = -Infinity;
       setPlayingKey(key);
       setPlayingTitle(title ?? null);
       setCurrentTime(0);
-      setDuration(initialPreviewDuration(cleanUrl));
+      setDuration(nextDur);
       setErrorKey(null);
       setIsLoading(true);
       setIsPlaying(false);
       setSafeVolume(audio, 0);
       audio.src = cleanUrl;
+      emitPersistTick(audio);
       const p = audio.play();
       if (p && typeof p.catch === "function") {
         p.catch(() => {
@@ -761,6 +1143,8 @@ export function useTrackPreviewAudio(
             activeKeyRef.current = null;
             activeUrlRef.current = null;
             activeTitleRef.current = null;
+            activeDurationRef.current = 30;
+            lastPersistMsRef.current = -Infinity;
             setPlayingKey(null);
             setPlayingTitle(null);
             setIsLoading(false);
@@ -770,7 +1154,14 @@ export function useTrackPreviewAudio(
         });
       }
     },
-    [cancelAutoAdvance, cancelActiveFade, createAudio, selfStop],
+    [
+      cancelAutoAdvance,
+      cancelActiveFade,
+      createAudio,
+      disarmGestureResume,
+      emitPersistTick,
+      selfStop,
+    ],
   );
 
   const toggleCurrent = useCallback(() => {
@@ -778,8 +1169,70 @@ export function useTrackPreviewAudio(
     toggleTrack(activeKeyRef.current, activeUrlRef.current, activeTitleRef.current ?? undefined);
   }, [toggleTrack]);
 
+  // Restore persisted playback once on mount (StrictMode-safe)
+  useEffect(() => {
+    if (!validInitial || restoredOnceRef.current || userMutatedRef.current || audioRef.current) {
+      return;
+    }
+    restoredOnceRef.current = true;
+    activeKeyRef.current = validInitial.key;
+    activeUrlRef.current = validInitial.url;
+    activeTitleRef.current = validInitial.title;
+    activeDurationRef.current = validInitial.duration;
+    activeInstanceStop = selfStop;
+
+    const audio = createAudio();
+    if (!audio) return;
+
+    const safeSeek = validInitial.currentTime;
+    pendingSeekRef.current = safeSeek > 0.25 ? safeSeek : null;
+    audio.preload = validInitial.autoPlay ? "auto" : "metadata";
+    audio.src = validInitial.url;
+    if (safeSeek > 0.25) {
+      try {
+        audio.currentTime = safeSeek;
+      } catch {
+        // Will retry on loadedmetadata / canplay
+      }
+    }
+
+    if (!validInitial.autoPlay) {
+      setIsLoading(false);
+      setIsPlaying(false);
+      return;
+    }
+
+    setIsLoading(true);
+    setSafeVolume(audio, isDocumentHidden() ? BG_INITIAL_FADE_IN_VOLUME : 0);
+    const p = audio.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        if (audioRef.current !== audio || activeKeyRef.current !== validInitial.key) return;
+        setIsLoading(false);
+        setIsPlaying(false);
+        armGestureResume(audio, validInitial.key);
+      });
+    }
+  }, [armGestureResume, createAudio, selfStop, validInitial]);
+
+  // Flush playback snapshot immediately before reload/navigation
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleUnload = () => {
+      emitPersistTick();
+    };
+    window.addEventListener("pagehide", handleUnload);
+    window.addEventListener("beforeunload", handleUnload);
+    return () => {
+      window.removeEventListener("pagehide", handleUnload);
+      window.removeEventListener("beforeunload", handleUnload);
+    };
+  }, [emitPersistTick]);
+
   // Fade out playback when switching releases or closing overlay
   useEffect(() => {
+    if (prevReleaseKeyRef.current === releaseKey) return;
+    prevReleaseKeyRef.current = releaseKey;
     stop(false);
     setErrorKey(null);
   }, [releaseKey, stop]);
@@ -790,6 +1243,10 @@ export function useTrackPreviewAudio(
 
   useEffect(() => {
     return () => {
+      disarmGestureResume();
+      if (!userMutatedRef.current) {
+        restoredOnceRef.current = false;
+      }
       if (activeInstanceStop === selfStop) {
         activeInstanceStop = null;
       }
@@ -807,7 +1264,7 @@ export function useTrackPreviewAudio(
         detachAndFadeOutAudio(audio, FADE_OUT_STOP_MS);
       }
     };
-  }, [selfStop]);
+  }, [cancelAutoAdvance, disarmGestureResume, selfStop]);
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
@@ -827,12 +1284,90 @@ export function useTrackPreviewAudio(
 }
 
 export function useGlobalTrackPreview(): GlobalTrackPreviewController {
-  const [meta, setMetaState] = useState<NowPlayingMeta | null>(null);
-  const metaRef = useRef<NowPlayingMeta | null>(null);
-  const queueRef = useRef<PreviewQueueItem[]>([]);
+  const initialSnapshotRef = useRef<PersistedPlaybackSnapshot | null | undefined>(undefined);
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = readPersistedPlayback();
+  }
+  const initialSnapshot = initialSnapshotRef.current;
+
+  const [meta, setMetaState] = useState<NowPlayingMeta | null>(() => initialSnapshot?.meta ?? null);
+  const metaRef = useRef<NowPlayingMeta | null>(initialSnapshot?.meta ?? null);
+  const queueRef = useRef<PreviewQueueItem[]>(initialSnapshot?.queue ?? []);
   const [queueVersion, setQueueVersion] = useState(0);
   const [lastAutoAdvance, setLastAutoAdvance] = useState<AutoAdvanceEvent | null>(null);
   const autoAdvanceSeqRef = useRef(0);
+
+  const lastSavedKeyRef = useRef<string | null>(initialSnapshot?.key ?? null);
+  const lastSavedUrlRef = useRef<string | null>(initialSnapshot?.url ?? null);
+  const lastSavedTitleRef = useRef<string | null>(initialSnapshot?.title ?? null);
+  const lastSavedTimeRef = useRef<number>(initialSnapshot?.currentTime ?? 0);
+  const lastSavedDurationRef = useRef<number>(initialSnapshot?.duration ?? 30);
+  const lastWasPlayingRef = useRef<boolean>(initialSnapshot?.wasPlaying ?? false);
+
+  const initialPlayback = useMemo(
+    () =>
+      initialSnapshot
+        ? {
+            key: initialSnapshot.key,
+            url: initialSnapshot.url,
+            title: initialSnapshot.title,
+            currentTime: initialSnapshot.currentTime,
+            duration: initialSnapshot.duration,
+            autoPlay: initialSnapshot.wasPlaying,
+          }
+        : null,
+    [initialSnapshot],
+  );
+
+  const persistSnapshot = useCallback(
+    (overrides?: {
+      key?: string;
+      url?: string;
+      title?: string | null;
+      currentTime?: number;
+      duration?: number;
+      wasPlaying?: boolean;
+    }) => {
+      const activeMeta = metaRef.current;
+      const key = overrides?.key ?? lastSavedKeyRef.current;
+      const url = overrides?.url ?? lastSavedUrlRef.current;
+      if (!activeMeta || !key || !url) return;
+      const snapshot: PersistedPlaybackSnapshot = {
+        version: 1,
+        key,
+        url,
+        title: overrides?.title !== undefined ? overrides.title : lastSavedTitleRef.current,
+        meta: activeMeta,
+        queue: queueRef.current,
+        currentTime: overrides?.currentTime ?? lastSavedTimeRef.current,
+        duration: overrides?.duration ?? lastSavedDurationRef.current,
+        wasPlaying: overrides?.wasPlaying ?? lastWasPlayingRef.current,
+        savedAt: Date.now(),
+      };
+      writePersistedPlayback(snapshot);
+    },
+    [],
+  );
+
+  const handlePersistTick = useCallback(
+    (tick: {
+      key: string;
+      url: string;
+      title: string | null;
+      currentTime: number;
+      duration: number;
+      wasPlaying: boolean;
+    }) => {
+      lastSavedKeyRef.current = tick.key;
+      lastSavedUrlRef.current = tick.url;
+      lastSavedTitleRef.current = tick.title;
+      lastSavedTimeRef.current = tick.currentTime;
+      lastSavedDurationRef.current = tick.duration;
+      lastWasPlayingRef.current = tick.wasPlaying;
+      persistSnapshot(tick);
+    },
+    [persistSnapshot],
+  );
 
   const setMeta = useCallback((nextMeta: NowPlayingMeta | null) => {
     metaRef.current = nextMeta;
@@ -871,6 +1406,8 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
   const preview = useTrackPreviewAudio("global", false, {
     onTrackEnded: handleTrackEnded,
     onAutoAdvanceStart: handleAutoAdvanceStart,
+    initialPlayback,
+    onPersistTick: handlePersistTick,
   });
 
   const hasNext = useMemo(() => {
@@ -907,13 +1444,57 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       metaRef.current = null;
       setMetaState(null);
       setLastAutoAdvance(null);
+      lastSavedKeyRef.current = null;
+      lastSavedUrlRef.current = null;
+      lastSavedTitleRef.current = null;
+      lastSavedTimeRef.current = 0;
+      lastSavedDurationRef.current = 30;
+      lastWasPlayingRef.current = false;
+      clearPersistedPlayback();
     }
   }, [preview.playingKey]);
+
+  useEffect(() => {
+    if (
+      preview.playingKey !== null &&
+      meta !== null &&
+      lastSavedKeyRef.current === preview.playingKey &&
+      lastSavedUrlRef.current
+    ) {
+      const currentTime = preview.currentTime > 0 ? preview.currentTime : lastSavedTimeRef.current;
+      const duration = preview.duration > 0 ? preview.duration : lastSavedDurationRef.current;
+      const wasPlaying = preview.isPlaying ? true : lastWasPlayingRef.current;
+      persistSnapshot({
+        key: preview.playingKey,
+        url: lastSavedUrlRef.current,
+        title: lastSavedTitleRef.current,
+        currentTime,
+        duration,
+        wasPlaying,
+      });
+    }
+  }, [
+    meta,
+    persistSnapshot,
+    preview.currentTime,
+    preview.duration,
+    preview.isPlaying,
+    preview.isLoading,
+    preview.playingKey,
+    queueVersion,
+  ]);
 
   const clear = useCallback(() => {
     queueRef.current = [];
     setQueueVersion((v) => v + 1);
     setLastAutoAdvance(null);
+    lastSavedKeyRef.current = null;
+    lastSavedUrlRef.current = null;
+    lastSavedTitleRef.current = null;
+    lastSavedTimeRef.current = 0;
+    lastSavedDurationRef.current = 30;
+    lastWasPlayingRef.current = false;
+    clearPersistedPlayback();
     preview.stop();
     metaRef.current = null;
     setMetaState(null);
