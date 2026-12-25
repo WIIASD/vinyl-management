@@ -5,6 +5,63 @@ import { formatPreviewTime, type TrackPreviewState } from "../lib/useTrackPrevie
 import type { TrackItem } from "../types";
 
 const UNAVAILABLE_TIP_TIMEOUT_MS = 2800;
+const HOVER_UNLOCK_DISTANCE_PX = 6;
+const HOVER_UNLOCK_DISTANCE_SQ = HOVER_UNLOCK_DISTANCE_PX * HOVER_UNLOCK_DISTANCE_PX;
+
+let trackHoverSuppressed = false;
+let hoverSuppressOrigin: { x: number; y: number } | null = null;
+let hoverListenersAttached = false;
+const hoverListeners = new Set<() => void>();
+
+function notifyHoverListeners() {
+  for (const listener of hoverListeners) listener();
+}
+
+function onHoverUnlockPointerMove(e: PointerEvent | MouseEvent) {
+  if (!trackHoverSuppressed || !hoverSuppressOrigin) return;
+  const dx = e.clientX - hoverSuppressOrigin.x;
+  const dy = e.clientY - hoverSuppressOrigin.y;
+  if (dx * dx + dy * dy >= HOVER_UNLOCK_DISTANCE_SQ) {
+    clearTrackHoverSuppression();
+  }
+}
+
+function onHoverUnlockBlur() {
+  clearTrackHoverSuppression();
+}
+
+function detachHoverListeners() {
+  if (!hoverListenersAttached || typeof window === "undefined") return;
+  window.removeEventListener("pointermove", onHoverUnlockPointerMove);
+  window.removeEventListener("mousemove", onHoverUnlockPointerMove);
+  window.removeEventListener("blur", onHoverUnlockBlur);
+  hoverListenersAttached = false;
+}
+
+export function clearTrackHoverSuppression() {
+  const wasSuppressed = trackHoverSuppressed;
+  trackHoverSuppressed = false;
+  hoverSuppressOrigin = null;
+  detachHoverListeners();
+  if (wasSuppressed) {
+    notifyHoverListeners();
+  }
+}
+
+function suppressTrackHoverUntilPointerMove(clientX: number, clientY: number) {
+  hoverSuppressOrigin = { x: clientX, y: clientY };
+  const changed = !trackHoverSuppressed;
+  trackHoverSuppressed = true;
+  if (!hoverListenersAttached && typeof window !== "undefined") {
+    window.addEventListener("pointermove", onHoverUnlockPointerMove, { passive: true });
+    window.addEventListener("mousemove", onHoverUnlockPointerMove, { passive: true });
+    window.addEventListener("blur", onHoverUnlockBlur, { passive: true });
+    hoverListenersAttached = true;
+  }
+  if (changed) {
+    notifyHoverListeners();
+  }
+}
 
 interface TracklistViewProps {
   mode: "sides" | "flat";
@@ -40,6 +97,16 @@ export function TracklistView({
   renderTrackActions,
 }: TracklistViewProps) {
   const [unavailableTipKey, setUnavailableTipKey] = useState<string | null>(null);
+  const [hoverSuppressed, setHoverSuppressed] = useState(() => trackHoverSuppressed);
+
+  useEffect(() => {
+    setHoverSuppressed(trackHoverSuppressed);
+    const listener = () => setHoverSuppressed(trackHoverSuppressed);
+    hoverListeners.add(listener);
+    return () => {
+      hoverListeners.delete(listener);
+    };
+  }, []);
 
   useEffect(() => {
     if (preview?.playingKey) {
@@ -128,7 +195,8 @@ export function TracklistView({
                     ? "Pause preview"
                     : "Play preview"
               }
-              onClick={() => {
+              onClick={(e) => {
+                suppressTrackHoverUntilPointerMove(e.clientX, e.clientY);
                 const startingPlayback = !isPlaying;
                 setUnavailableTipKey(null);
                 preview.toggleTrack(key, t.preview_url!, t.title);
@@ -139,7 +207,7 @@ export function TracklistView({
               className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.94] ${
                 isActive
                   ? "border-[var(--detail-accent,var(--accent))] bg-[var(--detail-accent,var(--accent))] text-[#15120f]"
-                  : "border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.82)] hover:border-[var(--detail-accent,var(--accent))] hover:text-[var(--detail-accent,var(--accent))]"
+                  : "track-preview-btn border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.82)]"
               }`}
             >
               {isLoading ? (
@@ -159,7 +227,7 @@ export function TracklistView({
                 aria-label={`${t.title} — preview not available`}
                 title="Preview not available"
                 onClick={() => setUnavailableTipKey((prev) => (prev === key ? null : key))}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[rgba(246,241,232,0.10)] bg-[rgba(15,12,10,0.18)] text-[rgba(246,241,232,0.24)] transition hover:border-[rgba(246,241,232,0.22)] hover:text-[rgba(246,241,232,0.45)]"
+                className="track-preview-unavailable-btn inline-flex h-6 w-6 items-center justify-center rounded-full border border-[rgba(246,241,232,0.10)] bg-[rgba(15,12,10,0.18)] text-[rgba(246,241,232,0.24)] transition"
               >
                 <Play className="ml-0.5 h-3 w-3 fill-current" />
               </button>
@@ -230,7 +298,10 @@ export function TracklistView({
 
   if (mode === "sides" && sides.length > 0) {
     return (
-      <div className="space-y-4">
+      <div
+        className="tracklist-root space-y-4"
+        data-suppress-hover={hoverSuppressed ? "true" : undefined}
+      >
         {sides.map((group) => (
           <div key={group.side}>
             <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.09em] text-[var(--detail-accent,var(--accent))]">
@@ -252,7 +323,10 @@ export function TracklistView({
   }
 
   return (
-    <ul className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+    <ul
+      className="tracklist-root divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]"
+      data-suppress-hover={hoverSuppressed ? "true" : undefined}
+    >
       {tracklist.map((t, i) =>
         t.type === "heading" ? (
           <li
