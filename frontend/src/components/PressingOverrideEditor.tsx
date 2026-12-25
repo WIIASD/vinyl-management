@@ -415,7 +415,9 @@ export function PressingOverrideEditor({
                         <VinylDiscSvg
                           disc={previewDisc}
                           uid={`override-preview-${releaseId}-${idx}`}
+                          patternSeed={`${releaseId}-${idx}`}
                           coverSrc={coverSrc}
+                          liveLiquid
                           mini
                         />
                       </div>

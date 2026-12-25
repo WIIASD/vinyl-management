@@ -11,6 +11,7 @@ export interface LiquidMotionInput {
 export interface LiquidSimHandle {
   readonly seed: string;
   step(dtSec: number): void;
+  stepAt(frameNowMs: number, dtSec: number): void;
   render(ctx: CanvasRenderingContext2D, size: number): void;
   applyMotion(input: LiquidMotionInput): void;
   release(): void;
@@ -280,6 +281,8 @@ class LiquidSimCore {
   private pendingKickX = 0;
   private pendingKickY = 0;
   private simTime = 0;
+  private lastStepNow = Number.NEGATIVE_INFINITY;
+  private fieldDirty = true;
 
   // Offscreen metaball rasterizer buffers (lazily created only when rendering).
   private readonly field = new Float32Array(FIELD_PIXELS);
@@ -315,6 +318,7 @@ class LiquidSimCore {
     if (sig !== this.colorSig) {
       this.colorSig = sig;
       this.palette = buildPalette(disc);
+      this.fieldDirty = true;
     }
   }
 
@@ -401,6 +405,15 @@ class LiquidSimCore {
       this.pendingKickX = clamp(this.pendingKickX - dir * 0.45, -MAX_KICK, MAX_KICK);
       this.pendingKickY = clamp(this.pendingKickY + 0.25, -MAX_KICK, MAX_KICK);
     }
+    this.fieldDirty = true;
+  }
+
+  stepAt(frameNowMs: number, dtSec: number): void {
+    if (Number.isFinite(frameNowMs) && Math.abs(frameNowMs - this.lastStepNow) < 4) {
+      return;
+    }
+    this.lastStepNow = frameNowMs;
+    this.step(dtSec);
   }
 
   step(dtSec: number): void {
@@ -418,6 +431,7 @@ class LiquidSimCore {
     this.extAccelY *= decay;
     if (Math.abs(this.extAccelX) < 1e-4) this.extAccelX = 0;
     if (Math.abs(this.extAccelY) < 1e-4) this.extAccelY = 0;
+    this.fieldDirty = true;
   }
 
   private substep(dt: number): void {
@@ -999,7 +1013,10 @@ class LiquidSimCore {
     }
     if (!this.ensureOffscreen()) return;
 
-    this.rasterizeMetaballs();
+    if (this.fieldDirty) {
+      this.rasterizeMetaballs();
+      this.fieldDirty = false;
+    }
 
     const cx = size * 0.5;
     const cy = size * 0.5;
@@ -1057,6 +1074,9 @@ export function acquireLiquidSim(seed: string, disc: VinylDiscSpec): LiquidSimHa
     seed,
     step(dtSec: number): void {
       entry.sim.step(dtSec);
+    },
+    stepAt(frameNowMs: number, dtSec: number): void {
+      entry.sim.stepAt(frameNowMs, dtSec);
     },
     render(ctx: CanvasRenderingContext2D, size: number): void {
       entry.sim.render(ctx, size);

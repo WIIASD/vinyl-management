@@ -933,6 +933,7 @@ export function App() {
       jumpLabel={jumpLabel}
       onJump={handleJumpToPlaying}
       onDismiss={globalPreview.clear}
+      isViewingPlayingAlbum={isViewingPlayingAlbum}
     />
     {restockToasts.length > 0 && (
       <div

@@ -29,6 +29,8 @@ interface VinylDiscSvgProps {
   disc: VinylDiscSpec;
   uid: string;
   mini?: boolean;
+  liveLiquid?: boolean;
+  miniSpinState?: "running" | "paused";
   discIdx?: number;
   patternSeed?: string;
   coverSrc?: string | null;
@@ -682,6 +684,8 @@ export function VinylDiscSvg({
   disc,
   uid,
   mini = false,
+  liveLiquid,
+  miniSpinState,
   discIdx = 0,
   patternSeed,
   coverSrc = null,
@@ -710,7 +714,8 @@ export function VinylDiscSvg({
   const isPicture = disc.finish === "picture";
   const usePictureCover = isPicture && Boolean(coverSrc);
   const isLiquid = disc.finish === "liquid";
-  const isLiveLiquid = !mini && isLiquid;
+  const isLiveLiquid = isLiquid && (liveLiquid ?? !mini);
+  const canvasSize = mini ? 144 : 384;
   const isClearShell = isLiquid && disc.base.toLowerCase() === "#c4c9cf";
   const isDarkOil = isLiquid && hexLuminance(disc.secondary) < 0.14;
   const isSmokeDarkBase = disc.finish === "smoke" && hexLuminance(disc.base) < 0.28;
@@ -735,7 +740,7 @@ export function VinylDiscSvg({
   const needsDiscTexture = canvasSupported && !isLiveLiquid && !usePictureCover;
   const needsGroovesOverlay = canvasSupported && (isLiveLiquid || usePictureCover);
   const groovesSize = mini ? DEFAULT_MINI_SIZE : undefined;
-  const sheenIsDark = mini ? true : !isLiveLiquid;
+  const sheenIsDark = isLiveLiquid ? false : mini;
   const sheenSize = mini ? DEFAULT_MINI_SIZE : undefined;
 
   const discTexKey = useMemo(
@@ -824,7 +829,7 @@ export function VinylDiscSvg({
     }
     if (!ctx) return;
 
-    const size = canvas.width || 384;
+    const size = canvas.width || canvasSize;
     if (prefersReducedMotion()) {
       prevReducedBackFaceRef.current = isBackFaceRef.current;
       renderStaticLiquidFrame(ctx, size, seed, disc, isBackFaceRef.current);
@@ -866,7 +871,7 @@ export function VinylDiscSvg({
       }
       const dt = Math.min(0.033, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
-      handle.step(dt > 0 ? dt : 1 / 60);
+      handle.stepAt(now, dt > 0 ? dt : 1 / 60);
       handle.render(ctx!, size);
     };
 
@@ -877,7 +882,7 @@ export function VinylDiscSvg({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       handle.release();
     };
-  }, [isLiveLiquid, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
+  }, [isLiveLiquid, canvasSize, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
 
   useEffect(() => {
     if (!isLiveLiquid || !prefersReducedMotion()) {
@@ -895,8 +900,8 @@ export function VinylDiscSvg({
       ctx = null;
     }
     if (!ctx) return;
-    renderStaticLiquidFrame(ctx, canvas.width || 384, seed, disc, isBackFace);
-  }, [isLiveLiquid, isBackFace, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
+    renderStaticLiquidFrame(ctx, canvas.width || canvasSize, seed, disc, isBackFace);
+  }, [isLiveLiquid, canvasSize, isBackFace, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
 
   const procedural = useMemo<ProceduralData>(() => {
     // Skip heavy SVG procedural math when Canvas 2D worker/cache or live liquid canvas handles rendering
@@ -1590,8 +1595,8 @@ export function VinylDiscSvg({
         <canvas
           ref={canvasRef}
           className="vinyl-liquid-canvas"
-          width={384}
-          height={384}
+          width={canvasSize}
+          height={canvasSize}
           aria-hidden="true"
         />
       )}
@@ -1772,19 +1777,46 @@ export function VinylDiscSvg({
         >
           {useLiveLiquidCanvas ? (
             <>
-              {groovesOverlayUrl !== null && (
-                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+              {groovesOverlayUrl !== null &&
+                (mini && miniSpinState ? (
+                  <g
+                    className="now-playing-mini-spin"
+                    data-spin-state={miniSpinState}
+                    style={{ transformOrigin: "132px 132px", transformBox: "view-box" }}
+                  >
+                    <image
+                      href={groovesOverlayUrl}
+                      x={3}
+                      y={3}
+                      width={258}
+                      height={258}
+                      opacity={0.38}
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  </g>
+                ) : !mini ? (
+                  <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+                    <image
+                      href={groovesOverlayUrl}
+                      x={3}
+                      y={3}
+                      width={258}
+                      height={258}
+                      opacity={0.36}
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  </g>
+                ) : (
                   <image
                     href={groovesOverlayUrl}
                     x={3}
                     y={3}
                     width={258}
                     height={258}
-                    opacity={0.36}
+                    opacity={0.3}
                     preserveAspectRatio="xMidYMid meet"
                   />
-                </g>
-              )}
+                ))}
               {/* Subtle sealed double-wall acrylic chamber rims */}
               <circle
                 cx={c}
@@ -1792,7 +1824,7 @@ export function VinylDiscSvg({
                 r={121.5}
                 fill="none"
                 stroke="rgba(255,255,255,0.34)"
-                strokeWidth={1.3}
+                strokeWidth={mini ? 2.2 : 1.3}
               />
               <circle
                 cx={c}
@@ -1808,7 +1840,7 @@ export function VinylDiscSvg({
                 r={45}
                 fill="none"
                 stroke="rgba(255,255,255,0.34)"
-                strokeWidth={1.1}
+                strokeWidth={mini ? 1.8 : 1.1}
               />
             </>
           ) : usePictureCover ? (

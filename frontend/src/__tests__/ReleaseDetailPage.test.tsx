@@ -3066,4 +3066,56 @@ describe("ReleaseDetailPage", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("renders live liquid canvas on the focused title vinyl for liquid pressings", async () => {
+    const liquidDetail: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 941,
+      title: "Liquid Oil LP",
+      cover_image: null,
+      thumb: null,
+      formats: [
+        {
+          name: "Vinyl",
+          qty: "1",
+          text: "Clear With Black Liquid Fill [Oil Effect]",
+          descriptions: ["LP"],
+        },
+      ],
+      price_history: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(liquidDetail), { status: 200 })),
+    );
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    const user = userEvent.setup();
+    try {
+      const { container } = render(
+        <ReleaseDetailPage
+          releaseId={941}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+      expect(await screen.findByRole("heading", { name: "Liquid Oil LP" })).toBeInTheDocument();
+      await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      const titleCanvas = focusPanel.querySelector<HTMLCanvasElement>(".vinyl-liquid-canvas");
+      expect(titleCanvas).not.toBeNull();
+      expect(titleCanvas?.getAttribute("width")).toBe("144");
+      expect(titleCanvas?.getAttribute("height")).toBe("144");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+      vi.unstubAllGlobals();
+    }
+  });
 });

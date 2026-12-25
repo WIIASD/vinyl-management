@@ -2351,6 +2351,8 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
               {pressing.discs.map((disc, i) => {
                 const isLoadedPlaying = playingDiscIdx === i;
                 const isSpinningPlaying = isLoadedPlaying && isPlayingPreview;
+                const shownFace: DiscFace = displayedFaces[i] ?? "front";
+                const isLiquidDisc = disc.finish === "liquid";
                 return (
                   <button
                     key={`${releaseId}-swatch-${i}`}
@@ -2371,7 +2373,9 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                     } ${isLoadedPlaying ? "is-playing" : ""}`}
                   >
                     <span
-                      className={`swatch-mini ${isLoadedPlaying ? "is-spinning" : ""}`}
+                      className={`swatch-mini ${
+                        isLoadedPlaying ? (isLiquidDisc ? "is-liquid-playing" : "is-spinning") : ""
+                      }`}
                       data-spin-state={isSpinningPlaying ? "running" : "paused"}
                     >
                       <VinylDiscSvg
@@ -2379,6 +2383,11 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
                         uid={`${releaseId}-${i}`}
                         patternSeed={`${releaseId}-${i}`}
                         coverSrc={coverSrc}
+                        isBackFace={shownFace === "back"}
+                        liveLiquid
+                        miniSpinState={
+                          isLoadedPlaying ? (isSpinningPlaying ? "running" : "paused") : undefined
+                        }
                         mini
                       />
                     </span>

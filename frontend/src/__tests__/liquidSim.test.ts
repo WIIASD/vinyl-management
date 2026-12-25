@@ -413,4 +413,31 @@ describe("liquidSim", () => {
     expect(Math.abs(mCx / mSum + uCx / uSum)).toBeLessThan(0.5);
     expect(Math.abs(mCy / mSum - uCy / uSum)).toBeLessThan(0.5);
   });
+
+  it("deduplicates physics steps per rAF frame across multiple handles sharing a seed", () => {
+    const sharedSeed = "shared-dedupe-seed";
+    const hA = acquireLiquidSim(sharedSeed, MAGENTA_BLUE_DISC);
+    const hB = acquireLiquidSim(sharedSeed, MAGENTA_BLUE_DISC);
+
+    for (let f = 0; f < 60; f++) {
+      const now = 1000 + f * 16;
+      hA.stepAt(now, 1 / 60);
+      hB.stepAt(now + 1.5, 1 / 60);
+    }
+    const pShared = __LIQUID_SIM_INTERNALS.getParticles(sharedSeed)!;
+    const sharedX = Array.from(pShared.x);
+    const sharedY = Array.from(pShared.y);
+    hA.release();
+    hB.release();
+
+    resetLiquidSimRegistry();
+    const hSingle = acquireLiquidSim(sharedSeed, MAGENTA_BLUE_DISC);
+    for (let f = 0; f < 60; f++) {
+      hSingle.stepAt(1000 + f * 16, 1 / 60);
+    }
+    const pSingle = __LIQUID_SIM_INTERNALS.getParticles(sharedSeed)!;
+    expect(sharedX).toEqual(Array.from(pSingle.x));
+    expect(sharedY).toEqual(Array.from(pSingle.y));
+    hSingle.release();
+  });
 });

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { flipLiquidSim, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
   formatPreviewTime,
@@ -26,6 +27,10 @@ const SWAP_OUT_MS = 240;
 const SWAP_IN_MS = 300;
 const ANIM_SAFETY_BUFFER_MS = 80;
 
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
 export interface FloatingVinylPuckProps {
   open: boolean;
   meta: NowPlayingMeta | null;
@@ -36,6 +41,7 @@ export interface FloatingVinylPuckProps {
   jumpLabel?: string;
   onJump?: () => void;
   onDismiss: () => void;
+  isViewingPlayingAlbum?: boolean;
 }
 
 export function FloatingVinylPuck({
@@ -48,6 +54,7 @@ export function FloatingVinylPuck({
   jumpLabel,
   onJump,
   onDismiss,
+  isViewingPlayingAlbum = false,
 }: FloatingVinylPuckProps) {
   const { mounted, exiting } = useAnimatedMount(open, 250);
   const [expanded, setExpanded] = useState(false);
@@ -81,6 +88,9 @@ export function FloatingVinylPuck({
   const transitionTokenRef = useRef(0);
   const prevOpenRef = useRef(open);
   const prevMetaKeyRef = useRef<{ releaseId: number; discIdx: number; face: DiscFace } | null>(null);
+  const isViewingPlayingAlbumRef = useRef(isViewingPlayingAlbum);
+  isViewingPlayingAlbumRef.current = isViewingPlayingAlbum;
+  const hoverLiquidRef = useRef<{ x: number; y: number; t: number } | null>(null);
 
   const cancelDiscTransition = useCallback(() => {
     transitionTokenRef.current += 1;
@@ -190,8 +200,9 @@ export function FloatingVinylPuck({
     let p2Options: KeyframeAnimationOptions;
     let p2Duration: number;
 
+    let dir: 1 | -1 = 1;
     if (kind === "flip") {
-      const dir = targetMeta.face === "back" ? 1 : -1;
+      dir = targetMeta.face === "back" ? 1 : -1;
       p1Duration = FLIP_PHASE_MS;
       p2Duration = FLIP_PHASE_MS;
       p1Keyframes = [
@@ -213,7 +224,7 @@ export function FloatingVinylPuck({
         fill: "forwards",
       };
     } else {
-      const dir =
+      dir =
         prev &&
         prev.releaseId === targetMeta.releaseId &&
         targetMeta.discIdx < prev.discIdx
@@ -253,7 +264,23 @@ export function FloatingVinylPuck({
         discTimerRef.current = null;
       }
 
+      if (
+        kind === "flip" &&
+        targetMeta.disc.finish === "liquid" &&
+        !isViewingPlayingAlbumRef.current
+      ) {
+        flipLiquidSim(`${targetMeta.releaseId}-${targetMeta.discIdx}`, dir, true);
+      }
+
       flushSync(() => setDisplayedMeta(targetMeta));
+
+      if (kind === "swap" && targetMeta.disc.finish === "liquid") {
+        pushLiquidMotion(`${targetMeta.releaseId}-${targetMeta.discIdx}`, {
+          discAccelX: -dir * 7.5,
+          discAccelY: 0,
+          kickX: -dir * 1.5,
+        });
+      }
 
       // Start Phase 2 BEFORE cancelling Phase 1 so the disc never blinks at the midpoint.
       let p2Done = false;
@@ -298,6 +325,8 @@ export function FloatingVinylPuck({
   }
 
   const shownMeta = displayedMeta ?? activeMeta;
+  const isShownLiquid = shownMeta.disc.finish === "liquid";
+  const shownSeed = `${shownMeta.releaseId}-${shownMeta.discIdx}`;
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
@@ -426,7 +455,42 @@ export function FloatingVinylPuck({
           aria-expanded={expanded}
           aria-label={expanded ? "Collapse mini player" : "Expand mini player"}
           title={`${trackLine} — ${activeMeta.releaseTitle} · Click to ${expanded ? "collapse" : "expand"}`}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            const nextExpanded = !expanded;
+            setExpanded(nextExpanded);
+            if (isShownLiquid) {
+              pushLiquidMotion(shownSeed, {
+                discAccelX: nextExpanded ? -6.5 : 6.5,
+                discAccelY: 0,
+                kickX: nextExpanded ? -1.3 : 1.3,
+              });
+            }
+          }}
+          onPointerMove={(e) => {
+            if (!isShownLiquid) return;
+            const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+            const prev = hoverLiquidRef.current;
+            if (!prev) {
+              hoverLiquidRef.current = { x: e.clientX, y: e.clientY, t: now };
+              return;
+            }
+            const dt = now - prev.t;
+            if (dt < 16) return;
+            const vx = (e.clientX - prev.x) / dt;
+            const vy = (e.clientY - prev.y) / dt;
+            hoverLiquidRef.current = { x: e.clientX, y: e.clientY, t: now };
+            pushLiquidMotion(shownSeed, {
+              discAccelX: clamp(vx * 3.8, -10, 10),
+              discAccelY: clamp(vy * 3.8, -10, 10),
+              tiltDeg: clamp(vx * 2.5, -14, 14),
+            });
+          }}
+          onPointerLeave={() => {
+            if (hoverLiquidRef.current && isShownLiquid) {
+              pushLiquidMotion(shownSeed, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
+            }
+            hoverLiquidRef.current = null;
+          }}
           className="group relative inline-flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full bg-[#191512] p-[4px] transition-transform duration-150 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[54px]"
         >
           <svg
@@ -471,16 +535,18 @@ export function FloatingVinylPuck({
             >
               <span
                 data-spin-state={preview.isPlaying ? "running" : "paused"}
-                className="now-playing-mini-spin block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                className={`${isShownLiquid ? "" : "now-playing-mini-spin "}block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
               >
                 <VinylDiscSvg
                   disc={shownMeta.disc}
                   uid={`floating-puck-${shownMeta.releaseId}-${shownMeta.discIdx}`}
-                  patternSeed={`${shownMeta.releaseId}-${shownMeta.discIdx}`}
+                  patternSeed={shownSeed}
                   coverSrc={shownMeta.coverSrc}
                   sideLabel={shownMeta.sideLabel}
                   isBackFace={shownMeta.face === "back"}
                   mini
+                  liveLiquid
+                  miniSpinState={preview.isPlaying ? "running" : "paused"}
                 />
               </span>
             </span>

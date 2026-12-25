@@ -1369,6 +1369,7 @@ export function ShowcaseApp() {
           jumpLabel={jumpLabel}
           onJump={handleJumpToPlaying}
           onDismiss={globalPreview.clear}
+          isViewingPlayingAlbum={isViewingPlayingAlbum}
         />
 
         <button
