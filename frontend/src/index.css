@@ -1010,6 +1010,16 @@ body.is-vinyl-dragging * {
   min-width: 0;
   overflow: hidden;
 }
+@media (hover: hover) and (pointer: fine) {
+  .tracklist-root:not([data-suppress-hover="true"]) .track-preview-btn:hover {
+    border-color: var(--detail-accent, var(--accent));
+    color: var(--detail-accent, var(--accent));
+  }
+  .tracklist-root:not([data-suppress-hover="true"]) .track-preview-unavailable-btn:hover {
+    border-color: rgba(246, 241, 232, 0.22);
+    color: rgba(246, 241, 232, 0.45);
+  }
+}
 @keyframes floatingPuckPopIn {
   0% {
     opacity: 0;
