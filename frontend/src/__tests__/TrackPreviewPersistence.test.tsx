@@ -258,15 +258,23 @@ describe("Track preview playback persistence", () => {
     expect(readPersistedPlayback()?.wasPlaying).toBe(true);
     expect(readPersistedPlayback()?.currentTime).toBeCloseTo(14.5, 1);
 
-    // First outside gesture resumes playback
+    // pointerdown alone (e.g. start of a scroll on mobile) must NOT call play() or disarm
     act(() => {
       document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(audio.playCalls).toBe(1);
+    expect(hook.result.current.preview.isPlaying).toBe(false);
+    expect(readPersistedPlayback()?.wasPlaying).toBe(true);
+
+    // First outside click resumes playback
+    act(() => {
+      document.body.dispatchEvent(new Event("click", { bubbles: true }));
     });
     expect(audio.playCalls).toBe(2);
     expect(hook.result.current.preview.isPlaying).toBe(true);
     hook.unmount();
 
-    // Verify pointerdown inside floating-vinyl-puck disarms without calling play()
+    // Verify click inside floating-vinyl-puck disarms without calling play() and persists wasPlaying: false
     window.sessionStorage.setItem(
       PLAYBACK_STORAGE_KEY,
       JSON.stringify({
@@ -299,18 +307,141 @@ describe("Track preview playback persistence", () => {
     document.body.appendChild(puck);
     try {
       act(() => {
-        innerBtn.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        innerBtn.dispatchEvent(new Event("click", { bubbles: true }));
       });
       expect(audio2.playCalls).toBe(1);
-      // Listener was disarmed, so a subsequent body pointerdown also does not fire
+      expect(readPersistedPlayback()?.wasPlaying).toBe(false);
+      // Listener was disarmed, so a subsequent body click also does not fire
       act(() => {
-        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        document.body.dispatchEvent(new Event("click", { bubbles: true }));
       });
       expect(audio2.playCalls).toBe(1);
     } finally {
       puck.remove();
     }
     hook2.unmount();
+  });
+
+  it("keeps isLoading false when async loadstart, waiting, or suspend fire after NotAllowedError", async () => {
+    window.sessionStorage.setItem(
+      PLAYBACK_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        key: "A:A1:0",
+        url: TRACK_A1_URL,
+        title: "Opening Theme",
+        meta: META_A1,
+        queue: QUEUE,
+        currentTime: 11.2,
+        duration: 30,
+        wasPlaying: true,
+        savedAt: Date.now(),
+      }),
+    );
+
+    FakeAudio.blockNextPlay = true;
+    const hook = renderHook(() => useGlobalTrackPreview());
+    const audio = FakeAudio.instances[0];
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(hook.result.current.preview.isPlaying).toBe(false);
+    expect(hook.result.current.preview.isLoading).toBe(false);
+    expect(audio.paused).toBe(true);
+
+    act(() => {
+      audio.emit("loadstart");
+      audio.emit("waiting");
+      audio.emit("suspend");
+    });
+
+    expect(hook.result.current.preview.isPlaying).toBe(false);
+    expect(hook.result.current.preview.isLoading).toBe(false);
+    hook.unmount();
+  });
+
+  it("keeps isLoading false when async loadstart fires during a paused reload", () => {
+    window.sessionStorage.setItem(
+      PLAYBACK_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        key: "A:A1:0",
+        url: TRACK_A1_URL,
+        title: "Opening Theme",
+        meta: META_A1,
+        queue: QUEUE,
+        currentTime: 7.5,
+        duration: 30,
+        wasPlaying: false,
+        savedAt: Date.now(),
+      }),
+    );
+
+    const hook = renderHook(() => useGlobalTrackPreview());
+    const audio = FakeAudio.instances[0];
+
+    expect(audio.playCalls).toBe(0);
+    expect(audio.paused).toBe(true);
+    expect(hook.result.current.preview.isLoading).toBe(false);
+
+    act(() => {
+      audio.emit("loadstart");
+      audio.emit("waiting");
+      audio.emit("suspend");
+    });
+
+    expect(hook.result.current.preview.isPlaying).toBe(false);
+    expect(hook.result.current.preview.isLoading).toBe(false);
+    hook.unmount();
+  });
+
+  it("disarms gesture resume without calling play() when clicking a [data-preview-btn] element", async () => {
+    window.sessionStorage.setItem(
+      PLAYBACK_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        key: "A:A1:0",
+        url: TRACK_A1_URL,
+        title: "Opening Theme",
+        meta: META_A1,
+        queue: QUEUE,
+        currentTime: 8.4,
+        duration: 30,
+        wasPlaying: true,
+        savedAt: Date.now(),
+      }),
+    );
+
+    FakeAudio.blockNextPlay = true;
+    const hook = renderHook(() => useGlobalTrackPreview());
+    const audio = FakeAudio.instances[0];
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(audio.playCalls).toBe(1);
+    expect(readPersistedPlayback()?.wasPlaying).toBe(true);
+
+    const previewBtn = document.createElement("button");
+    previewBtn.setAttribute("data-preview-btn", "");
+    document.body.appendChild(previewBtn);
+    try {
+      act(() => {
+        previewBtn.dispatchEvent(new Event("click", { bubbles: true }));
+      });
+      expect(audio.playCalls).toBe(1);
+      expect(readPersistedPlayback()?.wasPlaying).toBe(false);
+      // Disarmed: subsequent outside click must not call play()
+      act(() => {
+        document.body.dispatchEvent(new Event("click", { bubbles: true }));
+      });
+      expect(audio.playCalls).toBe(1);
+    } finally {
+      previewBtn.remove();
+    }
+    hook.unmount();
   });
 
   it("clears persisted playback on explicit clear() and when the last track ends", () => {
