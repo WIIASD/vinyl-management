@@ -607,6 +607,7 @@ class AppSettings(BaseModel):
     scheduler_enabled: bool = True
     wantlist_monitor_enabled: bool = True
     wantlist_restock_only_alerts: bool = True
+    wantlist_grail_tracked_low_alerts: bool = True
     wantlist_high_interval_minutes: int = Field(default=5, ge=1, le=1440)
     wantlist_normal_interval_minutes: int = Field(default=30, ge=5, le=1440)
     wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
@@ -624,6 +625,7 @@ class SettingsUpdate(BaseModel):
     scheduler_enabled: bool | None = None
     wantlist_monitor_enabled: bool | None = None
     wantlist_restock_only_alerts: bool | None = None
+    wantlist_grail_tracked_low_alerts: bool | None = None
     wantlist_high_interval_minutes: int | None = Field(default=None, ge=1, le=1440)
     wantlist_normal_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
     wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)

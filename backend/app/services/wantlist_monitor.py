@@ -11,6 +11,9 @@ from app.services.discogs_client import DiscogsClient, DiscogsError
 
 logger = logging.getLogger(__name__)
 
+NEW_LOW_MIN_DROP_USD = 5.0
+NEW_LOW_MIN_DROP_PCT = 0.05
+
 
 @dataclass
 class AlertDecision:
@@ -49,6 +52,8 @@ def evaluate_wantlist_alert(
     floor: float = 2.0,
     silent: bool = False,
     restock_only: bool = False,
+    item_priority: str = "normal",
+    grail_tracked_low_alerts: bool = True,
     now_dt: datetime | None = None,
 ) -> AlertDecision | None:
     """Evaluate alert triggers and anti-spam cooldown rules for a wantlist check."""
@@ -66,17 +71,17 @@ def evaluate_wantlist_alert(
     )
     if is_restock:
         alert_type = "back_in_stock"
-    elif restock_only:
-        return None
-    elif target_price_usd is not None and valid_new and new_price <= target_price_usd:
-        alert_type = "target_hit"
-    elif valid_old and valid_new and old_price is not None and new_price is not None:
-        drop_pct = ((old_price - new_price) / old_price) * 100.0
-        if drop_pct >= drop_pct_threshold:
-            alert_type = "price_drop"
+    elif not restock_only:
+        if target_price_usd is not None and valid_new and new_price <= target_price_usd:
+            alert_type = "target_hit"
+        elif valid_old and valid_new and old_price is not None and new_price is not None:
+            drop_pct = ((old_price - new_price) / old_price) * 100.0
+            if drop_pct >= drop_pct_threshold:
+                alert_type = "price_drop"
 
+    allow_new_low = (not restock_only) or (grail_tracked_low_alerts and item_priority == "high")
     if (
-        not restock_only
+        allow_new_low
         and alert_type is None
         and prev_all_time_low is not None
         and valid_new
@@ -87,7 +92,7 @@ def evaluate_wantlist_alert(
         drop_below_low_pct = (
             drop_below_low / float(prev_all_time_low) if prev_all_time_low > 0 else 0.0
         )
-        if drop_below_low >= 2.0 or drop_below_low_pct >= 0.05:
+        if drop_below_low >= NEW_LOW_MIN_DROP_USD and drop_below_low_pct >= NEW_LOW_MIN_DROP_PCT:
             alert_type = "new_low"
 
     if alert_type is None:
@@ -218,6 +223,7 @@ class WantlistMonitorService:
         global_drop = float(settings.get("wantlist_drop_pct_threshold", 15.0))
         cooldown_hours = int(settings.get("wantlist_alert_cooldown_hours", 24))
         restock_only = bool(settings.get("wantlist_restock_only_alerts", True))
+        grail_tracked_low_alerts = bool(settings.get("wantlist_grail_tracked_low_alerts", True))
 
         stats = await self.client.get_marketplace_stats(
             release_id, currency="USD", priority=priority
@@ -255,6 +261,8 @@ class WantlistMonitorService:
             floor=floor,
             silent=effective_silent,
             restock_only=restock_only,
+            item_priority=str(item.get("priority") or "normal"),
+            grail_tracked_low_alerts=grail_tracked_low_alerts,
             now_dt=now_dt,
         )
 

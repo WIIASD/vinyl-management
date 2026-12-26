@@ -63,8 +63,23 @@ export function setLastNotifiedRestockId(id: number): void {
 }
 
 export function formatRestockNotificationBody(
-  alert: Pick<WantlistAlertRecord, "title" | "num_for_sale" | "new_price">,
+  alert: Pick<WantlistAlertRecord, "title" | "num_for_sale" | "new_price"> & {
+    alert_type?: WantlistAlertRecord["alert_type"];
+    old_price?: number | null;
+  },
 ): string {
+  if (alert.alert_type === "new_low") {
+    const priceText = alert.new_price !== null ? formatUsd(alert.new_price) : "New tracked low";
+    const oldText =
+      alert.old_price !== undefined && alert.old_price !== null
+        ? ` (was ${formatUsd(alert.old_price)})`
+        : "";
+    const stockText =
+      alert.num_for_sale !== null && alert.num_for_sale > 0
+        ? ` · ${alert.num_for_sale} listed`
+        : "";
+    return `${alert.title} — ${priceText}${oldText}${stockText}`;
+  }
   const stockText =
     alert.num_for_sale !== null && alert.num_for_sale > 0
       ? `${alert.num_for_sale} listed`
@@ -74,14 +89,22 @@ export function formatRestockNotificationBody(
 }
 
 export function sendBrowserRestockNotification(
-  alert: Pick<WantlistAlertRecord, "id" | "title" | "num_for_sale" | "new_price">,
+  alert: Pick<WantlistAlertRecord, "id" | "title" | "num_for_sale" | "new_price"> & {
+    alert_type?: WantlistAlertRecord["alert_type"];
+    old_price?: number | null;
+  },
   opts?: { icon?: string | null; onClick?: () => void },
 ): boolean {
   if (!getBrowserNotificationsEnabled()) return false;
   try {
-    const notification = new window.Notification("Vinyl Archive — Back in Stock", {
+    const isNewLow = alert.alert_type === "new_low";
+    const title = isNewLow
+      ? "Vinyl Archive — New Tracked Low"
+      : "Vinyl Archive — Back in Stock";
+    const tag = isNewLow ? `vinyl-low-${alert.id}` : `vinyl-restock-${alert.id}`;
+    const notification = new window.Notification(title, {
       body: formatRestockNotificationBody(alert),
-      tag: `vinyl-restock-${alert.id}`,
+      tag,
       icon: opts?.icon || undefined,
     });
     notification.onclick = () => {

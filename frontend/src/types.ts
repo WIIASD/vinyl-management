@@ -600,6 +600,7 @@ export interface AppSettings {
   scheduler_enabled: boolean;
   wantlist_monitor_enabled: boolean;
   wantlist_restock_only_alerts?: boolean;
+  wantlist_grail_tracked_low_alerts?: boolean;
   wantlist_high_interval_minutes: number;
   wantlist_normal_interval_minutes: number;
   wantlist_drop_pct_threshold: number;

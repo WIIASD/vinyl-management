@@ -35,6 +35,8 @@ export function SettingsPage({
           ...syncStatus.settings,
           wantlist_restock_only_alerts:
             syncStatus.settings.wantlist_restock_only_alerts ?? true,
+          wantlist_grail_tracked_low_alerts:
+            syncStatus.settings.wantlist_grail_tracked_low_alerts ?? true,
         }
       : null,
   );
@@ -73,6 +75,8 @@ export function SettingsPage({
         ...syncStatus.settings,
         wantlist_restock_only_alerts:
           syncStatus.settings.wantlist_restock_only_alerts ?? true,
+        wantlist_grail_tracked_low_alerts:
+          syncStatus.settings.wantlist_grail_tracked_low_alerts ?? true,
       });
     }
   }, [syncStatus?.settings]);
@@ -457,6 +461,20 @@ export function SettingsPage({
                     className="accent-[#d6a054]"
                   />
                   Restock alerts only (0 → 1+)
+                </label>
+                <label
+                  className="flex items-center gap-2.5 text-xs text-ink/90"
+                  title="Also alert on High-priority (Grail) items when the lowest listing beats the previous tracked low by at least 5% and $5."
+                >
+                  <input
+                    type="checkbox"
+                    checked={form.wantlist_grail_tracked_low_alerts ?? true}
+                    onChange={(e) =>
+                      setForm({ ...form, wantlist_grail_tracked_low_alerts: e.target.checked })
+                    }
+                    className="accent-[#d6a054]"
+                  />
+                  Grail tracked lows (≥5% &amp; ≥$5)
                 </label>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
