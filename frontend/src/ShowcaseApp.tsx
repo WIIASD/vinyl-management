@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FloatingVinylPuck } from "./components/FloatingVinylPuck";
+import {
+  FloatingVinylPuck,
+  type PuckCorner,
+  readSavedPuckCorner,
+} from "./components/FloatingVinylPuck";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
@@ -133,6 +137,7 @@ export function ShowcaseApp() {
   const [discFocused, setDiscFocused] = useState(false);
   const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
   const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
+  const [puckCorner, setPuckCorner] = useState<PuckCorner>(() => readSavedPuckCorner());
   const globalPreview = useGlobalTrackPreview();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -1490,12 +1495,14 @@ export function ShowcaseApp() {
           onJump={handleJumpToPlaying}
           onDismiss={globalPreview.clear}
           isViewingPlayingAlbum={isViewingPlayingAlbum}
+          corner={puckCorner}
+          onCornerChange={setPuckCorner}
         />
 
         <button
           type="button"
           data-testid="back-to-top-btn"
-          data-lifted={showFloatingVinylPuck ? "true" : "false"}
+          data-lifted={showFloatingVinylPuck && puckCorner === "bottom-right" ? "true" : "false"}
           data-visible={backToTopVisible ? "true" : "false"}
           aria-label="Back to top"
           title="Back to top"

@@ -2,7 +2,11 @@ import { ExternalLink, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
-import { FloatingVinylPuck } from "./components/FloatingVinylPuck";
+import {
+  FloatingVinylPuck,
+  type PuckCorner,
+  readSavedPuckCorner,
+} from "./components/FloatingVinylPuck";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
@@ -156,6 +160,7 @@ export function App() {
   const [discFocused, setDiscFocused] = useState(false);
   const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
   const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
+  const [puckCorner, setPuckCorner] = useState<PuckCorner>(() => readSavedPuckCorner());
   const globalPreview = useGlobalTrackPreview();
   const clearGlobalPreview = globalPreview.clear;
   const overlayStateRef = useRef(overlayState);
@@ -838,7 +843,7 @@ export function App() {
       overlayScrollRef={overlayScrollRef}
       overlayState={overlayState}
       hideHeader={discFocused && selectedReleaseId !== null && overlayState !== "closing"}
-      floatingPlayerVisible={showFloatingVinylPuck}
+      floatingPlayerVisible={showFloatingVinylPuck && puckCorner === "bottom-right"}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}
@@ -935,6 +940,8 @@ export function App() {
       onJump={handleJumpToPlaying}
       onDismiss={globalPreview.clear}
       isViewingPlayingAlbum={isViewingPlayingAlbum}
+      corner={puckCorner}
+      onCornerChange={setPuckCorner}
     />
     {restockToasts.length > 0 && (
       <div

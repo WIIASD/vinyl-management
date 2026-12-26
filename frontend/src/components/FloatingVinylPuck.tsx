@@ -26,6 +26,62 @@ const FLIP_PHASE_MS = 340;
 const SWAP_OUT_MS = 240;
 const SWAP_IN_MS = 300;
 const ANIM_SAFETY_BUFFER_MS = 80;
+const DRAG_THRESHOLD_PX = 6;
+const DRAG_VIEWPORT_MARGIN_PX = 8;
+const SNAP_ANIM_DURATION_MS = 340;
+const SUPPRESS_CLICK_TIMEOUT_MS = 250;
+
+export type PuckCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+export const PUCK_CORNER_STORAGE_KEY = "vinyl_puck_corner_v1";
+
+const VALID_PUCK_CORNERS: ReadonlySet<string> = new Set<PuckCorner>([
+  "bottom-right",
+  "bottom-left",
+  "top-right",
+  "top-left",
+]);
+
+const CORNER_POSITION_CLASSES: Record<PuckCorner, string> = {
+  "bottom-right":
+    "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-[calc(16px+env(safe-area-inset-right,0px))] sm:bottom-7 sm:right-7",
+  "bottom-left":
+    "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] left-[calc(16px+env(safe-area-inset-left,0px))] sm:bottom-7 sm:left-7",
+  "top-right":
+    "top-[calc(20px+env(safe-area-inset-top,0px))] right-[calc(16px+env(safe-area-inset-right,0px))] sm:top-7 sm:right-7",
+  "top-left":
+    "top-[calc(20px+env(safe-area-inset-top,0px))] left-[calc(16px+env(safe-area-inset-left,0px))] sm:top-7 sm:left-7",
+};
+
+const PUCK_BADGE_CLS =
+  "flex h-6 w-6 items-center justify-center rounded-full bg-[#15120f]/90 ring-1 ring-[var(--puck-accent)] text-[var(--puck-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.6)]";
+
+export function readSavedPuckCorner(): PuckCorner {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "bottom-right";
+    const raw = window.localStorage.getItem(PUCK_CORNER_STORAGE_KEY);
+    return raw && VALID_PUCK_CORNERS.has(raw) ? (raw as PuckCorner) : "bottom-right";
+  } catch {
+    return "bottom-right";
+  }
+}
+
+function writeSavedPuckCorner(corner: PuckCorner): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(PUCK_CORNER_STORAGE_KEY, corner);
+  } catch {
+    // ignore storage quota/privacy mode failures
+  }
+}
+
+function pickPuckCorner(centerX: number, centerY: number, vx: number, vy: number, useMomentum: boolean): PuckCorner {
+  const projX = useMomentum ? centerX + clamp(vx * 140, -220, 220) : centerX;
+  const projY = useMomentum ? centerY + clamp(vy * 140, -220, 220) : centerY;
+  const isRight = projX >= window.innerWidth / 2;
+  const isBottom = projY >= window.innerHeight / 2;
+  if (isBottom) return isRight ? "bottom-right" : "bottom-left";
+  return isRight ? "top-right" : "top-left";
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -42,6 +98,8 @@ export interface FloatingVinylPuckProps {
   onJump?: () => void;
   onDismiss: () => void;
   isViewingPlayingAlbum?: boolean;
+  corner?: PuckCorner;
+  onCornerChange?: (corner: PuckCorner) => void;
 }
 
 export function FloatingVinylPuck({
@@ -55,13 +113,30 @@ export function FloatingVinylPuck({
   onJump,
   onDismiss,
   isViewingPlayingAlbum = false,
+  corner,
+  onCornerChange,
 }: FloatingVinylPuckProps) {
   const { mounted, exiting } = useAnimatedMount(open, 250);
   const [expanded, setExpanded] = useState(false);
+  const [internalCorner, setInternalCorner] = useState<PuckCorner>(
+    () => corner ?? readSavedPuckCorner(),
+  );
+  const [isDragging, setIsDragging] = useState(false);
+  const [previewCorner, setPreviewCorner] = useState<PuckCorner | null>(null);
+
+  useEffect(() => {
+    if (corner !== undefined) {
+      setInternalCorner(corner);
+    }
+  }, [corner]);
+
+  const effectiveCorner: PuckCorner = corner ?? internalCorner;
 
   useEffect(() => {
     if (!mounted) {
       setExpanded(false);
+      setIsDragging(false);
+      setPreviewCorner(null);
     }
   }, [mounted]);
 
@@ -82,6 +157,23 @@ export function FloatingVinylPuck({
   const [displayedMeta, setDisplayedMeta] = useState<NowPlayingMeta | null>(() => activeMeta);
   const [discTransitionKind, setDiscTransitionKind] = useState<"none" | "flip" | "swap">("none");
 
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const snapAnimRef = useRef<Animation | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const isDraggingRef = useRef(isDragging);
+  isDraggingRef.current = isDragging;
+  const exitingRef = useRef(exiting);
+  exitingRef.current = exiting;
+  const onCornerChangeRef = useRef(onCornerChange);
+  onCornerChangeRef.current = onCornerChange;
+  const isShownLiquidRef = useRef(false);
+  const shownSeedRef = useRef("");
+
   const discMotionRef = useRef<HTMLSpanElement | null>(null);
   const discAnimRef = useRef<Animation | null>(null);
   const discTimerRef = useRef<number | null>(null);
@@ -91,6 +183,15 @@ export function FloatingVinylPuck({
   const isViewingPlayingAlbumRef = useRef(isViewingPlayingAlbum);
   isViewingPlayingAlbumRef.current = isViewingPlayingAlbum;
   const hoverLiquidRef = useRef<{ x: number; y: number; t: number } | null>(null);
+
+  const cancelSnapAnim = useCallback(() => {
+    const anim = snapAnimRef.current;
+    if (anim) {
+      snapAnimRef.current = null;
+      anim.onfinish = null;
+      anim.cancel();
+    }
+  }, []);
 
   const cancelDiscTransition = useCallback(() => {
     transitionTokenRef.current += 1;
@@ -130,8 +231,199 @@ export function FloatingVinylPuck({
         motionEl.style.transform = "";
         motionEl.style.opacity = "";
       }
+      dragCleanupRef.current?.();
+      cancelSnapAnim();
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
     },
-    [],
+    [cancelSnapAnim],
+  );
+
+  const handleTogglePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (exitingRef.current) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+
+      const btn = toggleBtnRef.current;
+      if (!btn) return;
+
+      dragCleanupRef.current?.();
+      cancelSnapAnim();
+
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const rect = btn.getBoundingClientRect();
+      const originLeft = rect.left;
+      const originTop = rect.top;
+      const btnW = rect.width || 54;
+      const btnH = rect.height || 54;
+      const minDx = DRAG_VIEWPORT_MARGIN_PX - originLeft;
+      const maxDx = Math.max(minDx, window.innerWidth - DRAG_VIEWPORT_MARGIN_PX - btnW - originLeft);
+      const minDy = DRAG_VIEWPORT_MARGIN_PX - originTop;
+      const maxDy = Math.max(minDy, window.innerHeight - DRAG_VIEWPORT_MARGIN_PX - btnH - originTop);
+
+      let active = false;
+      let lastX = startX;
+      let lastY = startY;
+      let lastTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let vx = 0;
+      let vy = 0;
+      let lastPreviewCorner: PuckCorner | null = null;
+
+      const matchesPointer = (ev: PointerEvent) =>
+        pointerId === undefined || ev.pointerId === undefined || ev.pointerId === pointerId;
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
+        if (dragCleanupRef.current === cleanup) {
+          dragCleanupRef.current = null;
+        }
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (!matchesPointer(ev)) return;
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!active) {
+          if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+          active = true;
+          suppressNextClickRef.current = true;
+          if (suppressClickTimerRef.current !== null) {
+            window.clearTimeout(suppressClickTimerRef.current);
+            suppressClickTimerRef.current = null;
+          }
+          if (expandedRef.current) {
+            setExpanded(false);
+          }
+          isDraggingRef.current = true;
+          setIsDragging(true);
+        }
+
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        const dt = Math.max(1, now - lastTime);
+        const instVx = (ev.clientX - lastX) / dt;
+        const instVy = (ev.clientY - lastY) / dt;
+        vx = vx * 0.65 + instVx * 0.35;
+        vy = vy * 0.65 + instVy * 0.35;
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        lastTime = now;
+
+        const clampedDx = clamp(dx, minDx, maxDx);
+        const clampedDy = clamp(dy, minDy, maxDy);
+        const wrapper = wrapperRef.current;
+        if (wrapper) {
+          wrapper.style.transform = `translate3d(${clampedDx}px, ${clampedDy}px, 0) scale(1.06)`;
+        }
+
+        const nextPreview = pickPuckCorner(
+          originLeft + clampedDx + btnW / 2,
+          originTop + clampedDy + btnH / 2,
+          vx,
+          vy,
+          true,
+        );
+        if (nextPreview !== lastPreviewCorner) {
+          lastPreviewCorner = nextPreview;
+          setPreviewCorner(nextPreview);
+        }
+
+        if (isShownLiquidRef.current) {
+          pushLiquidMotion(shownSeedRef.current, {
+            discAccelX: clamp(vx * 5.2, -12, 12),
+            discAccelY: clamp(vy * 5.2, -12, 12),
+            tiltDeg: clamp(vx * 3.5, -18, 18),
+          });
+        }
+      };
+
+      const onEnd = (ev: PointerEvent) => {
+        if (!matchesPointer(ev)) return;
+        cleanup();
+        if (!active) return;
+
+        if (suppressClickTimerRef.current !== null) {
+          window.clearTimeout(suppressClickTimerRef.current);
+        }
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+          suppressClickTimerRef.current = null;
+        }, SUPPRESS_CLICK_TIMEOUT_MS);
+
+        const fromRect = toggleBtnRef.current?.getBoundingClientRect() ?? null;
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        const clampedDx = clamp(dx, minDx, maxDx);
+        const clampedDy = clamp(dy, minDy, maxDy);
+        const nextCorner = pickPuckCorner(
+          originLeft + clampedDx + btnW / 2,
+          originTop + clampedDy + btnH / 2,
+          vx,
+          vy,
+          ev.type === "pointerup",
+        );
+
+        const wrapper = wrapperRef.current;
+        if (wrapper) {
+          wrapper.style.transform = "";
+        }
+
+        writeSavedPuckCorner(nextCorner);
+        isDraggingRef.current = false;
+        flushSync(() => {
+          setInternalCorner(nextCorner);
+          setIsDragging(false);
+          setPreviewCorner(null);
+          onCornerChangeRef.current?.(nextCorner);
+        });
+
+        if (isShownLiquidRef.current) {
+          pushLiquidMotion(shownSeedRef.current, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
+        }
+
+        const toRect = toggleBtnRef.current?.getBoundingClientRect() ?? null;
+        const updatedWrapper = wrapperRef.current;
+        if (
+          !prefersReducedMotion() &&
+          updatedWrapper &&
+          typeof updatedWrapper.animate === "function" &&
+          fromRect &&
+          toRect
+        ) {
+          const deltaX = fromRect.left - toRect.left;
+          const deltaY = fromRect.top - toRect.top;
+          if (Math.abs(deltaX) > 0.5 || Math.abs(deltaY) > 0.5) {
+            const anim = updatedWrapper.animate(
+              [
+                { transform: `translate3d(${deltaX}px, ${deltaY}px, 0) scale(1.06)` },
+                { transform: "translate3d(0, 0, 0) scale(1)" },
+              ],
+              {
+                duration: SNAP_ANIM_DURATION_MS,
+                easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              },
+            );
+            snapAnimRef.current = anim;
+            anim.onfinish = () => {
+              if (snapAnimRef.current === anim) {
+                snapAnimRef.current = null;
+              }
+            };
+          }
+        }
+      };
+
+      dragCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    },
+    [cancelSnapAnim],
   );
 
   useLayoutEffect(() => {
@@ -327,6 +619,12 @@ export function FloatingVinylPuck({
   const shownMeta = displayedMeta ?? activeMeta;
   const isShownLiquid = shownMeta.disc.finish === "liquid";
   const shownSeed = `${shownMeta.releaseId}-${shownMeta.discIdx}`;
+  isShownLiquidRef.current = isShownLiquid;
+  shownSeedRef.current = shownSeed;
+  const isLeft = effectiveCorner.endsWith("-left");
+  const accentColor = activeMeta.accentColor || "#d6a054";
+  const ExpandIcon = isLeft ? ChevronRight : ChevronLeft;
+  const RetractIcon = isLeft ? ChevronLeft : ChevronRight;
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
@@ -343,26 +641,46 @@ export function FloatingVinylPuck({
   const trayTabIndex = expanded ? 0 : -1;
 
   return (
-    <div className="pointer-events-none fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-4 z-[28] sm:bottom-7 sm:right-7">
+    <>
+      {isDragging && previewCorner && (
+        <div
+          data-testid="floating-puck-drop-target"
+          data-corner={previewCorner}
+          aria-hidden="true"
+          style={{ ["--puck-accent" as string]: accentColor }}
+          className={`pointer-events-none fixed z-[31] h-[50px] w-[50px] rounded-full border border-dashed border-[var(--puck-accent)] bg-[#191512]/40 opacity-70 sm:h-[54px] sm:w-[54px] ${CORNER_POSITION_CLASSES[previewCorner]}`}
+        />
+      )}
       <div
-        data-testid="floating-vinyl-puck"
-        data-state={exiting ? "exiting" : "open"}
-        data-expanded={expanded ? "true" : "false"}
-        data-puck-state={preview.isPlaying ? "playing" : "paused"}
-        data-puck-loading={preview.isLoading ? "true" : "false"}
-        data-playing-release={activeMeta.releaseId}
-        data-playing-disc={activeMeta.discIdx}
-        data-playing-face={activeMeta.face}
-        style={{ ["--puck-accent" as string]: activeMeta.accentColor || "#d6a054" }}
-        className={`pointer-events-auto relative inline-flex items-center rounded-full bg-[#191512] shadow-[0_14px_34px_rgba(0,0,0,0.74)] ring-1 ring-[rgba(246,241,232,0.18)] ${animClass}`.trim()}
+        ref={wrapperRef}
+        className={`pointer-events-none fixed z-[32] ${CORNER_POSITION_CLASSES[effectiveCorner]}`}
       >
         <div
+          data-testid="floating-vinyl-puck"
+          data-corner={effectiveCorner}
+          data-dragging={isDragging ? "true" : "false"}
+          data-state={exiting ? "exiting" : "open"}
           data-expanded={expanded ? "true" : "false"}
-          aria-hidden={!expanded}
-          className={`puck-expand-tray ${expanded ? "" : "pointer-events-none"}`.trim()}
+          data-puck-state={preview.isPlaying ? "playing" : "paused"}
+          data-puck-loading={preview.isLoading ? "true" : "false"}
+          data-playing-release={activeMeta.releaseId}
+          data-playing-disc={activeMeta.discIdx}
+          data-playing-face={activeMeta.face}
+          style={{
+            ["--puck-accent" as string]: accentColor,
+            ["--puck-exit-x" as string]: isLeft ? "-76px" : "76px",
+          }}
+          className={`pointer-events-auto relative inline-flex items-center ${isLeft ? "flex-row-reverse " : ""}rounded-full bg-[#191512] shadow-[0_14px_34px_rgba(0,0,0,0.74)] ring-1 ring-[rgba(246,241,232,0.18)] ${animClass}`.trim()}
         >
-          <div className="puck-expand-tray-inner">
-            <div className="flex h-[50px] max-w-[calc(100vw-82px)] items-center gap-1.5 pl-4 pr-1.5 sm:h-[54px] sm:max-w-[356px] sm:gap-2 sm:pl-5">
+          <div
+            data-expanded={expanded ? "true" : "false"}
+            aria-hidden={!expanded}
+            className={`puck-expand-tray ${expanded ? "" : "pointer-events-none"}`.trim()}
+          >
+            <div className="puck-expand-tray-inner">
+              <div
+                className={`flex h-[50px] max-w-[calc(100vw-82px)] items-center gap-1.5 sm:h-[54px] sm:max-w-[356px] sm:gap-2 ${isLeft ? "flex-row-reverse pl-1.5 pr-4 sm:pr-5" : "pl-4 pr-1.5 sm:pl-5"}`}
+              >
               <div className="min-w-[116px] max-w-[160px] flex-1 sm:w-[186px] sm:max-w-[186px]">
                 <div className="truncate font-serif text-[12.5px] font-medium leading-tight text-[#f6f1e8] sm:text-[13px]">
                   {trackLine}
@@ -451,24 +769,34 @@ export function FloatingVinylPuck({
         </div>
 
         <button
+          ref={toggleBtnRef}
           type="button"
           data-testid="floating-puck-toggle-btn"
           aria-expanded={expanded}
           aria-label={expanded ? "Collapse mini player" : "Expand mini player"}
-          title={`${trackLine} — ${activeMeta.releaseTitle} · Click to ${expanded ? "collapse" : "expand"}`}
+          title={`${trackLine} — ${activeMeta.releaseTitle} · Click to ${expanded ? "collapse" : "expand"} · Drag to move`}
+          onPointerDown={handleTogglePointerDown}
           onClick={() => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              if (suppressClickTimerRef.current !== null) {
+                window.clearTimeout(suppressClickTimerRef.current);
+                suppressClickTimerRef.current = null;
+              }
+              return;
+            }
             const nextExpanded = !expanded;
             setExpanded(nextExpanded);
             if (isShownLiquid) {
               pushLiquidMotion(shownSeed, {
-                discAccelX: nextExpanded ? -6.5 : 6.5,
+                discAccelX: nextExpanded ? (isLeft ? 6.5 : -6.5) : isLeft ? -6.5 : 6.5,
                 discAccelY: 0,
-                kickX: nextExpanded ? -1.3 : 1.3,
+                kickX: nextExpanded ? (isLeft ? 1.3 : -1.3) : isLeft ? -1.3 : 1.3,
               });
             }
           }}
           onPointerMove={(e) => {
-            if (!isShownLiquid) return;
+            if (!isShownLiquid || isDraggingRef.current) return;
             const now = typeof performance !== "undefined" ? performance.now() : Date.now();
             const prev = hoverLiquidRef.current;
             if (!prev) {
@@ -487,12 +815,12 @@ export function FloatingVinylPuck({
             });
           }}
           onPointerLeave={() => {
-            if (hoverLiquidRef.current && isShownLiquid) {
+            if (hoverLiquidRef.current && isShownLiquid && !isDraggingRef.current) {
               pushLiquidMotion(shownSeed, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
             }
             hoverLiquidRef.current = null;
           }}
-          className="group relative inline-flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full bg-[#191512] p-[4px] transition-transform duration-150 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[54px]"
+          className="group relative inline-flex h-[50px] w-[50px] shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-full bg-[#191512] p-[4px] transition-transform duration-150 hover:scale-[1.03] active:scale-[0.96] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[54px]"
         >
           <svg
             aria-hidden="true"
@@ -553,29 +881,35 @@ export function FloatingVinylPuck({
             </span>
           </span>
 
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center"
-          >
-            {preview.isLoading ? (
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#15120f]/90 ring-1 ring-[var(--puck-accent)]/70">
-                <Loader2 className="h-3 w-3 animate-spin text-[var(--puck-accent)]" />
-              </span>
-            ) : !preview.isPlaying && !expanded ? (
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#15120f]/90 ring-1 ring-[var(--puck-accent)]">
-                <Pause className="h-3 w-3 fill-current text-[var(--puck-accent)] group-hover:hidden" />
-                <ChevronLeft className="hidden h-3.5 w-3.5 text-[var(--puck-accent)] group-hover:block" />
-              </span>
-            ) : (
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#15120f]/82 text-[#f6f1e8] opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                {expanded ? (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                )}
-              </span>
-            )}
-          </span>
+          {!isDragging && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            >
+              {preview.isLoading ? (
+                <span className={PUCK_BADGE_CLS}>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                </span>
+              ) : !preview.isPlaying && !expanded ? (
+                <span className={PUCK_BADGE_CLS}>
+                  <Pause className="h-3 w-3 fill-current group-hover:hidden" />
+                  <ExpandIcon className="hidden h-3.5 w-3.5 group-hover:block" />
+                </span>
+              ) : expanded ? (
+                <span
+                  className={`${PUCK_BADGE_CLS} opacity-95 transition-opacity duration-150 group-hover:opacity-100`}
+                >
+                  <RetractIcon className="h-3.5 w-3.5" />
+                </span>
+              ) : (
+                <span
+                  className={`${PUCK_BADGE_CLS} opacity-0 transition-opacity duration-150 group-hover:opacity-100`}
+                >
+                  <ExpandIcon className="h-3.5 w-3.5" />
+                </span>
+              )}
+            </span>
+          )}
         </button>
 
         {showDismiss && (
@@ -585,12 +919,13 @@ export function FloatingVinylPuck({
             aria-label="Stop and dismiss preview"
             title="Stop preview"
             onClick={onDismiss}
-            className="absolute -right-1 -top-1 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[rgba(246,241,232,0.28)] bg-[#1d1915] text-[rgba(246,241,232,0.85)] shadow-[0_4px_10px_rgba(0,0,0,0.6)] transition hover:border-[var(--puck-accent)] hover:text-[#f6f1e8] active:scale-[0.92]"
+            className={`absolute ${isLeft ? "-left-1" : "-right-1"} -top-1 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[rgba(246,241,232,0.28)] bg-[#1d1915] text-[rgba(246,241,232,0.85)] shadow-[0_4px_10px_rgba(0,0,0,0.6)] transition hover:border-[var(--puck-accent)] hover:text-[#f6f1e8] active:scale-[0.92]`}
           >
             <X className="h-3 w-3" />
           </button>
         )}
       </div>
     </div>
+    </>
   );
 }

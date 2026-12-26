@@ -1041,7 +1041,7 @@ body.is-vinyl-dragging * {
   }
   100% {
     opacity: 0;
-    transform: translate3d(76px, 0, 0) scale(0.92);
+    transform: translate3d(var(--puck-exit-x, 76px), 0, 0) scale(0.92);
   }
 }
 .floating-puck-pop-in {

@@ -2,7 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTrackPreviewKey, TracklistView } from "../components/TracklistView";
-import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
+import {
+  FloatingVinylPuck,
+  PUCK_CORNER_STORAGE_KEY,
+  readSavedPuckCorner,
+} from "../components/FloatingVinylPuck";
 import * as liquidSim from "../lib/liquidSim";
 import {
   AUTO_ADVANCE_GAP_MS,
@@ -145,6 +149,7 @@ const SAMPLE_TRACKS: TrackItem[] = [
 describe("TrackPreview", () => {
   afterEach(() => {
     FakeAudio.instances = [];
+    window.localStorage.clear();
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -1852,6 +1857,241 @@ describe("TrackPreview", () => {
       pushSpy.mockRestore();
       flipSpy.mockRestore();
       perfSpy.mockRestore();
+    }
+  });
+
+  it("unifies center icon badge styling across loading, paused, expanded, and hover-expand states", async () => {
+    const user = userEvent.setup();
+    const disc: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#15120f",
+      finish: "translucent",
+    };
+    const meta = {
+      releaseId: 888,
+      releaseTitle: "Badge Test LP",
+      discIdx: 0,
+      discCount: 1,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Opening",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const basePreview: TrackPreviewState = {
+      playingKey: "888:Side A:Opening:0",
+      playingTitle: "Opening",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.4,
+      currentTime: 12,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <FloatingVinylPuck open meta={meta} preview={basePreview} onDismiss={vi.fn()} />,
+    );
+    const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+    const getBadge = () => toggleBtn.querySelector<HTMLElement>("span[aria-hidden='true'] > span")!;
+
+    // Playing + collapsed: unobstructed at rest (opacity-0), fades in on hover with unified dark ring badge
+    const collapsedPlayingBadge = getBadge();
+    expect(collapsedPlayingBadge).toHaveClass("bg-[#15120f]/90");
+    expect(collapsedPlayingBadge).toHaveClass("ring-[var(--puck-accent)]");
+    expect(collapsedPlayingBadge).toHaveClass("text-[var(--puck-accent)]");
+    expect(collapsedPlayingBadge).toHaveClass("opacity-0");
+    expect(collapsedPlayingBadge).toHaveClass("group-hover:opacity-100");
+    expect(toggleBtn.innerHTML).not.toContain("/82");
+
+    // Playing + expanded: always visible (not opacity-0) with unified badge
+    await user.click(toggleBtn);
+    const expandedPlayingBadge = getBadge();
+    expect(expandedPlayingBadge).toHaveClass("bg-[#15120f]/90");
+    expect(expandedPlayingBadge).toHaveClass("ring-[var(--puck-accent)]");
+    expect(expandedPlayingBadge).toHaveClass("text-[var(--puck-accent)]");
+    expect(expandedPlayingBadge).toHaveClass("opacity-95");
+    expect(expandedPlayingBadge).not.toHaveClass("opacity-0");
+    expect(toggleBtn.innerHTML).not.toContain("/82");
+
+    // Paused + expanded: still shows unified visible retract badge
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={{ ...basePreview, isPlaying: false }}
+        onDismiss={vi.fn()}
+      />,
+    );
+    const expandedPausedBadge = getBadge();
+    expect(expandedPausedBadge).toHaveClass("bg-[#15120f]/90");
+    expect(expandedPausedBadge).toHaveClass("ring-[var(--puck-accent)]");
+    expect(expandedPausedBadge).toHaveClass("opacity-95");
+    expect(expandedPausedBadge).not.toHaveClass("opacity-0");
+
+    // Loading: unified badge with full ring (no /70 modifier)
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={{ ...basePreview, isLoading: true }}
+        onDismiss={vi.fn()}
+      />,
+    );
+    const loadingBadge = getBadge();
+    expect(loadingBadge).toHaveClass("bg-[#15120f]/90");
+    expect(loadingBadge).toHaveClass("ring-[var(--puck-accent)]");
+    expect(loadingBadge).toHaveClass("text-[var(--puck-accent)]");
+    expect(toggleBtn.innerHTML).not.toContain("/70");
+  });
+
+  it("drags across quadrants to snap to all 4 corners, mirrors left corners, persists storage, and keeps small taps working", () => {
+    window.localStorage.setItem(PUCK_CORNER_STORAGE_KEY, "invalid-corner");
+    expect(readSavedPuckCorner()).toBe("bottom-right");
+    window.localStorage.removeItem(PUCK_CORNER_STORAGE_KEY);
+
+    const origInnerW = window.innerWidth;
+    const origInnerH = window.innerHeight;
+    const origPointerEvent = window.PointerEvent;
+    class TestPointerEvent extends MouseEvent {
+      pointerId: number;
+      pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+        this.pointerType = init.pointerType ?? "mouse";
+      }
+    }
+    vi.stubGlobal("PointerEvent", TestPointerEvent);
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+
+    const disc: VinylDiscSpec = {
+      label: "Cobalt Blue",
+      base: "#244a8c",
+      secondary: "#628fd4",
+      labelColor: "#d4dce8",
+      finish: "solid",
+    };
+    const meta = {
+      releaseId: 901,
+      releaseTitle: "Drag Test LP",
+      discIdx: 0,
+      discCount: 1,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Track One",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "901:Side A:Track One:0",
+      playingTitle: "Track One",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.3,
+      currentTime: 9,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+    const onCornerChange = vi.fn();
+
+    try {
+      render(
+        <FloatingVinylPuck
+          open
+          meta={meta}
+          preview={preview}
+          onDismiss={vi.fn()}
+          onCornerChange={onCornerChange}
+        />,
+      );
+      const puck = screen.getByTestId("floating-vinyl-puck");
+      const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+      expect(puck).toHaveAttribute("data-corner", "bottom-right");
+      expect(puck).toHaveAttribute("data-dragging", "false");
+      expect(puck).not.toHaveClass("flex-row-reverse");
+      expect(puck.style.getPropertyValue("--puck-exit-x")).toBe("76px");
+
+      const mockOriginRect = (corner: string) => {
+        const left = corner.endsWith("-left") ? 28 : 1198;
+        const top = corner.startsWith("top-") ? 28 : 818;
+        return () => ({
+          left,
+          top,
+          right: left + 54,
+          bottom: top + 54,
+          width: 54,
+          height: 54,
+          x: left,
+          y: top,
+          toJSON: () => {},
+        });
+      };
+
+      const dragTo = (fromCorner: string, startX: number, startY: number, endX: number, endY: number, expectedCorner: string) => {
+        vi.spyOn(toggleBtn, "getBoundingClientRect").mockImplementation(mockOriginRect(fromCorner));
+        fireEvent.pointerDown(toggleBtn, { button: 0, clientX: startX, clientY: startY });
+        fireEvent.pointerMove(window, { clientX: endX, clientY: endY });
+        expect(puck).toHaveAttribute("data-dragging", "true");
+        const dropTarget = screen.getByTestId("floating-puck-drop-target");
+        expect(dropTarget).toHaveAttribute("data-corner", expectedCorner);
+        fireEvent.pointerUp(window, { clientX: endX, clientY: endY });
+        // Immediately following synthetic click must NOT expand the puck
+        fireEvent.click(toggleBtn);
+        expect(puck).toHaveAttribute("data-expanded", "false");
+        expect(puck).toHaveAttribute("data-dragging", "false");
+        expect(screen.queryByTestId("floating-puck-drop-target")).not.toBeInTheDocument();
+        expect(puck).toHaveAttribute("data-corner", expectedCorner);
+        expect(window.localStorage.getItem(PUCK_CORNER_STORAGE_KEY)).toBe(expectedCorner);
+        expect(onCornerChange).toHaveBeenLastCalledWith(expectedCorner);
+        expect(readSavedPuckCorner()).toBe(expectedCorner);
+        const isLeft = expectedCorner.endsWith("-left");
+        if (isLeft) {
+          expect(puck).toHaveClass("flex-row-reverse");
+          expect(puck.style.getPropertyValue("--puck-exit-x")).toBe("-76px");
+        } else {
+          expect(puck).not.toHaveClass("flex-row-reverse");
+          expect(puck.style.getPropertyValue("--puck-exit-x")).toBe("76px");
+        }
+      };
+
+      dragTo("bottom-right", 1225, 845, 100, 100, "top-left");
+      dragTo("top-left", 55, 55, 1180, 100, "top-right");
+      dragTo("top-right", 1225, 55, 100, 800, "bottom-left");
+      dragTo("bottom-left", 55, 845, 1180, 800, "bottom-right");
+
+      // Small pointer jitter (< 6px) must NOT drag and must toggle expand on click
+      vi.spyOn(toggleBtn, "getBoundingClientRect").mockImplementation(mockOriginRect("bottom-right"));
+      onCornerChange.mockClear();
+      fireEvent.pointerDown(toggleBtn, { button: 0, clientX: 1225, clientY: 845 });
+      fireEvent.pointerMove(window, { clientX: 1228, clientY: 842 });
+      expect(puck).toHaveAttribute("data-dragging", "false");
+      expect(screen.queryByTestId("floating-puck-drop-target")).not.toBeInTheDocument();
+      fireEvent.pointerUp(window, { clientX: 1228, clientY: 842 });
+      fireEvent.click(toggleBtn);
+      expect(onCornerChange).not.toHaveBeenCalled();
+      expect(puck).toHaveAttribute("data-expanded", "true");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: origInnerW, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origInnerH, configurable: true });
+      if (origPointerEvent === undefined) {
+        delete (window as { PointerEvent?: typeof PointerEvent }).PointerEvent;
+      } else {
+        Object.defineProperty(window, "PointerEvent", { value: origPointerEvent, configurable: true });
+      }
     }
   });
 });
