@@ -1548,4 +1548,233 @@ describe("PurchasesPage", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/Extracted Pre-order Drafts/)).not.toBeInTheDocument();
   });
+
+  it("prefills manual link modal from detected_summary and shows Clear Workbench reassurance copy", async () => {
+    let createdPayload: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            ...emptyQueueResponse(),
+            counts: { queued: 0, scanning: 0, done: 1, error: 0, total: 1 },
+            items: [
+              {
+                id: 10,
+                filename: "paypal-clip.png",
+                status: "done",
+                scope: "missing_receipts",
+                receipt_id: 66,
+                content_type: "image/png",
+                receipt_url: "/api/receipts/66/file",
+                match_count: 0,
+                unmatched_count: 0,
+                total_tokens: 210,
+                cost_usd: 0.00002,
+                model: "google/gemini-2.5-flash-lite",
+                error_message: null,
+                detected_summary: {
+                  purchase_date: "2026-07-15",
+                  order_number: "PP-99",
+                  retailer_detected: "PayPal *VinylShop",
+                  currency: "USD",
+                  item_price: 42,
+                  shipping_cost: 6,
+                  tax_amount: 0,
+                  order_total: 48,
+                  evidence: "PayPal receipt $48.00",
+                },
+                created_at: "2026-12-26T00:00:00Z",
+                updated_at: "2026-12-26T00:00:01Z",
+              },
+            ],
+            matches: [],
+            unmatched: [],
+            preorder_drafts: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/purchases/triage/queue/matches" && init?.method === "POST") {
+        createdPayload = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        return new Response(JSON.stringify(emptyQueueResponse()), { status: 201 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={RELEASES}
+        retailers={[]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Clear Workbench" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/All items processed — saved receipts stay archived/i),
+    ).toBeInTheDocument();
+
+    const pill = screen.getByTitle(/PayPal \*VinylShop · \$48\.00 · 2026-07-15/);
+    expect(pill).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Link record to paypal-clip.png" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Fog Hill OST/i }));
+
+    await waitFor(() => {
+      expect(createdPayload).toEqual({
+        release_id: 201,
+        receipt_id: 66,
+        purchase_date: "2026-07-15",
+        order_number: "PP-99",
+        retailer_detected: "PayPal *VinylShop",
+        currency: "USD",
+        item_price: 42,
+        shipping_cost: 6,
+        tax_amount: 0,
+        order_total: 48,
+        evidence: "PayPal receipt $48.00",
+      });
+    });
+  });
+
+  it("smart-defaults Update purchase on already-priced matches based on placeholder retailer", async () => {
+    let applyBody: unknown = null;
+    const mixedReleases = [
+      makeRelease({
+        instance_id: 1,
+        release_id: 401,
+        title: "Secondhand LP",
+        purchase: {
+          release_id: 401,
+          price_usd: 35,
+          retailer: "Offline Second Hand",
+          purchase_date: "2026-02-01",
+          currency: "USD",
+          original_amount: 35,
+          notes: null,
+          created_at: "",
+          updated_at: "",
+        },
+      }),
+      makeRelease({
+        instance_id: 2,
+        release_id: 402,
+        title: "Split Bundle LP",
+        purchase: {
+          release_id: 402,
+          price_usd: 40,
+          retailer: "PlayAsia",
+          purchase_date: "2026-02-02",
+          currency: "USD",
+          original_amount: 40,
+          notes: null,
+          created_at: "",
+          updated_at: "",
+        },
+      }),
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            ...emptyQueueResponse(),
+            matches: [
+              {
+                release_id: 401,
+                title: "Secondhand LP",
+                artists: ["Artist A"],
+                retailer: "Offline Second Hand",
+                existing_retailer: "Offline Second Hand",
+                existing_price_usd: 35,
+                purchase_date: "2026-02-01",
+                confidence: "high",
+                evidence: "Bandcamp receipt",
+                retailer_detected: "Bandcamp",
+                currency: "USD",
+                order_total: 42.5,
+                has_purchase: true,
+                suggested_price_usd: 42.5,
+              },
+              {
+                release_id: 402,
+                title: "Split Bundle LP",
+                artists: ["Artist B"],
+                retailer: "PlayAsia",
+                existing_retailer: "PlayAsia",
+                existing_price_usd: 40,
+                purchase_date: "2026-02-02",
+                confidence: "high",
+                evidence: "Multi-item order total",
+                retailer_detected: "PlayAsia",
+                currency: "USD",
+                order_total: 95,
+                has_purchase: true,
+                suggested_price_usd: 95,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/purchases/triage/queue/apply" && init?.method === "POST") {
+        applyBody = JSON.parse(String(init.body || "{}"));
+        return new Response(JSON.stringify(emptyQueueResponse()), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={mixedReleases}
+        retailers={["Bandcamp", "PlayAsia"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    const placeholderCheckbox = await screen.findByRole("checkbox", {
+      name: "Update purchase for Secondhand LP",
+    });
+    const normalCheckbox = screen.getByRole("checkbox", {
+      name: "Update purchase for Split Bundle LP",
+    });
+    expect(placeholderCheckbox).toBeChecked();
+    expect(normalCheckbox).not.toBeChecked();
+    expect(screen.getByText("$35.00 → $42.50")).toBeInTheDocument();
+    expect(screen.getByText("Offline Second Hand → Bandcamp")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paid (USD) for Secondhand LP")).toHaveValue(42.5);
+    expect(screen.getByLabelText("Retailer for Secondhand LP")).toHaveValue("Bandcamp");
+
+    await user.click(screen.getByRole("button", { name: "Apply Selected (2)" }));
+    await waitFor(() => {
+      expect(applyBody).toEqual({
+        items: [
+          {
+            release_id: 401,
+            purchase_date: "2026-02-01",
+            price_usd: 42.5,
+            retailer: "Bandcamp",
+          },
+          {
+            release_id: 402,
+            purchase_date: "2026-02-02",
+          },
+        ],
+      });
+    });
+  });
 });

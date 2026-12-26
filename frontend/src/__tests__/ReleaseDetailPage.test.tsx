@@ -422,6 +422,130 @@ describe("ReleaseDetailPage", () => {
     });
   });
 
+  it("attaches a receipt directly in Manage & Ledger and applies detected values in one click", async () => {
+    const attachedReceipt = {
+      id: 9,
+      release_id: 500,
+      receipt_id: 22,
+      filename: "direct-laced.pdf",
+      content_type: "application/pdf",
+      byte_size: 1024,
+      file_url: "/api/receipts/22/file",
+      purchase_date: "2026-10-05",
+      order_number: "LR-22",
+      retailer_detected: "Laced Records",
+      currency: "USD",
+      item_price: 42,
+      shipping_cost: 6,
+      tax_amount: 0,
+      order_total: 48,
+      confidence: "medium" as const,
+      evidence: "Order #LR-22 $48.00",
+      created_at: "2026-12-26T00:00:00Z",
+      updated_at: "2026-12-26T00:00:00Z",
+    };
+    let attachPayload: Record<string, unknown> | null = null;
+    let purchasePayload: Record<string, unknown> | null = null;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            ...DETAIL,
+            cover_image: null,
+            thumb: null,
+            receipts: [],
+            purchase: { ...DETAIL.purchase!, no_receipt: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/collection/500/receipts" && init?.method === "POST") {
+        attachPayload = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            receipt: attachedReceipt,
+            suggested_price_usd: 48,
+            ai_extracted: true,
+            usage: {
+              model: "google/gemini-2.5-flash-lite",
+              prompt_tokens: 100,
+              completion_tokens: 30,
+              total_tokens: 130,
+              cost_usd: 0.00001,
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url === "/api/collection/500/purchase" && init?.method === "PUT") {
+        purchasePayload = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            ...DETAIL.purchase!,
+            ...purchasePayload,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan", "Laced Records"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+
+    // Section always renders even when 0 receipts exist
+    expect(screen.getByText("Archived Receipts & Order Details (0)")).toBeInTheDocument();
+    expect(screen.getByLabelText("Auto-read with AI")).toBeChecked();
+
+    const fileInput = screen.getByLabelText("Attach receipt file") as HTMLInputElement;
+    const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]);
+    await user.upload(fileInput, new File([pdfBytes], "direct-laced.pdf", { type: "application/pdf" }));
+
+    await waitFor(() => {
+      expect(attachPayload).toMatchObject({
+        filename: "direct-laced.pdf",
+        extract_ai: true,
+      });
+    });
+    expect(await screen.findByText("Archived Receipts & Order Details (1)")).toBeInTheDocument();
+    expect(screen.getByLabelText(/In-person \/ no receipt expected/i)).not.toBeChecked();
+
+    const banner = screen.getByTestId("receipt-detected-banner");
+    expect(within(banner).getByText(/Laced Records · \$48\.00 · 2026-10-05/)).toBeInTheDocument();
+
+    await user.click(within(banner).getByRole("button", { name: "Apply to Purchase Ledger" }));
+    await waitFor(() => {
+      expect(purchasePayload).toMatchObject({
+        price_usd: 48,
+        retailer: "Laced Records",
+        purchase_date: "2026-10-05",
+        no_receipt: false,
+      });
+    });
+    expect(screen.queryByTestId("receipt-detected-banner")).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
   it("renders hero immediately from initialSummary while detail fetch is pending, then hydrates tracklist and palette", async () => {
     let resolveDetail!: (response: Response) => void;
     const deferredDetail = new Promise<Response>((resolve) => {

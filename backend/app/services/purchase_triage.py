@@ -62,8 +62,71 @@ _SYSTEM_PROMPT = (
     "- If no orders or dates are readable in an attachment or blank page, return empty arrays; "
     "never fabricate placeholder orders.\n"
     "- Keep each `evidence` string short (<= 80 characters).\n"
+    "- Also emit one entry in `receipt_summaries` per attached file (`source_file_index` 1..N) "
+    "capturing receipt-level `purchase_date` (or null), `retailer_detected`, `order_number`, "
+    "`currency`, `item_price`, `shipping_cost`, `tax_amount`, `order_total`, and short "
+    "`evidence` (<= 80 chars) — even if the attachment has no album title (e.g. PayPal, "
+    "Google Pay, bank/card statement clips) or matches no candidate.\n"
     "- Output strictly a JSON object matching the schema.\n"
 )
+
+_RECEIPT_SUMMARY_PROPERTIES: dict[str, Any] = {
+    "source_file_index": {"type": "integer"},
+    "purchase_date": {"type": ["string", "null"]},
+    "retailer_detected": {"type": ["string", "null"]},
+    "order_number": {"type": ["string", "null"]},
+    "currency": {"type": ["string", "null"]},
+    "item_price": {"type": ["number", "null"]},
+    "shipping_cost": {"type": ["number", "null"]},
+    "tax_amount": {"type": ["number", "null"]},
+    "order_total": {"type": ["number", "null"]},
+    "evidence": {"type": "string"},
+}
+
+_RECEIPT_SUMMARY_REQUIRED: list[str] = list(_RECEIPT_SUMMARY_PROPERTIES.keys())
+
+_RECEIPT_METADATA_SYSTEM_PROMPT = (
+    "You extract receipt-level metadata from one or more receipt images or PDFs "
+    "(storefront invoices, Gmail print-to-PDF, PayPal, Google Pay, bank/credit-card "
+    "statement clips, Amazon, Discogs, PlayAsia, Xianyu, etc., in English, Japanese, "
+    "or Chinese) — even when NO album or product title is shown.\n"
+    "Rules:\n"
+    "- Emit one entry in `receipts` for each attached file with its 1-based "
+    "`source_file_index` (1..N).\n"
+    "- Always put the ORDER / PURCHASE / TRANSACTION date in `purchase_date` "
+    "(`YYYY-MM-DD`, or null if missing). NEVER use ship/delivery/release dates.\n"
+    "- Extract nullable fields when clearly visible: `retailer_detected` (merchant or "
+    "payment counterparty), `order_number` (order/transaction/invoice ID), `currency` "
+    "(3-letter ISO code like USD/JPY/CNY/EUR/GBP), `item_price`, `shipping_cost`, "
+    "`tax_amount`, and `order_total`.\n"
+    "- On generic payment clips (PayPal / Google Pay / card statement) with only a "
+    "charge amount, put that amount in `order_total` and leave `item_price` null unless "
+    "explicitly broken out.\n"
+    "- Keep each `evidence` string short (<= 80 characters).\n"
+    "- If nothing readable appears in an attachment, emit null fields and empty `evidence`.\n"
+    "- Output strictly a JSON object matching the schema.\n"
+)
+
+_RECEIPT_METADATA_JSON_SCHEMA: dict[str, Any] = {
+    "name": "receipt_metadata_extraction",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "receipts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": _RECEIPT_SUMMARY_PROPERTIES,
+                    "required": _RECEIPT_SUMMARY_REQUIRED,
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["receipts"],
+        "additionalProperties": False,
+    },
+}
 
 _TRIAGE_JSON_SCHEMA: dict[str, Any] = {
     "name": "purchase_date_triage",
@@ -141,8 +204,17 @@ _TRIAGE_JSON_SCHEMA: dict[str, Any] = {
                     "additionalProperties": False,
                 },
             },
+            "receipt_summaries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": _RECEIPT_SUMMARY_PROPERTIES,
+                    "required": _RECEIPT_SUMMARY_REQUIRED,
+                    "additionalProperties": False,
+                },
+            },
         },
-        "required": ["matches", "unmatched"],
+        "required": ["matches", "unmatched", "receipt_summaries"],
         "additionalProperties": False,
     },
 }
@@ -460,15 +532,23 @@ def _compact_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]
     return compact
 
 
-async def extract_purchase_dates_from_screenshots(
-    llm_client: LLMClient,
-    images: list[tuple[str, str]],
-    candidates: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Send one or more buying-history screenshots or PDF receipts to the vision LLM."""
-    if not images:
-        raise ValueError("At least one screenshot or PDF receipt is required")
+def _normalize_receipt_summary(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "purchase_date": normalize_iso_date(entry.get("purchase_date")),
+        "order_number": _normalize_optional_text(entry.get("order_number"), 120),
+        "retailer_detected": _normalize_optional_text(entry.get("retailer_detected"), 120),
+        "currency": _normalize_currency(entry.get("currency")),
+        "item_price": _normalize_non_negative_float(entry.get("item_price")),
+        "shipping_cost": _normalize_non_negative_float(entry.get("shipping_cost")),
+        "tax_amount": _normalize_non_negative_float(entry.get("tax_amount")),
+        "order_total": _normalize_non_negative_float(entry.get("order_total")),
+        "evidence": str(entry.get("evidence") or "").strip()[:80],
+    }
 
+
+def _normalize_attachment_inputs(
+    images: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str, str]], bool]:
     normalized_items: list[tuple[str, str, str]] = []
     has_pdf = False
     for idx, (label, data_url) in enumerate(images, 1):
@@ -478,6 +558,110 @@ async def extract_purchase_dates_from_screenshots(
         norm_url = f"data:{content_type};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
         safe_label = str(label or f"attachment-{idx}")
         normalized_items.append((safe_label, content_type, norm_url))
+    return normalized_items, has_pdf
+
+
+def _append_attachment_parts(
+    user_content: list[dict[str, Any]],
+    normalized_items: list[tuple[str, str, str]],
+) -> None:
+    for idx, (label, content_type, normalized_url) in enumerate(normalized_items, 1):
+        user_content.append({"type": "text", "text": f"Attachment {idx} ({label}):"})
+        if content_type == "application/pdf":
+            user_content.append(
+                {
+                    "type": "file",
+                    "file": {
+                        "filename": label,
+                        "file_data": normalized_url,
+                    },
+                }
+            )
+        else:
+            user_content.append({"type": "image_url", "image_url": {"url": normalized_url}})
+
+
+async def extract_receipt_metadata_from_attachments(
+    llm_client: LLMClient,
+    images: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """Extract receipt-level metadata (works for title-less PayPal/card clips & PDFs)."""
+    if not images:
+        raise ValueError("At least one screenshot or PDF receipt is required")
+
+    normalized_items, has_pdf = _normalize_attachment_inputs(images)
+    count_label = (
+        "this attachment"
+        if len(normalized_items) == 1
+        else f"all {len(normalized_items)} attachments below"
+    )
+    user_content: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": (
+                "Extract receipt metadata (merchant, order date, order #, currency, totals) "
+                f"from {count_label}."
+            ),
+        }
+    ]
+    _append_attachment_parts(user_content, normalized_items)
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _RECEIPT_METADATA_SYSTEM_PROMPT},
+        {"role": "user", "content": user_content},
+    ]
+
+    max_tokens = 2048 if len(normalized_items) == 1 else 4096
+    plugins = [{"id": "file-parser", "pdf": {"engine": "native"}}] if has_pdf else None
+    parsed, usage = await llm_client.chat_json(
+        messages,
+        max_tokens=max_tokens,
+        temperature=0.0,
+        json_schema=_RECEIPT_METADATA_JSON_SCHEMA,
+        plugins=plugins,
+    )
+
+    total_attachments = len(normalized_items)
+    receipts_out: list[dict[str, Any]] = []
+    raw_receipts = parsed.get("receipts")
+    if isinstance(raw_receipts, list):
+        seen_indices: set[int] = set()
+        for entry in raw_receipts:
+            if not isinstance(entry, dict):
+                continue
+            src_raw = entry.get("source_file_index")
+            if isinstance(src_raw, int) and not isinstance(src_raw, bool):
+                if src_raw < 1 or src_raw > total_attachments:
+                    continue
+            src_idx = _normalize_source_index(src_raw, total_attachments)
+            if src_idx in seen_indices:
+                continue
+            seen_indices.add(src_idx)
+            receipts_out.append(
+                {
+                    "source_file_index": src_idx,
+                    **_normalize_receipt_summary(entry),
+                }
+            )
+        receipts_out.sort(key=lambda r: r["source_file_index"])
+
+    return {
+        "receipts": receipts_out,
+        "usage": usage,
+        "raw_extracted": parsed,
+    }
+
+
+async def extract_purchase_dates_from_screenshots(
+    llm_client: LLMClient,
+    images: list[tuple[str, str]],
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Send one or more buying-history screenshots or PDF receipts to the vision LLM."""
+    if not images:
+        raise ValueError("At least one screenshot or PDF receipt is required")
+
+    normalized_items, has_pdf = _normalize_attachment_inputs(images)
 
     compact = _compact_candidates(candidates)
     valid_by_id = {int(c["release_id"]): c for c in compact}
@@ -486,6 +670,7 @@ async def extract_purchase_dates_from_screenshots(
         return {
             "matches": [],
             "unmatched": [],
+            "receipt_summaries": {},
             "usage": {
                 "model": llm_client.default_model,
                 "prompt_tokens": 0,
@@ -494,7 +679,7 @@ async def extract_purchase_dates_from_screenshots(
                 "cost_usd": 0.0,
             },
             "candidates_considered": 0,
-            "raw_extracted": {"matches": [], "unmatched": []},
+            "raw_extracted": {"matches": [], "unmatched": [], "receipt_summaries": []},
         }
 
     candidates_json = json.dumps(compact, ensure_ascii=False)
@@ -513,20 +698,7 @@ async def extract_purchase_dates_from_screenshots(
             ),
         }
     ]
-    for idx, (label, content_type, normalized_url) in enumerate(normalized_items, 1):
-        user_content.append({"type": "text", "text": f"Attachment {idx} ({label}):"})
-        if content_type == "application/pdf":
-            user_content.append(
-                {
-                    "type": "file",
-                    "file": {
-                        "filename": label,
-                        "file_data": normalized_url,
-                    },
-                }
-            )
-        else:
-            user_content.append({"type": "image_url", "image_url": {"url": normalized_url}})
+    _append_attachment_parts(user_content, normalized_items)
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -667,6 +839,20 @@ async def extract_purchase_dates_from_screenshots(
                 }
             )
 
+    receipt_summaries: dict[int, dict[str, Any]] = {}
+    raw_summaries = parsed.get("receipt_summaries")
+    if isinstance(raw_summaries, list):
+        for entry in raw_summaries:
+            if not isinstance(entry, dict):
+                continue
+            src_raw = entry.get("source_file_index")
+            if isinstance(src_raw, int) and not isinstance(src_raw, bool):
+                if src_raw < 1 or src_raw > total_attachments:
+                    continue
+            src_idx = _normalize_source_index(src_raw, total_attachments)
+            if src_idx not in receipt_summaries:
+                receipt_summaries[src_idx] = _normalize_receipt_summary(entry)
+
     sorted_matches = sorted(
         matches_by_id.values(),
         key=lambda m: (-_CONFIDENCE_RANK[m["confidence"]], m["title"].lower()),
@@ -675,6 +861,7 @@ async def extract_purchase_dates_from_screenshots(
     return {
         "matches": sorted_matches,
         "unmatched": unmatched[:MAX_UNMATCHED],
+        "receipt_summaries": receipt_summaries,
         "usage": usage,
         "candidates_considered": len(valid_by_id),
         "raw_extracted": parsed,

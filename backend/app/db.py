@@ -3056,7 +3056,14 @@ class VinylStore:
 
     def list_triage_queue_items(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM triage_queue_items ORDER BY id ASC").fetchall()
+            rows = conn.execute(
+                """
+                SELECT q.*, pr.extracted_json AS extracted_json
+                FROM triage_queue_items q
+                LEFT JOIN purchase_receipts pr ON pr.id = q.receipt_id
+                ORDER BY q.id ASC
+                """
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def get_receipt_coverage(self) -> dict[str, int]:
@@ -3142,7 +3149,9 @@ class VinylStore:
                 SELECT tm.*,
                        pr.filename AS receipt_filename,
                        p.release_id AS purchase_release_id,
-                       p.purchase_date AS existing_purchase_date
+                       p.purchase_date AS existing_purchase_date,
+                       p.price_usd AS existing_price_usd,
+                       p.retailer AS existing_retailer
                 FROM triage_matches tm
                 LEFT JOIN purchase_receipts pr ON pr.id = tm.receipt_id
                 LEFT JOIN purchases p ON p.release_id = tm.release_id
@@ -3164,36 +3173,38 @@ class VinylStore:
                 """
             ).fetchall()
         shared_counts: dict[int, int] = {}
-        needs_fx = False
         for r in rows:
             if r["receipt_id"] is not None:
                 rid_key = int(r["receipt_id"])
                 shared_counts[rid_key] = shared_counts.get(rid_key, 0) + 1
-            if r["purchase_release_id"] is None:
-                needs_fx = True
-        fx_rates = self.get_settings().get("fx_rates", {}) if needs_fx else {}
+        fx_rates = self.get_settings().get("fx_rates", {}) if rows else {}
         items = []
         for r in rows:
             existing_date = str(r["existing_purchase_date"] or "").strip() or None
+            existing_price_usd = (
+                float(r["existing_price_usd"]) if r["existing_price_usd"] is not None else None
+            )
+            existing_retailer = (
+                str(r["existing_retailer"]) if r["existing_retailer"] is not None else None
+            )
             has_purchase = r["purchase_release_id"] is not None
-            suggested_price_usd: float | None = None
-            if not has_purchase:
-                shared_count = (
-                    shared_counts.get(int(r["receipt_id"]), 1)
-                    if r["receipt_id"] is not None
-                    else 1
-                )
-                order_total = r["order_total"]
-                item_price = r["item_price"]
-                raw_amount = (
-                    order_total
-                    if (shared_count <= 1 and order_total is not None)
-                    else (item_price if item_price is not None else order_total)
-                )
-                cur = str(r["currency"] or "USD").upper()
-                rate = float(fx_rates.get(cur, 1.0 if cur == "USD" else 0.0))
-                if raw_amount is not None and rate > 0:
-                    suggested_price_usd = round(float(raw_amount) * rate, 2)
+            shared_count = (
+                shared_counts.get(int(r["receipt_id"]), 1)
+                if r["receipt_id"] is not None
+                else 1
+            )
+            order_total = r["order_total"]
+            item_price = r["item_price"]
+            raw_amount = (
+                order_total
+                if (shared_count <= 1 and order_total is not None)
+                else (item_price if item_price is not None else order_total)
+            )
+            cur = str(r["currency"] or "USD").upper()
+            rate = float(fx_rates.get(cur, 1.0 if cur == "USD" else 0.0))
+            suggested_price_usd = (
+                round(float(raw_amount) * rate, 2) if raw_amount is not None and rate > 0 else None
+            )
             items.append(
                 {
                     "release_id": int(r["release_id"]),
@@ -3218,6 +3229,8 @@ class VinylStore:
                     "tax_amount": r["tax_amount"],
                     "order_total": r["order_total"],
                     "existing_purchase_date": existing_date,
+                    "existing_price_usd": existing_price_usd,
+                    "existing_retailer": existing_retailer,
                     "already_dated": existing_date is not None,
                     "has_purchase": has_purchase,
                     "suggested_price_usd": suggested_price_usd,
@@ -3754,6 +3767,34 @@ class VinylStore:
         with self.connect() as conn:
             cur = conn.execute("DELETE FROM triage_matches WHERE release_id = ?", (release_id,))
         return cur.rowcount > 0
+
+    def prune_completed_preorder_queue_items(self) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT q.id, q.receipt_id
+                FROM triage_queue_items q
+                WHERE q.scope = 'new_preorders'
+                  AND q.status = 'done'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM triage_preorder_drafts d
+                      WHERE d.source_item_id = q.id
+                         OR (q.receipt_id IS NOT NULL AND d.receipt_id = q.receipt_id)
+                  )
+                """
+            ).fetchall()
+            if not rows:
+                return []
+            item_ids = [int(r["id"]) for r in rows]
+            receipt_ids = [int(r["receipt_id"]) for r in rows if r["receipt_id"] is not None]
+            placeholders = ",".join("?" for _ in item_ids)
+            conn.execute(
+                f"DELETE FROM triage_queue_items WHERE id IN ({placeholders})",
+                item_ids,
+            )
+            if receipt_ids:
+                return self._cleanup_orphan_receipts(conn, receipt_ids)
+            return []
 
     def clear_triage_queue(self) -> list[str]:
         with self.connect() as conn:

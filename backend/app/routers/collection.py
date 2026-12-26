@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import logging
+
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.models import (
@@ -7,6 +11,8 @@ from app.models import (
     CollectionResponse,
     CoverAuditInfo,
     CoverPaletteInfo,
+    DirectReceiptAttachInput,
+    DirectReceiptAttachResponse,
     DiscogsUpdateInput,
     EditionBackfillCandidate,
     EditionBackfillResponse,
@@ -23,23 +29,30 @@ from app.models import (
     ReleaseReceiptRecord,
     ReleaseReceiptUpdateInput,
     ReleaseSummary,
+    ScreenshotTriageUsage,
     SeriesTag,
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
+from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.note_parser import extract_edition_hint
 from app.services.preview_service import (
     attach_previews_to_tracklist,
     infer_external_listen_label,
     is_valid_external_listen_url,
 )
-from app.services.purchase_triage import normalize_iso_date
+from app.services.purchase_triage import (
+    decode_receipt_data_url_bytes,
+    extract_receipt_metadata_from_attachments,
+    normalize_iso_date,
+)
 from app.services.valuation import (
     compute_release_valuation,
     extract_clean_artists,
     extract_format_tags,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/collection", tags=["collection"])
 
 
@@ -607,6 +620,185 @@ async def delete_release_edition(
     store.delete_release_edition(release_id)
     request.app.state.showcase_exporter.schedule_export()
     return ReleaseEditionResponse(release_id=release_id, edition=None)
+
+
+@router.post(
+    "/{release_id}/receipts",
+    response_model=DirectReceiptAttachResponse,
+    status_code=201,
+)
+async def attach_release_receipt(
+    release_id: int,
+    payload: DirectReceiptAttachInput,
+    request: Request,
+) -> DirectReceiptAttachResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+
+    try:
+        raw_bytes, ext, content_type = decode_receipt_data_url_bytes(payload.image_data_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    explicit_date: str | None = None
+    if payload.purchase_date is not None and payload.purchase_date.strip():
+        explicit_date = normalize_iso_date(payload.purchase_date)
+        if not explicit_date:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid purchase date: {payload.purchase_date!r}",
+            )
+
+    safe_name = (payload.filename or f"receipt.{ext}").strip()[:180] or f"receipt.{ext}"
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    receipts_dir = request.app.state.triage_queue.receipts_dir
+    receipts_dir.mkdir(parents=True, exist_ok=True)
+    local_filename = f"{digest[:16]}.{ext}"
+    dest = receipts_dir / local_filename
+    if not dest.is_file():
+        dest.write_bytes(raw_bytes)
+
+    receipt_row = store.get_or_create_purchase_receipt(
+        sha256=digest,
+        filename=safe_name,
+        content_type=content_type,
+        file_ext=ext,
+        local_filename=local_filename,
+        byte_size=len(raw_bytes),
+    )
+    receipt_id = int(receipt_row["id"])
+
+    ai_summary: dict | None = None
+    ai_extracted = False
+    usage_dict: dict | None = None
+    llm_client = request.app.state.llm_client
+    if payload.extract_ai and llm_client.is_configured:
+        norm_url = f"data:{content_type};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+        try:
+            ai_res = await extract_receipt_metadata_from_attachments(
+                llm_client,
+                [(safe_name, norm_url)],
+            )
+            extracted_list = ai_res.get("receipts") or []
+            if extracted_list:
+                ai_summary = extracted_list[0]
+            ai_extracted = True
+            usage_dict = ai_res.get("usage")
+        except (LLMError, LLMNotConfiguredError, ValueError) as exc:
+            logger.warning(
+                "Direct receipt AI extraction failed for release %s (%s); saving receipt anyway",
+                release_id,
+                exc,
+            )
+
+    def _pick_str(explicit: str | None, ai_key: str) -> str | None:
+        if explicit is not None and explicit.strip():
+            return explicit.strip()
+        if ai_summary and ai_summary.get(ai_key):
+            return str(ai_summary[ai_key]).strip() or None
+        return None
+
+    def _pick_num(explicit: float | None, ai_key: str) -> float | None:
+        if explicit is not None:
+            return round(float(explicit), 2)
+        if ai_summary and ai_summary.get(ai_key) is not None:
+            return round(float(ai_summary[ai_key]), 2)
+        return None
+
+    raw_cur = _pick_str(payload.currency, "currency")
+    currency = raw_cur.upper()[:3] if raw_cur else None
+    merged_summary = {
+        "purchase_date": explicit_date or (ai_summary.get("purchase_date") if ai_summary else None),
+        "order_number": _pick_str(payload.order_number, "order_number"),
+        "retailer_detected": _pick_str(payload.retailer_detected, "retailer_detected"),
+        "currency": currency,
+        "item_price": _pick_num(payload.item_price, "item_price"),
+        "shipping_cost": _pick_num(payload.shipping_cost, "shipping_cost"),
+        "tax_amount": _pick_num(payload.tax_amount, "tax_amount"),
+        "order_total": _pick_num(payload.order_total, "order_total"),
+        "evidence": (
+            payload.evidence.strip()[:240]
+            if payload.evidence is not None and payload.evidence.strip()
+            else (str(ai_summary.get("evidence") or "")[:80] if ai_summary else "")
+        ),
+    }
+
+    store.update_receipt_extracted_json(receipt_id, {"receipt_summary": merged_summary})
+    store.upsert_release_receipt(
+        release_id,
+        receipt_id,
+        purchase_date=merged_summary["purchase_date"],
+        order_number=merged_summary["order_number"],
+        retailer_detected=merged_summary["retailer_detected"],
+        currency=merged_summary["currency"],
+        item_price=merged_summary["item_price"],
+        shipping_cost=merged_summary["shipping_cost"],
+        tax_amount=merged_summary["tax_amount"],
+        order_total=merged_summary["order_total"],
+        confidence="medium" if ai_extracted else "high",
+        evidence=merged_summary["evidence"] or "Directly attached receipt",
+    )
+
+    existing_purchase = store.get_purchase(release_id)
+    if existing_purchase and existing_purchase.get("no_receipt"):
+        store.upsert_purchase(
+            release_id,
+            price_usd=float(existing_purchase["price_usd"]),
+            retailer=str(existing_purchase["retailer"]),
+            purchase_date=existing_purchase.get("purchase_date"),
+            currency=str(existing_purchase.get("currency") or "USD"),
+            original_amount=existing_purchase.get("original_amount"),
+            notes=existing_purchase.get("notes"),
+            no_receipt=False,
+        )
+
+    fx_rates = store.get_settings().get("fx_rates", {})
+    raw_amount = (
+        merged_summary["order_total"]
+        if merged_summary["order_total"] is not None
+        else merged_summary["item_price"]
+    )
+    cur_code = str(merged_summary["currency"] or "USD").upper()
+    rate = float(fx_rates.get(cur_code, 1.0 if cur_code == "USD" else 0.0))
+    suggested_price_usd = (
+        round(float(raw_amount) * rate, 2) if raw_amount is not None and rate > 0 else None
+    )
+
+    saved_row = next(
+        (r for r in store.list_release_receipts(release_id) if int(r["receipt_id"]) == receipt_id),
+        None,
+    )
+    if not saved_row:
+        raise HTTPException(status_code=500, detail="Failed to load attached receipt")
+
+    record = ReleaseReceiptRecord(
+        id=int(saved_row["id"]),
+        release_id=int(saved_row["release_id"]),
+        receipt_id=int(saved_row["receipt_id"]),
+        filename=saved_row["filename"],
+        content_type=saved_row["content_type"],
+        byte_size=int(saved_row["byte_size"]),
+        file_url=f"/api/receipts/{int(saved_row['receipt_id'])}/file",
+        purchase_date=saved_row.get("purchase_date"),
+        order_number=saved_row.get("order_number"),
+        retailer_detected=saved_row.get("retailer_detected"),
+        currency=saved_row.get("currency"),
+        item_price=saved_row.get("item_price"),
+        shipping_cost=saved_row.get("shipping_cost"),
+        tax_amount=saved_row.get("tax_amount"),
+        order_total=saved_row.get("order_total"),
+        confidence=saved_row.get("confidence") or "medium",
+        evidence=saved_row.get("evidence") or "",
+        created_at=str(saved_row["created_at"]),
+        updated_at=str(saved_row["updated_at"]),
+    )
+    return DirectReceiptAttachResponse(
+        receipt=record,
+        suggested_price_usd=suggested_price_usd,
+        ai_extracted=ai_extracted,
+        usage=ScreenshotTriageUsage(**usage_dict) if usage_dict else None,
+    )
 
 
 @router.patch("/{release_id}/receipts/{receipt_id}", response_model=ReleaseReceiptRecord)

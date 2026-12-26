@@ -8,6 +8,8 @@ import type {
   CoverCandidatesResponse,
   CoverOverrideResponse,
   CoverPaletteResponse,
+  DirectReceiptAttachInput,
+  DirectReceiptAttachResponse,
   DiscogsUpdateInput,
   EditionBackfillResponse,
   InboxItem,
@@ -158,6 +160,11 @@ export const api = {
     }),
   deletePurchase: (releaseId: number) =>
     request<void>(`/api/collection/${releaseId}/purchase`, { method: "DELETE" }),
+  attachReleaseReceipt: (releaseId: number, payload: DirectReceiptAttachInput) =>
+    request<DirectReceiptAttachResponse>(`/api/collection/${releaseId}/receipts`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   updateReleaseReceipt: (
     releaseId: number,
     receiptId: number,

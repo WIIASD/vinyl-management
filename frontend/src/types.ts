@@ -712,6 +712,8 @@ export interface ScreenshotDateMatch {
   tax_amount?: number | null;
   order_total?: number | null;
   existing_purchase_date?: string | null;
+  existing_price_usd?: number | null;
+  existing_retailer?: string | null;
   already_dated?: boolean;
   has_purchase?: boolean;
   suggested_price_usd?: number | null;
@@ -763,6 +765,40 @@ export interface TriageReceiptCoverage {
   unpriced_missing_receipt?: number;
 }
 
+export interface TriageReceiptSummary {
+  purchase_date?: string | null;
+  order_number?: string | null;
+  retailer_detected?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  evidence?: string;
+}
+
+export interface DirectReceiptAttachInput {
+  filename?: string;
+  image_data_url: string;
+  extract_ai?: boolean;
+  purchase_date?: string | null;
+  order_number?: string | null;
+  retailer_detected?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  evidence?: string | null;
+}
+
+export interface DirectReceiptAttachResponse {
+  receipt: ReleaseReceiptRecord;
+  suggested_price_usd: number | null;
+  ai_extracted: boolean;
+  usage?: ScreenshotTriageUsage | null;
+}
+
 export interface TriageQueueItemRecord {
   id: number;
   filename: string;
@@ -777,6 +813,7 @@ export interface TriageQueueItemRecord {
   cost_usd: number | null;
   model: string | null;
   error_message: string | null;
+  detected_summary?: TriageReceiptSummary | null;
   created_at: string;
   updated_at: string;
 }

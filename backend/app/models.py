@@ -859,6 +859,8 @@ class ScreenshotDateMatch(BaseModel):
     tax_amount: float | None = None
     order_total: float | None = None
     existing_purchase_date: str | None = None
+    existing_price_usd: float | None = None
+    existing_retailer: str | None = None
     already_dated: bool = False
     has_purchase: bool = True
     suggested_price_usd: float | None = None
@@ -954,6 +956,40 @@ class ReleaseReceiptUpdateInput(TriageMatchUpdateInput):
     pass
 
 
+class TriageReceiptSummary(BaseModel):
+    purchase_date: str | None = None
+    order_number: str | None = None
+    retailer_detected: str | None = None
+    currency: str | None = None
+    item_price: float | None = None
+    shipping_cost: float | None = None
+    tax_amount: float | None = None
+    order_total: float | None = None
+    evidence: str = ""
+
+
+class DirectReceiptAttachInput(BaseModel):
+    filename: str = Field(default="receipt", max_length=200)
+    image_data_url: str = Field(min_length=20, max_length=22_000_000)
+    extract_ai: bool = True
+    purchase_date: str | None = Field(default=None, max_length=32)
+    order_number: str | None = Field(default=None, max_length=120)
+    retailer_detected: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    evidence: str | None = Field(default=None, max_length=240)
+
+
+class DirectReceiptAttachResponse(BaseModel):
+    receipt: ReleaseReceiptRecord
+    suggested_price_usd: float | None = None
+    ai_extracted: bool = False
+    usage: ScreenshotTriageUsage | None = None
+
+
 class TriageQueueItemRecord(BaseModel):
     id: int
     filename: str
@@ -968,6 +1004,7 @@ class TriageQueueItemRecord(BaseModel):
     cost_usd: float | None = None
     model: str | None = None
     error_message: str | None = None
+    detected_summary: TriageReceiptSummary | None = None
     created_at: str
     updated_at: str
 

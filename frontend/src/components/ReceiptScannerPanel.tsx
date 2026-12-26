@@ -26,6 +26,7 @@ import type {
   TriageConfidence,
   TriagePreorderApplyItem,
   TriagePreorderDraftRecord,
+  TriageQueueItemRecord,
   TriageQueueStateResponse,
   TriageScope,
 } from "../types";
@@ -52,7 +53,11 @@ interface LinkTarget {
   orderNumber?: string | null;
   retailerDetected?: string | null;
   currency?: string | null;
+  itemPrice?: number | null;
+  shippingCost?: number | null;
+  taxAmount?: number | null;
   orderTotal?: number | null;
+  evidence?: string | null;
 }
 
 interface BundleGroup {
@@ -110,6 +115,46 @@ const ITEM_STATUS_STYLES: Record<string, string> = {
   done: "border-gain/35 bg-gain/10 text-gain",
   error: "border-loss/40 bg-loss/10 text-loss",
 };
+
+const GENERIC_RETAILER_PLACEHOLDERS = new Set([
+  "offline second hand",
+  "unknown",
+  "offline at pax west",
+  "discount",
+  "retail (original)",
+]);
+
+function getMatchPurchaseDiff(match: ScreenshotDateMatch): {
+  hasDiff: boolean;
+  priceDiff: boolean;
+  retailerDiff: boolean;
+} {
+  if (match.has_purchase === false) {
+    return { hasDiff: false, priceDiff: false, retailerDiff: false };
+  }
+  const existingPrice = match.existing_price_usd;
+  const suggestedPrice = match.suggested_price_usd;
+  const priceDiff =
+    suggestedPrice != null &&
+    (existingPrice == null || Math.abs(suggestedPrice - existingPrice) >= 0.01);
+  const existingRetailer = (match.existing_retailer ?? match.retailer ?? "").trim().toLowerCase();
+  const detectedRetailer = (match.retailer_detected ?? "").trim().toLowerCase();
+  const retailerDiff = Boolean(detectedRetailer && existingRetailer !== detectedRetailer);
+  return { hasDiff: priceDiff || retailerDiff, priceDiff, retailerDiff };
+}
+
+function formatQueuePillTooltip(item: TriageQueueItemRecord): string {
+  if (item.error_message) return item.error_message;
+  const base = `${item.filename} (${item.status})`;
+  const summary = item.detected_summary;
+  if (!summary) return base;
+  const parts: string[] = [];
+  if (summary.retailer_detected) parts.push(summary.retailer_detected);
+  const amt = summary.order_total ?? summary.item_price;
+  if (amt != null) parts.push(formatOrderAmount(amt, summary.currency));
+  if (summary.purchase_date) parts.push(summary.purchase_date);
+  return parts.length > 0 ? `${base} — ${parts.join(" · ")}` : base;
+}
 
 function isPdfFile(file: File): boolean {
   return file.type === "application/pdf" || (file.name || "").toLowerCase().endsWith(".pdf");
@@ -257,6 +302,7 @@ export function ReceiptScannerPanel({
   const [matchDates, setMatchDates] = useState<Record<number, string>>({});
   const [matchPrices, setMatchPrices] = useState<Record<number, string>>({});
   const [matchRetailers, setMatchRetailers] = useState<Record<number, string>>({});
+  const [updatePurchaseFlags, setUpdatePurchaseFlags] = useState<Record<number, boolean>>({});
   const [selectedMatches, setSelectedMatches] = useState<Record<number, boolean>>({});
 
   // Preorder draft inline state & breakdown editor
@@ -313,6 +359,7 @@ export function ReceiptScannerPanel({
     const nextDatesPatch: Record<number, string> = {};
     const nextPricesPatch: Record<number, string> = {};
     const nextRetailersPatch: Record<number, string> = {};
+    const nextUpdateFlagsPatch: Record<number, boolean> = {};
     const nextSelectedPatch: Record<number, boolean> = {};
     const removedIds: number[] = [];
 
@@ -321,9 +368,15 @@ export function ReceiptScannerPanel({
       const oldConf = prevConf.get(match.release_id);
       if (!oldConf || CONFIDENCE_RANK[match.confidence] > CONFIDENCE_RANK[oldConf]) {
         nextDatesPatch[match.release_id] = match.purchase_date;
-        nextPricesPatch[match.release_id] =
-          match.suggested_price_usd != null ? match.suggested_price_usd.toFixed(2) : "";
-        nextRetailersPatch[match.release_id] = match.retailer_detected || match.retailer || "";
+        const defaultPrice = match.suggested_price_usd ?? match.existing_price_usd;
+        nextPricesPatch[match.release_id] = defaultPrice != null ? defaultPrice.toFixed(2) : "";
+        nextRetailersPatch[match.release_id] =
+          match.retailer_detected || match.existing_retailer || match.retailer || "";
+        const existingRetailerNorm = (match.existing_retailer ?? match.retailer ?? "")
+          .trim()
+          .toLowerCase();
+        nextUpdateFlagsPatch[match.release_id] =
+          GENERIC_RETAILER_PLACEHOLDERS.has(existingRetailerNorm);
         nextSelectedPatch[match.release_id] =
           match.confidence === "high" || match.confidence === "medium";
       }
@@ -348,6 +401,11 @@ export function ReceiptScannerPanel({
       });
       setMatchRetailers((prev) => {
         const updated = { ...prev, ...nextRetailersPatch };
+        for (const id of removedIds) delete updated[id];
+        return updated;
+      });
+      setUpdatePurchaseFlags((prev) => {
+        const updated = { ...prev, ...nextUpdateFlagsPatch };
         for (const id of removedIds) delete updated[id];
         return updated;
       });
@@ -1020,7 +1078,19 @@ export function ReceiptScannerPanel({
     setSavingKey(`link-${linkTarget.receiptId}`);
     setScanError(null);
     try {
-      const next = await api.createTriageMatch({
+      const payload: {
+        release_id: number;
+        receipt_id: number;
+        purchase_date?: string;
+        order_number: string | null;
+        retailer_detected: string | null;
+        currency: string | null;
+        item_price?: number;
+        shipping_cost?: number;
+        tax_amount?: number;
+        order_total: number | null;
+        evidence: string;
+      } = {
         release_id: rel.release_id,
         receipt_id: linkTarget.receiptId,
         purchase_date: linkTarget.purchaseDate ?? undefined,
@@ -1028,8 +1098,12 @@ export function ReceiptScannerPanel({
         retailer_detected: linkTarget.retailerDetected ?? null,
         currency: linkTarget.currency ?? null,
         order_total: linkTarget.orderTotal ?? null,
-        evidence: "Manually linked to receipt",
-      });
+        evidence: linkTarget.evidence?.trim() || "Manually linked to receipt",
+      };
+      if (linkTarget.itemPrice != null) payload.item_price = linkTarget.itemPrice;
+      if (linkTarget.shippingCost != null) payload.shipping_cost = linkTarget.shippingCost;
+      if (linkTarget.taxAmount != null) payload.tax_amount = linkTarget.taxAmount;
+      const next = await api.createTriageMatch(payload);
       if (isValidQueueResponse(next)) {
         onQueueStateChange(next);
       } else {
@@ -1123,9 +1197,8 @@ export function ReceiptScannerPanel({
 
   const parseMatchPriceUsd = useCallback(
     (match: ScreenshotDateMatch): number | null => {
-      const raw =
-        matchPrices[match.release_id] ??
-        (match.suggested_price_usd != null ? match.suggested_price_usd.toFixed(2) : "");
+      const fallback = match.suggested_price_usd ?? match.existing_price_usd;
+      const raw = matchPrices[match.release_id] ?? (fallback != null ? fallback.toFixed(2) : "");
       const trimmed = raw.trim();
       if (!trimmed) return null;
       const num = Number(trimmed);
@@ -1149,6 +1222,10 @@ export function ReceiptScannerPanel({
       release_id: match.release_id,
       purchase_date: dateValue,
     };
+    const shouldUpdatePurchase =
+      !isUnpriced &&
+      Boolean(updatePurchaseFlags[match.release_id]) &&
+      getMatchPurchaseDiff(match).hasDiff;
     if (isUnpriced) {
       const parsedPrice = parseMatchPriceUsd(match);
       if (parsedPrice === null) return;
@@ -1156,6 +1233,17 @@ export function ReceiptScannerPanel({
       const retailerVal = (
         matchRetailers[match.release_id] ??
         match.retailer_detected ??
+        match.retailer ??
+        ""
+      ).trim();
+      if (retailerVal) itemPayload.retailer = retailerVal;
+    } else if (shouldUpdatePurchase) {
+      const parsedPrice = parseMatchPriceUsd(match);
+      if (parsedPrice !== null) itemPayload.price_usd = parsedPrice;
+      const retailerVal = (
+        matchRetailers[match.release_id] ??
+        match.retailer_detected ??
+        match.existing_retailer ??
         match.retailer ??
         ""
       ).trim();
@@ -1335,6 +1423,20 @@ export function ReceiptScannerPanel({
           const retailerVal = (
             matchRetailers[match.release_id] ??
             match.retailer_detected ??
+            match.retailer ??
+            ""
+          ).trim();
+          if (retailerVal) base.retailer = retailerVal;
+        } else if (
+          Boolean(updatePurchaseFlags[match.release_id]) &&
+          getMatchPurchaseDiff(match).hasDiff
+        ) {
+          const parsedPrice = parseMatchPriceUsd(match);
+          if (parsedPrice !== null) base.price_usd = parsedPrice;
+          const retailerVal = (
+            matchRetailers[match.release_id] ??
+            match.retailer_detected ??
+            match.existing_retailer ??
             match.retailer ??
             ""
           ).trim();
@@ -1543,57 +1645,74 @@ export function ReceiptScannerPanel({
                   <button
                     type="button"
                     disabled={savingKey === "scan-clear"}
+                    title="Resets this workbench queue and unapplied drafts. Saved receipts remain permanently archived."
                     onClick={() => void clearScan()}
                     className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[11px] text-muted transition hover:text-ink disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
-                    Clear
+                    Clear Workbench
                   </button>
                 )}
               </div>
             </div>
 
             {queueItems.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {queueItems.slice(0, 10).map((item) => (
-                  <span
-                    key={item.id}
-                    title={item.error_message || `${item.filename} (${item.status})`}
-                    className={`inline-flex max-w-[220px] items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
-                  >
-                    {item.status === "scanning" && (
-                      <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
-                    )}
-                    <span className="truncate">{item.filename}</span>
-                    <span className="shrink-0 uppercase opacity-80">{item.status}</span>
-                    {item.status === "done" && item.receipt_id != null && item.scope !== "new_preorders" && (
-                      <button
-                        type="button"
-                        aria-label={`Link record to ${item.filename}`}
-                        onClick={() => {
-                          const existing = scanMatches.find((m) => m.receipt_id === item.receipt_id);
-                          setLinkTarget({
-                            receiptId: item.receipt_id as number,
-                            filename: item.filename,
-                            purchaseDate: existing?.purchase_date ?? null,
-                            orderNumber: existing?.order_number ?? null,
-                            retailerDetected: existing?.retailer_detected ?? null,
-                            currency: existing?.currency ?? null,
-                            orderTotal: existing?.order_total ?? null,
-                          });
-                        }}
-                        className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] bg-ink/10 text-current transition hover:bg-accent hover:text-canvas"
-                      >
-                        <Plus className="h-2.5 w-2.5" />
-                      </button>
-                    )}
-                  </span>
-                ))}
-                {queueItems.length > 10 && (
-                  <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-dim">
-                    +{queueItems.length - 10} more
-                  </span>
-                )}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {queueItems.slice(0, 10).map((item) => (
+                    <span
+                      key={item.id}
+                      title={formatQueuePillTooltip(item)}
+                      className={`inline-flex max-w-[220px] items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] ${ITEM_STATUS_STYLES[item.status] || ITEM_STATUS_STYLES.queued}`}
+                    >
+                      {item.status === "scanning" && (
+                        <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
+                      )}
+                      <span className="truncate">{item.filename}</span>
+                      <span className="shrink-0 uppercase opacity-80">{item.status}</span>
+                      {item.status === "done" && item.receipt_id != null && item.scope !== "new_preorders" && (
+                        <button
+                          type="button"
+                          aria-label={`Link record to ${item.filename}`}
+                          onClick={() => {
+                            const existing = scanMatches.find((m) => m.receipt_id === item.receipt_id);
+                            const summary = item.detected_summary;
+                            setLinkTarget({
+                              receiptId: item.receipt_id as number,
+                              filename: item.filename,
+                              purchaseDate: existing?.purchase_date ?? summary?.purchase_date ?? null,
+                              orderNumber: existing?.order_number ?? summary?.order_number ?? null,
+                              retailerDetected:
+                                existing?.retailer_detected ?? summary?.retailer_detected ?? null,
+                              currency: existing?.currency ?? summary?.currency ?? null,
+                              itemPrice: existing?.item_price ?? summary?.item_price ?? null,
+                              shippingCost: existing?.shipping_cost ?? summary?.shipping_cost ?? null,
+                              taxAmount: existing?.tax_amount ?? summary?.tax_amount ?? null,
+                              orderTotal: existing?.order_total ?? summary?.order_total ?? null,
+                              evidence: existing ? null : (summary?.evidence ?? null),
+                            });
+                          }}
+                          className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] bg-ink/10 text-current transition hover:bg-accent hover:text-canvas"
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  {queueItems.length > 10 && (
+                    <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-dim">
+                      +{queueItems.length - 10} more
+                    </span>
+                  )}
+                </div>
+                {!isQueueRunning &&
+                  scanMatches.length === 0 &&
+                  preorderDrafts.length === 0 &&
+                  scanUnmatched.length === 0 && (
+                    <p className="font-mono text-[10.5px] text-dim">
+                      All items processed — saved receipts stay archived; Clear Workbench only resets this scratchpad.
+                    </p>
+                  )}
               </div>
             )}
 
@@ -2215,13 +2334,17 @@ export function ReceiptScannerPanel({
             <div className="space-y-2.5">
               {scanMatches.map((match) => {
                 const isUnpriced = match.has_purchase === false;
+                const purchaseDiff = getMatchPurchaseDiff(match);
+                const updatePurchaseChecked = Boolean(updatePurchaseFlags[match.release_id]);
                 const dateVal = matchDates[match.release_id] ?? match.purchase_date;
+                const defaultPriceVal = match.suggested_price_usd ?? match.existing_price_usd;
                 const priceInputVal =
                   matchPrices[match.release_id] ??
-                  (match.suggested_price_usd != null ? match.suggested_price_usd.toFixed(2) : "");
+                  (defaultPriceVal != null ? defaultPriceVal.toFixed(2) : "");
                 const retailerInputVal =
                   matchRetailers[match.release_id] ??
                   match.retailer_detected ??
+                  match.existing_retailer ??
                   match.retailer ??
                   "";
                 const parsedPrice = isUnpriced ? parseMatchPriceUsd(match) : null;
@@ -2453,6 +2576,83 @@ export function ReceiptScannerPanel({
                         </button>
                       </div>
                     </div>
+
+                    {!isUnpriced && purchaseDiff.hasDiff && (
+                      <div className="space-y-2 border-t border-ink/[0.1] pt-2.5 pl-6">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[10px] font-medium text-accent">
+                            <input
+                              type="checkbox"
+                              aria-label={`Update purchase for ${match.title}`}
+                              checked={updatePurchaseChecked}
+                              onChange={(e) =>
+                                setUpdatePurchaseFlags((prev) => ({
+                                  ...prev,
+                                  [match.release_id]: e.target.checked,
+                                }))
+                              }
+                              className="h-3.5 w-3.5 accent-[#d6a054]"
+                            />
+                            Update purchase
+                          </label>
+                          {purchaseDiff.priceDiff && match.suggested_price_usd != null && (
+                            <span className="font-mono text-[10px] text-muted tabular-nums">
+                              {match.existing_price_usd != null
+                                ? `${formatUsd(match.existing_price_usd)} → ${formatUsd(match.suggested_price_usd)}`
+                                : `→ ${formatUsd(match.suggested_price_usd)}`}
+                            </span>
+                          )}
+                          {purchaseDiff.retailerDiff && match.retailer_detected && (
+                            <span className="font-mono text-[10px] text-muted">
+                              {(match.existing_retailer ?? match.retailer) || "Unset"} →{" "}
+                              {match.retailer_detected}
+                            </span>
+                          )}
+                        </div>
+                        {updatePurchaseChecked && (
+                          <div className="flex flex-wrap items-end gap-2">
+                            <label className="block">
+                              <span className="block font-mono text-[9px] uppercase tracking-[0.05em] text-accent">
+                                Paid (USD)
+                              </span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                aria-label={`Paid (USD) for ${match.title}`}
+                                placeholder="0.00"
+                                value={priceInputVal}
+                                onChange={(e) =>
+                                  setMatchPrices((prev) => ({
+                                    ...prev,
+                                    [match.release_id]: e.target.value,
+                                  }))
+                                }
+                                className="mt-0.5 w-28 rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums placeholder:text-dim focus:border-accent focus:outline-none"
+                              />
+                            </label>
+                            <label className="block min-w-[160px] flex-1 max-w-[260px]">
+                              <span className="block font-mono text-[9px] uppercase tracking-[0.05em] text-accent">
+                                Retailer
+                              </span>
+                              <input
+                                type="text"
+                                aria-label={`Retailer for ${match.title}`}
+                                placeholder="e.g. Bandcamp, PlayAsia"
+                                value={retailerInputVal}
+                                onChange={(e) =>
+                                  setMatchRetailers((prev) => ({
+                                    ...prev,
+                                    [match.release_id]: e.target.value,
+                                  }))
+                                }
+                                className="mt-0.5 w-full rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {isUnpriced && (
                       <div className="flex flex-wrap items-end gap-2 border-t border-ink/[0.1] pt-2.5 pl-6">

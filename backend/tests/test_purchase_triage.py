@@ -2286,3 +2286,454 @@ def test_preorder_arrive_carryover_and_orphan_cleanup(tmp_path: Path) -> None:
             ).status_code
             == 400
         )
+
+
+def test_zero_candidate_metadata_extraction_and_detected_summary(tmp_path: Path) -> None:
+    png_url = _make_png_data_url()
+    pdf_bytes, pdf_url = _make_pdf_data_url()
+    captured_schemas: list[str] = []
+
+    def meta_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        schema_name = body["response_format"]["json_schema"]["name"]
+        captured_schemas.append(schema_name)
+        assert schema_name == "receipt_metadata_extraction"
+        has_pdf = any(p.get("type") == "file" for p in body["messages"][1]["content"])
+        if has_pdf:
+            reply = {
+                "receipts": [
+                    {
+                        "source_file_index": 1,
+                        "purchase_date": "2026/05/12",
+                        "retailer_detected": "PayPal *DiscStore",
+                        "order_number": "PP-8842",
+                        "currency": "usd",
+                        "item_price": None,
+                        "shipping_cost": None,
+                        "tax_amount": None,
+                        "order_total": 48.5,
+                        "evidence": "Payment to DiscStore $48.50",
+                    }
+                ]
+            }
+            usage = {
+                "prompt_tokens": 220,
+                "completion_tokens": 45,
+                "total_tokens": 265,
+                "cost": 0.00003,
+            }
+        else:
+            reply = {
+                "receipts": [
+                    {
+                        "source_file_index": 1,
+                        "purchase_date": "2026-08-03",
+                        "retailer_detected": "Google Pay *TowerJP",
+                        "order_number": "GP-1234",
+                        "currency": "JPY",
+                        "item_price": 5500.0,
+                        "shipping_cost": 1200.0,
+                        "tax_amount": 0.0,
+                        "order_total": 6700.0,
+                        "evidence": "TowerJP ¥6700",
+                    }
+                ]
+            }
+            usage = {
+                "prompt_tokens": 180,
+                "completion_tokens": 35,
+                "total_tokens": 215,
+                "cost": 0.00002,
+            }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": usage,
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(meta_handler))
+    with _build_client(tmp_path / "zero_cand", llm_client=llm) as client:
+        store: VinylStore = client.app.state.store
+        # Give release 201 a purchase date so missing_dates scope has 0 candidates
+        store.upsert_purchase(
+            201,
+            price_usd=57.3,
+            retailer="Xianyu",
+            purchase_date="2026-06-06",
+            currency="CNY",
+            original_amount=399.0,
+        )
+
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "scope": "missing_dates",
+                "images": [
+                    {"filename": "gpay.png", "image_data_url": png_url},
+                    {"filename": "paypal.pdf", "image_data_url": pdf_url},
+                ],
+            },
+        )
+        assert enq.status_code == 202
+        state = _wait_for_queue_idle(client)
+        assert captured_schemas == ["receipt_metadata_extraction", "receipt_metadata_extraction"]
+        assert state["usage"]["total_tokens"] == 480
+        assert state["usage"]["cost_usd"] == pytest.approx(0.00005, abs=1e-8)
+
+        by_name = {it["filename"]: it for it in state["items"]}
+        assert by_name["gpay.png"]["status"] == "done"
+        assert by_name["gpay.png"]["detected_summary"] == {
+            "purchase_date": "2026-08-03",
+            "order_number": "GP-1234",
+            "retailer_detected": "Google Pay *TowerJP",
+            "currency": "JPY",
+            "item_price": 5500.0,
+            "shipping_cost": 1200.0,
+            "tax_amount": 0.0,
+            "order_total": 6700.0,
+            "evidence": "TowerJP ¥6700",
+        }
+        assert by_name["paypal.pdf"]["detected_summary"] == {
+            "purchase_date": "2026-05-12",
+            "order_number": "PP-8842",
+            "retailer_detected": "PayPal *DiscStore",
+            "currency": "USD",
+            "item_price": None,
+            "shipping_cost": None,
+            "tax_amount": None,
+            "order_total": 48.5,
+            "evidence": "Payment to DiscStore $48.50",
+        }
+        # Manual link using detected_summary pre-fills triage match cleanly
+        rc_id = by_name["paypal.pdf"]["receipt_id"]
+        summary = by_name["paypal.pdf"]["detected_summary"]
+        linked = client.post(
+            "/api/purchases/triage/queue/matches",
+            json={
+                "release_id": 202,
+                "receipt_id": rc_id,
+                **summary,
+            },
+        )
+        assert linked.status_code == 201
+        match = next(m for m in linked.json()["matches"] if m["release_id"] == 202)
+        assert match["retailer_detected"] == "PayPal *DiscStore"
+        assert match["order_number"] == "PP-8842"
+        assert match["order_total"] == 48.5
+        assert match["suggested_price_usd"] == 48.5
+        assert match["existing_price_usd"] == 30.0
+        assert match["existing_retailer"] == "Amazon"
+        assert client.get(f"/api/receipts/{rc_id}/file").content == pdf_bytes
+
+
+def test_apply_matches_updates_existing_purchase_fields_only_when_sent(tmp_path: Path) -> None:
+    with _build_client(tmp_path / "apply_update", llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+        rc = store.get_or_create_purchase_receipt(
+            sha256="a" * 64,
+            filename="bandcamp.pdf",
+            content_type="application/pdf",
+            file_ext="pdf",
+            local_filename="aaa.pdf",
+            byte_size=12,
+        )
+        store.upsert_purchase(
+            201,
+            price_usd=40.0,
+            retailer="Offline Second Hand",
+            purchase_date="2026-06-01",
+            currency="USD",
+            original_amount=40.0,
+            notes="Original note",
+        )
+        store.create_manual_triage_match(
+            201,
+            int(rc["id"]),
+            purchase_date="2026-06-05",
+            retailer_detected="Bandcamp",
+            currency="USD",
+            order_total=46.5,
+        )
+
+        # Verify list_triage_matches exposes existing_* and suggested_price_usd for priced match
+        listed = client.get("/api/purchases/triage/queue").json()["matches"]
+        m201 = next(m for m in listed if m["release_id"] == 201)
+        assert m201["has_purchase"] is True
+        assert m201["existing_price_usd"] == 40.0
+        assert m201["existing_retailer"] == "Offline Second Hand"
+        assert m201["suggested_price_usd"] == 46.5
+
+        # 1. Apply date only -> preserves existing price, retailer, and notes
+        res_date_only = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={"items": [{"release_id": 201, "purchase_date": "2026-06-04"}]},
+        )
+        assert res_date_only.status_code == 200
+        p_after_1 = store.get_purchase(201)
+        assert p_after_1["purchase_date"] == "2026-06-04"
+        assert p_after_1["price_usd"] == 40.0
+        assert p_after_1["retailer"] == "Offline Second Hand"
+        assert p_after_1["notes"] == "Original note"
+
+        # 2. Apply explicit price_usd & retailer -> updates both while preserving notes
+        res_full = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={
+                "items": [
+                    {
+                        "release_id": 201,
+                        "purchase_date": "2026-06-05",
+                        "price_usd": 46.5,
+                        "retailer": "Bandcamp",
+                    }
+                ]
+            },
+        )
+        assert res_full.status_code == 200
+        p_after_2 = store.get_purchase(201)
+        assert p_after_2["purchase_date"] == "2026-06-05"
+        assert p_after_2["price_usd"] == 46.5
+        assert p_after_2["original_amount"] == 46.5
+        assert p_after_2["retailer"] == "Bandcamp"
+        assert p_after_2["notes"] == "Original note"
+
+        # 3. Non-USD currency keeps original_amount when USD override changes
+        store.upsert_purchase(
+            202,
+            price_usd=50.0,
+            retailer="CDJapan",
+            purchase_date="2026-01-10",
+            currency="JPY",
+            original_amount=7000.0,
+            notes="JP copy",
+        )
+        res_jpy = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={
+                "items": [{"release_id": 202, "purchase_date": "2026-01-10", "price_usd": 52.25}]
+            },
+        )
+        assert res_jpy.status_code == 200
+        p202 = store.get_purchase(202)
+        assert p202["price_usd"] == 52.25
+        assert p202["currency"] == "JPY"
+        assert p202["original_amount"] == 7000.0
+        assert p202["retailer"] == "CDJapan"
+
+
+def test_direct_release_receipt_attach_ai_fallback_and_no_receipt_clear(tmp_path: Path) -> None:
+    pdf_bytes, pdf_url = _make_pdf_data_url()
+    png_url = _make_png_data_url()
+    mode = {"fail": False}
+
+    def attach_handler(request: httpx.Request) -> httpx.Response:
+        if mode["fail"]:
+            return httpx.Response(502, json={"error": {"message": "upstream boom"}})
+        reply = {
+            "receipts": [
+                {
+                    "source_file_index": 1,
+                    "purchase_date": "2026-11-02",
+                    "retailer_detected": "Laced Records",
+                    "order_number": "LR-901",
+                    "currency": "JPY",
+                    "item_price": 6000.0,
+                    "shipping_cost": 1000.0,
+                    "tax_amount": 0.0,
+                    "order_total": 7000.0,
+                    "evidence": "Order #LR-901 ¥7000",
+                }
+            ]
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 150,
+                    "completion_tokens": 40,
+                    "total_tokens": 190,
+                    "cost": 0.00002,
+                },
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(attach_handler))
+    with _build_client(tmp_path / "direct_attach", llm_client=llm) as client:
+        store: VinylStore = client.app.state.store
+        store.upsert_purchase(
+            201,
+            price_usd=57.3,
+            retailer="Xianyu",
+            purchase_date=None,
+            currency="CNY",
+            original_amount=399.0,
+            no_receipt=True,
+        )
+
+        # 404 on unknown release
+        assert (
+            client.post(
+                "/api/collection/999999/receipts",
+                json={"filename": "r.pdf", "image_data_url": pdf_url, "extract_ai": False},
+            ).status_code
+            == 404
+        )
+
+        # 1. extract_ai=True happy path clears no_receipt and never touches triage_queue_items
+        res_ai = client.post(
+            "/api/collection/201/receipts",
+            json={
+                "filename": "laced.pdf",
+                "image_data_url": pdf_url,
+                "extract_ai": True,
+                "order_number": "OVERRIDE-1",
+            },
+        )
+        assert res_ai.status_code == 201
+        body_ai = res_ai.json()
+        assert body_ai["ai_extracted"] is True
+        assert body_ai["usage"]["total_tokens"] == 190
+        assert body_ai["receipt"]["retailer_detected"] == "Laced Records"
+        assert body_ai["receipt"]["order_number"] == "OVERRIDE-1"
+        assert body_ai["receipt"]["purchase_date"] == "2026-11-02"
+        assert body_ai["suggested_price_usd"] == pytest.approx(7000.0 * 0.0068, abs=1e-6)
+        assert store.get_purchase(201)["no_receipt"] == 0
+        assert store.list_triage_queue_items() == []
+        assert client.get(body_ai["receipt"]["file_url"]).content == pdf_bytes
+
+        # 2. LLMError falls back cleanly without failing upload
+        mode["fail"] = True
+        res_fallback = client.post(
+            "/api/collection/202/receipts",
+            json={"filename": "fallback.png", "image_data_url": png_url, "extract_ai": True},
+        )
+        assert res_fallback.status_code == 201
+        body_fb = res_fallback.json()
+        assert body_fb["ai_extracted"] is False
+        assert body_fb["usage"] is None
+        assert body_fb["receipt"]["filename"] == "fallback.png"
+
+        # 3. extract_ai=False skips LLM completely and uses explicit values
+        res_manual = client.post(
+            "/api/collection/202/receipts",
+            json={
+                "filename": "manual.png",
+                "image_data_url": png_url,
+                "extract_ai": False,
+                "purchase_date": "2026-04-04",
+                "retailer_detected": "Bandcamp",
+                "currency": "USD",
+                "order_total": 33.5,
+            },
+        )
+        assert res_manual.status_code == 201
+        body_manual = res_manual.json()
+        assert body_manual["ai_extracted"] is False
+        assert body_manual["suggested_price_usd"] == 33.5
+        assert body_manual["receipt"]["retailer_detected"] == "Bandcamp"
+        assert body_manual["receipt"]["purchase_date"] == "2026-04-04"
+
+
+def test_preorder_queue_items_auto_prune_after_apply_and_dismiss(tmp_path: Path) -> None:
+    pdf_a_bytes = b"%PDF-1.4\n%keep-preorder\n"
+    pdf_b_bytes = b"%PDF-1.4\n%drop-preorder\n"
+    pdf_a_url = f"data:application/pdf;base64,{base64.b64encode(pdf_a_bytes).decode('ascii')}"
+    pdf_b_url = f"data:application/pdf;base64,{base64.b64encode(pdf_b_bytes).decode('ascii')}"
+
+    def po_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        raw_parts = json.dumps(body["messages"][1]["content"])
+        if "keep.pdf" in raw_parts:
+            reply = {
+                "items": [
+                    {
+                        "title": "Keep Vinyl PO",
+                        "retailer": "Mondo",
+                        "order_date": "2026-12-01",
+                        "expected_ship_date": "2027-Q2",
+                        "order_number": "M-1",
+                        "currency": "USD",
+                        "item_price": 40.0,
+                        "shipping_cost": 5.0,
+                        "tax_amount": 0.0,
+                        "order_total": 45.0,
+                        "confidence": "high",
+                        "evidence": "Keep",
+                        "source_file_index": 1,
+                    }
+                ]
+            }
+        else:
+            reply = {
+                "items": [
+                    {
+                        "title": "Dismiss Vinyl PO",
+                        "retailer": "Bandcamp",
+                        "order_date": "2026-12-02",
+                        "expected_ship_date": "2027-Q3",
+                        "order_number": "B-2",
+                        "currency": "USD",
+                        "item_price": 30.0,
+                        "shipping_cost": 0.0,
+                        "tax_amount": 0.0,
+                        "order_total": 30.0,
+                        "confidence": "medium",
+                        "evidence": "Dismiss",
+                        "source_file_index": 1,
+                    }
+                ]
+            }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(po_handler))
+    with _build_client(tmp_path / "prune_po", llm_client=llm) as client:
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "scope": "new_preorders",
+                "images": [
+                    {"filename": "keep.pdf", "image_data_url": pdf_a_url},
+                    {"filename": "drop.pdf", "image_data_url": pdf_b_url},
+                ],
+            },
+        )
+        assert enq.status_code == 202
+        state = _wait_for_queue_idle(client)
+        assert len(state["items"]) == 2
+        by_title = {d["title"]: d for d in state["preorder_drafts"]}
+        keep_draft = by_title["Keep Vinyl PO"]
+        drop_draft = by_title["Dismiss Vinyl PO"]
+
+        # Apply keep_draft -> keep.pdf queue pill auto-pruned, file survives in preorders
+        applied = client.post(
+            "/api/purchases/triage/queue/preorders/apply",
+            json={"items": [{"draft_id": keep_draft["id"]}]},
+        )
+        assert applied.status_code == 200
+        assert [it["filename"] for it in applied.json()["items"]] == ["drop.pdf"]
+        receipts_dir = tmp_path / "prune_po" / "receipts"
+        assert len(list(receipts_dir.iterdir())) == 2
+        assert client.get(f"/api/receipts/{keep_draft['receipt_id']}/file").content == pdf_a_bytes
+
+        # Dismiss drop_draft -> drop.pdf queue pill auto-pruned AND orphan file removed from disk
+        assert (
+            client.delete(f"/api/purchases/triage/queue/preorders/{drop_draft['id']}").status_code
+            == 204
+        )
+        after = client.get("/api/purchases/triage/queue").json()
+        assert after["items"] == []
+        assert after["preorder_drafts"] == []
+        assert len(list(receipts_dir.iterdir())) == 1
+        assert client.get(f"/api/receipts/{keep_draft['receipt_id']}/file").content == pdf_a_bytes

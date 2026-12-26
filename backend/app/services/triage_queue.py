@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from app.services.purchase_triage import (
     decode_receipt_data_url_bytes,
     extract_preorders_from_screenshots,
     extract_purchase_dates_from_screenshots,
+    extract_receipt_metadata_from_attachments,
     normalize_iso_date,
 )
 
@@ -53,6 +55,64 @@ def _split_float(value: float | None, count: int) -> list[float | None]:
         return [None] * max(0, count)
     share = float(value) / count
     return [share for _ in range(count)]
+
+
+def _has_summary_values(summary: dict[str, Any] | None) -> bool:
+    if not isinstance(summary, dict):
+        return False
+    return any(
+        summary.get(key) not in (None, "")
+        for key in (
+            "purchase_date",
+            "order_number",
+            "retailer_detected",
+            "currency",
+            "item_price",
+            "shipping_cost",
+            "tax_amount",
+            "order_total",
+            "evidence",
+        )
+    )
+
+
+def _summary_from_order(entry: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "purchase_date": entry.get("purchase_date"),
+        "order_number": entry.get("order_number"),
+        "retailer_detected": entry.get("retailer_detected"),
+        "currency": entry.get("currency"),
+        "item_price": entry.get("item_price"),
+        "shipping_cost": entry.get("shipping_cost"),
+        "tax_amount": entry.get("tax_amount"),
+        "order_total": entry.get("order_total"),
+        "evidence": str(entry.get("evidence") or "")[:80],
+    }
+
+
+def _parse_detected_summary(raw_json: Any) -> dict[str, Any] | None:
+    if not raw_json or not isinstance(raw_json, str):
+        return None
+    try:
+        parsed = json.loads(raw_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    summary = parsed.get("receipt_summary")
+    if not _has_summary_values(summary):
+        return None
+    return {
+        "purchase_date": summary.get("purchase_date"),
+        "order_number": summary.get("order_number"),
+        "retailer_detected": summary.get("retailer_detected"),
+        "currency": summary.get("currency"),
+        "item_price": summary.get("item_price"),
+        "shipping_cost": summary.get("shipping_cost"),
+        "tax_amount": summary.get("tax_amount"),
+        "order_total": summary.get("order_total"),
+        "evidence": str(summary.get("evidence") or ""),
+    }
 
 
 def _read_file_as_data_url(path_str: str | None, content_type_hint: str | None = None) -> str:
@@ -187,14 +247,31 @@ class TriageQueueService:
                 raise ValueError(f"Invalid purchase date for release {release_id}: {raw_date!r}")
             purchase = self.store.get_purchase(release_id)
             if purchase:
+                new_price_usd = float(purchase["price_usd"])
+                existing_currency = str(purchase.get("currency") or "USD")
+                new_original = purchase.get("original_amount")
+                if entry.get("price_usd") is not None:
+                    new_price_usd = round(float(entry["price_usd"]), 2)
+                    if new_price_usd < 0:
+                        raise ValueError(
+                            f"Invalid price_usd for release {release_id}: {new_price_usd}"
+                        )
+                    if existing_currency.upper() == "USD":
+                        new_original = new_price_usd
+                new_retailer = str(purchase["retailer"])
+                if entry.get("retailer") is not None and str(entry["retailer"]).strip():
+                    new_retailer = str(entry["retailer"]).strip()
+                new_notes = purchase.get("notes")
+                if "notes" in entry and entry["notes"] is not None:
+                    new_notes = str(entry["notes"]).strip() or None
                 self.store.upsert_purchase(
                     release_id,
-                    price_usd=float(purchase["price_usd"]),
-                    retailer=str(purchase["retailer"]),
+                    price_usd=new_price_usd,
+                    retailer=new_retailer,
                     purchase_date=norm_date,
-                    currency=str(purchase.get("currency") or "USD"),
-                    original_amount=purchase.get("original_amount"),
-                    notes=purchase.get("notes"),
+                    currency=existing_currency,
+                    original_amount=new_original,
+                    notes=new_notes,
                 )
                 continue
 
@@ -334,12 +411,17 @@ class TriageQueueService:
                 notes=_pick("notes"),
             )
             self.store.delete_triage_preorder_draft(draft_id)
+        for orphan_filename in self.store.prune_completed_preorder_queue_items():
+            safe_unlink_in_dir(self.receipts_dir, orphan_filename)
         return self.get_state()
 
     def dismiss_preorder_draft(self, draft_id: int) -> bool:
         deleted, orphan_filename = self.store.delete_triage_preorder_draft(draft_id)
         if orphan_filename:
             safe_unlink_in_dir(self.receipts_dir, orphan_filename)
+        if deleted:
+            for extra_orphan in self.store.prune_completed_preorder_queue_items():
+                safe_unlink_in_dir(self.receipts_dir, extra_orphan)
         return deleted
 
     def promote_unmatched_to_preorder_draft(self, unmatched_id: int) -> dict[str, Any]:
@@ -439,6 +521,34 @@ class TriageQueueService:
             return
 
         candidates = build_triage_candidates(self.store, scope=batch_scope)
+        if not candidates:
+            try:
+                result = await extract_receipt_metadata_from_attachments(
+                    self.llm_client,
+                    payload_attachments,
+                )
+                self._persist_metadata_only_success(loaded_items, result)
+            except asyncio.CancelledError:
+                raise
+            except (LLMError, LLMNotConfiguredError, ValueError) as exc:
+                if len(loaded_items) > 1:
+                    logger.warning(
+                        "Multi-file metadata-only batch (%d items) failed (%s); "
+                        "falling back 1-by-1",
+                        len(loaded_items),
+                        exc,
+                    )
+                    for item, data_url in loaded_items:
+                        await self._process_single_metadata_fallback(item, data_url)
+                else:
+                    item, _url = loaded_items[0]
+                    self.store.fail_triage_item(int(item["id"]), str(exc))
+            except Exception as exc:
+                logger.exception("Unexpected error processing metadata-only triage batch")
+                for item, _url in loaded_items:
+                    self.store.fail_triage_item(int(item["id"]), f"Unexpected error: {exc}"[:240])
+            return
+
         try:
             result = await extract_purchase_dates_from_screenshots(
                 self.llm_client,
@@ -544,6 +654,62 @@ class TriageQueueService:
                 model=model,
             )
 
+    async def _process_single_metadata_fallback(
+        self,
+        item: dict[str, Any],
+        data_url: str,
+    ) -> None:
+        item_id = int(item["id"])
+        try:
+            result = await extract_receipt_metadata_from_attachments(
+                self.llm_client,
+                [(str(item["filename"]), data_url)],
+            )
+            self._persist_metadata_only_success([(item, data_url)], result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.store.fail_triage_item(item_id, str(exc))
+
+    def _persist_metadata_only_success(
+        self,
+        loaded_items: list[tuple[dict[str, Any], str]],
+        result: dict[str, Any],
+    ) -> None:
+        receipts = result.get("receipts") or []
+        usage = result.get("usage") or {}
+        by_idx: dict[int, dict[str, Any]] = {}
+        for entry in receipts:
+            if not isinstance(entry, dict):
+                continue
+            src_idx = int(entry.get("source_file_index") or 1)
+            by_idx[src_idx] = _summary_from_order(entry)
+
+        count = len(loaded_items)
+        prompt_shares = _split_int(usage.get("prompt_tokens"), count)
+        completion_shares = _split_int(usage.get("completion_tokens"), count)
+        total_shares = _split_int(usage.get("total_tokens"), count)
+        cost_shares = _split_float(usage.get("cost_usd"), count)
+        model = usage.get("model") or self.llm_client.default_model
+
+        for pos, (item, _url) in enumerate(loaded_items):
+            summary = by_idx.get(pos + 1)
+            if item.get("receipt_id") is not None and _has_summary_values(summary):
+                self.store.update_receipt_extracted_json(
+                    int(item["receipt_id"]),
+                    {"receipt_summary": summary},
+                )
+            self.store.complete_triage_item(
+                int(item["id"]),
+                match_count=0,
+                unmatched_count=0,
+                prompt_tokens=prompt_shares[pos],
+                completion_tokens=completion_shares[pos],
+                total_tokens=total_shares[pos],
+                cost_usd=cost_shares[pos],
+                model=model,
+            )
+
     async def _process_single_fallback(
         self,
         item: dict[str, Any],
@@ -570,17 +736,42 @@ class TriageQueueService:
     ) -> None:
         matches = result.get("matches") or []
         unmatched = result.get("unmatched") or []
+        receipt_summaries = result.get("receipt_summaries") or {}
         usage = result.get("usage") or {}
         raw_extracted = result.get("raw_extracted")
 
-        if isinstance(raw_extracted, dict):
-            for item, _url in loaded_items:
-                if item.get("receipt_id") is not None:
-                    self.store.update_receipt_extracted_json(int(item["receipt_id"]), raw_extracted)
+        total_loaded = len(loaded_items)
+        fallback_summary_by_idx: dict[int, dict[str, Any]] = {}
+        for entry in (*matches, *unmatched):
+            if not isinstance(entry, dict):
+                continue
+            src_idx = int(entry.get("source_file_index") or 1)
+            if src_idx < 1 or src_idx > total_loaded:
+                src_idx = 1
+            if src_idx not in fallback_summary_by_idx:
+                candidate_summary = _summary_from_order(entry)
+                if _has_summary_values(candidate_summary):
+                    fallback_summary_by_idx[src_idx] = candidate_summary
+
+        for pos, (item, _url) in enumerate(loaded_items, 1):
+            if item.get("receipt_id") is None:
+                continue
+            payload: dict[str, Any] = dict(raw_extracted) if isinstance(raw_extracted, dict) else {}
+            explicit_summary = (
+                receipt_summaries.get(pos) if isinstance(receipt_summaries, dict) else None
+            )
+            chosen_summary = (
+                explicit_summary
+                if _has_summary_values(explicit_summary)
+                else fallback_summary_by_idx.get(pos)
+            )
+            if _has_summary_values(chosen_summary):
+                payload["receipt_summary"] = chosen_summary
+            if payload:
+                self.store.update_receipt_extracted_json(int(item["receipt_id"]), payload)
 
         enriched_matches: list[dict[str, Any]] = []
         match_counts_by_item: dict[int, int] = {}
-        total_loaded = len(loaded_items)
         for match in matches:
             src_idx = int(match.get("source_file_index") or 1)
             if src_idx < 1 or src_idx > total_loaded:
@@ -700,6 +891,7 @@ class TriageQueueService:
                     else None,
                     "model": row.get("model"),
                     "error_message": row.get("error_message"),
+                    "detected_summary": _parse_detected_summary(row.get("extracted_json")),
                     "created_at": str(row["created_at"]),
                     "updated_at": str(row["updated_at"]),
                 }

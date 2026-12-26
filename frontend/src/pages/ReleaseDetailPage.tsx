@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  Loader2,
   Music2,
   Pencil,
   RotateCw,
@@ -14,11 +15,13 @@ import {
   Shuffle,
   Star,
   Trash2,
+  Upload,
   Video,
   X,
 } from "lucide-react";
 import {
   type CSSProperties,
+  type DragEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -182,6 +185,46 @@ function formatReceiptAmount(amount: number, currency: string | null | undefined
   const code = (currency || "USD").toUpperCase();
   if (code === "USD") return formatUsd(amount);
   return `${amount.toFixed(2)} ${code}`;
+}
+
+const MAX_RECEIPT_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_RECEIPT_PDF_BYTES = 15 * 1024 * 1024;
+const ALLOWED_RECEIPT_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function isPdfReceiptFile(file: File): boolean {
+  return file.type === "application/pdf" || (file.name || "").toLowerCase().endsWith(".pdf");
+}
+
+function readReceiptFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        let url = reader.result;
+        if (isPdfReceiptFile(file) && !url.toLowerCase().startsWith("data:application/pdf;")) {
+          const commaIdx = url.indexOf(",");
+          if (commaIdx !== -1) {
+            url = `data:application/pdf;base64,${url.slice(commaIdx + 1)}`;
+          }
+        }
+        resolve(url);
+      } else {
+        reject(new Error("Could not read receipt file"));
+      }
+    };
+    reader.onerror = () => reject(new Error("Could not read receipt file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+interface AttachedReceiptPrompt {
+  receiptId: number;
+  retailer: string | null;
+  priceUsd: number | null;
+  purchaseDate: string | null;
+  currency: string;
+  originalAmount: number | null;
+  orderNumber: string | null;
 }
 
 interface ReleaseDetailPageProps {
@@ -462,6 +505,13 @@ export function ReleaseDetailPage({
   const [rcOrderTotal, setRcOrderTotal] = useState("");
   const [rcOrderNumber, setRcOrderNumber] = useState("");
   const [rcRetailer, setRcRetailer] = useState("");
+  const receiptInputRef = useRef<HTMLInputElement>(null);
+  const [attachingReceipt, setAttachingReceipt] = useState(false);
+  const [autoReadReceiptAi, setAutoReadReceiptAi] = useState(true);
+  const [isReceiptDragging, setIsReceiptDragging] = useState(false);
+  const [attachedReceiptPrompt, setAttachedReceiptPrompt] =
+    useState<AttachedReceiptPrompt | null>(null);
+  const [applyingReceiptPrompt, setApplyingReceiptPrompt] = useState(false);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
 
   // Franchise / series inline editor
@@ -823,6 +873,7 @@ export function ReleaseDetailPage({
     setError(null);
     setEditingSeries(false);
     setEditingReceiptId(null);
+    setAttachedReceiptPrompt(null);
     setConfirmDelete(false);
     setEditionValidationError(null);
     pendingEditionScrollRef.current = false;
@@ -1528,6 +1579,150 @@ export function ReleaseDetailPage({
     } finally {
       setSavingPurchase(false);
     }
+  };
+
+  const handleAttachReceiptFile = async (file: File) => {
+    if (!activeDetail || attachingReceipt) return;
+    const pdf = isPdfReceiptFile(file);
+    if (!ALLOWED_RECEIPT_IMAGE_TYPES.has(file.type) && !pdf) {
+      setError("Unsupported receipt format. Use PNG, JPEG, WebP, or PDF.");
+      return;
+    }
+    const maxBytes = pdf ? MAX_RECEIPT_PDF_BYTES : MAX_RECEIPT_IMAGE_BYTES;
+    if (file.size > maxBytes) {
+      setError(`Receipt file exceeds the ${pdf ? "15" : "10"} MB limit.`);
+      return;
+    }
+    setAttachingReceipt(true);
+    setError(null);
+    try {
+      const dataUrl = await readReceiptFileAsDataUrl(file);
+      const res = await api.attachReleaseReceipt(activeDetail.release_id, {
+        filename: file.name || "receipt",
+        image_data_url: dataUrl,
+        extract_ai: autoReadReceiptAi,
+      });
+      const prevPurchase = activeDetail.purchase;
+      setDetail((prev) => {
+        if (!prev || prev.release_id !== activeDetail.release_id) return prev;
+        const others = (prev.receipts ?? []).filter(
+          (r) => r.receipt_id !== res.receipt.receipt_id,
+        );
+        const nextReceipts = [res.receipt, ...others];
+        return {
+          ...prev,
+          receipts: nextReceipts,
+          receipt_count: nextReceipts.length,
+          purchase: prev.purchase ? { ...prev.purchase, no_receipt: false } : prev.purchase,
+        };
+      });
+      setNoReceipt(false);
+      onChanged();
+
+      const rc = res.receipt;
+      const suggestedUsd = res.suggested_price_usd;
+      const detectedRetailer = (rc.retailer_detected || "").trim() || null;
+      const detectedDate = (rc.purchase_date || "").trim() || null;
+      const priceDiffers =
+        suggestedUsd != null &&
+        (!prevPurchase || Math.abs(prevPurchase.price_usd - suggestedUsd) >= 0.01);
+      const retailerDiffers =
+        Boolean(detectedRetailer) &&
+        (!prevPurchase ||
+          prevPurchase.retailer.trim().toLowerCase() !== detectedRetailer!.toLowerCase());
+      const dateDiffers =
+        Boolean(detectedDate) &&
+        (!prevPurchase || (prevPurchase.purchase_date || "").trim() !== detectedDate);
+
+      if (priceDiffers || retailerDiffers || dateDiffers) {
+        const rawCur = (rc.currency || prevPurchase?.currency || "USD").toUpperCase();
+        const rawAmt = rc.order_total ?? rc.item_price ?? suggestedUsd;
+        setAttachedReceiptPrompt({
+          receiptId: rc.receipt_id,
+          retailer: detectedRetailer,
+          priceUsd: suggestedUsd,
+          purchaseDate: detectedDate,
+          currency: rawCur,
+          originalAmount: rawAmt ?? null,
+          orderNumber: rc.order_number ?? null,
+        });
+      } else {
+        setAttachedReceiptPrompt(null);
+      }
+      showToast(res.ai_extracted ? "Receipt attached & read" : "Receipt attached");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to attach receipt");
+    } finally {
+      setAttachingReceipt(false);
+      if (receiptInputRef.current) {
+        receiptInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleApplyAttachedPrompt = async () => {
+    if (!activeDetail || !attachedReceiptPrompt) return;
+    const prev = activeDetail.purchase;
+    const effectivePrice = attachedReceiptPrompt.priceUsd ?? prev?.price_usd ?? null;
+    const effectiveRetailer =
+      attachedReceiptPrompt.retailer ?? (prev?.retailer || "").trim() ?? null;
+    const effectiveDate = attachedReceiptPrompt.purchaseDate ?? prev?.purchase_date ?? null;
+    if (effectivePrice === null || !effectiveRetailer) {
+      if (effectiveRetailer) setRetailer(effectiveRetailer);
+      if (effectiveDate) setPurchaseDate(effectiveDate);
+      if (effectivePrice !== null) setPaidUsd(effectivePrice.toFixed(2));
+      setAttachedReceiptPrompt(null);
+      showToast("Pre-filled purchase form — enter price to save");
+      return;
+    }
+    setApplyingReceiptPrompt(true);
+    setError(null);
+    try {
+      const currency = attachedReceiptPrompt.priceUsd != null
+        ? attachedReceiptPrompt.currency
+        : prev?.currency || "USD";
+      const origAmt =
+        attachedReceiptPrompt.priceUsd != null
+          ? (attachedReceiptPrompt.originalAmount ?? effectivePrice)
+          : (prev?.original_amount ?? effectivePrice);
+      const saved = await api.upsertPurchase(activeDetail.release_id, {
+        price_usd: effectivePrice,
+        retailer: effectiveRetailer,
+        purchase_date: effectiveDate,
+        currency,
+        original_amount: origAmt,
+        notes:
+          prev?.notes ??
+          (attachedReceiptPrompt.orderNumber
+            ? `Order #${attachedReceiptPrompt.orderNumber}`
+            : null),
+        no_receipt: false,
+      });
+      setDetail((cur) =>
+        cur && cur.release_id === activeDetail.release_id ? { ...cur, purchase: saved } : cur,
+      );
+      setPaidUsd(String(saved.price_usd));
+      setRetailer(saved.retailer);
+      setPurchaseDate(saved.purchase_date ?? "");
+      setPurchaseCurrency(saved.currency);
+      setOrigAmount(saved.original_amount ?? null);
+      setPurchaseNotes(saved.notes ?? "");
+      setNoReceipt(false);
+      setAttachedReceiptPrompt(null);
+      onChanged();
+      showToast("Purchase ledger updated");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to apply receipt details");
+    } finally {
+      setApplyingReceiptPrompt(false);
+    }
+  };
+
+  const handleReceiptDrop = (e: DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    setIsReceiptDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) void handleAttachReceiptFile(file);
   };
 
   const handleClearPurchase = async () => {
@@ -3154,11 +3349,119 @@ export function ReleaseDetailPage({
                       </form>
                     </section>
 
-                    {(activeDetail.receipts ?? []).length > 0 && (
-                      <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
-                        <h2 className="mb-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                    <section
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsReceiptDragging(true);
+                      }}
+                      onDragLeave={() => setIsReceiptDragging(false)}
+                      onDrop={handleReceiptDrop}
+                      className={`space-y-3 border-t border-[rgba(246,241,232,0.12)] pt-6 ${
+                        isReceiptDragging ? "rounded-[3px] ring-1 ring-[#d6a054]" : ""
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
                           Archived Receipts &amp; Order Details ({(activeDetail.receipts ?? []).length})
                         </h2>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[10px] text-[#a39686]">
+                            <input
+                              type="checkbox"
+                              checked={autoReadReceiptAi}
+                              onChange={(e) => setAutoReadReceiptAi(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded-[2px] border-[rgba(242,236,225,0.25)] bg-[#15120f] accent-[#d6a054]"
+                            />
+                            Auto-read with AI
+                          </label>
+                          <input
+                            ref={receiptInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
+                            aria-label="Attach receipt file"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleAttachReceiptFile(file);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={attachingReceipt}
+                            onClick={() => receiptInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#d6a054] transition hover:bg-[#d6a054]/25 disabled:opacity-50"
+                          >
+                            {attachingReceipt ? (
+                              <>
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                Attaching...
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="h-3 w-3" />
+                                + Attach Receipt
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {attachedReceiptPrompt && (
+                        <div
+                          data-testid="receipt-detected-banner"
+                          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[2px] border border-[#d6a054]/35 border-l-2 border-l-[#d6a054] bg-[#1d1915] px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 text-[rgba(246,241,232,0.88)]">
+                            <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#d6a054]">
+                              Receipt detected:{" "}
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums">
+                              {[
+                                attachedReceiptPrompt.retailer,
+                                attachedReceiptPrompt.priceUsd != null
+                                  ? formatUsd(attachedReceiptPrompt.priceUsd)
+                                  : null,
+                                attachedReceiptPrompt.purchaseDate,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={applyingReceiptPrompt}
+                              onClick={() => void handleApplyAttachedPrompt()}
+                              className="inline-flex items-center gap-1 rounded-[2px] bg-[#d6a054] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#161310] transition hover:brightness-110 disabled:opacity-50"
+                            >
+                              {applyingReceiptPrompt ? "Applying..." : "Apply to Purchase Ledger"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={applyingReceiptPrompt}
+                              onClick={() => setAttachedReceiptPrompt(null)}
+                              className="rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-1 font-mono text-[10px] uppercase text-[#a39686] hover:text-[#f2ece1]"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {(activeDetail.receipts ?? []).length === 0 ? (
+                        <div className="rounded-[3px] border border-dashed border-[rgba(242,236,225,0.18)] bg-[#1d1915]/60 px-4 py-5 text-center text-xs text-[#a39686]">
+                          Drop a receipt image or PDF here, or click{" "}
+                          <button
+                            type="button"
+                            disabled={attachingReceipt}
+                            onClick={() => receiptInputRef.current?.click()}
+                            className="font-medium text-[#d6a054] hover:underline"
+                          >
+                            + Attach Receipt
+                          </button>{" "}
+                          to archive it directly with this release.
+                        </div>
+                      ) : (
                         <div className="space-y-2.5">
                           {(activeDetail.receipts ?? []).map((receipt) => {
                             const isPdf = receipt.content_type === "application/pdf";
@@ -3532,8 +3835,8 @@ export function ReleaseDetailPage({
                             );
                           })}
                         </div>
-                      </section>
-                    )}
+                      )}
+                    </section>
 
                     <section
                       id="edition-editor-section"

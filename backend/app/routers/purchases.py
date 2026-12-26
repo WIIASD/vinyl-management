@@ -152,7 +152,7 @@ async def apply_triage_matches(
 ) -> TriageQueueStateResponse:
     try:
         state = request.app.state.triage_queue.apply_matches(
-            [item.model_dump() for item in payload.items]
+            [item.model_dump(exclude_unset=True) for item in payload.items]
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
