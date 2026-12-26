@@ -292,98 +292,10 @@ export function CoverPickerModal({
             </div>
           </div>
 
-          {/* Search bar */}
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search iTunes, Deezer & vinyl stores..."
-                className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading || !query.trim()}
-              className="rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
-            >
-              {loading ? "Searching..." : "Search"}
-            </button>
-          </form>
-
-          {/* Candidates grid */}
-          <div>
-            <div className="mb-2.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-              <span>Digital &amp; Master Candidates</span>
-              {data && <span>{data.candidates.length} found</span>}
-            </div>
-            {loading ? (
-              <div className="py-12 text-center text-xs text-muted">
-                Searching iTunes, Deezer, vinyl stores, and Discogs Master...
-              </div>
-            ) : !data || data.candidates.length === 0 ? (
-              <div className="rounded-[2px] border border-dashed border-ink/[0.18] py-10 text-center text-xs text-dim">
-                No candidates found. Try refining the search query above or paste a direct image URL below.
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                {data.candidates.map((cand) => {
-                  const busy = applying === cand.source_url;
-                  const pct = Math.round(cand.score * 100);
-                  return (
-                    <button
-                      key={cand.source_url}
-                      type="button"
-                      disabled={applying !== null}
-                      onClick={() => handleApplyCandidate(cand)}
-                      className="group flex flex-col overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2 text-left transition hover:border-accent/60 disabled:opacity-60"
-                    >
-                      <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
-                        <CoverArt
-                          src={cand.preview_url}
-                          title={cand.title}
-                          className="h-full w-full"
-                        />
-                        <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
-                          {sourceLabel(cand.source, cand.storefront)}
-                        </span>
-                        <span
-                          className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
-                            pct >= 72
-                              ? "bg-gain text-canvas"
-                              : "bg-[#241f1a]/95 text-ink"
-                          }`}
-                        >
-                          {pct}%
-                        </span>
-                      </div>
-                      <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
-                        {cand.title}
-                      </div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
-                        {cand.artist || "—"}
-                      </div>
-                      <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-dim">
-                        <span>
-                          {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
-                        </span>
-                        <span className="font-semibold uppercase tracking-[0.04em] text-accent">
-                          {busy ? "Saving..." : "Use"}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Custom URL */}
+          {/* Custom URL & Local Upload */}
           <form
             onSubmit={handleApplyCustomUrl}
-            className="space-y-2 border-t border-ink/[0.1] pt-4"
+            className="space-y-2 border-b border-ink/[0.1] pb-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-xs font-medium text-ink">
@@ -441,6 +353,94 @@ export function CoverPickerModal({
               </button>
             </div>
           </form>
+
+          {/* Search bar */}
+          <form onSubmit={handleSearch} className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search iTunes, Deezer & vinyl stores..."
+                className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading || !query.trim()}
+              className="rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
+            >
+              {loading ? "Searching..." : "Search"}
+            </button>
+          </form>
+
+          {/* Candidates grid */}
+          <div>
+            <div className="mb-2.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+              <span>Digital &amp; Master Candidates</span>
+              {data && <span>{data.candidates.length} found</span>}
+            </div>
+            {loading ? (
+              <div className="py-12 text-center text-xs text-muted">
+                Searching iTunes, Deezer, vinyl stores, and Discogs Master...
+              </div>
+            ) : !data || data.candidates.length === 0 ? (
+              <div className="rounded-[2px] border border-dashed border-ink/[0.18] py-10 text-center text-xs text-dim">
+                No candidates found. Try refining the search query above or upload an image / paste a direct image URL above.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                {data.candidates.map((cand) => {
+                  const busy = applying === cand.source_url;
+                  const pct = Math.round(cand.score * 100);
+                  return (
+                    <button
+                      key={cand.source_url}
+                      type="button"
+                      disabled={applying !== null}
+                      onClick={() => handleApplyCandidate(cand)}
+                      className="group flex flex-col overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2 text-left transition hover:border-accent/60 disabled:opacity-60"
+                    >
+                      <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
+                        <CoverArt
+                          src={cand.preview_url}
+                          title={cand.title}
+                          className="h-full w-full"
+                        />
+                        <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
+                          {sourceLabel(cand.source, cand.storefront)}
+                        </span>
+                        <span
+                          className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
+                            pct >= 72
+                              ? "bg-gain text-canvas"
+                              : "bg-[#241f1a]/95 text-ink"
+                          }`}
+                        >
+                          {pct}%
+                        </span>
+                      </div>
+                      <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
+                        {cand.title}
+                      </div>
+                      <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
+                        {cand.artist || "—"}
+                      </div>
+                      <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-dim">
+                        <span>
+                          {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
+                        </span>
+                        <span className="font-semibold uppercase tracking-[0.04em] text-accent">
+                          {busy ? "Saving..." : "Use"}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

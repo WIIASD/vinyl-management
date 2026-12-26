@@ -147,8 +147,12 @@ describe("CoverPickerModal", () => {
     expect(googleLink.getAttribute("href")).toContain("google.com/search?tbm=isch");
     expect(googleLink.getAttribute("href")).toContain("vinyl");
 
-    // Custom search
+    // Custom search (placed below Custom URL & Upload for quick access)
     const searchInput = screen.getByPlaceholderText("Search iTunes, Deezer & vinyl stores...");
+    const customUrlInput = screen.getByPlaceholderText("https://... (JPEG, PNG, or WebP, max 10 MB)");
+    expect(
+      customUrlInput.compareDocumentPosition(searchInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     await user.clear(searchInput);
     await user.type(searchInput, "Aria Animation");
     await user.click(screen.getByRole("button", { name: "Search" }));
