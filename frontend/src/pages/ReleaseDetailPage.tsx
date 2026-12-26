@@ -1964,14 +1964,27 @@ export function ReleaseDetailPage({
                   </div>
                 )}
                 {heroItem && (
-                  <a
-                    href={`https://www.discogs.com/release/${heroItem.release_id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-                  >
-                    Discogs <ExternalLink className="h-3 w-3" />
-                  </a>
+                  <>
+                    <a
+                      href={`https://www.discogs.com/release/${heroItem.release_id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                    >
+                      Discogs <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <a
+                      href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Discogs Sales History"
+                      title="View Discogs sales history"
+                      className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                    >
+                      <span className="hidden sm:inline">Sales </span>History{" "}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </>
                 )}
               </div>
             </div>
@@ -2653,10 +2666,20 @@ export function ReleaseDetailPage({
 
                     {/* Market Price Trend */}
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-5">
-                      <div className="mb-2 flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
+                      <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
                         <span>Market Price Trend</span>
-                        <span>
-                          {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
+                        <span className="flex items-center gap-3">
+                          <span>
+                            {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
+                          </span>
+                          <a
+                            href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[var(--detail-accent)] transition hover:underline"
+                          >
+                            Sales History <ExternalLink className="h-3 w-3" />
+                          </a>
                         </span>
                       </div>
                       {chartData.length >= 2 ? (

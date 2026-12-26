@@ -162,6 +162,7 @@ export function WantlistDrawer({
 
   const releaseUrl = `https://www.discogs.com/release/${displayReleaseId}`;
   const buyUrl = `https://www.discogs.com/sell/release/${displayReleaseId}?sort=price%2Casc&ev=rb`;
+  const historyUrl = `https://www.discogs.com/sell/history/${displayReleaseId}`;
 
   return (
     <div
@@ -289,6 +290,14 @@ export function WantlistDrawer({
                     >
                       Discogs <ExternalLink className="h-3 w-3" />
                     </a>
+                    <a
+                      href={historyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:underline"
+                    >
+                      Sales History <ExternalLink className="h-3 w-3" />
+                    </a>
                   </div>
                 </div>
               </div>
@@ -338,10 +347,20 @@ export function WantlistDrawer({
 
               {/* Price History */}
               <section className="border-b border-ink/[0.1] pb-5">
-                <div className="mb-3 flex items-baseline justify-between">
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                   <h3 className="font-serif text-base font-medium text-ink">Price Events</h3>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
-                    {chartData.length} recorded change{chartData.length === 1 ? "" : "s"}
+                  <span className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    <span>
+                      {chartData.length} recorded change{chartData.length === 1 ? "" : "s"}
+                    </span>
+                    <a
+                      href={historyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:underline"
+                    >
+                      Sales History <ExternalLink className="h-3 w-3" />
+                    </a>
                   </span>
                 </div>
                 {chartData.length >= 2 ? (

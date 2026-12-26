@@ -460,6 +460,44 @@ describe("WantlistPage", () => {
     expect(heroLink).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("renders direct Discogs sales history links in WantlistDrawer hero metadata and Price Events header", async () => {
+    const detail: WantlistDetail = { ...ITEMS[0], price_events: [], alerts: [] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/wantlist/101") {
+          return new Response(JSON.stringify(detail), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={vi.fn()}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByText("Grail Soundtrack", { selector: "h3" }));
+    expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
+
+    const expectedHref = "https://www.discogs.com/sell/history/101";
+    const historyLinks = screen.getAllByRole("link", { name: /^Sales History$/i });
+    expect(historyLinks).toHaveLength(2);
+    for (const link of historyLinks) {
+      expect(link).toHaveAttribute("href", expectedHref);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    expect(screen.getByText("Price Events").closest("section")).toContainElement(historyLinks[1]);
+  });
+
   it("collapses and expands mobile search inline while preserving and clearing query", async () => {
     const user = userEvent.setup();
     render(

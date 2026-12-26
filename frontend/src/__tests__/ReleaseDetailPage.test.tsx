@@ -3118,4 +3118,46 @@ describe("ReleaseDetailPage", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("renders direct Discogs sales history links in top action bar and Market Price Trend header", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/collection/500") {
+          return new Response(JSON.stringify(DETAIL), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+
+    const expectedHref = "https://www.discogs.com/sell/history/500";
+    const topBarLink = screen.getByRole("link", { name: "Discogs Sales History" });
+    expect(topBarLink).toHaveAttribute("href", expectedHref);
+    expect(topBarLink).toHaveAttribute("target", "_blank");
+    expect(topBarLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    const trendSection = screen.getByText("Market Price Trend").closest("section");
+    expect(trendSection).not.toBeNull();
+    const trendLink = within(trendSection!).getByRole("link", { name: /^Sales History$/i });
+    expect(trendLink).toHaveAttribute("href", expectedHref);
+    expect(trendLink).toHaveAttribute("target", "_blank");
+    expect(trendLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
 });
