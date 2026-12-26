@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Link2, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { Check, ExternalLink, Link2, RotateCcw, Search, Sparkles, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -20,8 +20,11 @@ function sourceLabel(source: string, storefront?: string | null): string {
   if (source === "shopify") return storefront || "Vinyl Store";
   if (source === "discogs_master") return storefront === "SIBLING" ? "Discogs Sibling" : "Discogs Master";
   if (source === "custom_url") return "Custom URL";
+  if (source === "custom_upload") return "Local Upload";
   return "Discogs";
 }
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 function issueLabel(issue: string, w: number | null, h: number | null): string {
   if (issue === "no_cover") return "Missing cover";
@@ -42,6 +45,7 @@ export function CoverPickerModal({
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useBodyScrollLock(open);
   const activeOpen = open && Boolean(release);
@@ -132,6 +136,42 @@ export function CoverPickerModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to apply custom cover URL");
+    } finally {
+      setApplying(null);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError("Image exceeds maximum allowed size (10 MB).");
+      return;
+    }
+    setApplying("custom_upload");
+    setError(null);
+    try {
+      const imageDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            resolve(reader.result);
+          } else {
+            reject(new Error("Could not read image file"));
+          }
+        };
+        reader.onerror = () => reject(new Error("Could not read image file"));
+        reader.readAsDataURL(file);
+      });
+      await api.uploadCover(displayRelease.release_id, {
+        image_data_url: imageDataUrl,
+        filename: file.name,
+      });
+      onUpdated();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload cover image");
     } finally {
       setApplying(null);
     }
@@ -350,16 +390,35 @@ export function CoverPickerModal({
                 <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
                 Paste Custom Image URL
               </label>
-              <a
-                href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
-                  `${query.trim() || `${displayRelease.title} ${displayRelease.artists[0] ?? ""}`.trim()} vinyl`,
-                )}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
-              >
-                Google Images <ExternalLink className="h-2.5 w-2.5" />
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  aria-label="Upload cover image"
+                  onChange={handleFileChange}
+                />
+                <button
+                  type="button"
+                  disabled={applying !== null}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent transition hover:bg-accent/20 disabled:opacity-40"
+                >
+                  <Upload className="h-2.5 w-2.5" />
+                  {applying === "custom_upload" ? "Uploading..." : "Upload Image"}
+                </button>
+                <a
+                  href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+                    `${query.trim() || `${displayRelease.title} ${displayRelease.artists[0] ?? ""}`.trim()} vinyl`,
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
+                >
+                  Google Images <ExternalLink className="h-2.5 w-2.5" />
+                </a>
+              </div>
             </div>
             <p className="text-[11px] text-dim">
               Auto-upgrades eBay, Shopify, Amazon &amp; Spotify thumbnails to HD.

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import io
 import json
 import struct
 from pathlib import Path
@@ -7,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.config import Settings
 from app.db import VinylStore
@@ -481,3 +484,150 @@ async def test_shopify_siblings_and_ebay_hd_upgrade_fallback(tmp_path: Path):
         )
         assert ov_fb["source_url"] == "https://i.ebayimg.com/images/g/miss/s-l400.jpg"
         assert ov_fb["width"] == 400
+
+
+def _make_real_image_bytes(fmt: str, width: int = 64, height: int = 48) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), color=(32, 118, 196)).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def test_cover_upload_route_and_validation(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_releases_bulk(
+        [
+            {
+                "instance_id": 1,
+                "release_id": 600,
+                "folder_id": 1,
+                "date_added": "2026-09-01T00:00:00Z",
+                "rating": 5,
+                "title": "Local Upload LP",
+                "artists": ["Studio Band"],
+                "year": 2024,
+                "genres": ["Rock"],
+                "styles": ["Indie Rock"],
+                "labels": [{"name": "Self", "catno": "S-1"}],
+                "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+                "cover_image": "https://i.discogs.com/r/h:300/w:300/old.jpeg",
+                "thumb": "https://i.discogs.com/r/h:150/w:150/old.jpeg",
+                "master_id": None,
+                "tracklist": [],
+                "identifiers": [],
+                "community": {"have": 1, "want": 1, "rating": 5.0},
+                "videos": [],
+                "notes": [],
+                "media_condition": None,
+                "sleeve_condition": None,
+                "notes_text": None,
+                "lowest_price": 40.0,
+                "num_for_sale": 1,
+                "price_updated_at": None,
+                "details_fetched_at": None,
+                "synced_at": None,
+            }
+        ],
+        delete_missing=True,
+    )
+    discogs_client = DiscogsClient("mock-token", base_url="https://api.discogs.test")
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="mock-token",
+        discogs_username="tester",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings, store=store, discogs_client=discogs_client)
+    app.state.cover_service = CoverService(
+        store,
+        discogs_client,
+        covers_dir=tmp_path / "covers",
+        itunes_min_interval=0.0,
+        check_dns=False,
+    )
+
+    png_bytes = _make_real_image_bytes("PNG", 120, 120)
+    png_data_url = f"data:image/png;base64,{base64.b64encode(png_bytes).decode()}"
+    jpeg_bytes = _make_real_image_bytes("JPEG", 96, 80)
+    jpeg_data_url = f"data:image/jpeg;base64,{base64.b64encode(jpeg_bytes).decode()}"
+
+    with TestClient(app) as client:
+        # Unknown release -> 404
+        not_found = client.post(
+            "/api/covers/9999/upload",
+            json={"image_data_url": png_data_url, "filename": "cover.png"},
+        )
+        assert not_found.status_code == 404
+
+        # Malformed data URL -> 400
+        bad_url = client.post(
+            "/api/covers/600/upload",
+            json={"image_data_url": "not-a-data-url-at-all-123456", "filename": "bad.png"},
+        )
+        assert bad_url.status_code == 400
+
+        # Invalid base64 -> 400
+        bad_b64 = client.post(
+            "/api/covers/600/upload",
+            json={"image_data_url": "data:image/png;base64,not!valid!base64!"},
+        )
+        assert bad_b64.status_code == 400
+
+        # Valid base64 but non-image bytes -> 400
+        non_image_b64 = base64.b64encode(b"<html>not an image</html>").decode()
+        bad_img = client.post(
+            "/api/covers/600/upload",
+            json={"image_data_url": f"data:image/png;base64,{non_image_b64}"},
+        )
+        assert bad_img.status_code == 400
+
+        # Valid PNG upload (sanitizes path traversal / unsafe characters)
+        res = client.post(
+            "/api/covers/600/upload",
+            json={
+                "image_data_url": png_data_url,
+                "filename": "/secret/path/my cover (1).png",
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["source"] == "custom_upload"
+        assert data["source_url"] == "upload://my_cover_1_.png"
+        assert data["width"] == 120
+        assert data["height"] == 120
+        assert data["cover_image"].startswith("/api/covers/600/image?v=")
+        assert data["audit"]["status"] == "upgraded"
+        assert (tmp_path / "covers" / "rel_600.png").is_file()
+
+        # Palette extracted & cached under effective cover URL
+        palette = store.get_cover_palette(600)
+        assert palette is not None
+        assert palette["source_key"] == data["cover_image"]
+        assert palette["primary"].startswith("#")
+
+        # Image served via GET /api/covers/{id}/image
+        img_res = client.get(data["cover_image"])
+        assert img_res.status_code == 200
+        assert img_res.headers["content-type"] == "image/png"
+        assert img_res.content == png_bytes
+
+        # Valid JPEG upload replaces previous file and falls back filename when empty
+        res_jpg = client.post(
+            "/api/covers/600/upload",
+            json={"image_data_url": jpeg_data_url, "filename": "..."},
+        )
+        assert res_jpg.status_code == 200
+        jpg_data = res_jpg.json()
+        assert jpg_data["source"] == "custom_upload"
+        assert jpg_data["source_url"] == "upload://local"
+        assert jpg_data["width"] == 96
+        assert jpg_data["height"] == 80
+        assert not (tmp_path / "covers" / "rel_600.png").exists()
+        assert (tmp_path / "covers" / "rel_600.jpg").is_file()
+        img_jpg = client.get(jpg_data["cover_image"])
+        assert img_jpg.status_code == 200
+        assert img_jpg.headers["content-type"] == "image/jpeg"
+        assert img_jpg.content == jpeg_bytes

@@ -5,7 +5,8 @@ export type CoverSource =
   | "deezer"
   | "discogs_master"
   | "shopify"
-  | "custom_url";
+  | "custom_url"
+  | "custom_upload";
 export type PreorderStatus = "pending" | "shipped" | "arrived";
 export type PriceRefreshMode = "daily" | "weekly" | "rolling";
 export type WantlistPriority = "high" | "normal" | "paused";

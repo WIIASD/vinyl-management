@@ -213,6 +213,14 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  uploadCover: (
+    releaseId: number,
+    payload: { image_data_url: string; filename?: string },
+  ) =>
+    request<CoverOverrideResponse>(`/api/covers/${releaseId}/upload`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   resetCover: (releaseId: number) =>
     request<CoverOverrideResponse>(`/api/covers/${releaseId}`, {
       method: "DELETE",

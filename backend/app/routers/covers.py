@@ -11,6 +11,7 @@ from app.models import (
     CoverOverrideResponse,
     CoverPaletteInfo,
     CoverPaletteResponse,
+    CoverUploadInput,
 )
 from app.services.cover_service import (
     CoverError,
@@ -102,6 +103,41 @@ async def apply_cover_override(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except CoverFetchError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    cover_url, source = effective_cover_url(release_id, rel.get("cover_image"), override)
+    audit = audit_release_cover(rel, override)
+    request.app.state.showcase_exporter.schedule_export()
+    return CoverOverrideResponse(
+        release_id=release_id,
+        source=source,
+        cover_image=cover_url,
+        source_url=override.get("source_url"),
+        width=override.get("width"),
+        height=override.get("height"),
+        audit=CoverAuditInfo(**audit),
+    )
+
+
+@router.post("/{release_id}/upload", response_model=CoverOverrideResponse)
+async def upload_cover_override(
+    release_id: int,
+    payload: CoverUploadInput,
+    request: Request,
+) -> CoverOverrideResponse:
+    store = request.app.state.store
+    service = request.app.state.cover_service
+    rel = store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+
+    try:
+        override = service.apply_cover_upload(
+            release_id,
+            image_data_url=payload.image_data_url,
+            filename=payload.filename,
+        )
+    except CoverError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     cover_url, source = effective_cover_url(release_id, rel.get("cover_image"), override)
     audit = audit_release_cover(rel, override)

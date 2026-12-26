@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import difflib
 import ipaddress
 import logging
@@ -87,6 +89,8 @@ _SOUNDTRACK_NOISE_RE = re.compile(
     re.I,
 )
 _WORD_RE = re.compile(r"[\w\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]+", re.U)
+_DATA_URL_IMAGE_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,(.+)$")
+_UNSAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 _JPEG_SOF_MARKERS = {
     0xC0,
@@ -903,31 +907,15 @@ class CoverService:
         ext, content_type, width, height = inspect_image_bytes(data)
         return data, ext, content_type, width, height
 
-    async def apply_cover(
+    def _save_cover_bytes(
         self,
         release_id: int,
+        data: bytes,
         *,
         source: str,
         source_url: str,
     ) -> dict[str, Any]:
-        safe_url = validate_image_url(source_url, check_dns=self._check_dns)
-        upgraded = upgrade_cdn_image_url(safe_url)
-        winning_url = safe_url
-
-        data: bytes | None = None
-        ext = content_type = ""
-        width = height = None
-
-        if upgraded:
-            try:
-                data, ext, content_type, width, height = await self._download_and_inspect(upgraded)
-                winning_url = upgraded
-            except (CoverError, CoverFetchError) as exc:
-                logger.info("HD URL upgrade failed (%s), falling back to original URL", exc)
-
-        if data is None:
-            data, ext, content_type, width, height = await self._download_and_inspect(safe_url)
-
+        ext, content_type, width, height = inspect_image_bytes(data)
         self.covers_dir.mkdir(parents=True, exist_ok=True)
         self._remove_cached_files(release_id)
         filename = f"rel_{release_id}.{ext}"
@@ -939,7 +927,7 @@ class CoverService:
         override = self.store.upsert_cover_override(
             release_id,
             source=source,
-            source_url=winning_url,
+            source_url=source_url,
             local_filename=filename,
             content_type=content_type,
             width=width,
@@ -960,6 +948,66 @@ class CoverService:
             logger.debug("Palette extraction failed for release %s", release_id, exc_info=True)
             self.store.delete_cover_palette(release_id)
         return override
+
+    async def apply_cover(
+        self,
+        release_id: int,
+        *,
+        source: str,
+        source_url: str,
+    ) -> dict[str, Any]:
+        safe_url = validate_image_url(source_url, check_dns=self._check_dns)
+        upgraded = upgrade_cdn_image_url(safe_url)
+        winning_url = safe_url
+
+        data: bytes | None = None
+
+        if upgraded:
+            try:
+                data, _ext, _content_type, _width, _height = await self._download_and_inspect(
+                    upgraded
+                )
+                winning_url = upgraded
+            except (CoverError, CoverFetchError) as exc:
+                logger.info("HD URL upgrade failed (%s), falling back to original URL", exc)
+
+        if data is None:
+            data, _ext, _content_type, _width, _height = await self._download_and_inspect(safe_url)
+
+        return self._save_cover_bytes(
+            release_id,
+            data,
+            source=source,
+            source_url=winning_url,
+        )
+
+    def apply_cover_upload(
+        self,
+        release_id: int,
+        *,
+        image_data_url: str,
+        filename: str | None = None,
+    ) -> dict[str, Any]:
+        cleaned = (image_data_url or "").strip()
+        match = _DATA_URL_IMAGE_RE.match(cleaned)
+        if not match:
+            raise CoverError("Expected a base64-encoded image data URL")
+        payload = match.group(1).strip()
+        try:
+            raw_bytes = base64.b64decode(payload, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise CoverError("Invalid base64 image payload") from exc
+
+        raw_name = Path((filename or "").replace("\\", "/")).name if filename else ""
+        safe_name = _UNSAFE_FILENAME_RE.sub("_", raw_name).strip("._")[:120].strip("._")
+        if not safe_name:
+            safe_name = "local"
+        return self._save_cover_bytes(
+            release_id,
+            raw_bytes,
+            source="custom_upload",
+            source_url=f"upload://{safe_name}",
+        )
 
     def reset_cover(self, release_id: int) -> bool:
         deleted = self.store.delete_cover_override(release_id)

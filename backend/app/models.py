@@ -13,7 +13,15 @@ ValueSource = Literal["marketplace", "history", "purchase", "raw"]
 PreorderStatus = Literal["pending", "shipped", "arrived"]
 PriceRefreshMode = Literal["daily", "weekly", "rolling"]
 JobType = Literal["light", "prices", "full"]
-CoverSource = Literal["discogs", "itunes", "deezer", "discogs_master", "shopify", "custom_url"]
+CoverSource = Literal[
+    "discogs",
+    "itunes",
+    "deezer",
+    "discogs_master",
+    "shopify",
+    "custom_url",
+    "custom_upload",
+]
 VinylPackagingType = Literal["1lp", "2lp", "3lp", "boxset"]
 VinylFinishType = Literal[
     "black",
@@ -194,6 +202,11 @@ class CoverCandidatesResponse(BaseModel):
 class CoverApplyInput(BaseModel):
     source: Literal["itunes", "deezer", "discogs_master", "shopify", "custom_url"]
     source_url: str = Field(min_length=8, max_length=2000)
+
+
+class CoverUploadInput(BaseModel):
+    image_data_url: str = Field(min_length=24, max_length=14_500_000)
+    filename: str | None = Field(default=None, max_length=200)
 
 
 class CoverPaletteInfo(BaseModel):

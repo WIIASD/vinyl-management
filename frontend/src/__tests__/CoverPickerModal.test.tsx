@@ -222,4 +222,63 @@ describe("CoverPickerModal", () => {
     await user.click(backdrop);
     expect(onClose).toHaveBeenCalledTimes(5);
   });
+
+  it("uploads a local image file and invokes callbacks", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/covers/500/candidates")) {
+        return new Response(JSON.stringify(CANDIDATES), { status: 200 });
+      }
+      if (url === "/api/covers/500/upload" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            source: "custom_upload",
+            cover_image: "/api/covers/500/image?v=3",
+            source_url: "upload://front-cover.png",
+            width: 1000,
+            height: 1000,
+            audit: RELEASE.cover_audit,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onUpdated = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <CoverPickerModal
+        open
+        release={RELEASE}
+        onUpdated={onUpdated}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Upload Image/i })).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText("Upload cover image") as HTMLInputElement;
+    const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "front-cover.png", {
+      type: "image/png",
+    });
+    await user.upload(fileInput, file);
+
+    await waitFor(() => {
+      const uploadCall = fetchMock.mock.calls.find(
+        ([url, init]) => url === "/api/covers/500/upload" && init?.method === "POST",
+      );
+      expect(uploadCall).toBeTruthy();
+      const body = JSON.parse(String(uploadCall?.[1]?.body));
+      expect(body.filename).toBe("front-cover.png");
+      expect(body.image_data_url).toMatch(/^data:image\/png;base64,/);
+    });
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
