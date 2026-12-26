@@ -146,3 +146,105 @@ def test_compute_portfolio_stats_and_flatline_detection():
     ]
     assert stats["flatline_start"] == "2026-10-01"
     assert stats["flatline_end"] == "2026-10-09"
+
+
+def test_series_handles_partial_and_portfolio_only_days():
+    releases = [
+        {"release_id": 1, "title": "Alpha", "lowest_price": 100.0},
+        {"release_id": 2, "title": "Beta", "lowest_price": 50.0},
+        {"release_id": 3, "title": "Gamma", "lowest_price": None},
+    ]
+    purchases = {
+        1: {"price_usd": 60.0},
+        2: {"price_usd": 40.0},
+        3: {"price_usd": 30.0},
+    }
+    price_snapshots = [
+        # Day 1: full snapshot (3 releases, 2 priced)
+        {"snapshot_date": "2026-12-20", "release_id": 1, "lowest_price": 100.0},
+        {"snapshot_date": "2026-12-20", "release_id": 2, "lowest_price": 50.0},
+        {"snapshot_date": "2026-12-20", "release_id": 3, "lowest_price": None},
+        # Day 2: partial snapshot (1 of 3) WITH full portfolio_snapshots totals
+        {"snapshot_date": "2026-12-21", "release_id": 1, "lowest_price": 110.0},
+        # Day 3: light-sync day (0 price_snapshots) WITH full portfolio_snapshots totals
+        # Day 4: partial snapshot (1 of 3) WITHOUT portfolio_snapshots totals -> skip point,
+        #        but still update running_last_known for release 3 (80.0)
+        {"snapshot_date": "2026-12-23", "release_id": 3, "lowest_price": 80.0},
+        # Day 5: full snapshot where release 3 is None -> should forward-fill 80.0 from Day 4
+        {"snapshot_date": "2026-12-24", "release_id": 1, "lowest_price": 110.0},
+        {"snapshot_date": "2026-12-24", "release_id": 2, "lowest_price": 50.0},
+        {"snapshot_date": "2026-12-24", "release_id": 3, "lowest_price": None},
+        # Day 6: legitimate collection shrink (3 -> 1) where ps.total_items == len(rows)
+        {"snapshot_date": "2026-12-25", "release_id": 1, "lowest_price": 115.0},
+    ]
+    portfolio_snapshots = [
+        {
+            "snapshot_date": "2026-12-21",
+            "total_items": 3,
+            "total_cost_usd": 130.0,
+            "fallback_value_usd": 190.0,
+            "realtime_listings_usd": 160.0,
+            "discogs_median_usd": 155.0,
+        },
+        {
+            "snapshot_date": "2026-12-22",
+            "total_items": 3,
+            "total_cost_usd": 130.0,
+            "fallback_value_usd": 195.0,
+            "realtime_listings_usd": 165.0,
+            "discogs_median_usd": 158.0,
+        },
+        {
+            "snapshot_date": "2026-12-25",
+            "total_items": 1,
+            "total_cost_usd": 60.0,
+            "fallback_value_usd": 115.0,
+            "realtime_listings_usd": 115.0,
+            "discogs_median_usd": 110.0,
+        },
+    ]
+
+    stats = compute_portfolio_stats(
+        releases=releases,
+        purchases_by_rid=purchases,
+        last_known_prices={1: 115.0, 2: 50.0, 3: 80.0},
+        price_snapshots=price_snapshots,
+        portfolio_snapshots=portfolio_snapshots,
+        preorders=[],
+        unassigned=[],
+        floor=2.0,
+    )
+
+    by_day = {pt["date"]: pt for pt in stats["series"]}
+    assert list(by_day.keys()) == [
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-24",
+        "2026-12-25",
+    ]
+    # 1. Partial price_snapshots day with full portfolio_snapshots uses full totals
+    assert by_day["2026-12-21"] == {
+        "date": "2026-12-21",
+        "fallback_value": 190.0,
+        "realtime_value": 160.0,
+        "cost_basis": 130.0,
+        "priced_count": 2,
+        "item_count": 3,
+        "discogs_min": None,
+        "discogs_median": 155.0,
+        "discogs_max": None,
+    }
+    # 2. Light-sync day with zero price_snapshots still appears from portfolio_snapshots
+    assert by_day["2026-12-22"]["fallback_value"] == 195.0
+    assert by_day["2026-12-22"]["realtime_value"] == 165.0
+    assert by_day["2026-12-22"]["cost_basis"] == 130.0
+    assert by_day["2026-12-22"]["priced_count"] == 2
+    assert by_day["2026-12-22"]["item_count"] == 3
+    # 3. Partial day without portfolio_snapshots is skipped, yet updates running_last_known
+    assert "2026-12-23" not in by_day
+    assert by_day["2026-12-24"]["fallback_value"] == 240.0  # 110 + 50 + 80 (from Day 4)
+    assert by_day["2026-12-24"]["realtime_value"] == 160.0
+    # 4. Legitimate shrink where portfolio_snapshots.total_items == len(rows) is preserved
+    assert by_day["2026-12-25"]["item_count"] == 1
+    assert by_day["2026-12-25"]["fallback_value"] == 115.0

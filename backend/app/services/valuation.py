@@ -348,12 +348,19 @@ def compute_portfolio_stats(
         by_date[str(snap["snapshot_date"])].append(snap)
 
     portfolio_map = {str(p["snapshot_date"]): p for p in portfolio_snapshots}
-    all_dates = sorted(by_date.keys())
+    ps_total_dates = {
+        d
+        for d, ps in portfolio_map.items()
+        if (ps.get("total_items") or 0) > 0 and ps.get("fallback_value_usd") is not None
+    }
+    all_dates = sorted(set(by_date.keys()) | ps_total_dates)
     running_last_known: dict[int, float] = {}
+    prev_full_count = 0
+    prev_priced_count = 0
     series: list[dict[str, Any]] = []
 
     for d in all_dates:
-        rows = by_date[d]
+        rows = by_date.get(d, [])
         rt_sum = 0.0
         fb_sum = 0.0
         priced = 0
@@ -381,6 +388,32 @@ def compute_portfolio_stats(
             elif lp is not None:
                 fb_sum += float(lp)
         ps = portfolio_map.get(d, {})
+        ps_items = int(ps.get("total_items") or 0)
+        has_ps_totals = ps_items > 0 and ps.get("fallback_value_usd") is not None
+        if has_ps_totals and (not rows or len(rows) < ps_items):
+            series.append(
+                {
+                    "date": d,
+                    "fallback_value": round(float(ps["fallback_value_usd"]), 2),
+                    "realtime_value": round(float(ps.get("realtime_listings_usd") or 0.0), 2),
+                    "cost_basis": round(float(ps.get("total_cost_usd") or 0.0), 2),
+                    "priced_count": (
+                        min(prev_priced_count, ps_items) if prev_priced_count > 0 else priced
+                    ),
+                    "item_count": ps_items,
+                    "discogs_min": ps.get("discogs_min_usd"),
+                    "discogs_median": ps.get("discogs_median_usd"),
+                    "discogs_max": ps.get("discogs_max_usd"),
+                }
+            )
+            prev_full_count = ps_items
+            if prev_priced_count == 0 and priced > 0:
+                prev_priced_count = priced
+            continue
+        if not rows:
+            continue
+        if not has_ps_totals and prev_full_count > 0 and len(rows) < prev_full_count * 0.5:
+            continue
         series.append(
             {
                 "date": d,
@@ -394,6 +427,8 @@ def compute_portfolio_stats(
                 "discogs_max": ps.get("discogs_max_usd"),
             }
         )
+        prev_full_count = len(rows)
+        prev_priced_count = priced
 
     flatline_start, flatline_end = _detect_flatline(series, min_days=7)
 
