@@ -39,6 +39,8 @@ import type {
   SetTrackPreviewInput,
   SyncRunRecord,
   SyncStatus,
+  TriagePreorderApplyItem,
+  TriagePreorderDraftUpdateInput,
   TriageQueueStateResponse,
   TriageScope,
   TriageStatusResponse,
@@ -272,6 +274,28 @@ export const api = {
     request<void>(`/api/purchases/triage/queue/matches/${releaseId}`, {
       method: "DELETE",
     }),
+  updateTriagePreorderDraft: (
+    draftId: number,
+    payload: TriagePreorderDraftUpdateInput,
+  ) =>
+    request<TriageQueueStateResponse>(`/api/purchases/triage/queue/preorders/${draftId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  dismissTriagePreorderDraft: (draftId: number) =>
+    request<void>(`/api/purchases/triage/queue/preorders/${draftId}`, {
+      method: "DELETE",
+    }),
+  applyTriagePreorderDrafts: (items: TriagePreorderApplyItem[]) =>
+    request<TriageQueueStateResponse>("/api/purchases/triage/queue/preorders/apply", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+  promoteUnmatchedToPreorderDraft: (unmatchedId: number) =>
+    request<TriageQueueStateResponse>(
+      `/api/purchases/triage/queue/unmatched/${unmatchedId}/preorder`,
+      { method: "POST" },
+    ),
   clearTriageQueue: () =>
     request<TriageQueueStateResponse>("/api/purchases/triage/queue", {
       method: "DELETE",
@@ -283,6 +307,14 @@ export const api = {
     price_usd: number;
     retailer: string;
     order_date?: string | null;
+    expected_ship_date?: string | null;
+    order_number?: string | null;
+    currency?: string | null;
+    item_price?: number | null;
+    shipping_cost?: number | null;
+    tax_amount?: number | null;
+    order_total?: number | null;
+    receipt_id?: number | null;
     status?: PreorderStatus;
     notes?: string | null;
   }) =>
@@ -297,6 +329,14 @@ export const api = {
       price_usd: number;
       retailer: string;
       order_date: string | null;
+      expected_ship_date: string | null;
+      order_number: string | null;
+      currency: string | null;
+      item_price: number | null;
+      shipping_cost: number | null;
+      tax_amount: number | null;
+      order_total: number | null;
+      receipt_id: number | null;
       status: PreorderStatus;
       notes: string | null;
     }>,

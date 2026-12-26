@@ -31,6 +31,7 @@ import type {
   ReleaseSummary,
   ReleaseTransitionOrigin,
   TriageQueueStateResponse,
+  TriageScope,
   UnassignedRecord,
 } from "../types";
 
@@ -68,6 +69,7 @@ export function PurchasesPage({
   const pendingSubTabTransitionRef = useRef<PageTransitionSnapshot | null>(null);
   const activeSubTabTransitionRef = useRef<PageTransitionHandle | null>(null);
   const [internalSubTab, setInternalSubTab] = useState<PurchasesSubTab>("receipts");
+  const [receiptScanScope, setReceiptScanScope] = useState<TriageScope>("missing_receipts");
   const [queueState, setQueueState] = useState<TriageQueueStateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -225,7 +227,8 @@ export function PurchasesPage({
 
   const ordersBadgeCount = activePreorders.length + unassigned.length;
   const triageBadgeCount = inbox.length + missingDatesCount;
-  const pendingMatchesCount = queueState?.matches.length ?? 0;
+  const pendingMatchesCount =
+    (queueState?.matches.length ?? 0) + (queueState?.preorder_drafts?.length ?? 0);
   const isQueueRunning = Boolean(queueState?.running);
   const coverage = queueState?.coverage;
   const {
@@ -413,7 +416,10 @@ export function PurchasesPage({
           <div role="tabpanel" aria-label="Receipt Intake">
             <ReceiptScannerPanel
               releases={releases}
+              retailers={retailers}
               queueState={queueState}
+              scanScope={receiptScanScope}
+              onScanScopeChange={setReceiptScanScope}
               onQueueStateChange={setQueueState}
               onRefreshQueue={refreshQueue}
               onRefreshCollection={onRefresh}
@@ -431,6 +437,10 @@ export function PurchasesPage({
               releases={releases}
               retailers={retailers}
               onRefresh={onRefresh}
+              onScanPreorderReceipt={() => {
+                setReceiptScanScope("new_preorders");
+                selectSubTab("receipts");
+              }}
             />
           </div>
         )}

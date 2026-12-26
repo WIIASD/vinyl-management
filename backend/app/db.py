@@ -213,6 +213,14 @@ CREATE TABLE IF NOT EXISTS preorders (
     price_usd REAL NOT NULL,
     retailer TEXT NOT NULL,
     order_date TEXT,
+    expected_ship_date TEXT,
+    order_number TEXT,
+    currency TEXT,
+    item_price REAL,
+    shipping_cost REAL,
+    tax_amount REAL,
+    order_total REAL,
+    receipt_id INTEGER,
     status TEXT NOT NULL DEFAULT 'pending',
     notes TEXT,
     linked_release_id INTEGER,
@@ -385,7 +393,39 @@ CREATE TABLE IF NOT EXISTS triage_unmatched (
     purchase_date TEXT,
     evidence TEXT NOT NULL DEFAULT '',
     source_item_id INTEGER,
+    receipt_id INTEGER,
+    retailer_detected TEXT,
+    order_number TEXT,
+    expected_ship_date TEXT,
+    currency TEXT,
+    item_price REAL,
+    shipping_cost REAL,
+    tax_amount REAL,
+    order_total REAL,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS triage_preorder_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    retailer TEXT NOT NULL DEFAULT '',
+    order_date TEXT,
+    expected_ship_date TEXT,
+    order_number TEXT,
+    currency TEXT,
+    item_price REAL,
+    shipping_cost REAL,
+    tax_amount REAL,
+    order_total REAL,
+    price_usd REAL,
+    confidence TEXT NOT NULL DEFAULT 'medium',
+    evidence TEXT NOT NULL DEFAULT '',
+    notes TEXT,
+    source_item_id INTEGER,
+    receipt_id INTEGER,
+    raw_details_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS release_series (
@@ -430,6 +470,193 @@ CREATE INDEX IF NOT EXISTS idx_track_previews_release ON track_previews(release_
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+_CURRENCY_SYMBOLS = {
+    "USD": "$",
+    "CNY": "¥",
+    "JPY": "¥",
+    "EUR": "€",
+    "GBP": "£",
+}
+
+_DUPLICATE_STOP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "the",
+        "of",
+        "to",
+        "for",
+        "in",
+        "on",
+        "vinyl",
+        "lp",
+        "1lp",
+        "2lp",
+        "3lp",
+        "2xlp",
+        "3xlp",
+        "ost",
+        "soundtrack",
+        "original",
+        "edition",
+        "limited",
+        "preorder",
+        "pre",
+        "order",
+        "color",
+        "colored",
+        "splatter",
+        "translucent",
+        "disc",
+        "set",
+        "boxset",
+        "box",
+        "deluxe",
+        "exclusive",
+    }
+)
+
+
+def format_currency_amount(amount: float, currency: str) -> str:
+    code = currency.upper()
+    sym = _CURRENCY_SYMBOLS.get(code)
+    if sym:
+        return f"{sym}{amount:.2f}"
+    return f"{amount:.2f} {code}"
+
+
+def build_order_notes(
+    *,
+    order_number: str | None,
+    amount: float | None,
+    currency: str | None,
+) -> str | None:
+    clean_order = str(order_number or "").strip()
+    cur = str(currency or "USD").strip().upper()
+    non_usd_str = (
+        format_currency_amount(float(amount), cur)
+        if cur != "USD" and amount is not None
+        else ""
+    )
+    if clean_order and non_usd_str:
+        return f"Order #{clean_order} ({non_usd_str})"
+    if clean_order:
+        return f"Order #{clean_order}"
+    if non_usd_str:
+        return non_usd_str
+    return None
+
+
+def _clean_currency_code(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().upper()
+    if not text:
+        return None
+    if len(text) != 3 or not text.isalpha():
+        raise ValueError("currency must be a 3-letter ISO code")
+    return text
+
+
+def _clean_non_neg_money(value: Any, field_name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    num = float(value)
+    if num < 0:
+        raise ValueError(f"{field_name} cannot be negative")
+    return round(num, 2)
+
+
+def _clean_optional_str(value: Any, max_len: int) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text[:max_len] if text else None
+
+
+def _normalize_order_number(text: str | None) -> str:
+    if not text:
+        return ""
+    return re.sub(r"[^a-z0-9]+", "", str(text).lower())
+
+
+def _compute_fx_price_usd(
+    *,
+    currency: str | None,
+    order_total: float | None,
+    item_price: float | None,
+    shipping_cost: float | None,
+    tax_amount: float | None,
+    fx_rates: dict[str, Any] | None,
+) -> float | None:
+    raw_amount: float | None
+    if order_total is not None:
+        raw_amount = float(order_total)
+    elif any(v is not None for v in (item_price, shipping_cost, tax_amount)):
+        raw_amount = (
+            float(item_price or 0.0)
+            + float(shipping_cost or 0.0)
+            + float(tax_amount or 0.0)
+        )
+    else:
+        return None
+    cur = str(currency or "USD").strip().upper() or "USD"
+    rates = fx_rates or {}
+    rate = float(rates.get(cur, 1.0 if cur == "USD" else 0.0))
+    if rate <= 0:
+        return None
+    return round(raw_amount * rate, 2)
+
+
+def _meaningful_title_tokens(norm_title: str) -> set[str]:
+    return {
+        tok
+        for tok in norm_title.split()
+        if len(tok) >= 2 and tok not in _DUPLICATE_STOP_WORDS
+    }
+
+
+def _find_duplicate_preorder(
+    title: str,
+    order_number: str | None,
+    active_preorders: list[dict[str, Any]],
+) -> tuple[int | None, str | None]:
+    norm_order = _normalize_order_number(order_number)
+    if len(norm_order) >= 4:
+        for po in active_preorders:
+            po_order = _normalize_order_number(po.get("order_number"))
+            if len(po_order) >= 4 and po_order == norm_order:
+                return int(po["id"]), str(po["title"])
+
+    norm_draft = _normalize_match_title(title or "")
+    if not norm_draft:
+        return None, None
+    padded_draft = f" {norm_draft} "
+    draft_tokens = _meaningful_title_tokens(norm_draft)
+
+    for po in active_preorders:
+        po_title = str(po.get("title") or "")
+        norm_po = _normalize_match_title(po_title)
+        if not norm_po:
+            continue
+        if norm_draft == norm_po:
+            return int(po["id"]), po_title
+        if len(norm_po) >= 6 and f" {norm_po} " in padded_draft:
+            return int(po["id"]), po_title
+        if len(norm_draft) >= 6 and f" {norm_draft} " in f" {norm_po} ":
+            return int(po["id"]), po_title
+        po_tokens = _meaningful_title_tokens(norm_po)
+        if len(draft_tokens) >= 2 and len(po_tokens) >= 2:
+            overlap = len(draft_tokens & po_tokens)
+            smaller = min(len(draft_tokens), len(po_tokens))
+            if overlap >= 2 and (overlap / smaller) >= 0.6:
+                return int(po["id"]), po_title
+    return None, None
+
 
 _RECEIPT_UPDATE_FIELDS = frozenset(
     {
@@ -610,6 +837,40 @@ class VinylStore:
             ):
                 if col_name not in tm_cols:
                     conn.execute(f"ALTER TABLE triage_matches ADD COLUMN {col_name} {col_def}")
+            # Idempotent migrations for pre-existing preorders tables
+            po_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(preorders)").fetchall()
+            }
+            for col_name, col_def in (
+                ("receipt_id", "INTEGER"),
+                ("order_number", "TEXT"),
+                ("expected_ship_date", "TEXT"),
+                ("currency", "TEXT"),
+                ("item_price", "REAL"),
+                ("shipping_cost", "REAL"),
+                ("tax_amount", "REAL"),
+                ("order_total", "REAL"),
+            ):
+                if col_name not in po_cols:
+                    conn.execute(f"ALTER TABLE preorders ADD COLUMN {col_name} {col_def}")
+            # Idempotent migrations for pre-existing triage_unmatched tables
+            tu_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(triage_unmatched)").fetchall()
+            }
+            for col_name, col_def in (
+                ("receipt_id", "INTEGER"),
+                ("retailer_detected", "TEXT"),
+                ("order_number", "TEXT"),
+                ("expected_ship_date", "TEXT"),
+                ("currency", "TEXT"),
+                ("item_price", "REAL"),
+                ("shipping_cost", "REAL"),
+                ("tax_amount", "REAL"),
+                ("order_total", "REAL"),
+            ):
+                if col_name not in tu_cols:
+                    conn.execute(f"ALTER TABLE triage_unmatched ADD COLUMN {col_name} {col_def}")
             # Idempotent migration for pre-existing release_preview_meta tables
             rpm_cols = {
                 str(r["name"])
@@ -1649,19 +1910,43 @@ class VinylStore:
         return cur.rowcount > 0
 
     # ── Preorders ────────────────────────────────────────────────────────────
+    @staticmethod
+    def _row_to_preorder(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        raw_rid = data.get("receipt_id")
+        receipt_id = int(raw_rid) if raw_rid is not None else None
+        data["receipt_id"] = receipt_id
+        data["receipt_filename"] = data.get("receipt_filename")
+        data["receipt_url"] = (
+            f"/api/receipts/{receipt_id}/file" if receipt_id is not None else None
+        )
+        return data
+
     def list_preorders(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM preorders "
-                "ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'shipped' THEN 1 ELSE 2 END, "
-                "order_date DESC, id DESC"
+                """
+                SELECT p.*, pr.filename AS receipt_filename
+                FROM preorders p
+                LEFT JOIN purchase_receipts pr ON pr.id = p.receipt_id
+                ORDER BY CASE p.status WHEN 'pending' THEN 0 WHEN 'shipped' THEN 1 ELSE 2 END,
+                         p.order_date DESC, p.id DESC
+                """
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._row_to_preorder(r) for r in rows]
 
     def get_preorder(self, preorder_id: int) -> dict[str, Any] | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM preorders WHERE id = ?", (preorder_id,)).fetchone()
-        return dict(row) if row else None
+            row = conn.execute(
+                """
+                SELECT p.*, pr.filename AS receipt_filename
+                FROM preorders p
+                LEFT JOIN purchase_receipts pr ON pr.id = p.receipt_id
+                WHERE p.id = ?
+                """,
+                (preorder_id,),
+            ).fetchone()
+        return self._row_to_preorder(row) if row else None
 
     def create_preorder(
         self,
@@ -1670,33 +1955,71 @@ class VinylStore:
         price_usd: float,
         retailer: str,
         order_date: str | None = None,
+        expected_ship_date: str | None = None,
+        order_number: str | None = None,
+        currency: str | None = None,
+        item_price: float | None = None,
+        shipping_cost: float | None = None,
+        tax_amount: float | None = None,
+        order_total: float | None = None,
+        receipt_id: int | None = None,
         status: str = "pending",
         notes: str | None = None,
         linked_release_id: int | None = None,
     ) -> dict[str, Any]:
+        cleaned_price = _clean_non_neg_money(price_usd, "price_usd")
+        if cleaned_price is None:
+            raise ValueError("price_usd is required")
+        cleaned_currency = _clean_currency_code(currency)
+        cleaned_item = _clean_non_neg_money(item_price, "item_price")
+        cleaned_ship = _clean_non_neg_money(shipping_cost, "shipping_cost")
+        cleaned_tax = _clean_non_neg_money(tax_amount, "tax_amount")
+        cleaned_total = _clean_non_neg_money(order_total, "order_total")
+        cleaned_order_date = _clean_optional_str(order_date, 32)
+        cleaned_expected_ship = _clean_optional_str(expected_ship_date, 40)
+        cleaned_order_number = _clean_optional_str(order_number, 120)
+        cleaned_notes = _clean_optional_str(notes, 1000)
         now = utc_now_iso()
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO preorders (
-                    title, price_usd, retailer, order_date, status, notes,
-                    linked_release_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    title, price_usd, retailer, order_date, expected_ship_date,
+                    order_number, currency, item_price, shipping_cost, tax_amount,
+                    order_total, receipt_id, status, notes, linked_release_id,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title.strip(),
-                    round(float(price_usd), 2),
+                    cleaned_price,
                     retailer.strip(),
-                    order_date or None,
+                    cleaned_order_date,
+                    cleaned_expected_ship,
+                    cleaned_order_number,
+                    cleaned_currency,
+                    cleaned_item,
+                    cleaned_ship,
+                    cleaned_tax,
+                    cleaned_total,
+                    int(receipt_id) if receipt_id is not None else None,
                     status,
-                    notes.strip() if notes else None,
+                    cleaned_notes,
                     linked_release_id,
                     now,
                     now,
                 ),
             )
-            row = conn.execute("SELECT * FROM preorders WHERE id = ?", (cur.lastrowid,)).fetchone()
-        return dict(row)
+            row = conn.execute(
+                """
+                SELECT p.*, pr.filename AS receipt_filename
+                FROM preorders p
+                LEFT JOIN purchase_receipts pr ON pr.id = p.receipt_id
+                WHERE p.id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+        return self._row_to_preorder(row)
 
     def update_preorder(self, preorder_id: int, updates: dict[str, Any]) -> dict[str, Any] | None:
         allowed = {
@@ -1704,19 +2027,47 @@ class VinylStore:
             "price_usd",
             "retailer",
             "order_date",
+            "expected_ship_date",
+            "order_number",
+            "currency",
+            "item_price",
+            "shipping_cost",
+            "tax_amount",
+            "order_total",
+            "receipt_id",
             "status",
             "notes",
             "linked_release_id",
         }
-        filtered = {k: v for k, v in updates.items() if k in allowed}
+        filtered: dict[str, Any] = {}
+        for k, v in updates.items():
+            if k not in allowed:
+                continue
+            if k == "price_usd":
+                if v is not None:
+                    filtered[k] = _clean_non_neg_money(v, k)
+            elif k in ("item_price", "shipping_cost", "tax_amount", "order_total"):
+                filtered[k] = _clean_non_neg_money(v, k)
+            elif k == "currency":
+                filtered[k] = _clean_currency_code(v)
+            elif k == "order_date":
+                filtered[k] = _clean_optional_str(v, 32)
+            elif k == "expected_ship_date":
+                filtered[k] = _clean_optional_str(v, 40)
+            elif k == "order_number":
+                filtered[k] = _clean_optional_str(v, 120)
+            elif k == "notes":
+                filtered[k] = _clean_optional_str(v, 1000)
+            elif k == "title" and v is not None:
+                filtered[k] = str(v).strip()
+            elif k == "retailer" and v is not None:
+                filtered[k] = str(v).strip()
+            elif k == "receipt_id":
+                filtered[k] = int(v) if v is not None else None
+            else:
+                filtered[k] = v
         if not filtered:
             return self.get_preorder(preorder_id)
-        if "price_usd" in filtered and filtered["price_usd"] is not None:
-            filtered["price_usd"] = round(float(filtered["price_usd"]), 2)
-        if "title" in filtered and filtered["title"] is not None:
-            filtered["title"] = str(filtered["title"]).strip()
-        if "retailer" in filtered and filtered["retailer"] is not None:
-            filtered["retailer"] = str(filtered["retailer"]).strip()
         filtered["updated_at"] = utc_now_iso()
         assignments = ", ".join(f"{k} = ?" for k in filtered.keys())
         values = list(filtered.values()) + [preorder_id]
@@ -1724,13 +2075,36 @@ class VinylStore:
             cur = conn.execute(f"UPDATE preorders SET {assignments} WHERE id = ?", values)
             if cur.rowcount == 0:
                 return None
-            row = conn.execute("SELECT * FROM preorders WHERE id = ?", (preorder_id,)).fetchone()
-        return dict(row) if row else None
+            row = conn.execute(
+                """
+                SELECT p.*, pr.filename AS receipt_filename
+                FROM preorders p
+                LEFT JOIN purchase_receipts pr ON pr.id = p.receipt_id
+                WHERE p.id = ?
+                """,
+                (preorder_id,),
+            ).fetchone()
+        return self._row_to_preorder(row) if row else None
 
     def delete_preorder(self, preorder_id: int) -> bool:
         with self.connect() as conn:
             cur = conn.execute("DELETE FROM preorders WHERE id = ?", (preorder_id,))
         return cur.rowcount > 0
+
+    def count_preorder_receipt_links(self, receipt_id: int) -> int:
+        with self.connect() as conn:
+            return int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM (
+                        SELECT id FROM preorders WHERE receipt_id = ?
+                        UNION ALL
+                        SELECT id FROM release_receipts WHERE receipt_id = ?
+                    )
+                    """,
+                    (receipt_id, receipt_id),
+                ).fetchone()[0]
+            )
 
     # ── Unassigned Purchases ─────────────────────────────────────────────────
     def list_unassigned(self) -> list[dict[str, Any]]:
@@ -2350,6 +2724,49 @@ class VinylStore:
             ).fetchone()
         return dict(row) if row else None
 
+    @staticmethod
+    def _cleanup_orphan_receipts(
+        conn: sqlite3.Connection,
+        candidate_ids: list[int] | None = None,
+    ) -> list[str]:
+        params: list[Any] = []
+        id_clause = ""
+        if candidate_ids is not None:
+            clean_ids = sorted({int(cid) for cid in candidate_ids if cid is not None})
+            if not clean_ids:
+                return []
+            placeholders = ",".join("?" for _ in clean_ids)
+            id_clause = f"AND pr.id IN ({placeholders})"
+            params.extend(clean_ids)
+        orphan_rows = conn.execute(
+            f"""
+            SELECT pr.id, pr.local_filename
+            FROM purchase_receipts pr
+            WHERE 1 = 1
+              {id_clause}
+              AND NOT EXISTS (SELECT 1 FROM release_receipts x WHERE x.receipt_id = pr.id)
+              AND NOT EXISTS (SELECT 1 FROM preorders x WHERE x.receipt_id = pr.id)
+              AND NOT EXISTS (SELECT 1 FROM triage_queue_items x WHERE x.receipt_id = pr.id)
+              AND NOT EXISTS (SELECT 1 FROM triage_matches x WHERE x.receipt_id = pr.id)
+              AND NOT EXISTS (SELECT 1 FROM triage_preorder_drafts x WHERE x.receipt_id = pr.id)
+              AND NOT EXISTS (SELECT 1 FROM triage_unmatched x WHERE x.receipt_id = pr.id)
+            """,
+            params,
+        ).fetchall()
+        orphan_files = [str(r["local_filename"]) for r in orphan_rows if r["local_filename"]]
+        if orphan_rows:
+            orphan_ids = [int(r["id"]) for r in orphan_rows]
+            placeholders = ",".join("?" for _ in orphan_ids)
+            conn.execute(
+                f"DELETE FROM purchase_receipts WHERE id IN ({placeholders})",
+                orphan_ids,
+            )
+        return orphan_files
+
+    def cleanup_orphan_receipts(self, candidate_ids: list[int] | None = None) -> list[str]:
+        with self.connect() as conn:
+            return self._cleanup_orphan_receipts(conn, candidate_ids)
+
     def delete_release_receipt(self, release_id: int, receipt_id: int) -> tuple[bool, str | None]:
         with self.connect() as conn:
             cur = conn.execute(
@@ -2358,30 +2775,8 @@ class VinylStore:
             )
             if cur.rowcount == 0:
                 return False, None
-            still_linked = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM release_receipts WHERE receipt_id = ?", (receipt_id,)
-                ).fetchone()[0]
-            )
-            still_queued = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM triage_queue_items WHERE receipt_id = ?", (receipt_id,)
-                ).fetchone()[0]
-            )
-            still_matched = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM triage_matches WHERE receipt_id = ?", (receipt_id,)
-                ).fetchone()[0]
-            )
-            orphan_filename: str | None = None
-            if still_linked == 0 and still_queued == 0 and still_matched == 0:
-                row = conn.execute(
-                    "SELECT local_filename FROM purchase_receipts WHERE id = ?", (receipt_id,)
-                ).fetchone()
-                if row:
-                    orphan_filename = str(row["local_filename"])
-                conn.execute("DELETE FROM purchase_receipts WHERE id = ?", (receipt_id,))
-        return True, orphan_filename
+            orphans = self._cleanup_orphan_receipts(conn, [receipt_id])
+        return True, (orphans[0] if orphans else None)
 
     # ── Screenshot Triage Queue ──────────────────────────────────────────────
     def enqueue_triage_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2623,18 +3018,36 @@ class VinylStore:
                     continue
                 purchase_date = item.get("purchase_date")
                 dedupe_key = f"{label.lower()}|{purchase_date or ''}"
+                raw_cur = item.get("currency")
+                currency = (
+                    str(raw_cur).strip().upper()
+                    if raw_cur and len(str(raw_cur).strip()) == 3
+                    else None
+                )
                 cur = conn.execute(
                     """
                     INSERT OR IGNORE INTO triage_unmatched (
-                        dedupe_key, label, purchase_date, evidence, source_item_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        dedupe_key, label, purchase_date, evidence, source_item_id,
+                        receipt_id, retailer_detected, order_number, expected_ship_date,
+                        currency, item_price, shipping_cost, tax_amount, order_total,
+                        created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         dedupe_key,
                         label,
                         purchase_date,
                         str(item.get("evidence") or "")[:240],
-                        source_item_id,
+                        item.get("source_item_id") or source_item_id,
+                        item.get("receipt_id"),
+                        _clean_optional_str(item.get("retailer_detected"), 120),
+                        _clean_optional_str(item.get("order_number"), 120),
+                        _clean_optional_str(item.get("expected_ship_date"), 40),
+                        currency,
+                        item.get("item_price"),
+                        item.get("shipping_cost"),
+                        item.get("tax_amount"),
+                        item.get("order_total"),
                         now,
                     ),
                 )
@@ -2818,13 +3231,22 @@ class VinylStore:
         )
         return items
 
-    def list_triage_unmatched(self) -> list[dict[str, Any]]:
+    def list_triage_unmatched(
+        self,
+        *,
+        fx_rates: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         with self.connect() as conn:
             unmatched_rows = conn.execute(
                 """
-                SELECT label, purchase_date, evidence
-                FROM triage_unmatched
-                ORDER BY id ASC
+                SELECT tu.id, tu.label, tu.purchase_date, tu.evidence, tu.receipt_id,
+                       pr.filename AS receipt_filename,
+                       tu.retailer_detected, tu.order_number, tu.expected_ship_date,
+                       tu.currency, tu.item_price, tu.shipping_cost, tu.tax_amount,
+                       tu.order_total
+                FROM triage_unmatched tu
+                LEFT JOIN purchase_receipts pr ON pr.id = tu.receipt_id
+                ORDER BY tu.id ASC
                 """
             ).fetchall()
             matched_rows = conn.execute(
@@ -2846,15 +3268,371 @@ class VinylStore:
             for row in (*matched_rows, *archived_rows)
             if (norm := _normalize_match_title(str(row["title"])))
         }
-        return [
-            {
-                "label": r["label"],
-                "purchase_date": r["purchase_date"],
-                "evidence": r["evidence"] or "",
-            }
+        needs_fx = fx_rates is None and any(
+            r["order_total"] is not None
+            or r["item_price"] is not None
+            or r["shipping_cost"] is not None
+            or r["tax_amount"] is not None
             for r in unmatched_rows
-            if not _label_matches_known_title(_normalize_match_title(str(r["label"])), known_titles)
-        ]
+        )
+        effective_fx = self.get_settings().get("fx_rates", {}) if needs_fx else (fx_rates or {})
+        out: list[dict[str, Any]] = []
+        for r in unmatched_rows:
+            if _label_matches_known_title(_normalize_match_title(str(r["label"])), known_titles):
+                continue
+            receipt_id = int(r["receipt_id"]) if r["receipt_id"] is not None else None
+            suggested_usd = _compute_fx_price_usd(
+                currency=r["currency"],
+                order_total=r["order_total"],
+                item_price=r["item_price"],
+                shipping_cost=r["shipping_cost"],
+                tax_amount=r["tax_amount"],
+                fx_rates=effective_fx,
+            )
+            out.append(
+                {
+                    "id": int(r["id"]),
+                    "label": r["label"],
+                    "purchase_date": r["purchase_date"],
+                    "evidence": r["evidence"] or "",
+                    "receipt_id": receipt_id,
+                    "receipt_filename": r["receipt_filename"],
+                    "receipt_url": (
+                        f"/api/receipts/{receipt_id}/file" if receipt_id is not None else None
+                    ),
+                    "retailer_detected": r["retailer_detected"],
+                    "order_number": r["order_number"],
+                    "expected_ship_date": r["expected_ship_date"],
+                    "currency": r["currency"],
+                    "item_price": r["item_price"],
+                    "shipping_cost": r["shipping_cost"],
+                    "tax_amount": r["tax_amount"],
+                    "order_total": r["order_total"],
+                    "suggested_price_usd": suggested_usd,
+                }
+            )
+        return out
+
+    # ── Triage Preorder Drafts ───────────────────────────────────────────────
+    @staticmethod
+    def _row_to_preorder_draft(
+        row: sqlite3.Row,
+        active_preorders: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        raw_rid = row["receipt_id"]
+        receipt_id = int(raw_rid) if raw_rid is not None else None
+        dup_id: int | None = None
+        dup_title: str | None = None
+        if active_preorders:
+            dup_id, dup_title = _find_duplicate_preorder(
+                str(row["title"] or ""),
+                row["order_number"],
+                active_preorders,
+            )
+        return {
+            "id": int(row["id"]),
+            "title": str(row["title"]),
+            "retailer": str(row["retailer"] or ""),
+            "order_date": row["order_date"],
+            "expected_ship_date": row["expected_ship_date"],
+            "order_number": row["order_number"],
+            "currency": row["currency"],
+            "item_price": row["item_price"],
+            "shipping_cost": row["shipping_cost"],
+            "tax_amount": row["tax_amount"],
+            "order_total": row["order_total"],
+            "price_usd": row["price_usd"],
+            "confidence": str(row["confidence"] or "medium"),
+            "evidence": str(row["evidence"] or ""),
+            "notes": row["notes"],
+            "source_item_id": int(row["source_item_id"])
+            if row["source_item_id"] is not None
+            else None,
+            "receipt_id": receipt_id,
+            "receipt_filename": row["receipt_filename"],
+            "receipt_url": (
+                f"/api/receipts/{receipt_id}/file" if receipt_id is not None else None
+            ),
+            "duplicate_preorder_id": dup_id,
+            "duplicate_preorder_title": dup_title,
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def insert_triage_preorder_drafts(
+        self,
+        drafts: list[dict[str, Any]],
+        *,
+        source_item_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        if not drafts:
+            return []
+        now = utc_now_iso()
+        inserted_ids: list[int] = []
+        with self.connect() as conn:
+            for item in drafts:
+                title = str(item.get("title") or "").strip()[:300]
+                if not title:
+                    continue
+                conf = str(item.get("confidence") or "medium").lower()
+                if conf not in _TRIAGE_CONFIDENCE_RANK:
+                    conf = "medium"
+                raw_details = item.get("raw_details")
+                raw_details_json = (
+                    _dumps(raw_details)
+                    if isinstance(raw_details, dict)
+                    else (str(raw_details) if raw_details else None)
+                )
+                cur_code = _clean_currency_code(item.get("currency"))
+                cur = conn.execute(
+                    """
+                    INSERT INTO triage_preorder_drafts (
+                        title, retailer, order_date, expected_ship_date, order_number,
+                        currency, item_price, shipping_cost, tax_amount, order_total,
+                        price_usd, confidence, evidence, notes, source_item_id,
+                        receipt_id, raw_details_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        title,
+                        str(item.get("retailer") or "").strip()[:200],
+                        _clean_optional_str(item.get("order_date"), 32),
+                        _clean_optional_str(item.get("expected_ship_date"), 40),
+                        _clean_optional_str(item.get("order_number"), 120),
+                        cur_code,
+                        _clean_non_neg_money(item.get("item_price"), "item_price"),
+                        _clean_non_neg_money(item.get("shipping_cost"), "shipping_cost"),
+                        _clean_non_neg_money(item.get("tax_amount"), "tax_amount"),
+                        _clean_non_neg_money(item.get("order_total"), "order_total"),
+                        _clean_non_neg_money(item.get("price_usd"), "price_usd"),
+                        conf,
+                        str(item.get("evidence") or "").strip()[:240],
+                        _clean_optional_str(item.get("notes"), 1000),
+                        item.get("source_item_id") or source_item_id,
+                        int(item["receipt_id"]) if item.get("receipt_id") is not None else None,
+                        raw_details_json,
+                        now,
+                        now,
+                    ),
+                )
+                inserted_ids.append(int(cur.lastrowid))
+            if not inserted_ids:
+                return []
+            placeholders = ",".join("?" for _ in inserted_ids)
+            rows = conn.execute(
+                f"""
+                SELECT d.*, pr.filename AS receipt_filename
+                FROM triage_preorder_drafts d
+                LEFT JOIN purchase_receipts pr ON pr.id = d.receipt_id
+                WHERE d.id IN ({placeholders})
+                ORDER BY d.id ASC
+                """,
+                inserted_ids,
+            ).fetchall()
+            active_rows = conn.execute(
+                "SELECT id, title, order_number FROM preorders WHERE status != 'arrived'"
+            ).fetchall()
+        active_pos = [dict(r) for r in active_rows]
+        return [self._row_to_preorder_draft(r, active_pos) for r in rows]
+
+    def list_triage_preorder_drafts(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT d.*, pr.filename AS receipt_filename
+                FROM triage_preorder_drafts d
+                LEFT JOIN purchase_receipts pr ON pr.id = d.receipt_id
+                ORDER BY d.id ASC
+                """
+            ).fetchall()
+            active_rows = conn.execute(
+                "SELECT id, title, order_number FROM preorders WHERE status != 'arrived'"
+            ).fetchall()
+        active_pos = [dict(r) for r in active_rows]
+        return [self._row_to_preorder_draft(r, active_pos) for r in rows]
+
+    def get_triage_preorder_draft(self, draft_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT d.*, pr.filename AS receipt_filename
+                FROM triage_preorder_drafts d
+                LEFT JOIN purchase_receipts pr ON pr.id = d.receipt_id
+                WHERE d.id = ?
+                """,
+                (draft_id,),
+            ).fetchone()
+            if not row:
+                return None
+            active_rows = conn.execute(
+                "SELECT id, title, order_number FROM preorders WHERE status != 'arrived'"
+            ).fetchall()
+        return self._row_to_preorder_draft(row, [dict(r) for r in active_rows])
+
+    def update_triage_preorder_draft(self, draft_id: int, updates: dict[str, Any]) -> bool:
+        allowed = {
+            "title",
+            "retailer",
+            "order_date",
+            "expected_ship_date",
+            "order_number",
+            "currency",
+            "item_price",
+            "shipping_cost",
+            "tax_amount",
+            "order_total",
+            "price_usd",
+            "confidence",
+            "evidence",
+            "notes",
+        }
+        cleaned: dict[str, Any] = {}
+        for k, v in updates.items():
+            if k not in allowed:
+                continue
+            if k == "title":
+                text = str(v or "").strip()[:300]
+                if not text:
+                    raise ValueError("title cannot be empty")
+                cleaned[k] = text
+            elif k == "retailer":
+                cleaned[k] = str(v or "").strip()[:200]
+            elif k == "order_date":
+                cleaned[k] = _clean_optional_str(v, 32)
+            elif k == "expected_ship_date":
+                cleaned[k] = _clean_optional_str(v, 40)
+            elif k == "order_number":
+                cleaned[k] = _clean_optional_str(v, 120)
+            elif k == "currency":
+                cleaned[k] = _clean_currency_code(v)
+            elif k in ("item_price", "shipping_cost", "tax_amount", "order_total", "price_usd"):
+                cleaned[k] = _clean_non_neg_money(v, k)
+            elif k == "confidence":
+                conf = str(v or "medium").strip().lower()
+                if conf not in _TRIAGE_CONFIDENCE_RANK:
+                    raise ValueError(f"Invalid confidence: {conf}")
+                cleaned[k] = conf
+            elif k == "evidence":
+                cleaned[k] = str(v or "").strip()[:240]
+            elif k == "notes":
+                cleaned[k] = _clean_optional_str(v, 1000)
+
+        now = utc_now_iso()
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM triage_preorder_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if not existing:
+                return False
+            if cleaned:
+                set_clauses = [f"{col} = ?" for col in cleaned]
+                set_clauses.append("updated_at = ?")
+                conn.execute(
+                    f"UPDATE triage_preorder_drafts SET {', '.join(set_clauses)} WHERE id = ?",
+                    [*cleaned.values(), now, draft_id],
+                )
+        return True
+
+    def delete_triage_preorder_draft(self, draft_id: int) -> tuple[bool, str | None]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT receipt_id FROM triage_preorder_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if not row:
+                return False, None
+            receipt_id = int(row["receipt_id"]) if row["receipt_id"] is not None else None
+            conn.execute("DELETE FROM triage_preorder_drafts WHERE id = ?", (draft_id,))
+            orphan_filename: str | None = None
+            if receipt_id is not None:
+                orphans = self._cleanup_orphan_receipts(conn, [receipt_id])
+                orphan_filename = orphans[0] if orphans else None
+        return True, orphan_filename
+
+    def promote_unmatched_to_preorder_draft(
+        self,
+        unmatched_id: int,
+        fx_rates: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            u_row = conn.execute(
+                "SELECT * FROM triage_unmatched WHERE id = ?", (unmatched_id,)
+            ).fetchone()
+            if not u_row:
+                return None
+            order_total = u_row["order_total"]
+            item_price = u_row["item_price"]
+            shipping_cost = u_row["shipping_cost"]
+            tax_amount = u_row["tax_amount"]
+            currency = u_row["currency"]
+            price_usd = _compute_fx_price_usd(
+                currency=currency,
+                order_total=order_total,
+                item_price=item_price,
+                shipping_cost=shipping_cost,
+                tax_amount=tax_amount,
+                fx_rates=fx_rates,
+            )
+            landed_orig = (
+                order_total
+                if order_total is not None
+                else (
+                    float(item_price or 0.0)
+                    + float(shipping_cost or 0.0)
+                    + float(tax_amount or 0.0)
+                    if any(v is not None for v in (item_price, shipping_cost, tax_amount))
+                    else None
+                )
+            )
+            notes = build_order_notes(
+                order_number=u_row["order_number"],
+                amount=landed_orig,
+                currency=currency,
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO triage_preorder_drafts (
+                    title, retailer, order_date, expected_ship_date, order_number,
+                    currency, item_price, shipping_cost, tax_amount, order_total,
+                    price_usd, confidence, evidence, notes, source_item_id,
+                    receipt_id, raw_details_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'medium', ?, ?, ?, ?, NULL, ?, ?)
+                """,
+                (
+                    str(u_row["label"]).strip()[:300],
+                    str(u_row["retailer_detected"] or "").strip()[:200],
+                    u_row["purchase_date"],
+                    u_row["expected_ship_date"],
+                    u_row["order_number"],
+                    currency,
+                    item_price,
+                    shipping_cost,
+                    tax_amount,
+                    order_total,
+                    price_usd,
+                    str(u_row["evidence"] or "")[:240],
+                    notes,
+                    u_row["source_item_id"],
+                    u_row["receipt_id"],
+                    now,
+                    now,
+                ),
+            )
+            new_id = int(cur.lastrowid)
+            conn.execute("DELETE FROM triage_unmatched WHERE id = ?", (unmatched_id,))
+            d_row = conn.execute(
+                """
+                SELECT d.*, pr.filename AS receipt_filename
+                FROM triage_preorder_drafts d
+                LEFT JOIN purchase_receipts pr ON pr.id = d.receipt_id
+                WHERE d.id = ?
+                """,
+                (new_id,),
+            ).fetchone()
+            active_rows = conn.execute(
+                "SELECT id, title, order_number FROM preorders WHERE status != 'arrived'"
+            ).fetchall()
+        return self._row_to_preorder_draft(d_row, [dict(r) for r in active_rows])
 
     def create_manual_triage_match(
         self,
@@ -2982,22 +3760,8 @@ class VinylStore:
             conn.execute("DELETE FROM triage_queue_items")
             conn.execute("DELETE FROM triage_matches")
             conn.execute("DELETE FROM triage_unmatched")
-            orphan_rows = conn.execute(
-                """
-                SELECT id, local_filename
-                FROM purchase_receipts
-                WHERE id NOT IN (SELECT DISTINCT receipt_id FROM release_receipts)
-                """
-            ).fetchall()
-            orphan_files = [str(r["local_filename"]) for r in orphan_rows if r["local_filename"]]
-            if orphan_rows:
-                orphan_ids = [int(r["id"]) for r in orphan_rows]
-                placeholders = ",".join("?" for _ in orphan_ids)
-                conn.execute(
-                    f"DELETE FROM purchase_receipts WHERE id IN ({placeholders})",
-                    orphan_ids,
-                )
-        return orphan_files
+            conn.execute("DELETE FROM triage_preorder_drafts")
+            return self._cleanup_orphan_receipts(conn)
 
     def recover_interrupted_triage_items(self) -> list[dict[str, Any]]:
         now = utc_now_iso()

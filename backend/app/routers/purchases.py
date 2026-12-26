@@ -18,6 +18,8 @@ from app.models import (
     ScreenshotTriageResponse,
     TriageMatchCreateInput,
     TriageMatchUpdateInput,
+    TriagePreorderApplyInput,
+    TriagePreorderDraftUpdateInput,
     TriageQueueApplyInput,
     TriageQueueEnqueueInput,
     TriageQueueStateResponse,
@@ -35,6 +37,7 @@ from app.services.purchase_triage import (
     extract_purchase_dates_from_screenshot,
     normalize_iso_date,
 )
+from app.services.triage_queue import safe_unlink_in_dir
 
 router = APIRouter(tags=["purchases"])
 
@@ -251,6 +254,77 @@ async def dismiss_triage_match(release_id: int, request: Request) -> Response:
     return Response(status_code=204)
 
 
+@router.post(
+    "/purchases/triage/queue/preorders/apply",
+    response_model=TriageQueueStateResponse,
+)
+async def apply_triage_preorder_drafts(
+    payload: TriagePreorderApplyInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    try:
+        state = request.app.state.triage_queue.apply_preorder_drafts(
+            [item.model_dump(exclude_unset=True) for item in payload.items]
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return TriageQueueStateResponse(**state)
+
+
+@router.patch(
+    "/purchases/triage/queue/preorders/{draft_id}",
+    response_model=TriageQueueStateResponse,
+)
+async def update_triage_preorder_draft(
+    draft_id: int,
+    payload: TriagePreorderDraftUpdateInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    updates = payload.model_dump(exclude_unset=True)
+    if "order_date" in updates:
+        raw_date = updates["order_date"]
+        if raw_date is None or not str(raw_date).strip():
+            updates["order_date"] = None
+        else:
+            norm = normalize_iso_date(str(raw_date))
+            if not norm:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid order date: {raw_date!r}"
+                )
+            updates["order_date"] = norm
+    try:
+        updated = request.app.state.store.update_triage_preorder_draft(draft_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Preorder draft {draft_id} not found")
+    return TriageQueueStateResponse(**request.app.state.triage_queue.get_state())
+
+
+@router.delete("/purchases/triage/queue/preorders/{draft_id}", status_code=204)
+async def dismiss_triage_preorder_draft(draft_id: int, request: Request) -> Response:
+    if not request.app.state.triage_queue.dismiss_preorder_draft(draft_id):
+        raise HTTPException(status_code=404, detail=f"Preorder draft {draft_id} not found")
+    return Response(status_code=204)
+
+
+@router.post(
+    "/purchases/triage/queue/unmatched/{unmatched_id}/preorder",
+    response_model=TriageQueueStateResponse,
+)
+async def promote_unmatched_to_preorder_draft(
+    unmatched_id: int,
+    request: Request,
+) -> TriageQueueStateResponse:
+    try:
+        state = request.app.state.triage_queue.promote_unmatched_to_preorder_draft(unmatched_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return TriageQueueStateResponse(**state)
+
+
 @router.delete("/purchases/triage/queue", response_model=TriageQueueStateResponse)
 async def clear_triage_queue(request: Request) -> TriageQueueStateResponse:
     state = await request.app.state.triage_queue.clear()
@@ -311,14 +385,28 @@ async def list_preorders(request: Request) -> list[PreorderRecord]:
 
 @router.post("/preorders", response_model=PreorderRecord, status_code=201)
 async def create_preorder(payload: PreorderInput, request: Request) -> PreorderRecord:
-    saved = request.app.state.store.create_preorder(
-        title=payload.title,
-        price_usd=payload.price_usd,
-        retailer=payload.retailer,
-        order_date=payload.order_date,
-        status=payload.status,
-        notes=payload.notes,
-    )
+    store = request.app.state.store
+    if payload.receipt_id is not None and not store.get_purchase_receipt(payload.receipt_id):
+        raise HTTPException(status_code=404, detail=f"Receipt {payload.receipt_id} not found")
+    try:
+        saved = store.create_preorder(
+            title=payload.title,
+            price_usd=payload.price_usd,
+            retailer=payload.retailer,
+            order_date=payload.order_date,
+            expected_ship_date=payload.expected_ship_date,
+            order_number=payload.order_number,
+            currency=payload.currency,
+            item_price=payload.item_price,
+            shipping_cost=payload.shipping_cost,
+            tax_amount=payload.tax_amount,
+            order_total=payload.order_total,
+            receipt_id=payload.receipt_id,
+            status=payload.status,
+            notes=payload.notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return PreorderRecord(**saved)
 
 
@@ -328,8 +416,20 @@ async def update_preorder(
     payload: PreorderUpdate,
     request: Request,
 ) -> PreorderRecord:
+    store = request.app.state.store
     updates = payload.model_dump(exclude_unset=True)
-    updated = request.app.state.store.update_preorder(preorder_id, updates)
+    if (
+        "receipt_id" in updates
+        and updates["receipt_id"] is not None
+        and not store.get_purchase_receipt(int(updates["receipt_id"]))
+    ):
+        raise HTTPException(
+            status_code=404, detail=f"Receipt {updates['receipt_id']} not found"
+        )
+    try:
+        updated = store.update_preorder(preorder_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail=f"Preorder {preorder_id} not found")
     return PreorderRecord(**updated)
@@ -337,8 +437,16 @@ async def update_preorder(
 
 @router.delete("/preorders/{preorder_id}", status_code=204)
 async def delete_preorder(preorder_id: int, request: Request) -> Response:
-    if not request.app.state.store.delete_preorder(preorder_id):
+    store = request.app.state.store
+    existing = store.get_preorder(preorder_id)
+    if not existing:
         raise HTTPException(status_code=404, detail=f"Preorder {preorder_id} not found")
+    store.delete_preorder(preorder_id)
+    if existing.get("receipt_id") is not None:
+        orphans = store.cleanup_orphan_receipts([int(existing["receipt_id"])])
+        receipts_dir: Path = request.app.state.triage_queue.receipts_dir
+        for local_filename in orphans:
+            safe_unlink_in_dir(receipts_dir, local_filename)
     return Response(status_code=204)
 
 
@@ -358,19 +466,60 @@ async def arrive_preorder(
             detail=f"Release {payload.release_id} not found in collection",
         )
 
+    effective_price_usd = (
+        payload.price_usd if payload.price_usd is not None else float(preorder["price_usd"])
+    )
+    effective_retailer = payload.retailer or preorder["retailer"]
+    effective_purchase_date = payload.purchase_date or preorder.get("order_date")
+    po_currency = str(preorder.get("currency") or "").strip().upper()
+    receipt_id = preorder.get("receipt_id")
+
+    if po_currency and po_currency != "USD" and payload.price_usd is None:
+        effective_currency = po_currency
+        is_shared = (
+            receipt_id is not None and store.count_preorder_receipt_links(int(receipt_id)) > 1
+        )
+        if is_shared and preorder.get("item_price") is not None:
+            effective_original = float(preorder["item_price"])
+        elif preorder.get("order_total") is not None:
+            effective_original = float(preorder["order_total"])
+        elif preorder.get("item_price") is not None:
+            effective_original = float(preorder["item_price"])
+        else:
+            effective_original = effective_price_usd
+    else:
+        effective_currency = "USD"
+        effective_original = effective_price_usd
+
+    has_receipt_to_carry = receipt_id is not None and bool(
+        store.get_purchase_receipt(int(receipt_id))
+    )
     purchase = store.upsert_purchase(
         payload.release_id,
-        price_usd=payload.price_usd
-        if payload.price_usd is not None
-        else float(preorder["price_usd"]),
-        retailer=payload.retailer or preorder["retailer"],
-        purchase_date=payload.purchase_date or preorder.get("order_date"),
-        currency="USD",
-        original_amount=payload.price_usd
-        if payload.price_usd is not None
-        else float(preorder["price_usd"]),
+        price_usd=effective_price_usd,
+        retailer=effective_retailer,
+        purchase_date=effective_purchase_date,
+        currency=effective_currency,
+        original_amount=effective_original,
         notes=payload.notes if payload.notes is not None else preorder.get("notes"),
+        no_receipt=False if has_receipt_to_carry else None,
     )
+    # Carry over archived receipt BEFORE deleting/updating preorder so orphan cleanup keeps it.
+    if has_receipt_to_carry:
+        store.upsert_release_receipt(
+            payload.release_id,
+            int(receipt_id),
+            purchase_date=effective_purchase_date,
+            order_number=preorder.get("order_number"),
+            retailer_detected=effective_retailer,
+            currency=preorder.get("currency"),
+            item_price=preorder.get("item_price"),
+            shipping_cost=preorder.get("shipping_cost"),
+            tax_amount=preorder.get("tax_amount"),
+            order_total=preorder.get("order_total"),
+            confidence="high",
+            evidence="Carried over from preorder",
+        )
     if payload.remove_preorder:
         store.delete_preorder(preorder_id)
     else:

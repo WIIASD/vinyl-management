@@ -498,6 +498,16 @@ class PreorderRecord(BaseModel):
     price_usd: float
     retailer: str
     order_date: str | None = None
+    expected_ship_date: str | None = None
+    order_number: str | None = None
+    currency: str | None = None
+    item_price: float | None = None
+    shipping_cost: float | None = None
+    tax_amount: float | None = None
+    order_total: float | None = None
+    receipt_id: int | None = None
+    receipt_filename: str | None = None
+    receipt_url: str | None = None
     status: PreorderStatus = "pending"
     notes: str | None = None
     linked_release_id: int | None = None
@@ -510,6 +520,14 @@ class PreorderInput(BaseModel):
     price_usd: float = Field(ge=0)
     retailer: str = Field(min_length=1, max_length=200)
     order_date: str | None = None
+    expected_ship_date: str | None = Field(default=None, max_length=40)
+    order_number: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    receipt_id: int | None = None
     status: PreorderStatus = "pending"
     notes: str | None = None
 
@@ -519,6 +537,14 @@ class PreorderUpdate(BaseModel):
     price_usd: float | None = Field(default=None, ge=0)
     retailer: str | None = Field(default=None, min_length=1, max_length=200)
     order_date: str | None = None
+    expected_ship_date: str | None = Field(default=None, max_length=40)
+    order_number: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    receipt_id: int | None = None
     status: PreorderStatus | None = None
     notes: str | None = None
 
@@ -839,9 +865,22 @@ class ScreenshotDateMatch(BaseModel):
 
 
 class ScreenshotUnmatchedOrder(BaseModel):
+    id: int | None = None
     label: str
     purchase_date: str | None = None
     evidence: str = ""
+    receipt_id: int | None = None
+    receipt_filename: str | None = None
+    receipt_url: str | None = None
+    retailer_detected: str | None = None
+    order_number: str | None = None
+    expected_ship_date: str | None = None
+    currency: str | None = None
+    item_price: float | None = None
+    shipping_cost: float | None = None
+    tax_amount: float | None = None
+    order_total: float | None = None
+    suggested_price_usd: float | None = None
 
 
 class ScreenshotTriageUsage(BaseModel):
@@ -860,7 +899,7 @@ class ScreenshotTriageResponse(BaseModel):
 
 
 TriageQueueItemStatus = Literal["queued", "scanning", "done", "error"]
-TriageScope = Literal["missing_dates", "missing_receipts"]
+TriageScope = Literal["missing_dates", "missing_receipts", "new_preorders"]
 
 
 class TriageReceiptCoverage(BaseModel):
@@ -941,6 +980,68 @@ class TriageQueueCounts(BaseModel):
     total: int = 0
 
 
+class TriagePreorderDraftRecord(BaseModel):
+    id: int
+    title: str
+    retailer: str = ""
+    order_date: str | None = None
+    expected_ship_date: str | None = None
+    order_number: str | None = None
+    currency: str | None = None
+    item_price: float | None = None
+    shipping_cost: float | None = None
+    tax_amount: float | None = None
+    order_total: float | None = None
+    price_usd: float | None = None
+    confidence: TriageConfidence = "medium"
+    evidence: str = ""
+    notes: str | None = None
+    source_item_id: int | None = None
+    receipt_id: int | None = None
+    receipt_filename: str | None = None
+    receipt_url: str | None = None
+    duplicate_preorder_id: int | None = None
+    duplicate_preorder_title: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class TriagePreorderDraftUpdateInput(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    retailer: str | None = Field(default=None, max_length=200)
+    order_date: str | None = Field(default=None, max_length=32)
+    expected_ship_date: str | None = Field(default=None, max_length=40)
+    order_number: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    price_usd: float | None = Field(default=None, ge=0)
+    evidence: str | None = Field(default=None, max_length=240)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class TriagePreorderApplyItem(BaseModel):
+    draft_id: int
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    retailer: str | None = Field(default=None, max_length=200)
+    price_usd: float | None = Field(default=None, ge=0)
+    order_date: str | None = Field(default=None, max_length=32)
+    expected_ship_date: str | None = Field(default=None, max_length=40)
+    order_number: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class TriagePreorderApplyInput(BaseModel):
+    items: list[TriagePreorderApplyItem] = Field(min_length=1, max_length=100)
+
+
 class TriageQueueStateResponse(BaseModel):
     llm_configured: bool
     llm_model: str
@@ -950,6 +1051,7 @@ class TriageQueueStateResponse(BaseModel):
     items: list[TriageQueueItemRecord] = Field(default_factory=list)
     matches: list[ScreenshotDateMatch] = Field(default_factory=list)
     unmatched: list[ScreenshotUnmatchedOrder] = Field(default_factory=list)
+    preorder_drafts: list[TriagePreorderDraftRecord] = Field(default_factory=list)
     usage: ScreenshotTriageUsage
 
 

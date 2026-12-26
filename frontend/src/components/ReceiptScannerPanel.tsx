@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -23,6 +24,8 @@ import type {
   ReleaseTransitionOrigin,
   ScreenshotDateMatch,
   TriageConfidence,
+  TriagePreorderApplyItem,
+  TriagePreorderDraftRecord,
   TriageQueueStateResponse,
   TriageScope,
 } from "../types";
@@ -31,7 +34,10 @@ import { ReleasePickerModal } from "./ReleasePickerModal";
 
 interface ReceiptScannerPanelProps {
   releases: ReleaseSummary[];
+  retailers?: string[];
   queueState: TriageQueueStateResponse | null;
+  scanScope?: TriageScope;
+  onScanScopeChange?: (scope: TriageScope) => void;
   onQueueStateChange: (next: TriageQueueStateResponse) => void;
   onRefreshQueue: () => Promise<void>;
   onRefreshCollection: () => void;
@@ -59,6 +65,24 @@ interface BundleGroup {
   currency: string | null;
   orderTotal: number | null;
   matches: ScreenshotDateMatch[];
+}
+
+interface PreorderBundleGroup {
+  receiptId: number;
+  label: string;
+  receiptUrl: string | null;
+  orderNumber: string | null;
+  currency: string | null;
+  orderTotal: number | null;
+  drafts: TriagePreorderDraftRecord[];
+}
+
+interface DraftInlineEdit {
+  title: string;
+  retailer: string;
+  priceUsd: string;
+  orderDate: string;
+  expectedShipDate: string;
 }
 
 const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
@@ -197,7 +221,10 @@ export function isValidQueueResponse(data: unknown): data is TriageQueueStateRes
 
 export function ReceiptScannerPanel({
   releases,
+  retailers = [],
   queueState,
+  scanScope: controlledScanScope,
+  onScanScopeChange,
   onQueueStateChange,
   onRefreshQueue,
   onRefreshCollection,
@@ -206,10 +233,23 @@ export function ReceiptScannerPanel({
 }: ReceiptScannerPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevConfidenceRef = useRef<Map<number, TriageConfidence>>(new Map());
+  const prevDraftUpdatedRef = useRef<Map<number, string>>(new Map());
   const highlightTimerRef = useRef<number | null>(null);
+  const draftHighlightTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
-  const [scanScope, setScanScope] = useState<TriageScope>("missing_receipts");
+  const [internalScanScope, setInternalScanScope] = useState<TriageScope>("missing_receipts");
+  const scanScope = controlledScanScope ?? internalScanScope;
+  const setScanScope = useCallback(
+    (next: TriageScope) => {
+      if (onScanScopeChange) {
+        onScanScopeChange(next);
+      } else {
+        setInternalScanScope(next);
+      }
+    },
+    [onScanScopeChange],
+  );
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -218,6 +258,19 @@ export function ReceiptScannerPanel({
   const [matchPrices, setMatchPrices] = useState<Record<number, string>>({});
   const [matchRetailers, setMatchRetailers] = useState<Record<number, string>>({});
   const [selectedMatches, setSelectedMatches] = useState<Record<number, boolean>>({});
+
+  // Preorder draft inline state & breakdown editor
+  const [draftEdits, setDraftEdits] = useState<Record<number, DraftInlineEdit>>({});
+  const [selectedDrafts, setSelectedDrafts] = useState<Record<number, boolean>>({});
+  const [editingDraftId, setEditingDraftId] = useState<number | null>(null);
+  const [draftEditCurrency, setDraftEditCurrency] = useState("");
+  const [draftEditItemPrice, setDraftEditItemPrice] = useState("");
+  const [draftEditShipping, setDraftEditShipping] = useState("");
+  const [draftEditTax, setDraftEditTax] = useState("");
+  const [draftEditOrderTotal, setDraftEditOrderTotal] = useState("");
+  const [draftEditOrderNumber, setDraftEditOrderNumber] = useState("");
+  const [draftEditNotes, setDraftEditNotes] = useState("");
+  const [highlightedDraftId, setHighlightedDraftId] = useState<number | null>(null);
 
   // Inline match detail editor
   const [editingMatchId, setEditingMatchId] = useState<number | null>(null);
@@ -246,6 +299,9 @@ export function ReceiptScannerPanel({
       mountedRef.current = false;
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
+      }
+      if (draftHighlightTimerRef.current !== null) {
+        window.clearTimeout(draftHighlightTimerRef.current);
       }
     };
   }, []);
@@ -298,6 +354,52 @@ export function ReceiptScannerPanel({
       setSelectedMatches((prev) => {
         const updated = { ...prev, ...nextSelectedPatch };
         for (const id of removedIds) delete updated[id];
+        return updated;
+      });
+    }
+
+    // Sync preorder drafts state (new drafts initialize edits; duplicate drafts default unchecked)
+    const drafts = queueState.preorder_drafts ?? [];
+    const prevDrafts = prevDraftUpdatedRef.current;
+    const nextDraftsMap = new Map<number, string>();
+    const draftEditsPatch: Record<number, DraftInlineEdit> = {};
+    const draftSelectedPatch: Record<number, boolean> = {};
+    const removedDraftIds: number[] = [];
+
+    for (const draft of drafts) {
+      nextDraftsMap.set(draft.id, draft.updated_at);
+      const prevStamp = prevDrafts.get(draft.id);
+      if (prevStamp === undefined || prevStamp !== draft.updated_at) {
+        draftEditsPatch[draft.id] = {
+          title: draft.title,
+          retailer: draft.retailer || "",
+          priceUsd: draft.price_usd != null ? draft.price_usd.toFixed(2) : "",
+          orderDate: draft.order_date || "",
+          expectedShipDate: draft.expected_ship_date || "",
+        };
+      }
+      if (prevStamp === undefined) {
+        draftSelectedPatch[draft.id] = draft.duplicate_preorder_id == null;
+      }
+    }
+    for (const oldId of prevDrafts.keys()) {
+      if (!nextDraftsMap.has(oldId)) {
+        removedDraftIds.push(oldId);
+      }
+    }
+    prevDraftUpdatedRef.current = nextDraftsMap;
+
+    if (Object.keys(draftEditsPatch).length > 0 || removedDraftIds.length > 0) {
+      setDraftEdits((prev) => {
+        const updated = { ...prev, ...draftEditsPatch };
+        for (const id of removedDraftIds) delete updated[id];
+        return updated;
+      });
+    }
+    if (Object.keys(draftSelectedPatch).length > 0 || removedDraftIds.length > 0) {
+      setSelectedDrafts((prev) => {
+        const updated = { ...prev, ...draftSelectedPatch };
+        for (const id of removedDraftIds) delete updated[id];
         return updated;
       });
     }
@@ -531,7 +633,7 @@ export function ReceiptScannerPanel({
   );
 
   useEffect(() => {
-    if (!llmConfigured || releases.length === 0) return;
+    if (!llmConfigured || (releases.length === 0 && scanScope !== "new_preorders")) return;
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
@@ -549,7 +651,7 @@ export function ReceiptScannerPanel({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [llmConfigured, releases.length, handleScanFiles]);
+  }, [llmConfigured, releases.length, scanScope, handleScanFiles]);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -569,8 +671,295 @@ export function ReceiptScannerPanel({
         onQueueStateChange(next);
       }
       setEditingMatchId(null);
+      setEditingDraftId(null);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Failed to clear triage queue");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleJumpToDraft = (draftId: number) => {
+    setHighlightedDraftId(draftId);
+    if (draftHighlightTimerRef.current !== null) {
+      window.clearTimeout(draftHighlightTimerRef.current);
+    }
+    draftHighlightTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) {
+        setHighlightedDraftId((cur) => (cur === draftId ? null : cur));
+      }
+    }, 2500);
+    window.setTimeout(() => {
+      document
+        .getElementById(`preorder-draft-${draftId}`)
+        ?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }, 40);
+  };
+
+  const getDraftEdit = useCallback(
+    (draft: TriagePreorderDraftRecord): DraftInlineEdit =>
+      draftEdits[draft.id] ?? {
+        title: draft.title,
+        retailer: draft.retailer || "",
+        priceUsd: draft.price_usd != null ? draft.price_usd.toFixed(2) : "",
+        orderDate: draft.order_date || "",
+        expectedShipDate: draft.expected_ship_date || "",
+      },
+    [draftEdits],
+  );
+
+  const patchDraftInline = (draft: TriagePreorderDraftRecord, patch: Partial<DraftInlineEdit>) => {
+    setDraftEdits((prev) => ({
+      ...prev,
+      [draft.id]: { ...getDraftEdit(draft), ...patch },
+    }));
+  };
+
+  const parseDraftPriceUsd = useCallback(
+    (draft: TriagePreorderDraftRecord): number | null => {
+      const raw = getDraftEdit(draft).priceUsd.trim();
+      if (!raw) return null;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num < 0) return null;
+      return Math.round(num * 100) / 100;
+    },
+    [getDraftEdit],
+  );
+
+  const buildDraftApplyItem = useCallback(
+    (draft: TriagePreorderDraftRecord): TriagePreorderApplyItem | null => {
+      const edit = getDraftEdit(draft);
+      const title = edit.title.trim();
+      const retailer = edit.retailer.trim();
+      const priceUsd = parseDraftPriceUsd(draft);
+      if (!title || !retailer || priceUsd === null) return null;
+      return {
+        draft_id: draft.id,
+        title,
+        retailer,
+        price_usd: priceUsd,
+        order_date: edit.orderDate.trim() || null,
+        expected_ship_date: edit.expectedShipDate.trim() || null,
+      };
+    },
+    [getDraftEdit, parseDraftPriceUsd],
+  );
+
+  const openDraftEditor = (draft: TriagePreorderDraftRecord) => {
+    setScanError(null);
+    if (editingDraftId === draft.id) {
+      setEditingDraftId(null);
+      return;
+    }
+    setEditingDraftId(draft.id);
+    setDraftEditCurrency(draft.currency ?? "");
+    setDraftEditItemPrice(draft.item_price != null ? String(draft.item_price) : "");
+    setDraftEditShipping(draft.shipping_cost != null ? String(draft.shipping_cost) : "");
+    setDraftEditTax(draft.tax_amount != null ? String(draft.tax_amount) : "");
+    setDraftEditOrderTotal(draft.order_total != null ? String(draft.order_total) : "");
+    setDraftEditOrderNumber(draft.order_number ?? "");
+    setDraftEditNotes(draft.notes ?? "");
+  };
+
+  const handleSaveDraftDetails = async (draft: TriagePreorderDraftRecord) => {
+    setScanError(null);
+    const edit = getDraftEdit(draft);
+    let payload;
+    try {
+      payload = {
+        title: edit.title.trim() || undefined,
+        retailer: edit.retailer.trim(),
+        order_date: edit.orderDate.trim() || null,
+        expected_ship_date: edit.expectedShipDate.trim() || null,
+        price_usd: parseOptionalNonNegFloat(edit.priceUsd, "Landed USD"),
+        currency: draftEditCurrency.trim() || null,
+        item_price: parseOptionalNonNegFloat(draftEditItemPrice, "Item price"),
+        shipping_cost: parseOptionalNonNegFloat(draftEditShipping, "Shipping"),
+        tax_amount: parseOptionalNonNegFloat(draftEditTax, "Tax"),
+        order_total: parseOptionalNonNegFloat(draftEditOrderTotal, "Order total"),
+        order_number: draftEditOrderNumber.trim() || null,
+        notes: draftEditNotes.trim() || null,
+      };
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Invalid preorder field value");
+      return;
+    }
+    setSavingKey(`draft-edit-${draft.id}`);
+    try {
+      const next = await api.updateTriagePreorderDraft(draft.id, payload);
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+      } else {
+        await onRefreshQueue();
+      }
+      setEditingDraftId(null);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to save preorder draft details");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleDismissDraft = async (draftId: number) => {
+    setSavingKey(`draft-dismiss-${draftId}`);
+    setScanError(null);
+    try {
+      await api.dismissTriagePreorderDraft(draftId);
+      if (editingDraftId === draftId) {
+        setEditingDraftId(null);
+      }
+      await onRefreshQueue();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to dismiss preorder draft");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleApplySingleDraft = async (draft: TriagePreorderDraftRecord) => {
+    const item = buildDraftApplyItem(draft);
+    if (!item) return;
+    setSavingKey(`draft-apply-${draft.id}`);
+    setScanError(null);
+    try {
+      const next = await api.applyTriagePreorderDrafts([item]);
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+      } else {
+        await onRefreshQueue();
+      }
+      if (editingDraftId === draft.id) {
+        setEditingDraftId(null);
+      }
+      onRefreshCollection();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to add preorder");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleSplitPreorderBundle = async (bundle: PreorderBundleGroup) => {
+    const count = bundle.drafts.length;
+    if (count < 2) return;
+    const itemTotal = resolveBundleTotal(
+      bundle.drafts.map((d) => d.item_price),
+      bundle.orderTotal,
+      true,
+    );
+    const shipNums = bundle.drafts
+      .map((d) => d.shipping_cost)
+      .filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+    const taxNums = bundle.drafts
+      .map((d) => d.tax_amount)
+      .filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+    const shipSum = shipNums.reduce((a, b) => a + b, 0);
+    const taxSum = taxNums.reduce((a, b) => a + b, 0);
+    const shipAllEqual =
+      shipNums.length > 1 && shipNums.every((v) => Math.abs(v - shipNums[0]) < 0.005);
+    const taxAllEqual =
+      taxNums.length > 1 && taxNums.every((v) => Math.abs(v - taxNums[0]) < 0.005);
+    const expectedExtras =
+      bundle.orderTotal !== null && itemTotal !== null && bundle.orderTotal >= itemTotal - 0.01
+        ? bundle.orderTotal - itemTotal
+        : null;
+    const extrasAlreadySplit =
+      expectedExtras !== null && Math.abs(shipSum + taxSum - expectedExtras) < 0.05;
+    const shippingTotal =
+      shipNums.length === 0
+        ? null
+        : extrasAlreadySplit
+          ? shipSum
+          : shipAllEqual
+            ? shipNums[0]
+            : shipSum;
+    const taxTotal =
+      taxNums.length === 0
+        ? null
+        : extrasAlreadySplit
+          ? taxSum
+          : taxAllEqual
+            ? taxNums[0]
+            : taxSum;
+    if (itemTotal === null && shippingTotal === null && taxTotal === null) {
+      setScanError("No item price, shipping, tax, or order total available to split.");
+      return;
+    }
+
+    const itemShares = itemTotal !== null ? splitAmountEqually(itemTotal, count) : null;
+    const shippingShares = shippingTotal !== null ? splitAmountEqually(shippingTotal, count) : null;
+    const taxShares = taxTotal !== null ? splitAmountEqually(taxTotal, count) : null;
+
+    const origCombined =
+      (itemTotal ?? 0) + (shippingTotal ?? 0) + (taxTotal ?? 0) || bundle.orderTotal || 0;
+    const currency = (bundle.currency || "USD").toUpperCase();
+    const totalUsdExisting = bundle.drafts.reduce((acc, d) => acc + (d.price_usd ?? 0), 0);
+    const derivedRate =
+      currency === "USD"
+        ? 1.0
+        : totalUsdExisting > 0 && origCombined > 0
+          ? totalUsdExisting / origCombined
+          : null;
+
+    setSavingKey(`po-split-${bundle.receiptId}`);
+    setScanError(null);
+    try {
+      let latestState: TriageQueueStateResponse | null = null;
+      for (let i = 0; i < bundle.drafts.length; i += 1) {
+        const draft = bundle.drafts[i];
+        const shareSum =
+          (itemShares ? itemShares[i] : 0) +
+          (shippingShares ? shippingShares[i] : 0) +
+          (taxShares ? taxShares[i] : 0);
+        const patch: {
+          item_price?: number;
+          shipping_cost?: number;
+          tax_amount?: number;
+          price_usd?: number;
+        } = {};
+        if (itemShares) patch.item_price = itemShares[i];
+        if (shippingShares) patch.shipping_cost = shippingShares[i];
+        if (taxShares) patch.tax_amount = taxShares[i];
+        if (derivedRate !== null && shareSum > 0) {
+          patch.price_usd = Math.round(shareSum * derivedRate * 100) / 100;
+        }
+        const next = await api.updateTriagePreorderDraft(draft.id, patch);
+        if (isValidQueueResponse(next)) {
+          latestState = next;
+        }
+      }
+      if (latestState) {
+        onQueueStateChange(latestState);
+      } else {
+        await onRefreshQueue();
+      }
+      if (editingDraftId !== null && bundle.drafts.some((d) => d.id === editingDraftId)) {
+        setEditingDraftId(null);
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to split preorder bundle");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handlePromoteUnmatched = async (unmatchedId: number) => {
+    const existingIds = new Set((queueState?.preorder_drafts ?? []).map((d) => d.id));
+    setSavingKey(`promote-${unmatchedId}`);
+    setScanError(null);
+    try {
+      const next = await api.promoteUnmatchedToPreorderDraft(unmatchedId);
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+        const created = (next.preorder_drafts ?? []).find((d) => !existingIds.has(d.id));
+        if (created) {
+          handleJumpToDraft(created.id);
+        }
+      } else {
+        await onRefreshQueue();
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to save unmatched order as preorder");
     } finally {
       setSavingKey(null);
     }
@@ -794,12 +1183,77 @@ export function ReceiptScannerPanel({
 
   const scanMatches = queueState?.matches ?? [];
   const scanUnmatched = queueState?.unmatched ?? [];
+  const preorderDrafts = queueState?.preorder_drafts ?? [];
   const queueItems = queueState?.items ?? [];
   const queueCounts = queueState?.counts;
   const isQueueRunning = Boolean(queueState?.running);
   const hasQueueContent = Boolean(
-    queueItems.length > 0 || scanMatches.length > 0 || scanUnmatched.length > 0,
+    queueItems.length > 0 ||
+      scanMatches.length > 0 ||
+      scanUnmatched.length > 0 ||
+      preorderDrafts.length > 0,
   );
+  const hasCollectionSection = Boolean(
+    scanMatches.length > 0 ||
+      scanUnmatched.length > 0 ||
+      (isQueueRunning && scanScope !== "new_preorders") ||
+      queueItems.some((item) => item.scope !== "new_preorders"),
+  );
+
+  const preorderBundles = useMemo<PreorderBundleGroup[]>(() => {
+    const grouped = new Map<number, TriagePreorderDraftRecord[]>();
+    for (const draft of preorderDrafts) {
+      if (draft.receipt_id == null) continue;
+      const list = grouped.get(draft.receipt_id) ?? [];
+      list.push(draft);
+      grouped.set(draft.receipt_id, list);
+    }
+    const result: PreorderBundleGroup[] = [];
+    for (const [receiptId, drafts] of grouped.entries()) {
+      if (drafts.length < 2) continue;
+      const first = drafts[0];
+      result.push({
+        receiptId,
+        label: first.receipt_filename || `Receipt #${receiptId}`,
+        receiptUrl: drafts.find((d) => d.receipt_url)?.receipt_url ?? null,
+        orderNumber: drafts.find((d) => d.order_number)?.order_number ?? null,
+        currency: drafts.find((d) => d.currency)?.currency ?? null,
+        orderTotal: drafts.find((d) => d.order_total != null)?.order_total ?? null,
+        drafts,
+      });
+    }
+    return result;
+  }, [preorderDrafts]);
+
+  const selectedDraftItems = useMemo(() => {
+    const items: TriagePreorderApplyItem[] = [];
+    for (const draft of preorderDrafts) {
+      if (!selectedDrafts[draft.id]) continue;
+      const built = buildDraftApplyItem(draft);
+      if (built) items.push(built);
+    }
+    return items;
+  }, [preorderDrafts, selectedDrafts, buildDraftApplyItem]);
+
+  const handleApplySelectedDrafts = async () => {
+    if (selectedDraftItems.length === 0) return;
+    setSavingKey("draft-batch");
+    setScanError(null);
+    try {
+      const next = await api.applyTriagePreorderDrafts(selectedDraftItems);
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+      } else {
+        await onRefreshQueue();
+      }
+      setEditingDraftId(null);
+      onRefreshCollection();
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to add selected preorders");
+    } finally {
+      setSavingKey(null);
+    }
+  };
 
   const sharedBundles = useMemo<BundleGroup[]>(() => {
     const grouped = new Map<number, ScreenshotDateMatch[]>();
@@ -937,9 +1391,9 @@ export function ReceiptScannerPanel({
             )}
           </div>
 
-          {llmConfigured && releases.length > 0 && (
+          {llmConfigured && (
             <div
-              className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]"
+              className="flex flex-wrap rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]"
               role="group"
               aria-label="Receipt scan scope"
             >
@@ -952,7 +1406,7 @@ export function ReceiptScannerPanel({
                     : "text-muted hover:text-ink"
                 }`}
               >
-                All Missing Receipts (
+                Collection Receipts (
                 {coverage
                   ? (coverage.missing_receipt ?? 0) + (coverage.unpriced_missing_receipt ?? 0)
                   : missingReceiptsFallbackCount}
@@ -967,7 +1421,18 @@ export function ReceiptScannerPanel({
                     : "text-muted hover:text-ink"
                 }`}
               >
-                Missing Dates Only ({coverage?.missing_date ?? missingDateFallbackCount})
+                Missing Dates ({coverage?.missing_date ?? missingDateFallbackCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanScope("new_preorders")}
+                className={`rounded-[2px] px-2 py-1 text-[9.5px] transition sm:px-2.5 sm:text-[10px] ${
+                  scanScope === "new_preorders"
+                    ? "bg-accent font-semibold text-canvas"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                New Pre-orders
               </button>
             </div>
           )}
@@ -984,9 +1449,15 @@ export function ReceiptScannerPanel({
           </div>
         )}
 
-        {releases.length === 0 ? (
+        <datalist id="preorder-draft-retailers">
+          {retailers.map((r) => (
+            <option key={r} value={r} />
+          ))}
+        </datalist>
+
+        {releases.length === 0 && scanScope !== "new_preorders" ? (
           <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-6 text-center text-xs text-dim">
-            No releases in collection yet. Sync your collection to scan receipts.
+            No releases in collection yet. Sync your collection to scan receipts, or switch to New Pre-orders.
           </p>
         ) : !llmConfigured ? (
           <p className="text-xs text-muted">
@@ -1025,11 +1496,14 @@ export function ReceiptScannerPanel({
                         ? `Processing queue: ${queueCounts.done}/${queueCounts.total} done (${queueCounts.scanning} scanning, ${queueCounts.queued} queued)...`
                         : queueItems.length > 0 && queueCounts
                           ? `${queueCounts.done} scanned${queueCounts.error > 0 ? ` · ${queueCounts.error} failed` : ""}`
-                          : "Drop order-history screenshots or PDF receipts here (or paste an image)"}
+                          : scanScope === "new_preorders"
+                            ? "Drop pre-order confirmation screenshots or PDFs here (or paste an image)"
+                            : "Drop order-history screenshots or PDF receipts here (or paste an image)"}
                   </div>
                   <div className="text-[11px] text-muted">
-                    PDFs scan 1 per call; screenshots batch 3 per call. Matched receipts &amp; order
-                    details are archived with each record.
+                    {scanScope === "new_preorders"
+                      ? "Extracts vinyl items, order dates, estimated ship windows, and FX landed USD into editable pre-order drafts."
+                      : "PDFs scan 1 per call; screenshots batch 3 per call. Matched receipts & order details are archived with each record."}
                   </div>
                 </div>
               </div>
@@ -1092,7 +1566,7 @@ export function ReceiptScannerPanel({
                     )}
                     <span className="truncate">{item.filename}</span>
                     <span className="shrink-0 uppercase opacity-80">{item.status}</span>
-                    {item.status === "done" && item.receipt_id != null && (
+                    {item.status === "done" && item.receipt_id != null && item.scope !== "new_preorders" && (
                       <button
                         type="button"
                         aria-label={`Link record to ${item.filename}`}
@@ -1132,7 +1606,470 @@ export function ReceiptScannerPanel({
         )}
       </section>
 
-      {hasQueueContent && (
+      {hasQueueContent &&
+        preorderDrafts.length === 0 &&
+        !hasCollectionSection &&
+        scanScope === "new_preorders" && (
+          <section className="border-t border-ink/[0.12] pt-5">
+            <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-4 text-center text-xs text-dim">
+              {isQueueRunning
+                ? "Scanning receipts for pre-order items..."
+                : "No pre-order items detected in uploaded receipts."}
+            </p>
+          </section>
+        )}
+
+      {preorderDrafts.length > 0 && (
+        <section className="space-y-3 border-t border-ink/[0.12] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <h3 className="font-serif text-lg font-medium text-ink">
+                Extracted Pre-order Drafts ({preorderDrafts.length})
+              </h3>
+              {!hasCollectionSection &&
+                queueState?.usage.total_tokens !== null &&
+                queueState?.usage.total_tokens !== undefined && (
+                  <span className="font-mono text-[10px] text-muted tabular-nums">
+                    {queueState.usage.total_tokens} tok
+                  </span>
+                )}
+              {!hasCollectionSection && formattedScanCost && (
+                <span className="font-mono text-[10px] text-gain tabular-nums">
+                  {formattedScanCost}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={selectedDraftItems.length === 0 || savingKey !== null}
+              onClick={() => void handleApplySelectedDrafts()}
+              className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {savingKey === "draft-batch"
+                ? "Adding..."
+                : `Add Selected (${selectedDraftItems.length})`}
+            </button>
+          </div>
+
+          {preorderBundles.length > 0 && (
+            <div className="space-y-2.5">
+              {preorderBundles.map((bundle) => {
+                const isSplitting = savingKey === `po-split-${bundle.receiptId}`;
+                return (
+                  <div
+                    key={bundle.receiptId}
+                    className="space-y-2.5 rounded-[3px] border border-accent/35 border-l-2 border-l-accent bg-surface p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-ink">
+                        {bundle.receiptUrl ? (
+                          <a
+                            href={bundle.receiptUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open preorder receipt ${bundle.label}`}
+                            className="inline-flex items-center gap-1 font-medium text-accent underline decoration-accent/45 underline-offset-2 hover:text-ink"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
+                            <span>{bundle.label}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
+                          </a>
+                        ) : (
+                          <span className="font-medium text-accent">{bundle.label}</span>
+                        )}
+                        <span className="rounded-[2px] border border-accent/30 bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-accent">
+                          {bundle.drafts.length} pre-orders
+                        </span>
+                        {bundle.orderNumber && (
+                          <span className="font-mono text-[10px] text-muted">
+                            Order #{bundle.orderNumber}
+                          </span>
+                        )}
+                        {bundle.orderTotal != null && (
+                          <span className="font-mono text-[10px] text-gain">
+                            Total {formatOrderAmount(bundle.orderTotal, bundle.currency)}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Split preorder bundle equally for ${bundle.label}`}
+                        disabled={savingKey !== null}
+                        onClick={() => void handleSplitPreorderBundle(bundle)}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/45 bg-canvas-deep px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/15 disabled:opacity-40"
+                      >
+                        {isSplitting ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Divide className="h-3 w-3" />
+                        )}
+                        Split equally
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {bundle.drafts.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          aria-label={`Jump to draft ${d.title}`}
+                          onClick={() => handleJumpToDraft(d.id)}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2.5 py-0.5 text-[11px] text-ink/90 transition hover:border-accent hover:text-ink"
+                        >
+                          <span className="truncate">{d.title}</span>
+                          <span className="shrink-0 font-mono text-[10px] text-accent tabular-nums">
+                            {d.price_usd != null ? formatUsd(d.price_usd) : "no USD"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            {preorderDrafts.map((draft) => {
+              const edit = getDraftEdit(draft);
+              const isChecked = Boolean(selectedDrafts[draft.id]);
+              const isEditing = editingDraftId === draft.id;
+              const isApplying = savingKey === `draft-apply-${draft.id}`;
+              const isDismissing = savingKey === `draft-dismiss-${draft.id}`;
+              const isSavingEdit = savingKey === `draft-edit-${draft.id}`;
+              const isHighlighted = highlightedDraftId === draft.id;
+              const canApply = buildDraftApplyItem(draft) !== null;
+              return (
+                <div
+                  id={`preorder-draft-${draft.id}`}
+                  key={draft.id}
+                  className={`space-y-2.5 rounded-[3px] border bg-surface p-3.5 transition ${
+                    isHighlighted
+                      ? "border-accent ring-2 ring-amber-400/40"
+                      : "border-ink/[0.13]"
+                  }`}
+                >
+                  <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select preorder draft for ${draft.title}`}
+                        checked={isChecked}
+                        onChange={(e) =>
+                          setSelectedDrafts((prev) => ({
+                            ...prev,
+                            [draft.id]: e.target.checked,
+                          }))
+                        }
+                        className="mt-1 h-4 w-4 accent-[#d6a054]"
+                      />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            aria-label={`Draft title for ${draft.title}`}
+                            value={edit.title}
+                            onChange={(e) => patchDraftInline(draft, { title: e.target.value })}
+                            className="min-w-[180px] flex-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-1 font-serif text-[14px] text-ink focus:border-accent focus:outline-none"
+                          />
+                          <span
+                            className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${CONFIDENCE_STYLES[draft.confidence]}`}
+                          >
+                            {draft.confidence}
+                          </span>
+                          {draft.duplicate_preorder_id != null && (
+                            <span className="inline-flex items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-accent">
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                              Possible duplicate: {draft.duplicate_preorder_title}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <label className="block">
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                              Retailer
+                            </span>
+                            <input
+                              type="text"
+                              list="preorder-draft-retailers"
+                              aria-label={`Draft retailer for ${draft.title}`}
+                              placeholder="Storefront"
+                              value={edit.retailer}
+                              onChange={(e) =>
+                                patchDraftInline(draft, { retailer: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                              Landed USD
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              aria-label={`Draft landed USD for ${draft.title}`}
+                              placeholder="0.00"
+                              value={edit.priceUsd}
+                              onChange={(e) =>
+                                patchDraftInline(draft, { priceUsd: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums placeholder:text-dim focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                              Order Date
+                            </span>
+                            <input
+                              type="date"
+                              aria-label={`Draft order date for ${draft.title}`}
+                              value={edit.orderDate}
+                              onChange={(e) =>
+                                patchDraftInline(draft, { orderDate: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                              Est. Ship
+                            </span>
+                            <input
+                              type="text"
+                              aria-label={`Draft estimated ship for ${draft.title}`}
+                              placeholder="e.g. 2027-Q2"
+                              value={edit.expectedShipDate}
+                              onChange={(e) =>
+                                patchDraftInline(draft, { expectedShipDate: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                        </div>
+
+                        {(draft.order_number ||
+                          draft.item_price != null ||
+                          draft.shipping_cost != null ||
+                          draft.tax_amount != null ||
+                          draft.order_total != null ||
+                          draft.receipt_url) && (
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                            {draft.order_number && (
+                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                                Order #{draft.order_number}
+                              </span>
+                            )}
+                            {draft.item_price != null && (
+                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                                Item {formatOrderAmount(draft.item_price, draft.currency)}
+                              </span>
+                            )}
+                            {draft.shipping_cost != null && (
+                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                                Ship {formatOrderAmount(draft.shipping_cost, draft.currency)}
+                              </span>
+                            )}
+                            {draft.tax_amount != null && (
+                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                                Tax {formatOrderAmount(draft.tax_amount, draft.currency)}
+                              </span>
+                            )}
+                            {draft.order_total != null && (
+                              <span className="rounded-[2px] border border-gain/25 bg-canvas-deep px-1.5 py-0.5 text-gain">
+                                Total {formatOrderAmount(draft.order_total, draft.currency)}
+                              </span>
+                            )}
+                            {draft.receipt_url && (
+                              <a
+                                href={draft.receipt_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
+                              >
+                                <FileText className="h-2.5 w-2.5" />
+                                View Receipt
+                              </a>
+                            )}
+                          </div>
+                        )}
+                        {draft.evidence && (
+                          <div className="text-[11px] italic text-dim">“{draft.evidence}”</div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-6 lg:pl-0">
+                      <button
+                        type="button"
+                        aria-label={`Edit breakdown for ${draft.title}`}
+                        disabled={savingKey !== null}
+                        onClick={() => openDraftEditor(draft)}
+                        className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-1 font-mono text-[10px] font-medium transition disabled:opacity-40 ${
+                          isEditing
+                            ? "border-accent/55 bg-accent/15 text-accent"
+                            : "border-ink/[0.16] text-muted hover:border-accent/50 hover:text-ink"
+                        }`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canApply || savingKey !== null}
+                        onClick={() => void handleApplySingleDraft(draft)}
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/25 disabled:opacity-40"
+                      >
+                        {isApplying ? "Adding..." : "Add Preorder"}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Dismiss preorder draft for ${draft.title}`}
+                        disabled={savingKey !== null}
+                        onClick={() => void handleDismissDraft(draft.id)}
+                        className="inline-flex items-center justify-center rounded-[2px] border border-ink/[0.14] p-1 text-dim transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
+                      >
+                        {isDismissing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <X className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditing && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleSaveDraftDetails(draft);
+                      }}
+                      className="space-y-2.5 border-t border-ink/[0.1] pt-3"
+                    >
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                        <label className="block">
+                          <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                            Currency
+                          </span>
+                          <input
+                            type="text"
+                            placeholder="USD"
+                            aria-label={`Draft currency for ${draft.title}`}
+                            value={draftEditCurrency}
+                            onChange={(e) => setDraftEditCurrency(e.target.value)}
+                            className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                            Item Price
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`Draft item price for ${draft.title}`}
+                            value={draftEditItemPrice}
+                            onChange={(e) => setDraftEditItemPrice(e.target.value)}
+                            className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                            Shipping
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`Draft shipping for ${draft.title}`}
+                            value={draftEditShipping}
+                            onChange={(e) => setDraftEditShipping(e.target.value)}
+                            className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                            Tax
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`Draft tax for ${draft.title}`}
+                            value={draftEditTax}
+                            onChange={(e) => setDraftEditTax(e.target.value)}
+                            className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                            Order Total
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`Draft order total for ${draft.title}`}
+                            value={draftEditOrderTotal}
+                            onChange={(e) => setDraftEditOrderTotal(e.target.value)}
+                            className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                            Order #
+                          </span>
+                          <input
+                            type="text"
+                            aria-label={`Draft order number for ${draft.title}`}
+                            value={draftEditOrderNumber}
+                            onChange={(e) => setDraftEditOrderNumber(e.target.value)}
+                            className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                      <label className="block">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Notes
+                        </span>
+                        <input
+                          type="text"
+                          aria-label={`Draft notes for ${draft.title}`}
+                          value={draftEditNotes}
+                          onChange={(e) => setDraftEditNotes(e.target.value)}
+                          className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingDraftId(null)}
+                          className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] text-muted transition hover:text-ink"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSavingEdit}
+                          className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
+                        >
+                          <Check className="h-3 w-3" />
+                          {isSavingEdit ? "Saving..." : "Save Details"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {hasCollectionSection && (
         <section className="space-y-3 border-t border-ink/[0.12] pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
@@ -1669,29 +2606,85 @@ export function ReceiptScannerPanel({
 
           {scanUnmatched.length > 0 && (
             <div className="border-t border-ink/[0.1] pt-3.5">
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+              <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                 Unmatched Orders Visible in Receipts ({scanUnmatched.length})
               </div>
-              <ul className="space-y-1">
-                {scanUnmatched.map((item, idx) => (
-                  <li
-                    key={`${item.label}-${idx}`}
-                    className="flex flex-wrap items-center gap-x-2 text-[11px] text-dim"
-                  >
-                    <span className="text-ink/90">{item.label}</span>
-                    {item.purchase_date && (
-                      <span className="font-mono text-muted">({item.purchase_date})</span>
-                    )}
-                    {item.evidence && <span className="italic">“{item.evidence}”</span>}
-                  </li>
-                ))}
+              <ul className="space-y-2">
+                {scanUnmatched.map((item, idx) => {
+                  const displayAmount = item.order_total ?? item.item_price;
+                  const isPromoting = item.id != null && savingKey === `promote-${item.id}`;
+                  return (
+                    <li
+                      key={item.id ?? `${item.label}-${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-ink/[0.08] bg-surface/60 px-2.5 py-2 text-[11px] text-dim"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-medium text-ink/90">{item.label}</span>
+                        {item.retailer_detected && (
+                          <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                            {item.retailer_detected}
+                          </span>
+                        )}
+                        {item.purchase_date && (
+                          <span className="font-mono text-muted">({item.purchase_date})</span>
+                        )}
+                        {item.expected_ship_date && (
+                          <span className="font-mono text-[10px] text-accent">
+                            Est. ship: {item.expected_ship_date}
+                          </span>
+                        )}
+                        {item.order_number && (
+                          <span className="font-mono text-[10px] text-muted">
+                            Order #{item.order_number}
+                          </span>
+                        )}
+                        {displayAmount != null && (
+                          <span className="font-mono text-[10px] text-ink/90 tabular-nums">
+                            {formatOrderAmount(displayAmount, item.currency)}
+                            {item.suggested_price_usd != null &&
+                            (item.currency || "USD").toUpperCase() !== "USD"
+                              ? ` (≈ ${formatUsd(item.suggested_price_usd)})`
+                              : ""}
+                          </span>
+                        )}
+                        {item.receipt_url && (
+                          <a
+                            href={item.receipt_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[10px] text-[#89b4c4] transition hover:border-[#89b4c4]/50"
+                          >
+                            <FileText className="h-2.5 w-2.5" />
+                            View Receipt
+                          </a>
+                        )}
+                        {item.evidence && <span className="italic">“{item.evidence}”</span>}
+                      </div>
+                      {item.id != null && (
+                        <button
+                          type="button"
+                          disabled={savingKey !== null}
+                          onClick={() => void handlePromoteUnmatched(item.id!)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-1 font-mono text-[10px] font-medium text-accent transition hover:bg-accent/20 disabled:opacity-40"
+                        >
+                          {isPromoting ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Plus className="h-3 w-3" />
+                          )}
+                          Save as Preorder
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
         </section>
       )}
 
-      {releases.length > 0 && (
+      {releases.length > 0 && scanScope !== "new_preorders" && (
         <section className="space-y-3 border-t border-ink/[0.12] pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-baseline gap-2.5">

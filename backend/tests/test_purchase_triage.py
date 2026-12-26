@@ -1671,3 +1671,618 @@ def test_unpriced_releases_candidate_scan_manual_link_and_apply(tmp_path: Path) 
             "missing_date": 1,
             "unpriced_missing_receipt": 1,
         }
+
+
+def test_preorder_schema_migration_from_legacy_db(tmp_path: Path) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE preorders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            price_usd REAL NOT NULL,
+            retailer TEXT NOT NULL,
+            order_date TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            notes TEXT,
+            linked_release_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE triage_unmatched (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            label TEXT NOT NULL,
+            purchase_date TEXT,
+            evidence TEXT NOT NULL DEFAULT '',
+            source_item_id INTEGER,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = VinylStore(db_path)
+    # Second init is idempotent
+    store.init_db()
+    with store.connect() as c:
+        po_cols = {str(r["name"]) for r in c.execute("PRAGMA table_info(preorders)").fetchall()}
+        tu_cols = {
+            str(r["name"]) for r in c.execute("PRAGMA table_info(triage_unmatched)").fetchall()
+        }
+        tables = {
+            str(r["name"])
+            for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+    assert {
+        "receipt_id",
+        "order_number",
+        "expected_ship_date",
+        "currency",
+        "item_price",
+        "shipping_cost",
+        "tax_amount",
+        "order_total",
+    }.issubset(po_cols)
+    assert {
+        "receipt_id",
+        "retailer_detected",
+        "order_number",
+        "expected_ship_date",
+        "currency",
+        "item_price",
+        "shipping_cost",
+        "tax_amount",
+        "order_total",
+    }.issubset(tu_cols)
+    assert "triage_preorder_drafts" in tables
+
+
+def test_compute_preorder_landed_usd_single_multi_and_fx() -> None:
+    from app.services.purchase_triage import compute_preorder_landed_usd
+
+    fx = {"USD": 1.0, "JPY": 0.0068, "EUR": 1.08}
+
+    # Single JPY item prefers order_total and builds concise note
+    single = compute_preorder_landed_usd(
+        [
+            {
+                "title": "JP Preorder",
+                "currency": "JPY",
+                "item_price": 5500.0,
+                "shipping_cost": 1500.0,
+                "tax_amount": 0.0,
+                "order_total": 7000.0,
+                "order_number": "JP-100",
+                "source_file_index": 1,
+            }
+        ],
+        fx,
+    )
+    assert single[0]["price_usd"] == round(7000.0 * 0.0068, 2)
+    assert single[0]["notes"] == "Order #JP-100 (¥7000.00)"
+
+    # Multi-item with item_prices allocates extras (order_total - sum_items) with exact cents
+    multi_priced = compute_preorder_landed_usd(
+        [
+            {
+                "title": "Disc A",
+                "currency": "USD",
+                "item_price": 30.0,
+                "shipping_cost": 10.0,
+                "tax_amount": 0.01,
+                "order_total": 70.01,
+                "order_number": "ORD-1",
+                "source_file_index": 1,
+            },
+            {
+                "title": "Disc B",
+                "currency": "USD",
+                "item_price": 30.0,
+                "shipping_cost": 10.0,
+                "tax_amount": 0.01,
+                "order_total": 70.01,
+                "order_number": "ORD-1",
+                "source_file_index": 1,
+            },
+        ],
+        fx,
+    )
+    assert [i["price_usd"] for i in multi_priced] == [35.01, 35.0]
+    assert sum(i["price_usd"] for i in multi_priced) == pytest.approx(70.01, abs=1e-6)
+
+    # Multi-item without item_prices splits order_total equally across N
+    multi_total_only = compute_preorder_landed_usd(
+        [
+            {
+                "title": "Set 1",
+                "currency": "EUR",
+                "item_price": None,
+                "order_total": 100.0,
+                "order_number": "EU-3",
+                "source_file_index": 2,
+            },
+            {
+                "title": "Set 2",
+                "currency": "EUR",
+                "item_price": None,
+                "order_total": 100.0,
+                "order_number": "EU-3",
+                "source_file_index": 2,
+            },
+            {
+                "title": "Set 3",
+                "currency": "EUR",
+                "item_price": None,
+                "order_total": 100.0,
+                "order_number": "EU-3",
+                "source_file_index": 2,
+            },
+        ],
+        fx,
+    )
+    assert [i["price_usd"] for i in multi_total_only] == [
+        round(33.34 * 1.08, 2),
+        round(33.33 * 1.08, 2),
+        round(33.33 * 1.08, 2),
+    ]
+
+    # Unknown currency -> price_usd is None
+    unknown_fx = compute_preorder_landed_usd(
+        [{"title": "Rare", "currency": "SEK", "order_total": 500.0, "source_file_index": 1}],
+        fx,
+    )
+    assert unknown_fx[0]["price_usd"] is None
+
+
+def test_preorder_queue_extraction_duplicates_crud_and_apply(tmp_path: Path) -> None:
+    pdf_bytes, pdf_url = _make_pdf_data_url()
+    png_url = _make_png_data_url()
+    captured_calls: list[dict] = []
+
+    def preorder_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_calls.append(body)
+        user_parts = body["messages"][1]["content"]
+        has_pdf = any(p.get("type") == "file" for p in user_parts)
+        if has_pdf:
+            reply = {
+                "items": [
+                    {
+                        "title": "NieR Replicant OST",
+                        "retailer": "Square Enix",
+                        "order_date": "2026-12-10",
+                        "expected_ship_date": "2027-Q2",
+                        "order_number": "SQ-900",
+                        "currency": "JPY",
+                        "item_price": 5000.0,
+                        "shipping_cost": 2000.0,
+                        "tax_amount": 0.0,
+                        "order_total": 12000.0,
+                        "confidence": "high",
+                        "evidence": "注文日 2026-12-10 / 発売 2027-Q2",
+                        "source_file_index": 1,
+                    },
+                    {
+                        "title": "NieR Automata OST",
+                        "retailer": "Square Enix",
+                        "order_date": "2026-12-10",
+                        "expected_ship_date": "2027-Q2",
+                        "order_number": "SQ-900",
+                        "currency": "JPY",
+                        "item_price": 5000.0,
+                        "shipping_cost": 2000.0,
+                        "tax_amount": 0.0,
+                        "order_total": 12000.0,
+                        "confidence": "high",
+                        "evidence": "Item 2 on order SQ-900",
+                        "source_file_index": 1,
+                    },
+                    {
+                        "title": "Ghost Item",
+                        "retailer": "Fake",
+                        "order_date": None,
+                        "expected_ship_date": None,
+                        "order_number": None,
+                        "currency": None,
+                        "item_price": None,
+                        "shipping_cost": None,
+                        "tax_amount": None,
+                        "order_total": None,
+                        "confidence": "low",
+                        "evidence": "Invalid index",
+                        "source_file_index": 0,
+                    },
+                ]
+            }
+        else:
+            reply = {
+                "items": [
+                    {
+                        "title": "Old Arrived Soundtrack Vinyl",
+                        "retailer": "Mondo",
+                        "order_date": "2026-12-01",
+                        "expected_ship_date": "2027-03",
+                        "order_number": "MND-55",
+                        "currency": "USD",
+                        "item_price": 45.0,
+                        "shipping_cost": 8.0,
+                        "tax_amount": 4.0,
+                        "order_total": 57.0,
+                        "confidence": "medium",
+                        "evidence": "Order #MND-55",
+                        "source_file_index": 1,
+                    },
+                    {
+                        "title": "Dup Active Variant",
+                        "retailer": "Bandcamp",
+                        "order_date": "2026-12-02",
+                        "expected_ship_date": "2027-05-15",
+                        "order_number": "PO-DUP-1",
+                        "currency": "USD",
+                        "item_price": 40.0,
+                        "shipping_cost": 5.0,
+                        "tax_amount": 0.0,
+                        "order_total": 45.0,
+                        "confidence": "high",
+                        "evidence": "Matches active PO-DUP-1",
+                        "source_file_index": 1,
+                    },
+                ]
+            }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 300,
+                    "completion_tokens": 80,
+                    "total_tokens": 380,
+                    "cost": 0.00005,
+                },
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(preorder_handler))
+    with _build_client(tmp_path / "po_q", llm_client=llm) as client:
+        store: VinylStore = client.app.state.store
+        active_dup = store.create_preorder(
+            title="Existing Active Order",
+            price_usd=45.0,
+            retailer="Bandcamp",
+            order_date="2026-11-01",
+            order_number="PO-DUP-1",
+            status="pending",
+        )
+        store.create_preorder(
+            title="Old Arrived Soundtrack Vinyl",
+            price_usd=40.0,
+            retailer="Mondo",
+            order_date="2026-01-01",
+            status="arrived",
+        )
+
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "scope": "new_preorders",
+                "images": [
+                    {"filename": "mondo.png", "image_data_url": png_url},
+                    {"filename": "sqex.pdf", "image_data_url": pdf_url},
+                ],
+            },
+        )
+        assert enq.status_code == 202
+        state = _wait_for_queue_idle(client)
+        assert len(captured_calls) == 2
+        pdf_call = next(c for c in captured_calls if c.get("plugins"))
+        assert pdf_call["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}]
+        assert pdf_call["response_format"]["json_schema"]["name"] == "preorder_receipt_extraction"
+
+        drafts = state["preorder_drafts"]
+        assert len(drafts) == 4  # Ghost Item dropped
+        by_title = {d["title"]: d for d in drafts}
+
+        # Active order_number duplicate flagged; arrived preorder NOT flagged
+        assert by_title["Dup Active Variant"]["duplicate_preorder_id"] == active_dup["id"]
+        assert by_title["Dup Active Variant"]["duplicate_preorder_title"] == "Existing Active Order"
+        assert by_title["Old Arrived Soundtrack Vinyl"]["duplicate_preorder_id"] is None
+        assert by_title["NieR Replicant OST"]["duplicate_preorder_id"] is None
+        assert by_title["NieR Automata OST"]["duplicate_preorder_id"] is None
+
+        # Multi-item JPY shipping allocation (5000 + 1000 = 6000 JPY each * 0.0068 = 40.80 USD)
+        assert by_title["NieR Replicant OST"]["price_usd"] == pytest.approx(40.8, abs=1e-6)
+        assert by_title["NieR Automata OST"]["price_usd"] == pytest.approx(40.8, abs=1e-6)
+        assert by_title["NieR Replicant OST"]["order_date"] == "2026-12-10"
+        assert by_title["NieR Replicant OST"]["expected_ship_date"] == "2027-Q2"
+        assert by_title["NieR Replicant OST"]["notes"] == "Order #SQ-900 (¥6000.00)"
+
+        # PATCH draft + validation + CSRF
+        rep_id = by_title["NieR Replicant OST"]["id"]
+        patched = client.patch(
+            f"/api/purchases/triage/queue/preorders/{rep_id}",
+            json={"expected_ship_date": "2027-Q3", "order_date": "2026-12-11", "price_usd": 42.5},
+        )
+        assert patched.status_code == 200
+        updated_rep = next(d for d in patched.json()["preorder_drafts"] if d["id"] == rep_id)
+        assert updated_rep["expected_ship_date"] == "2027-Q3"
+        assert updated_rep["order_date"] == "2026-12-11"
+        assert updated_rep["price_usd"] == 42.5
+        assert (
+            client.patch(
+                f"/api/purchases/triage/queue/preorders/{rep_id}",
+                json={"order_date": "bad-date"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.patch(
+                "/api/purchases/triage/queue/preorders/99999",
+                json={"price_usd": 10.0},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.patch(
+                f"/api/purchases/triage/queue/preorders/{rep_id}",
+                json={"price_usd": 10.0},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+
+        # Apply Replicant draft -> creates preorder with receipt_id and removes draft
+        applied = client.post(
+            "/api/purchases/triage/queue/preorders/apply",
+            json={"items": [{"draft_id": rep_id, "notes": "JP proxy"}]},
+        )
+        assert applied.status_code == 200
+        assert all(d["id"] != rep_id for d in applied.json()["preorder_drafts"])
+        pos = client.get("/api/preorders").json()
+        created_po = next(p for p in pos if p["title"] == "NieR Replicant OST")
+        assert created_po["receipt_id"] is not None
+        assert created_po["receipt_filename"] == "sqex.pdf"
+        assert created_po["receipt_url"] == f"/api/receipts/{created_po['receipt_id']}/file"
+        assert created_po["expected_ship_date"] == "2027-Q3"
+        assert created_po["price_usd"] == 42.5
+        assert created_po["notes"] == "JP proxy"
+        assert client.get(created_po["receipt_url"]).content == pdf_bytes
+
+        # Dismiss duplicate draft (receipt still used by Old Arrived draft so file remains)
+        dup_id = by_title["Dup Active Variant"]["id"]
+        assert client.delete(f"/api/purchases/triage/queue/preorders/{dup_id}").status_code == 204
+        assert client.delete(f"/api/purchases/triage/queue/preorders/{dup_id}").status_code == 404
+
+        # Clear queue removes remaining drafts; sqex.pdf survives because preorder links it!
+        cleared = client.delete("/api/purchases/triage/queue")
+        assert cleared.status_code == 200
+        assert cleared.json()["preorder_drafts"] == []
+        receipts_dir = tmp_path / "po_q" / "receipts"
+        assert [p.name for p in receipts_dir.iterdir()] == [
+            f"{p.stem}.pdf" for p in receipts_dir.iterdir()
+        ]
+        assert len(list(receipts_dir.iterdir())) == 1
+
+
+def test_unmatched_enrichment_and_promote_to_preorder_draft(tmp_path: Path) -> None:
+    png_url = _make_png_data_url()
+    pdf_bytes, pdf_url = _make_pdf_data_url()
+
+    def mixed_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        has_pdf = any(p.get("type") == "file" for p in body["messages"][1]["content"])
+        if has_pdf:
+            reply = {
+                "matches": [],
+                "unmatched": [
+                    {
+                        "label": "Hades II 2xLP Preorder",
+                        "purchase_date": "2026-12-15",
+                        "evidence": "Order #SG-777",
+                        "source_file_index": 1,
+                        "retailer_detected": "iam8bit",
+                        "order_number": "SG-777",
+                        "expected_ship_date": "2027-Q1",
+                        "currency": "JPY",
+                        "item_price": 8000.0,
+                        "shipping_cost": 1500.0,
+                        "tax_amount": 0.0,
+                        "order_total": 9500.0,
+                    }
+                ],
+            }
+        else:
+            reply = {"matches": [], "unmatched": []}
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(mixed_handler))
+    with _build_client(tmp_path / "unmatched_po", llm_client=llm) as client:
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "scope": "missing_receipts",
+                "images": [
+                    {"filename": "blank.png", "image_data_url": png_url},
+                    {"filename": "hades.pdf", "image_data_url": pdf_url},
+                ],
+            },
+        )
+        assert enq.status_code == 202
+        state = _wait_for_queue_idle(client)
+        assert len(state["unmatched"]) == 1
+        um = state["unmatched"][0]
+        assert um["id"] is not None
+        assert um["receipt_filename"] == "hades.pdf"
+        assert um["retailer_detected"] == "iam8bit"
+        assert um["order_number"] == "SG-777"
+        assert um["expected_ship_date"] == "2027-Q1"
+        assert um["suggested_price_usd"] == pytest.approx(9500.0 * 0.0068, abs=1e-6)
+
+        assert (
+            client.post("/api/purchases/triage/queue/unmatched/99999/preorder").status_code == 404
+        )
+        assert (
+            client.post(
+                f"/api/purchases/triage/queue/unmatched/{um['id']}/preorder",
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+
+        promoted = client.post(f"/api/purchases/triage/queue/unmatched/{um['id']}/preorder")
+        assert promoted.status_code == 200
+        body = promoted.json()
+        assert body["unmatched"] == []
+        assert len(body["preorder_drafts"]) == 1
+        draft = body["preorder_drafts"][0]
+        assert draft["title"] == "Hades II 2xLP Preorder"
+        assert draft["retailer"] == "iam8bit"
+        assert draft["order_date"] == "2026-12-15"
+        assert draft["expected_ship_date"] == "2027-Q1"
+        assert draft["order_number"] == "SG-777"
+        assert draft["receipt_id"] == um["receipt_id"]
+        assert draft["price_usd"] == pytest.approx(9500.0 * 0.0068, abs=1e-6)
+        assert client.get(draft["receipt_url"]).content == pdf_bytes
+
+
+def test_preorder_arrive_carryover_and_orphan_cleanup(tmp_path: Path) -> None:
+    data_dir = tmp_path / "arrive_po"
+    with _build_client(data_dir, llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+        receipts_dir: Path = client.app.state.triage_queue.receipts_dir
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+        pdf_bytes = b"%PDF-1.4\n%carryover\n"
+
+        def _make_receipt(tag: str) -> int:
+            name = f"{tag}.pdf"
+            (receipts_dir / name).write_bytes(pdf_bytes)
+            rec = store.get_or_create_purchase_receipt(
+                sha256=(tag * 16)[:64].ljust(64, "0"),
+                filename=name,
+                content_type="application/pdf",
+                file_ext="pdf",
+                local_filename=name,
+                byte_size=len(pdf_bytes),
+            )
+            return int(rec["id"])
+
+        # Case A: remove_preorder=False keeps preorder marked arrived, preserves JPY original_amount
+        rc_a = _make_receipt("rc_a")
+        po_a = client.post(
+            "/api/preorders",
+            json={
+                "title": "JP Carryover Keep",
+                "price_usd": 47.6,
+                "retailer": "CDJapan",
+                "order_date": "2026-11-10",
+                "expected_ship_date": "2027-Q2",
+                "order_number": "JP-7000",
+                "currency": "jpy",
+                "item_price": 6000.0,
+                "shipping_cost": 1000.0,
+                "tax_amount": 0.0,
+                "order_total": 7000.0,
+                "receipt_id": rc_a,
+            },
+        )
+        assert po_a.status_code == 201
+        po_a_body = po_a.json()
+        assert po_a_body["currency"] == "JPY"
+        assert po_a_body["receipt_url"] == f"/api/receipts/{rc_a}/file"
+
+        arr_a = client.post(
+            f"/api/preorders/{po_a_body['id']}/arrive",
+            json={"release_id": 201, "remove_preorder": False},
+        )
+        assert arr_a.status_code == 200
+        assert arr_a.json()["currency"] == "JPY"
+        assert arr_a.json()["original_amount"] == 7000.0
+        detail_201 = client.get("/api/collection/201").json()
+        carried_a = next(r for r in detail_201["receipts"] if r["receipt_id"] == rc_a)
+        assert carried_a["evidence"] == "Carried over from preorder"
+        assert carried_a["confidence"] == "high"
+        assert carried_a["order_number"] == "JP-7000"
+        assert carried_a["item_price"] == 6000.0
+        assert carried_a["shipping_cost"] == 1000.0
+        assert carried_a["order_total"] == 7000.0
+        assert carried_a["purchase_date"] == "2026-11-10"
+        po_a_after = next(
+            p for p in client.get("/api/preorders").json() if p["id"] == po_a_body["id"]
+        )
+        assert po_a_after["status"] == "arrived"
+        assert po_a_after["linked_release_id"] == 201
+
+        # Case B: remove_preorder=True still carries receipt over and keeps file on disk
+        rc_b = _make_receipt("rc_b")
+        po_b = client.post(
+            "/api/preorders",
+            json={
+                "title": "USD Carryover Remove",
+                "price_usd": 52.0,
+                "retailer": "Bandcamp",
+                "order_date": "2026-11-15",
+                "order_number": "BC-52",
+                "currency": "USD",
+                "item_price": 45.0,
+                "shipping_cost": 7.0,
+                "order_total": 52.0,
+                "receipt_id": rc_b,
+            },
+        ).json()
+        arr_b = client.post(
+            f"/api/preorders/{po_b['id']}/arrive",
+            json={"release_id": 202, "purchase_date": "2026-11-16", "remove_preorder": True},
+        )
+        assert arr_b.status_code == 200
+        assert all(p["id"] != po_b["id"] for p in client.get("/api/preorders").json())
+        assert (receipts_dir / "rc_b.pdf").is_file()
+        assert client.get(f"/api/receipts/{rc_b}/file").content == pdf_bytes
+        detail_202 = client.get("/api/collection/202").json()
+        carried_b = next(r for r in detail_202["receipts"] if r["receipt_id"] == rc_b)
+        assert carried_b["purchase_date"] == "2026-11-16"
+        assert carried_b["evidence"] == "Carried over from preorder"
+
+        # Case C: Deleting unlinked preorder deletes orphan file on disk;
+        # deleting release_receipt while preorder still references rc_a keeps rc_a.pdf
+        assert client.delete(f"/api/collection/201/receipts/{rc_a}").status_code == 204
+        assert (receipts_dir / "rc_a.pdf").is_file()
+        assert client.delete(f"/api/preorders/{po_a_body['id']}").status_code == 204
+        assert not (receipts_dir / "rc_a.pdf").exists()
+
+        # Unknown receipt_id on create -> 404; invalid currency -> 400
+        assert (
+            client.post(
+                "/api/preorders",
+                json={
+                    "title": "Bad Receipt",
+                    "price_usd": 10.0,
+                    "retailer": "Shop",
+                    "receipt_id": 99999,
+                },
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/preorders",
+                json={
+                    "title": "Bad Cur",
+                    "price_usd": 10.0,
+                    "retailer": "Shop",
+                    "currency": "EURO",
+                },
+            ).status_code
+            == 400
+        )

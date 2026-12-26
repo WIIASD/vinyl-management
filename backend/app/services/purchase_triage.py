@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from app.db import VinylStore
+from app.db import VinylStore, build_order_notes
 from app.services.cover_service import inspect_image_bytes
 from app.services.llm_client import LLMClient
 
@@ -55,7 +55,10 @@ _SYSTEM_PROMPT = (
     "to null if only a combined total is visible. `shipping_cost`, `tax_amount`, and `order_total` "
     "are the order-level shipping, tax, and grand total shown on the receipt.\n"
     "- Never invent a release_id. List each distinct unmatched music/vinyl order only once in "
-    "`unmatched`, capped at 10 items (skip unrelated non-music orders when many appear).\n"
+    "`unmatched`, capped at 10 items (skip unrelated non-music orders when many appear). "
+    "For each unmatched music/vinyl order, also extract nullable `retailer_detected`, "
+    "`order_number`, `expected_ship_date` (e.g. `2027-Q2`, `2027-05`, `2027-05-15`), "
+    "`currency`, `item_price`, `shipping_cost`, `tax_amount`, and `order_total`.\n"
     "- If no orders or dates are readable in an attachment or blank page, return empty arrays; "
     "never fabricate placeholder orders.\n"
     "- Keep each `evidence` string short (<= 80 characters).\n"
@@ -112,13 +115,111 @@ _TRIAGE_JSON_SCHEMA: dict[str, Any] = {
                         "purchase_date": {"type": ["string", "null"]},
                         "evidence": {"type": "string"},
                         "source_file_index": {"type": "integer"},
+                        "retailer_detected": {"type": ["string", "null"]},
+                        "order_number": {"type": ["string", "null"]},
+                        "expected_ship_date": {"type": ["string", "null"]},
+                        "currency": {"type": ["string", "null"]},
+                        "item_price": {"type": ["number", "null"]},
+                        "shipping_cost": {"type": ["number", "null"]},
+                        "tax_amount": {"type": ["number", "null"]},
+                        "order_total": {"type": ["number", "null"]},
                     },
-                    "required": ["label", "purchase_date", "evidence", "source_file_index"],
+                    "required": [
+                        "label",
+                        "purchase_date",
+                        "evidence",
+                        "source_file_index",
+                        "retailer_detected",
+                        "order_number",
+                        "expected_ship_date",
+                        "currency",
+                        "item_price",
+                        "shipping_cost",
+                        "tax_amount",
+                        "order_total",
+                    ],
                     "additionalProperties": False,
                 },
             },
         },
         "required": ["matches", "unmatched"],
+        "additionalProperties": False,
+    },
+}
+
+_PREORDER_SYSTEM_PROMPT = (
+    "You extract vinyl/music PRE-ORDER confirmation details from one or more order-confirmation "
+    "screenshots or PDF receipts/invoices (Shopify, Bandcamp, PlayAsia, Amazon, Laced, Mondo, "
+    "CDJapan, Tower Records, Xianyu, Gmail print-to-PDF, etc., in English, Japanese, or Chinese).\n"
+    "Rules:\n"
+    "- Emit one entry in `items` for each distinct vinyl/music item shown in the attachments. "
+    "Skip non-music items, ads, shipping insurance, and unrelated email footers.\n"
+    "- `title`: concise album/soundtrack/vinyl title (include edition only if clearly part of the "
+    "item name).\n"
+    "- `retailer`: storefront or seller name (empty string if unreadable).\n"
+    "- `order_date`: ALWAYS the ORDER / PURCHASE date in `YYYY-MM-DD`, or `null` if missing. "
+    "NEVER put an estimated ship date, release date, or dispatch window into `order_date`.\n"
+    "- `expected_ship_date`: optional estimated ship/release window string if shown "
+    "(e.g. `2027-Q2`, `2027-05`, `2027-05-15`), else `null`.\n"
+    "- `order_number`, `currency` (3-letter ISO code like USD/JPY/CNY/EUR/GBP), `item_price`, "
+    "`shipping_cost`, `tax_amount`, `order_total`: nullable; return `null` for any field not "
+    "clearly visible.\n"
+    "- On multi-item orders, `item_price` MUST be THAT specific item's individual line-item price "
+    "(set `item_price` to `null` if only a combined total is visible), while `shipping_cost`, "
+    "`tax_amount`, and `order_total` are the order-level shipping, tax, and grand total.\n"
+    "- Set `source_file_index` to the 1-based attachment index where the item appears (1..N). "
+    "Never echo items from `existing_preorders` unless they actually appear in an attached file.\n"
+    "- If no vinyl/music pre-order items are readable in an attachment or blank page, return "
+    "`{\"items\": []}`.\n"
+    "- Keep each `evidence` string short (<= 80 characters).\n"
+    "- Output strictly a JSON object matching the schema.\n"
+)
+
+_PREORDER_JSON_SCHEMA: dict[str, Any] = {
+    "name": "preorder_receipt_extraction",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "retailer": {"type": "string"},
+                        "order_date": {"type": ["string", "null"]},
+                        "expected_ship_date": {"type": ["string", "null"]},
+                        "order_number": {"type": ["string", "null"]},
+                        "currency": {"type": ["string", "null"]},
+                        "item_price": {"type": ["number", "null"]},
+                        "shipping_cost": {"type": ["number", "null"]},
+                        "tax_amount": {"type": ["number", "null"]},
+                        "order_total": {"type": ["number", "null"]},
+                        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                        "evidence": {"type": "string"},
+                        "source_file_index": {"type": "integer"},
+                    },
+                    "required": [
+                        "title",
+                        "retailer",
+                        "order_date",
+                        "expected_ship_date",
+                        "order_number",
+                        "currency",
+                        "item_price",
+                        "shipping_cost",
+                        "tax_amount",
+                        "order_total",
+                        "confidence",
+                        "evidence",
+                        "source_file_index",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["items"],
         "additionalProperties": False,
     },
 }
@@ -469,6 +570,21 @@ async def extract_purchase_dates_from_screenshots(
                         "label": label or "Unknown order",
                         "purchase_date": norm_date,
                         "evidence": evidence,
+                        "source_file_index": _normalize_source_index(
+                            entry.get("source_file_index"), total_attachments
+                        ),
+                        "retailer_detected": _normalize_optional_text(
+                            entry.get("retailer_detected"), 120
+                        ),
+                        "order_number": _normalize_optional_text(entry.get("order_number"), 120),
+                        "expected_ship_date": _normalize_optional_text(
+                            entry.get("expected_ship_date"), 40
+                        ),
+                        "currency": _normalize_currency(entry.get("currency")),
+                        "item_price": _normalize_non_negative_float(entry.get("item_price")),
+                        "shipping_cost": _normalize_non_negative_float(entry.get("shipping_cost")),
+                        "tax_amount": _normalize_non_negative_float(entry.get("tax_amount")),
+                        "order_total": _normalize_non_negative_float(entry.get("order_total")),
                     }
                 )
                 continue
@@ -533,6 +649,21 @@ async def extract_purchase_dates_from_screenshots(
                     "label": label,
                     "purchase_date": normalize_iso_date(entry.get("purchase_date")),
                     "evidence": str(entry.get("evidence") or "").strip()[:240],
+                    "source_file_index": _normalize_source_index(
+                        entry.get("source_file_index"), total_attachments
+                    ),
+                    "retailer_detected": _normalize_optional_text(
+                        entry.get("retailer_detected"), 120
+                    ),
+                    "order_number": _normalize_optional_text(entry.get("order_number"), 120),
+                    "expected_ship_date": _normalize_optional_text(
+                        entry.get("expected_ship_date"), 40
+                    ),
+                    "currency": _normalize_currency(entry.get("currency")),
+                    "item_price": _normalize_non_negative_float(entry.get("item_price")),
+                    "shipping_cost": _normalize_non_negative_float(entry.get("shipping_cost")),
+                    "tax_amount": _normalize_non_negative_float(entry.get("tax_amount")),
+                    "order_total": _normalize_non_negative_float(entry.get("order_total")),
                 }
             )
 
@@ -561,3 +692,269 @@ async def extract_purchase_dates_from_screenshot(
         [("screenshot", image_data_url)],
         candidates,
     )
+
+
+def _split_cents(total_amount: float, count: int) -> list[float]:
+    if count <= 0:
+        return []
+    total_cents = int(round(float(total_amount) * 100))
+    base, rem = divmod(total_cents, count)
+    return [round((base + (1 if i < rem else 0)) / 100.0, 2) for i in range(count)]
+
+
+def compute_preorder_landed_usd(
+    items: list[dict[str, Any]],
+    fx_rates: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Allocate order-level shipping/tax across multi-item orders and convert to USD."""
+    rates = fx_rates or {}
+    out = [dict(item) for item in items]
+    groups: dict[tuple[Any, str], list[int]] = {}
+    for idx, item in enumerate(out):
+        src_key = (
+            ("rc", int(item["receipt_id"]))
+            if item.get("receipt_id") is not None
+            else ("fi", int(item.get("source_file_index") or 1))
+        )
+        ord_key = str(item.get("order_number") or "").strip().lower()
+        groups.setdefault((src_key, ord_key), []).append(idx)
+
+    for indices in groups.values():
+        count = len(indices)
+        group_cur = (
+            next(
+                (
+                    str(out[i].get("currency") or "").strip().upper()
+                    for i in indices
+                    if out[i].get("currency")
+                ),
+                "USD",
+            )
+            or "USD"
+        )
+        order_total = next(
+            (
+                float(out[i]["order_total"])
+                for i in indices
+                if out[i].get("order_total") is not None
+            ),
+            None,
+        )
+        shipping_cost = next(
+            (
+                float(out[i]["shipping_cost"])
+                for i in indices
+                if out[i].get("shipping_cost") is not None
+            ),
+            None,
+        )
+        tax_amount = next(
+            (float(out[i]["tax_amount"]) for i in indices if out[i].get("tax_amount") is not None),
+            None,
+        )
+
+        landed_amounts: list[float | None]
+        if count == 1:
+            it = out[indices[0]]
+            if order_total is not None:
+                landed_amounts = [round(order_total, 2)]
+            elif any(
+                it.get(k) is not None for k in ("item_price", "shipping_cost", "tax_amount")
+            ):
+                landed_amounts = [
+                    round(
+                        float(it.get("item_price") or 0.0)
+                        + float(it.get("shipping_cost") or 0.0)
+                        + float(it.get("tax_amount") or 0.0),
+                        2,
+                    )
+                ]
+            else:
+                landed_amounts = [None]
+        else:
+            item_prices = [
+                float(out[i]["item_price"])
+                if out[i].get("item_price") is not None and float(out[i]["item_price"]) > 0
+                else None
+                for i in indices
+            ]
+            has_all_prices = all(p is not None for p in item_prices)
+            has_any_price = any(p is not None for p in item_prices)
+            if has_all_prices:
+                known_prices = [float(p) for p in item_prices if p is not None]
+                sum_items = sum(known_prices)
+                if order_total is not None and order_total >= sum_items - 0.005:
+                    extras = max(0.0, order_total - sum_items)
+                    extra_shares = _split_cents(extras, count)
+                    landed_amounts = [
+                        round(known_prices[pos] + extra_shares[pos], 2) for pos in range(count)
+                    ]
+                else:
+                    ship_tax = float(shipping_cost or 0.0) + float(tax_amount or 0.0)
+                    extra_shares = _split_cents(max(0.0, ship_tax), count)
+                    landed_amounts = [
+                        round(known_prices[pos] + extra_shares[pos], 2) for pos in range(count)
+                    ]
+            elif has_any_price:
+                known_sum = sum(p for p in item_prices if p is not None)
+                missing_positions = [pos for pos, p in enumerate(item_prices) if p is None]
+                ship_tax = float(shipping_cost or 0.0) + float(tax_amount or 0.0)
+                if order_total is not None and order_total >= known_sum:
+                    rem_shares = _split_cents(order_total - known_sum, len(missing_positions))
+                    landed_amounts = [p for p in item_prices]
+                    for m_idx, pos in enumerate(missing_positions):
+                        landed_amounts[pos] = rem_shares[m_idx]
+                else:
+                    extra_shares = _split_cents(max(0.0, ship_tax), count)
+                    landed_amounts = [
+                        round(item_prices[pos] + extra_shares[pos], 2)
+                        if item_prices[pos] is not None
+                        else None
+                        for pos in range(count)
+                    ]
+            elif order_total is not None:
+                landed_amounts = [float(v) for v in _split_cents(order_total, count)]
+            else:
+                landed_amounts = [None] * count
+
+        for pos, idx in enumerate(indices):
+            it = out[idx]
+            cur = str(it.get("currency") or group_cur or "USD").strip().upper() or "USD"
+            rate = float(rates.get(cur, 1.0 if cur == "USD" else 0.0))
+            landed = landed_amounts[pos]
+            if landed is not None and rate > 0:
+                it["price_usd"] = round(landed * rate, 2)
+            elif it.get("price_usd") is not None:
+                it["price_usd"] = round(float(it["price_usd"]), 2)
+            else:
+                it["price_usd"] = None
+            if not it.get("currency") and (
+                order_total is not None or it.get("item_price") is not None
+            ):
+                it["currency"] = group_cur
+            if not it.get("notes"):
+                it["notes"] = build_order_notes(
+                    order_number=it.get("order_number"),
+                    amount=landed,
+                    currency=cur,
+                )
+    return out
+
+
+async def extract_preorders_from_screenshots(
+    llm_client: LLMClient,
+    images: list[tuple[str, str]],
+    existing_preorders: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Extract vinyl/music pre-order confirmation drafts from screenshots or PDF receipts."""
+    if not images:
+        raise ValueError("At least one screenshot or PDF receipt is required")
+
+    normalized_items: list[tuple[str, str, str]] = []
+    has_pdf = False
+    for idx, (label, data_url) in enumerate(images, 1):
+        raw_bytes, _ext, content_type = decode_receipt_data_url_bytes(data_url)
+        if content_type == "application/pdf":
+            has_pdf = True
+        norm_url = f"data:{content_type};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+        safe_label = str(label or f"attachment-{idx}")
+        normalized_items.append((safe_label, content_type, norm_url))
+
+    compact_existing: list[dict[str, Any]] = []
+    for po in (existing_preorders or [])[:100]:
+        compact_existing.append(
+            {
+                "id": int(po["id"]),
+                "title": str(po.get("title") or ""),
+                "retailer": str(po.get("retailer") or ""),
+                "order_number": po.get("order_number"),
+                "order_date": po.get("order_date"),
+                "expected_ship_date": po.get("expected_ship_date"),
+            }
+        )
+
+    count_label = (
+        "this attachment"
+        if len(normalized_items) == 1
+        else f"all {len(normalized_items)} attachments below"
+    )
+    intro_parts = [f"Extract every distinct vinyl/music pre-order item from {count_label}."]
+    if compact_existing:
+        intro_parts.append(
+            "Reference list of currently active pre-orders (JSON, for context only — do not "
+            "echo entries that are not visible in the attached files):\n"
+            f"{json.dumps(compact_existing, ensure_ascii=False)}"
+        )
+
+    user_content: list[dict[str, Any]] = [{"type": "text", "text": "\n\n".join(intro_parts)}]
+    for idx, (label, content_type, normalized_url) in enumerate(normalized_items, 1):
+        user_content.append({"type": "text", "text": f"Attachment {idx} ({label}):"})
+        if content_type == "application/pdf":
+            user_content.append(
+                {
+                    "type": "file",
+                    "file": {
+                        "filename": label,
+                        "file_data": normalized_url,
+                    },
+                }
+            )
+        else:
+            user_content.append({"type": "image_url", "image_url": {"url": normalized_url}})
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _PREORDER_SYSTEM_PROMPT},
+        {"role": "user", "content": user_content},
+    ]
+
+    max_tokens = 4096 if len(normalized_items) == 1 else 6144
+    plugins = [{"id": "file-parser", "pdf": {"engine": "native"}}] if has_pdf else None
+    parsed, usage = await llm_client.chat_json(
+        messages,
+        max_tokens=max_tokens,
+        temperature=0.0,
+        json_schema=_PREORDER_JSON_SCHEMA,
+        plugins=plugins,
+    )
+
+    total_attachments = len(normalized_items)
+    extracted: list[dict[str, Any]] = []
+    raw_items = parsed.get("items")
+    if isinstance(raw_items, list):
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            src_raw = entry.get("source_file_index")
+            if isinstance(src_raw, int) and not isinstance(src_raw, bool):
+                if src_raw < 1 or src_raw > total_attachments:
+                    continue
+            title = str(entry.get("title") or "").strip()[:300]
+            if not title:
+                continue
+            source_index = _normalize_source_index(src_raw, total_attachments)
+            extracted.append(
+                {
+                    "title": title,
+                    "retailer": str(entry.get("retailer") or "").strip()[:200],
+                    "order_date": normalize_iso_date(entry.get("order_date")),
+                    "expected_ship_date": _normalize_optional_text(
+                        entry.get("expected_ship_date"), 40
+                    ),
+                    "order_number": _normalize_optional_text(entry.get("order_number"), 120),
+                    "currency": _normalize_currency(entry.get("currency")),
+                    "item_price": _normalize_non_negative_float(entry.get("item_price")),
+                    "shipping_cost": _normalize_non_negative_float(entry.get("shipping_cost")),
+                    "tax_amount": _normalize_non_negative_float(entry.get("tax_amount")),
+                    "order_total": _normalize_non_negative_float(entry.get("order_total")),
+                    "confidence": _normalize_confidence(entry.get("confidence")),
+                    "evidence": str(entry.get("evidence") or "").strip()[:240],
+                    "source_file_index": source_index,
+                    "raw_details": entry,
+                }
+            )
+
+    return {
+        "items": extracted,
+        "usage": usage,
+        "raw_extracted": parsed,
+    }

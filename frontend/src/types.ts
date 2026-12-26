@@ -499,6 +499,16 @@ export interface PreorderRecord {
   price_usd: number;
   retailer: string;
   order_date: string | null;
+  expected_ship_date?: string | null;
+  order_number?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  receipt_id?: number | null;
+  receipt_filename?: string | null;
+  receipt_url?: string | null;
   status: PreorderStatus;
   notes: string | null;
   linked_release_id: number | null;
@@ -708,9 +718,22 @@ export interface ScreenshotDateMatch {
 }
 
 export interface ScreenshotUnmatchedOrder {
+  id?: number;
   label: string;
   purchase_date: string | null;
   evidence: string;
+  receipt_id?: number | null;
+  receipt_filename?: string | null;
+  receipt_url?: string | null;
+  retailer_detected?: string | null;
+  order_number?: string | null;
+  expected_ship_date?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  suggested_price_usd?: number | null;
 }
 
 export interface ScreenshotTriageUsage {
@@ -729,7 +752,7 @@ export interface ScreenshotTriageResponse {
 }
 
 export type TriageQueueItemStatus = "queued" | "scanning" | "done" | "error";
-export type TriageScope = "missing_dates" | "missing_receipts";
+export type TriageScope = "missing_dates" | "missing_receipts" | "new_preorders";
 
 export interface TriageReceiptCoverage {
   total_priced: number;
@@ -766,6 +789,64 @@ export interface TriageQueueCounts {
   total: number;
 }
 
+export interface TriagePreorderDraftRecord {
+  id: number;
+  title: string;
+  retailer: string;
+  order_date: string | null;
+  expected_ship_date?: string | null;
+  order_number?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  price_usd: number | null;
+  confidence: TriageConfidence;
+  evidence: string;
+  notes?: string | null;
+  source_item_id?: number | null;
+  receipt_id?: number | null;
+  receipt_filename?: string | null;
+  receipt_url?: string | null;
+  duplicate_preorder_id?: number | null;
+  duplicate_preorder_title?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TriagePreorderDraftUpdateInput {
+  title?: string;
+  retailer?: string;
+  order_date?: string | null;
+  expected_ship_date?: string | null;
+  order_number?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  price_usd?: number | null;
+  evidence?: string | null;
+  notes?: string | null;
+}
+
+export interface TriagePreorderApplyItem {
+  draft_id: number;
+  title?: string;
+  retailer?: string;
+  price_usd?: number;
+  order_date?: string | null;
+  expected_ship_date?: string | null;
+  order_number?: string | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  notes?: string | null;
+}
+
 export interface TriageQueueStateResponse {
   llm_configured: boolean;
   llm_model: string;
@@ -775,6 +856,7 @@ export interface TriageQueueStateResponse {
   items: TriageQueueItemRecord[];
   matches: ScreenshotDateMatch[];
   unmatched: ScreenshotUnmatchedOrder[];
+  preorder_drafts?: TriagePreorderDraftRecord[];
   usage: ScreenshotTriageUsage;
 }
 

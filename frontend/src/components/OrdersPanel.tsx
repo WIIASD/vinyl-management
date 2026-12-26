@@ -1,4 +1,4 @@
-import { Link2, Package, Plus, Trash2, Unlink } from "lucide-react";
+import { FileText, Link2, Package, Plus, Sparkles, Trash2, Unlink } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
@@ -16,6 +16,7 @@ interface OrdersPanelProps {
   releases: ReleaseSummary[];
   retailers: string[];
   onRefresh: () => void;
+  onScanPreorderReceipt?: () => void;
 }
 
 export function OrdersPanel({
@@ -24,6 +25,7 @@ export function OrdersPanel({
   releases,
   retailers,
   onRefresh,
+  onScanPreorderReceipt,
 }: OrdersPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,6 +35,7 @@ export function OrdersPanel({
   const [poPrice, setPoPrice] = useState("");
   const [poRetailer, setPoRetailer] = useState("");
   const [poDate, setPoDate] = useState("");
+  const [poExpectedShip, setPoExpectedShip] = useState("");
   const [poNotes, setPoNotes] = useState("");
 
   const [showUnassignedForm, setShowUnassignedForm] = useState(false);
@@ -60,12 +63,14 @@ export function OrdersPanel({
         price_usd: price,
         retailer: poRetailer.trim(),
         order_date: poDate || null,
+        expected_ship_date: poExpectedShip.trim() || null,
         notes: poNotes.trim() || null,
       });
       setPoTitle("");
       setPoPrice("");
       setPoRetailer("");
       setPoDate("");
+      setPoExpectedShip("");
       setPoNotes("");
       setShowPreorderForm(false);
       onRefresh();
@@ -198,24 +203,39 @@ export function OrdersPanel({
               Active spend: {formatUsd(activePreordersTotal)}
             </span>
           </div>
-          <button
-            type="button"
-            aria-label={showPreorderForm ? "Cancel" : "Add Preorder"}
-            onClick={() => setShowPreorderForm((v) => !v)}
-            className={
-              showPreorderForm
-                ? "shrink-0 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:text-ink sm:px-3 sm:text-[11px]"
-                : "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] sm:px-3 sm:text-[11px]"
-            }
-          >
-            {showPreorderForm ? (
-              "Cancel"
-            ) : (
-              <>
-                <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Preorder</span>
-              </>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {onScanPreorderReceipt && (
+              <button
+                type="button"
+                aria-label="Scan Receipt"
+                onClick={onScanPreorderReceipt}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-1.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20 sm:px-3 sm:text-[11px]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>
+                  Scan<span className="hidden sm:inline"> Receipt</span>
+                </span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              aria-label={showPreorderForm ? "Cancel" : "Add Preorder"}
+              onClick={() => setShowPreorderForm((v) => !v)}
+              className={
+                showPreorderForm
+                  ? "shrink-0 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:text-ink sm:px-3 sm:text-[11px]"
+                  : "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] sm:px-3 sm:text-[11px]"
+              }
+            >
+              {showPreorderForm ? (
+                "Cancel"
+              ) : (
+                <>
+                  <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Preorder</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {showPreorderForm && (
@@ -265,10 +285,18 @@ export function OrdersPanel({
             </button>
             <input
               type="text"
+              placeholder="Est. ship (e.g. 2027-Q2)"
+              aria-label="Estimated ship window"
+              value={poExpectedShip}
+              onChange={(e) => setPoExpectedShip(e.target.value)}
+              className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none md:col-span-2"
+            />
+            <input
+              type="text"
               placeholder="Optional order notes..."
               value={poNotes}
               onChange={(e) => setPoNotes(e.target.value)}
-              className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none md:col-span-6"
+              className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none md:col-span-4"
             />
           </form>
         )}
@@ -294,12 +322,38 @@ export function OrdersPanel({
                     {po.status}
                   </span>
                 </div>
-                <div className="mt-0.5 text-xs text-muted">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
                   <span className="font-mono text-ink tabular-nums">
                     {formatUsd(po.price_usd)}
-                  </span>{" "}
-                  · {po.retailer} · {formatDateShort(po.order_date)}
+                  </span>
+                  <span>· {po.retailer}</span>
+                  <span>· {formatDateShort(po.order_date)}</span>
+                  {po.expected_ship_date && (
+                    <span className="font-mono text-[11px] text-accent">
+                      · Est. ship: {po.expected_ship_date}
+                    </span>
+                  )}
                 </div>
+                {(po.order_number || po.receipt_url) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                    {po.order_number && (
+                      <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                        Order #{po.order_number}
+                      </span>
+                    )}
+                    {po.receipt_url && (
+                      <a
+                        href={po.receipt_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
+                      >
+                        <FileText className="h-2.5 w-2.5" />
+                        View Receipt
+                      </a>
+                    )}
+                  </div>
+                )}
                 {po.notes && <div className="mt-1 text-[11px] text-dim">{po.notes}</div>}
               </div>
 

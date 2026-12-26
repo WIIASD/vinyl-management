@@ -7,11 +7,13 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from app.db import VinylStore
+from app.db import VinylStore, build_order_notes
 from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.purchase_triage import (
     build_triage_candidates,
+    compute_preorder_landed_usd,
     decode_receipt_data_url_bytes,
+    extract_preorders_from_screenshots,
     extract_purchase_dates_from_screenshots,
     normalize_iso_date,
 )
@@ -25,22 +27,6 @@ _EXT_TO_MIME = {
     "webp": "image/webp",
     "pdf": "application/pdf",
 }
-
-_CURRENCY_SYMBOLS = {
-    "USD": "$",
-    "CNY": "¥",
-    "JPY": "¥",
-    "EUR": "€",
-    "GBP": "£",
-}
-
-
-def _format_currency_amount(amount: float, currency: str) -> str:
-    code = currency.upper()
-    sym = _CURRENCY_SYMBOLS.get(code)
-    if sym:
-        return f"{sym}{amount:.2f}"
-    return f"{amount:.2f} {code}"
 
 
 def safe_unlink_in_dir(base_dir: Path, filename: str | None) -> None:
@@ -171,7 +157,7 @@ class TriageQueueService:
                     "receipt_id": int(receipt["id"]),
                     "content_type": content_type,
                     "scope": scope
-                    if scope in ("missing_dates", "missing_receipts")
+                    if scope in ("missing_dates", "missing_receipts", "new_preorders")
                     else "missing_receipts",
                 }
             )
@@ -265,20 +251,11 @@ class TriageQueueService:
             if entry.get("notes") is not None:
                 notes = str(entry["notes"]).strip() or None
             elif pending:
-                order_number = str(pending.get("order_number") or "").strip()
-                non_usd_str = (
-                    _format_currency_amount(effective_original, effective_currency)
-                    if effective_currency != "USD" and effective_original is not None
-                    else ""
+                notes = build_order_notes(
+                    order_number=pending.get("order_number"),
+                    amount=effective_original,
+                    currency=effective_currency,
                 )
-                if order_number and non_usd_str:
-                    notes = f"Order #{order_number} ({non_usd_str})"
-                elif order_number:
-                    notes = f"Order #{order_number}"
-                elif non_usd_str:
-                    notes = non_usd_str
-                else:
-                    notes = None
             else:
                 notes = None
 
@@ -291,6 +268,88 @@ class TriageQueueService:
                 original_amount=effective_original,
                 notes=notes,
             )
+        return self.get_state()
+
+    def apply_preorder_drafts(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        for entry in items:
+            draft_id = int(entry["draft_id"])
+            draft = self.store.get_triage_preorder_draft(draft_id)
+            if not draft:
+                raise LookupError(f"Preorder draft {draft_id} not found")
+
+            title = str(
+                entry["title"] if entry.get("title") is not None else draft.get("title") or ""
+            ).strip()
+            if not title:
+                raise ValueError(f"Title is required for preorder draft {draft_id}")
+
+            retailer = str(
+                entry["retailer"]
+                if entry.get("retailer") is not None
+                else draft.get("retailer") or ""
+            ).strip()
+            if not retailer:
+                raise ValueError(f"Retailer is required for preorder draft {draft_id}")
+
+            raw_price = (
+                entry["price_usd"]
+                if entry.get("price_usd") is not None
+                else draft.get("price_usd")
+            )
+            if raw_price is None:
+                raise ValueError(f"Price (USD) is required for preorder draft {draft_id}")
+            price_usd = round(float(raw_price), 2)
+            if price_usd < 0:
+                raise ValueError(f"Invalid price_usd for preorder draft {draft_id}: {price_usd}")
+
+            raw_order_date = (
+                entry["order_date"] if "order_date" in entry and entry["order_date"] is not None
+                else draft.get("order_date")
+            )
+            norm_order_date: str | None = None
+            if raw_order_date is not None and str(raw_order_date).strip():
+                norm_order_date = normalize_iso_date(str(raw_order_date))
+                if not norm_order_date:
+                    raise ValueError(
+                        f"Invalid order_date for preorder draft {draft_id}: {raw_order_date!r}"
+                    )
+
+            def _pick(key: str) -> Any:
+                return entry[key] if key in entry and entry[key] is not None else draft.get(key)
+
+            self.store.create_preorder(
+                title=title,
+                price_usd=price_usd,
+                retailer=retailer,
+                order_date=norm_order_date,
+                expected_ship_date=_pick("expected_ship_date"),
+                order_number=_pick("order_number"),
+                currency=_pick("currency"),
+                item_price=_pick("item_price"),
+                shipping_cost=_pick("shipping_cost"),
+                tax_amount=_pick("tax_amount"),
+                order_total=_pick("order_total"),
+                receipt_id=draft.get("receipt_id"),
+                status="pending",
+                notes=_pick("notes"),
+            )
+            self.store.delete_triage_preorder_draft(draft_id)
+        return self.get_state()
+
+    def dismiss_preorder_draft(self, draft_id: int) -> bool:
+        deleted, orphan_filename = self.store.delete_triage_preorder_draft(draft_id)
+        if orphan_filename:
+            safe_unlink_in_dir(self.receipts_dir, orphan_filename)
+        return deleted
+
+    def promote_unmatched_to_preorder_draft(self, unmatched_id: int) -> dict[str, Any]:
+        fx_rates = self.store.get_settings().get("fx_rates", {})
+        draft = self.store.promote_unmatched_to_preorder_draft(
+            unmatched_id,
+            fx_rates=fx_rates,
+        )
+        if draft is None:
+            raise LookupError(f"Unmatched order {unmatched_id} not found")
         return self.get_state()
 
     async def clear(self) -> dict[str, Any]:
@@ -330,7 +389,6 @@ class TriageQueueService:
 
     async def _process_batch(self, batch: list[dict[str, Any]]) -> None:
         batch_scope = str(batch[0].get("scope") or "missing_dates")
-        candidates = build_triage_candidates(self.store, scope=batch_scope)
         loaded_items: list[tuple[dict[str, Any], str]] = []
 
         for item in batch:
@@ -347,6 +405,40 @@ class TriageQueueService:
             return
 
         payload_attachments = [(str(item["filename"]), data_url) for item, data_url in loaded_items]
+        if batch_scope == "new_preorders":
+            active_preorders = [
+                po for po in self.store.list_preorders() if po.get("status") != "arrived"
+            ]
+            try:
+                result = await extract_preorders_from_screenshots(
+                    self.llm_client,
+                    payload_attachments,
+                    existing_preorders=active_preorders,
+                )
+                self._persist_preorder_success(loaded_items, result)
+            except asyncio.CancelledError:
+                raise
+            except (LLMError, LLMNotConfiguredError, ValueError) as exc:
+                if len(loaded_items) > 1:
+                    logger.warning(
+                        "Multi-file preorder batch (%d items) failed (%s); falling back 1-by-1",
+                        len(loaded_items),
+                        exc,
+                    )
+                    for item, data_url in loaded_items:
+                        await self._process_single_preorder_fallback(
+                            item, data_url, active_preorders
+                        )
+                else:
+                    item, _url = loaded_items[0]
+                    self.store.fail_triage_item(int(item["id"]), str(exc))
+            except Exception as exc:
+                logger.exception("Unexpected error processing preorder triage batch")
+                for item, _url in loaded_items:
+                    self.store.fail_triage_item(int(item["id"]), f"Unexpected error: {exc}"[:240])
+            return
+
+        candidates = build_triage_candidates(self.store, scope=batch_scope)
         try:
             result = await extract_purchase_dates_from_screenshots(
                 self.llm_client,
@@ -372,6 +464,85 @@ class TriageQueueService:
             logger.exception("Unexpected error processing triage batch")
             for item, _url in loaded_items:
                 self.store.fail_triage_item(int(item["id"]), f"Unexpected error: {exc}"[:240])
+
+    async def _process_single_preorder_fallback(
+        self,
+        item: dict[str, Any],
+        data_url: str,
+        active_preorders: list[dict[str, Any]],
+    ) -> None:
+        item_id = int(item["id"])
+        try:
+            result = await extract_preorders_from_screenshots(
+                self.llm_client,
+                [(str(item["filename"]), data_url)],
+                existing_preorders=active_preorders,
+            )
+            self._persist_preorder_success([(item, data_url)], result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.store.fail_triage_item(item_id, str(exc))
+
+    def _persist_preorder_success(
+        self,
+        loaded_items: list[tuple[dict[str, Any], str]],
+        result: dict[str, Any],
+    ) -> None:
+        raw_items = result.get("items") or []
+        usage = result.get("usage") or {}
+        raw_extracted = result.get("raw_extracted")
+
+        if isinstance(raw_extracted, dict):
+            for item, _url in loaded_items:
+                if item.get("receipt_id") is not None:
+                    self.store.update_receipt_extracted_json(int(item["receipt_id"]), raw_extracted)
+
+        total_loaded = len(loaded_items)
+        attributed: list[dict[str, Any]] = []
+        draft_counts_by_item: dict[int, int] = {}
+        for entry in raw_items:
+            src_idx = int(entry.get("source_file_index") or 1)
+            if src_idx < 1 or src_idx > total_loaded:
+                src_idx = 1
+            src_item = loaded_items[src_idx - 1][0]
+            src_item_id = int(src_item["id"])
+            src_receipt_id = (
+                int(src_item["receipt_id"]) if src_item.get("receipt_id") is not None else None
+            )
+            draft_counts_by_item[src_item_id] = draft_counts_by_item.get(src_item_id, 0) + 1
+            attributed.append(
+                {
+                    **entry,
+                    "source_item_id": src_item_id,
+                    "receipt_id": src_receipt_id,
+                }
+            )
+
+        fx_rates = self.store.get_settings().get("fx_rates", {})
+        enriched_drafts = compute_preorder_landed_usd(attributed, fx_rates)
+        default_source_id = int(loaded_items[0][0]["id"])
+        self.store.insert_triage_preorder_drafts(enriched_drafts, source_item_id=default_source_id)
+
+        count = len(loaded_items)
+        prompt_shares = _split_int(usage.get("prompt_tokens"), count)
+        completion_shares = _split_int(usage.get("completion_tokens"), count)
+        total_shares = _split_int(usage.get("total_tokens"), count)
+        cost_shares = _split_float(usage.get("cost_usd"), count)
+        model = usage.get("model") or self.llm_client.default_model
+
+        for idx, (item, _url) in enumerate(loaded_items):
+            item_id = int(item["id"])
+            self.store.complete_triage_item(
+                item_id,
+                match_count=draft_counts_by_item.get(item_id, 0),
+                unmatched_count=0,
+                prompt_tokens=prompt_shares[idx],
+                completion_tokens=completion_shares[idx],
+                total_tokens=total_shares[idx],
+                cost_usd=cost_shares[idx],
+                model=model,
+            )
 
     async def _process_single_fallback(
         self,
@@ -428,9 +599,29 @@ class TriageQueueService:
                 }
             )
 
+        enriched_unmatched: list[dict[str, Any]] = []
+        unmatched_counts_by_item: dict[int, int] = {}
+        for u_item in unmatched:
+            src_idx = int(u_item.get("source_file_index") or 1)
+            if src_idx < 1 or src_idx > total_loaded:
+                src_idx = 1
+            src_item = loaded_items[src_idx - 1][0]
+            src_item_id = int(src_item["id"])
+            src_receipt_id = (
+                int(src_item["receipt_id"]) if src_item.get("receipt_id") is not None else None
+            )
+            unmatched_counts_by_item[src_item_id] = unmatched_counts_by_item.get(src_item_id, 0) + 1
+            enriched_unmatched.append(
+                {
+                    **u_item,
+                    "source_item_id": src_item_id,
+                    "receipt_id": src_receipt_id,
+                }
+            )
+
         default_source_id = int(loaded_items[0][0]["id"])
         self.store.upsert_triage_matches(enriched_matches, source_item_id=default_source_id)
-        self.store.upsert_triage_unmatched(unmatched, source_item_id=default_source_id)
+        self.store.upsert_triage_unmatched(enriched_unmatched, source_item_id=default_source_id)
 
         count = len(loaded_items)
         prompt_shares = _split_int(usage.get("prompt_tokens"), count)
@@ -444,7 +635,7 @@ class TriageQueueService:
             self.store.complete_triage_item(
                 item_id,
                 match_count=match_counts_by_item.get(item_id, 0),
-                unmatched_count=len(unmatched) if idx == 0 else 0,
+                unmatched_count=unmatched_counts_by_item.get(item_id, 0),
                 prompt_tokens=prompt_shares[idx],
                 completion_tokens=completion_shares[idx],
                 total_tokens=total_shares[idx],
@@ -453,9 +644,11 @@ class TriageQueueService:
             )
 
     def get_state(self) -> dict[str, Any]:
+        fx_rates = self.store.get_settings().get("fx_rates", {})
         raw_items = self.store.list_triage_queue_items()
         matches = self.store.list_triage_matches()
-        unmatched = self.store.list_triage_unmatched()
+        unmatched = self.store.list_triage_unmatched(fx_rates=fx_rates)
+        preorder_drafts = self.store.list_triage_preorder_drafts()
 
         counts = {"queued": 0, "scanning": 0, "done": 0, "error": 0, "total": len(raw_items)}
         prompt_sum = 0
@@ -528,6 +721,7 @@ class TriageQueueService:
             "items": items_out,
             "matches": matches,
             "unmatched": unmatched,
+            "preorder_drafts": preorder_drafts,
             "usage": {
                 "model": last_model or self.llm_client.default_model,
                 "prompt_tokens": prompt_sum if has_prompt else None,

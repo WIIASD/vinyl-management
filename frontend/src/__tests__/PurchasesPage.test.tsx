@@ -626,7 +626,7 @@ describe("PurchasesPage", () => {
       });
     });
 
-    await user.click(screen.getByRole("button", { name: /Missing Dates Only/i }));
+    await user.click(screen.getByRole("button", { name: /Missing Dates \(/i }));
     await user.upload(fileInput, new File([pdfBytes], "amazon2.pdf", { type: "application/pdf" }));
     expect(sentScopes).toEqual(["missing_receipts", "missing_dates"]);
   });
@@ -768,6 +768,7 @@ describe("PurchasesPage", () => {
             price_usd: 42.5,
             retailer: "Bandcamp",
             order_date: null,
+            expected_ship_date: null,
             notes: null,
           }),
         }),
@@ -1031,8 +1032,8 @@ describe("PurchasesPage", () => {
     await user.click(screen.getByRole("button", { name: "Fog Hill OST" }));
     expect(onSelectRelease).toHaveBeenCalledWith(201);
 
-    // Switch scope toggle to Missing Dates Only -> title updates to Missing Dates Scope
-    await user.click(screen.getByRole("button", { name: /Missing Dates Only/i }));
+    // Switch scope toggle to Missing Dates -> title updates to Missing Dates Scope
+    await user.click(screen.getByRole("button", { name: /Missing Dates \(/i }));
     expect(screen.getByText("Missing Dates Scope (3)")).toBeInTheDocument();
 
     // Collapse list cleanly
@@ -1218,7 +1219,7 @@ describe("PurchasesPage", () => {
 
     // Scope count combines missing_receipt (1) + unpriced_missing_receipt (1) = 2
     expect(
-      await screen.findByRole("button", { name: "All Missing Receipts (2)" }),
+      await screen.findByRole("button", { name: "Collection Receipts (2)" }),
     ).toBeInTheDocument();
 
     // Open ReleasePickerModal from the receipt chip's + button -> unpriced release shows No Cost
@@ -1257,5 +1258,294 @@ describe("PurchasesPage", () => {
       });
     });
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates via Scan Receipt shortcut on OrdersPanel and renders preorder receipt metadata", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify(emptyQueueResponse()), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const richPreorders: PreorderRecord[] = [
+      {
+        ...SAMPLE_PREORDERS[0],
+        expected_ship_date: "2027-Q2",
+        order_number: "BC-2027",
+        receipt_id: 77,
+        receipt_filename: "bc-po.pdf",
+        receipt_url: "/api/receipts/77/file",
+      },
+    ];
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={richPreorders}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Bandcamp"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    // Switch to Preorders & Unassigned tab
+    await user.click(await screen.findByRole("tab", { name: /Preorders & Unassigned/i }));
+
+    // Preorder row displays Est. ship, Order #, and View Receipt
+    expect(screen.getByText(/Est\. ship: 2027-Q2/)).toBeInTheDocument();
+    expect(screen.getByText("Order #BC-2027")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View Receipt" })).toHaveAttribute(
+      "href",
+      "/api/receipts/77/file",
+    );
+
+    // Scan Receipt shortcut switches to Receipt Intake with New Pre-orders active
+    await user.click(screen.getByRole("button", { name: "Scan Receipt" }));
+    expect(
+      await screen.findByText(/Drop pre-order confirmation screenshots or PDFs here/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Missing Receipts Scope/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Receipt Intake/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("reviews preorder drafts with duplicate warnings, split equally, inline edit, batch add, and unmatched promotion", async () => {
+    let drafts: Array<Record<string, unknown>> = [
+      {
+        id: 1,
+        title: "Hades II 2LP",
+        retailer: "iam8bit",
+        order_date: "2026-12-10",
+        expected_ship_date: "2027-Q2",
+        order_number: "I8B-99",
+        currency: "USD",
+        item_price: 40,
+        shipping_cost: 10,
+        tax_amount: 4,
+        order_total: 94,
+        price_usd: 47,
+        confidence: "high",
+        evidence: "Order #I8B-99 item 1",
+        notes: "Order #I8B-99",
+        receipt_id: 88,
+        receipt_filename: "bundle-po.pdf",
+        receipt_url: "/api/receipts/88/file",
+        duplicate_preorder_id: null,
+        duplicate_preorder_title: null,
+        created_at: "2026-12-26T00:00:00Z",
+        updated_at: "2026-12-26T00:00:01Z",
+      },
+      {
+        id: 2,
+        title: "Future Boxset",
+        retailer: "Bandcamp",
+        order_date: "2026-12-10",
+        expected_ship_date: "2027-Q3",
+        order_number: "I8B-99",
+        currency: "USD",
+        item_price: 40,
+        shipping_cost: 10,
+        tax_amount: 4,
+        order_total: 94,
+        price_usd: 47,
+        confidence: "medium",
+        evidence: "Order #I8B-99 item 2",
+        notes: "Order #I8B-99",
+        receipt_id: 88,
+        receipt_filename: "bundle-po.pdf",
+        receipt_url: "/api/receipts/88/file",
+        duplicate_preorder_id: 1,
+        duplicate_preorder_title: "Future Boxset",
+        created_at: "2026-12-26T00:00:00Z",
+        updated_at: "2026-12-26T00:00:01Z",
+      },
+    ];
+    let unmatched: Array<Record<string, unknown>> = [
+      {
+        id: 50,
+        label: "Chrono Trigger PO",
+        purchase_date: "2026-12-20",
+        evidence: "Order #CT-50",
+        receipt_id: 90,
+        receipt_filename: "mixed.pdf",
+        receipt_url: "/api/receipts/90/file",
+        retailer_detected: "Square Enix",
+        order_number: "CT-50",
+        expected_ship_date: "2027-04",
+        currency: "JPY",
+        item_price: 5500,
+        order_total: 6500,
+        suggested_price_usd: 44.2,
+      },
+    ];
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let applyBody: unknown = null;
+
+    const buildState = () => ({
+      ...emptyQueueResponse(),
+      matches: [],
+      unmatched,
+      preorder_drafts: drafts,
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      if (url.startsWith("/api/purchases/triage/queue/preorders/") && init?.method === "PATCH") {
+        const id = Number(url.split("/").pop());
+        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        patchCalls.push({ url, body });
+        drafts = drafts.map((d) =>
+          d.id === id ? { ...d, ...body, updated_at: "2026-12-26T00:01:00Z" } : d,
+        );
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      if (url === "/api/purchases/triage/queue/preorders/apply" && init?.method === "POST") {
+        applyBody = JSON.parse(String(init.body || "{}"));
+        const ids = new Set(
+          ((applyBody as { items: Array<{ draft_id: number }> }).items ?? []).map(
+            (it) => it.draft_id,
+          ),
+        );
+        drafts = drafts.filter((d) => !ids.has(Number(d.id)));
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      if (url === "/api/purchases/triage/queue/unmatched/50/preorder" && init?.method === "POST") {
+        unmatched = [];
+        drafts = [
+          ...drafts,
+          {
+            id: 3,
+            title: "Chrono Trigger PO",
+            retailer: "Square Enix",
+            order_date: "2026-12-20",
+            expected_ship_date: "2027-04",
+            order_number: "CT-50",
+            currency: "JPY",
+            item_price: 5500,
+            order_total: 6500,
+            price_usd: 44.2,
+            confidence: "medium",
+            evidence: "Order #CT-50",
+            receipt_id: 90,
+            receipt_filename: "mixed.pdf",
+            receipt_url: "/api/receipts/90/file",
+            duplicate_preorder_id: null,
+            duplicate_preorder_title: null,
+            created_at: "2026-12-26T00:02:00Z",
+            updated_at: "2026-12-26T00:02:00Z",
+          },
+        ];
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      if (url === "/api/purchases/triage/queue/preorders/2" && init?.method === "DELETE") {
+        drafts = drafts.filter((d) => d.id !== 2);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={SAMPLE_PREORDERS}
+        unassigned={[]}
+        releases={RELEASES}
+        retailers={["Bandcamp", "iam8bit"]}
+        onRefresh={onRefresh}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    // Tab badge counts preorder drafts (2)
+    const receiptTab = await screen.findByRole("tab", { name: /Receipt Intake/i });
+    await waitFor(() => {
+      expect(within(receiptTab).getByText("2")).toBeInTheDocument();
+    });
+
+    // Duplicate draft unchecked by default -> Add Selected (1)
+    expect(screen.getByText("Extracted Pre-order Drafts (2)")).toBeInTheDocument();
+    expect(screen.getByText("Possible duplicate: Future Boxset")).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select preorder draft for Hades II 2LP" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select preorder draft for Future Boxset" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Add Selected (1)" })).toBeInTheDocument();
+
+    // Multi-item preorder bundle bar splits equally
+    expect(screen.getByText("2 pre-orders")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Split preorder bundle equally for bundle-po.pdf" }),
+    );
+    await waitFor(() => {
+      expect(patchCalls).toHaveLength(2);
+    });
+    expect(patchCalls[0]).toEqual({
+      url: "/api/purchases/triage/queue/preorders/1",
+      body: { item_price: 40, shipping_cost: 5, tax_amount: 2, price_usd: 47 },
+    });
+
+    // Unmatched order displays metadata and + Save as Preorder promotes it to drafts
+    expect(screen.getByText("Chrono Trigger PO")).toBeInTheDocument();
+    expect(screen.getByText("Square Enix")).toBeInTheDocument();
+    expect(screen.getByText(/6500\.00 JPY/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save as Preorder" }));
+    expect(await screen.findByText("Extracted Pre-order Drafts (3)")).toBeInTheDocument();
+    expect(screen.queryByText("Chrono Trigger PO")).not.toBeInTheDocument(); // now inside title input
+
+    // Inline breakdown editor on Hades II 2LP
+    await user.click(screen.getByRole("button", { name: "Edit breakdown for Hades II 2LP" }));
+    const notesInput = screen.getByLabelText("Draft notes for Hades II 2LP");
+    await user.clear(notesInput);
+    await user.type(notesInput, "Collector edition");
+    await user.click(screen.getByRole("button", { name: "Save Details" }));
+    await waitFor(() => {
+      expect(patchCalls[2].url).toBe("/api/purchases/triage/queue/preorders/1");
+      expect(patchCalls[2].body.notes).toBe("Collector edition");
+    });
+
+    // Dismiss duplicate draft #2
+    await user.click(
+      screen.getByRole("button", { name: "Dismiss preorder draft for Future Boxset" }),
+    );
+    expect(await screen.findByText("Extracted Pre-order Drafts (2)")).toBeInTheDocument();
+
+    // Batch apply remaining selected drafts (Hades II 2LP + promoted Chrono Trigger PO)
+    await user.click(screen.getByRole("button", { name: "Add Selected (2)" }));
+    await waitFor(() => {
+      expect(applyBody).toEqual({
+        items: [
+          {
+            draft_id: 1,
+            title: "Hades II 2LP",
+            retailer: "iam8bit",
+            price_usd: 47,
+            order_date: "2026-12-10",
+            expected_ship_date: "2027-Q2",
+          },
+          {
+            draft_id: 3,
+            title: "Chrono Trigger PO",
+            retailer: "Square Enix",
+            price_usd: 44.2,
+            order_date: "2026-12-20",
+            expected_ship_date: "2027-04",
+          },
+        ],
+      });
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Extracted Pre-order Drafts/)).not.toBeInTheDocument();
   });
 });
