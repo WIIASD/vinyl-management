@@ -772,6 +772,7 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
             "no_receipt": 0,
             "missing_receipt": 2,
             "missing_date": 1,
+            "unpriced_missing_receipt": 0,
         }
 
         by_id = {m["release_id"]: m for m in state["matches"]}
@@ -813,6 +814,7 @@ def test_triage_queue_pdf_archive_order_details_and_serving(tmp_path: Path) -> N
             "no_receipt": 0,
             "missing_receipt": 0,
             "missing_date": 0,
+            "unpriced_missing_receipt": 0,
         }
 
         detail = client.get("/api/collection/201").json()
@@ -1354,6 +1356,7 @@ def test_no_receipt_flag_excludes_from_missing_receipts_and_preserves_on_omit(
             "no_receipt": 1,
             "missing_receipt": 1,
             "missing_date": 0,
+            "unpriced_missing_receipt": 0,
         }
 
         cands = build_triage_candidates(store, scope="missing_receipts")
@@ -1397,4 +1400,274 @@ def test_no_receipt_flag_excludes_from_missing_receipts_and_preserves_on_omit(
         } == {
             201,
             202,
+        }
+
+
+def test_unpriced_releases_candidate_scan_manual_link_and_apply(tmp_path: Path) -> None:
+    from app.services.purchase_triage import build_triage_candidates
+
+    captured_prompts: list[str] = []
+
+    def unpriced_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_prompts.append(body["messages"][1]["content"][0]["text"])
+        reply = {
+            "matches": [
+                {
+                    "release_id": 401,
+                    "purchase_date": "2026-10-12",
+                    "confidence": "high",
+                    "evidence": "Order #CN958 total 958 CNY",
+                    "source_file_index": 1,
+                    "order_number": "CN958",
+                    "retailer_detected": "Xianyu",
+                    "currency": "CNY",
+                    "item_price": 958.0,
+                    "shipping_cost": 0.0,
+                    "tax_amount": 0.0,
+                    "order_total": 958.0,
+                }
+            ],
+            "unmatched": [],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemini-2.5-flash-lite",
+                "choices": [{"message": {"content": json.dumps(reply)}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 300,
+                    "completion_tokens": 60,
+                    "total_tokens": 360,
+                    "cost": 0.00005,
+                },
+            },
+        )
+
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(unpriced_handler))
+    with _build_client(tmp_path / "unpriced", llm_client=llm) as client:
+        store: VinylStore = client.app.state.store
+        store.upsert_releases_bulk(
+            [
+                {
+                    "instance_id": 40,
+                    "release_id": 401,
+                    "folder_id": 1,
+                    "date_added": "2026-11-01T00:00:00Z",
+                    "rating": 0,
+                    "title": "Translation OST",
+                    "artists": ["JP Composer"],
+                    "year": 2026,
+                    "genres": ["Stage & Screen"],
+                    "styles": ["Soundtrack"],
+                    "labels": [],
+                    "formats": [],
+                    "cover_image": None,
+                    "thumb": None,
+                    "master_id": None,
+                    "tracklist": [],
+                    "identifiers": [],
+                    "community": {},
+                    "videos": [],
+                    "notes": [],
+                    "media_condition": None,
+                    "sleeve_condition": None,
+                    "notes_text": None,
+                    "lowest_price": 80.0,
+                    "num_for_sale": 1,
+                    "price_updated_at": None,
+                    "details_fetched_at": None,
+                    "synced_at": None,
+                },
+                {
+                    "instance_id": 41,
+                    "release_id": 402,
+                    "folder_id": 1,
+                    "date_added": "2026-11-02T00:00:00Z",
+                    "rating": 0,
+                    "title": "Second Unpriced LP",
+                    "artists": ["Artist Two"],
+                    "year": 2026,
+                    "genres": ["Pop"],
+                    "styles": [],
+                    "labels": [],
+                    "formats": [],
+                    "cover_image": None,
+                    "thumb": None,
+                    "master_id": None,
+                    "tracklist": [],
+                    "identifiers": [],
+                    "community": {},
+                    "videos": [],
+                    "notes": [],
+                    "media_condition": None,
+                    "sleeve_condition": None,
+                    "notes_text": None,
+                    "lowest_price": None,
+                    "num_for_sale": 0,
+                    "price_updated_at": None,
+                    "details_fetched_at": None,
+                    "synced_at": None,
+                },
+                {
+                    "instance_id": 42,
+                    "release_id": 403,
+                    "folder_id": 1,
+                    "date_added": "2026-11-03T00:00:00Z",
+                    "rating": 0,
+                    "title": "No Price Receipt LP",
+                    "artists": ["Artist Three"],
+                    "year": 2026,
+                    "genres": ["Pop"],
+                    "styles": [],
+                    "labels": [],
+                    "formats": [],
+                    "cover_image": None,
+                    "thumb": None,
+                    "master_id": None,
+                    "tracklist": [],
+                    "identifiers": [],
+                    "community": {},
+                    "videos": [],
+                    "notes": [],
+                    "media_condition": None,
+                    "sleeve_condition": None,
+                    "notes_text": None,
+                    "lowest_price": None,
+                    "num_for_sale": 0,
+                    "price_updated_at": None,
+                    "details_fetched_at": None,
+                    "synced_at": None,
+                },
+            ]
+        )
+
+        # Scope rules: missing_dates stays priced-only; missing_receipts includes unpriced first
+        md_cands = build_triage_candidates(store, scope="missing_dates")
+        assert [c["release_id"] for c in md_cands] == [201]
+
+        mr_cands = build_triage_candidates(store, scope="missing_receipts")
+        assert [c["release_id"] for c in mr_cands] == [403, 402, 401, 201, 202]
+        cand_401 = next(c for c in mr_cands if c["release_id"] == 401)
+        assert cand_401["unpriced"] is True
+        assert cand_401["price_usd"] is None
+        assert cand_401["retailer"] == ""
+
+        # Coverage exposes unpriced_missing_receipt without altering priced counts
+        cov = client.get("/api/purchases/triage/queue").json()["coverage"]
+        assert cov == {
+            "total_priced": 2,
+            "with_receipt": 0,
+            "no_receipt": 0,
+            "missing_receipt": 2,
+            "missing_date": 1,
+            "unpriced_missing_receipt": 3,
+        }
+
+        # Scan matches unpriced 401 from a CNY receipt -> has_purchase=False & FX suggested price
+        enq = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "scope": "missing_receipts",
+                "images": [{"filename": "xianyu.png", "image_data_url": _make_png_data_url()}],
+            },
+        )
+        assert enq.status_code == 202
+        state = _wait_for_queue_idle(client)
+        assert "Candidate releases needing purchase/receipt matching (JSON):" in captured_prompts[0]
+        assert '"unpriced": true' in captured_prompts[0]
+
+        m401 = next(m for m in state["matches"] if m["release_id"] == 401)
+        assert m401["has_purchase"] is False
+        assert m401["suggested_price_usd"] == round(958.0 * 0.1436, 2)
+        receipt_id = int(m401["receipt_id"])
+
+        # Apply 401 using FX fallback from matched receipt (no explicit price_usd)
+        applied_fx = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={"items": [{"release_id": 401, "purchase_date": "2026-10-12"}]},
+        )
+        assert applied_fx.status_code == 200
+        assert applied_fx.json()["matches"] == []
+        detail_401 = client.get("/api/collection/401").json()
+        assert detail_401["purchase"]["price_usd"] == round(958.0 * 0.1436, 2)
+        assert detail_401["purchase"]["retailer"] == "Xianyu"
+        assert detail_401["purchase"]["currency"] == "CNY"
+        assert detail_401["purchase"]["original_amount"] == 958.0
+        assert detail_401["purchase"]["notes"] == "Order #CN958 (¥958.00)"
+        assert len(detail_401["receipts"]) == 1
+
+        # Manual link on unpriced 402 succeeds (201) and explicit override works on apply
+        manual_402 = client.post(
+            "/api/purchases/triage/queue/matches",
+            json={
+                "release_id": 402,
+                "receipt_id": receipt_id,
+                "purchase_date": "2026-10-13",
+                "order_number": "MAN-402",
+                "retailer_detected": "PlayAsia",
+                "currency": "JPY",
+                "item_price": 6000.0,
+                "order_total": 6000.0,
+            },
+        )
+        assert manual_402.status_code == 201
+        m402 = next(m for m in manual_402.json()["matches"] if m["release_id"] == 402)
+        assert m402["has_purchase"] is False
+        assert m402["suggested_price_usd"] == round(6000.0 * 0.0068, 2)
+
+        applied_402 = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={
+                "items": [
+                    {
+                        "release_id": 402,
+                        "purchase_date": "2026-10-13",
+                        "price_usd": 45.5,
+                        "retailer": "Custom Shop",
+                    }
+                ]
+            },
+        )
+        assert applied_402.status_code == 200
+        assert applied_402.json()["matches"] == []
+        detail_402 = client.get("/api/collection/402").json()
+        assert detail_402["purchase"]["price_usd"] == 45.5
+        assert detail_402["purchase"]["retailer"] == "Custom Shop"
+        assert detail_402["purchase"]["currency"] == "JPY"
+        assert detail_402["purchase"]["original_amount"] == 6000.0
+        assert detail_402["purchase"]["notes"] == "Order #MAN-402 (¥6000.00)"
+        assert len(detail_402["receipts"]) == 1
+
+        # Unpriced 403 linked with no extractable amount -> applying without price_usd returns 400
+        manual_403 = client.post(
+            "/api/purchases/triage/queue/matches",
+            json={
+                "release_id": 403,
+                "receipt_id": receipt_id,
+                "purchase_date": "2026-10-14",
+                "evidence": "No amount shown",
+            },
+        )
+        assert manual_403.status_code == 201
+        m403 = next(m for m in manual_403.json()["matches"] if m["release_id"] == 403)
+        assert m403["has_purchase"] is False
+        assert m403["suggested_price_usd"] is None
+
+        bad_apply = client.post(
+            "/api/purchases/triage/queue/apply",
+            json={"items": [{"release_id": 403, "purchase_date": "2026-10-14"}]},
+        )
+        assert bad_apply.status_code == 400
+        assert "Price (USD) is required" in bad_apply.json()["detail"]
+
+        # Coverage updated accurately after creating 2 purchases
+        cov_after = client.get("/api/purchases/triage/queue").json()["coverage"]
+        assert cov_after == {
+            "total_priced": 4,
+            "with_receipt": 2,
+            "no_receipt": 0,
+            "missing_receipt": 2,
+            "missing_date": 1,
+            "unpriced_missing_receipt": 1,
         }

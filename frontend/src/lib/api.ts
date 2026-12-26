@@ -245,7 +245,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ images, scope }),
     }),
-  applyTriageMatches: (items: Array<{ release_id: number; purchase_date: string }>) =>
+  applyTriageMatches: (
+    items: Array<{
+      release_id: number;
+      purchase_date: string;
+      price_usd?: number;
+      retailer?: string;
+      notes?: string;
+    }>,
+  ) =>
     request<TriageQueueStateResponse>("/api/purchases/triage/queue/apply", {
       method: "POST",
       body: JSON.stringify({ items }),

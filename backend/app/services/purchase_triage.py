@@ -34,6 +34,11 @@ _SYSTEM_PROMPT = (
     "or release date.\n"
     "- Some candidates may already include `existing_date` (receipt backfill mode); still match "
     "them so the receipt and order details can be linked.\n"
+    "- Some candidates may have `unpriced: true` (`price_usd: null`, newly synced releases "
+    "without a purchase entry yet); still match them so the receipt and order details can "
+    "create a purchase entry.\n"
+    "- Match titles and artist names across English, Chinese, and Japanese translations/scripts "
+    "(e.g., localized storefront titles or artist names against Discogs entries).\n"
     "- Only emit a match if it corresponds to a release_id in the provided candidates list.\n"
     "- Match primarily by album/soundtrack TITLE and ARTIST (plus retailer/order number when "
     "shown). Do NOT reject or mis-match a release just because the candidate's `price_usd` "
@@ -174,6 +179,22 @@ def build_triage_candidates(
         rid = int(rel["release_id"])
         purchase = purchases.get(rid)
         if not purchase:
+            if scope != "missing_receipts" or rid in linked_ids:
+                continue
+            cleaned_rel_note = (rel.get("notes_text") or "").strip()
+            candidates.append(
+                {
+                    "release_id": rid,
+                    "title": rel["title"],
+                    "artists": rel.get("artists") or [],
+                    "retailer": "",
+                    "price_usd": None,
+                    "notes": cleaned_rel_note,
+                    "existing_date": None,
+                    "date_added": rel.get("date_added") or "",
+                    "unpriced": True,
+                }
+            )
             continue
         existing_date = (purchase.get("purchase_date") or "").strip() or None
         if scope == "missing_receipts":
@@ -201,14 +222,14 @@ def build_triage_candidates(
             }
         )
     if scope == "missing_receipts":
-        # Prioritize missing-date items first, then newest date_added desc within each group
+        # Prioritize unpriced & missing-date items first, then newest date_added desc
         missing_group = sorted(
-            [c for c in candidates if not c["existing_date"]],
+            [c for c in candidates if c.get("unpriced") or not c["existing_date"]],
             key=lambda c: c["date_added"],
             reverse=True,
         )
         dated_group = sorted(
-            [c for c in candidates if c["existing_date"]],
+            [c for c in candidates if not c.get("unpriced") and c["existing_date"]],
             key=lambda c: c["date_added"],
             reverse=True,
         )
@@ -321,14 +342,17 @@ def _compact_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]
         notes = str(item.get("notes") or "").strip()
         if len(notes) > note_limit:
             notes = notes[: note_limit - 3] + "..."
+        raw_price = item.get("price_usd")
         row: dict[str, Any] = {
             "release_id": int(item["release_id"]),
             "title": str(item.get("title") or ""),
             "artists": [str(a) for a in (item.get("artists") or [])[:4]],
             "retailer": str(item.get("retailer") or ""),
-            "price_usd": round(float(item.get("price_usd") or 0.0), 2),
+            "price_usd": round(float(raw_price), 2) if raw_price is not None else None,
             "notes": notes,
         }
+        if item.get("unpriced"):
+            row["unpriced"] = True
         if item.get("existing_date"):
             row["existing_date"] = str(item["existing_date"])
         compact.append(row)
@@ -382,7 +406,7 @@ async def extract_purchase_dates_from_screenshots(
         {
             "type": "text",
             "text": (
-                "Candidate releases missing purchase_date (JSON):\n"
+                "Candidate releases needing purchase/receipt matching (JSON):\n"
                 f"{candidates_json}\n\n"
                 f"Match any visible order dates and extract order details from {count_label}."
             ),

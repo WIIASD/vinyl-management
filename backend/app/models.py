@@ -834,6 +834,8 @@ class ScreenshotDateMatch(BaseModel):
     order_total: float | None = None
     existing_purchase_date: str | None = None
     already_dated: bool = False
+    has_purchase: bool = True
+    suggested_price_usd: float | None = None
 
 
 class ScreenshotUnmatchedOrder(BaseModel):
@@ -867,6 +869,7 @@ class TriageReceiptCoverage(BaseModel):
     no_receipt: int = 0
     missing_receipt: int = 0
     missing_date: int = 0
+    unpriced_missing_receipt: int = 0
 
 
 class TriageQueueImageInput(BaseModel):
@@ -882,6 +885,9 @@ class TriageQueueEnqueueInput(BaseModel):
 class TriageQueueApplyItem(BaseModel):
     release_id: int
     purchase_date: str = Field(min_length=8, max_length=32)
+    price_usd: float | None = Field(default=None, ge=0)
+    retailer: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=1000)
 
 
 class TriageQueueApplyInput(BaseModel):

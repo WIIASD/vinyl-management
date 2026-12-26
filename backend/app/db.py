@@ -2676,13 +2676,51 @@ class VinylStore:
                     """
                 ).fetchone()[0]
             )
+            unpriced_missing_receipt = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT r.release_id)
+                    FROM releases r
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM purchases p WHERE p.release_id = r.release_id
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM release_receipts rr WHERE rr.release_id = r.release_id
+                    )
+                    """
+                ).fetchone()[0]
+            )
         return {
             "total_priced": total_priced,
             "with_receipt": with_receipt,
             "no_receipt": no_receipt,
             "missing_receipt": max(0, total_priced - with_receipt - no_receipt),
             "missing_date": missing_date,
+            "unpriced_missing_receipt": unpriced_missing_receipt,
         }
+
+    def get_triage_match(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM triage_matches WHERE release_id = ?",
+                (release_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def count_receipt_links(self, receipt_id: int) -> int:
+        with self.connect() as conn:
+            return int(
+                conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT release_id) FROM (
+                        SELECT release_id FROM triage_matches WHERE receipt_id = ?
+                        UNION
+                        SELECT release_id FROM release_receipts WHERE receipt_id = ?
+                    )
+                    """,
+                    (receipt_id, receipt_id),
+                ).fetchone()[0]
+            )
 
     def list_triage_matches(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -2690,6 +2728,7 @@ class VinylStore:
                 """
                 SELECT tm.*,
                        pr.filename AS receipt_filename,
+                       p.release_id AS purchase_release_id,
                        p.purchase_date AS existing_purchase_date
                 FROM triage_matches tm
                 LEFT JOIN purchase_receipts pr ON pr.id = tm.receipt_id
@@ -2711,9 +2750,37 @@ class VinylStore:
                 )
                 """
             ).fetchall()
+        shared_counts: dict[int, int] = {}
+        needs_fx = False
+        for r in rows:
+            if r["receipt_id"] is not None:
+                rid_key = int(r["receipt_id"])
+                shared_counts[rid_key] = shared_counts.get(rid_key, 0) + 1
+            if r["purchase_release_id"] is None:
+                needs_fx = True
+        fx_rates = self.get_settings().get("fx_rates", {}) if needs_fx else {}
         items = []
         for r in rows:
             existing_date = str(r["existing_purchase_date"] or "").strip() or None
+            has_purchase = r["purchase_release_id"] is not None
+            suggested_price_usd: float | None = None
+            if not has_purchase:
+                shared_count = (
+                    shared_counts.get(int(r["receipt_id"]), 1)
+                    if r["receipt_id"] is not None
+                    else 1
+                )
+                order_total = r["order_total"]
+                item_price = r["item_price"]
+                raw_amount = (
+                    order_total
+                    if (shared_count <= 1 and order_total is not None)
+                    else (item_price if item_price is not None else order_total)
+                )
+                cur = str(r["currency"] or "USD").upper()
+                rate = float(fx_rates.get(cur, 1.0 if cur == "USD" else 0.0))
+                if raw_amount is not None and rate > 0:
+                    suggested_price_usd = round(float(raw_amount) * rate, 2)
             items.append(
                 {
                     "release_id": int(r["release_id"]),
@@ -2739,6 +2806,8 @@ class VinylStore:
                     "order_total": r["order_total"],
                     "existing_purchase_date": existing_date,
                     "already_dated": existing_date is not None,
+                    "has_purchase": has_purchase,
+                    "suggested_price_usd": suggested_price_usd,
                 }
             )
         items.sort(
@@ -2806,8 +2875,6 @@ class VinylStore:
         if not release:
             raise LookupError(f"Release {release_id} not found in collection")
         purchase = self.get_purchase(release_id)
-        if not purchase:
-            raise LookupError(f"No purchase entry found for release {release_id}")
         receipt = self.get_purchase_receipt(receipt_id)
         if not receipt:
             raise LookupError(f"Receipt {receipt_id} not found")
@@ -2825,6 +2892,11 @@ class VinylStore:
                 "evidence": evidence,
             },
             require_date=True,
+        )
+        retailer_label = (
+            str(purchase.get("retailer") or "")
+            if purchase
+            else str(cleaned.get("retailer_detected") or "")
         )
         now = utc_now_iso()
         with self.connect() as conn:
@@ -2864,7 +2936,7 @@ class VinylStore:
                     release_id,
                     str(release.get("title") or ""),
                     _dumps(release.get("artists") or []),
-                    str(purchase.get("retailer") or ""),
+                    retailer_label,
                     cleaned["purchase_date"],
                     cleaned.get("evidence") or "Manually linked to receipt",
                     source_item_id,
