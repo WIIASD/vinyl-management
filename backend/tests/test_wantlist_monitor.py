@@ -270,13 +270,13 @@ async def test_client_priority_lock_allows_sequential_requests():
 def test_new_low_alert_requires_meaningful_drop():
     now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
-    # Sub-threshold noise drop: -$1.50 (< $2) and -1.5% (< 5%)
+    # Below both thresholds: $300 -> $296 (-$4, -1.3%) -> None
     d_noise = evaluate_wantlist_alert(
-        old_price=100.0,
-        new_price=98.5,
+        old_price=300.0,
+        new_price=296.0,
         old_num_for_sale=2,
         new_num_for_sale=2,
-        prev_all_time_low=100.0,
+        prev_all_time_low=300.0,
         target_price_usd=None,
         alert_on_back_in_stock=True,
         drop_pct_threshold=15.0,
@@ -287,10 +287,44 @@ def test_new_low_alert_requires_meaningful_drop():
     )
     assert d_noise is None
 
-    # Exact $2.00 drop fires new_low even if < 5%
-    d_abs = evaluate_wantlist_alert(
+    # Meets $5 only: $200 -> $194 (-$6, -3.0%) -> None
+    d_abs_only = evaluate_wantlist_alert(
+        old_price=200.0,
+        new_price=194.0,
+        old_num_for_sale=2,
+        new_num_for_sale=2,
+        prev_all_time_low=200.0,
+        target_price_usd=None,
+        alert_on_back_in_stock=True,
+        drop_pct_threshold=15.0,
+        last_alerted_price=None,
+        last_alerted_at=None,
+        cooldown_hours=24,
+        now_dt=now,
+    )
+    assert d_abs_only is None
+
+    # Meets 5% only: $40 -> $37 (-$3, -7.5%) -> None
+    d_pct_only = evaluate_wantlist_alert(
+        old_price=40.0,
+        new_price=37.0,
+        old_num_for_sale=2,
+        new_num_for_sale=2,
+        prev_all_time_low=40.0,
+        target_price_usd=None,
+        alert_on_back_in_stock=True,
+        drop_pct_threshold=15.0,
+        last_alerted_price=None,
+        last_alerted_at=None,
+        cooldown_hours=24,
+        now_dt=now,
+    )
+    assert d_pct_only is None
+
+    # Exact boundary: $100 -> $95 (-$5, -5.0%) -> new_low
+    d_boundary = evaluate_wantlist_alert(
         old_price=100.0,
-        new_price=98.0,
+        new_price=95.0,
         old_num_for_sale=2,
         new_num_for_sale=2,
         prev_all_time_low=100.0,
@@ -302,15 +336,15 @@ def test_new_low_alert_requires_meaningful_drop():
         cooldown_hours=24,
         now_dt=now,
     )
-    assert d_abs is not None and d_abs.alert_type == "new_low"
+    assert d_boundary is not None and d_boundary.alert_type == "new_low"
 
-    # 5% drop fires new_low even if < $2.00
-    d_pct = evaluate_wantlist_alert(
-        old_price=20.0,
-        new_price=19.0,
+    # Clearly exceeds both thresholds: $200 -> $189 (-$11, -5.5%) -> new_low
+    d_clear = evaluate_wantlist_alert(
+        old_price=200.0,
+        new_price=189.0,
         old_num_for_sale=2,
         new_num_for_sale=2,
-        prev_all_time_low=20.0,
+        prev_all_time_low=200.0,
         target_price_usd=None,
         alert_on_back_in_stock=True,
         drop_pct_threshold=15.0,
@@ -319,24 +353,7 @@ def test_new_low_alert_requires_meaningful_drop():
         cooldown_hours=24,
         now_dt=now,
     )
-    assert d_pct is not None and d_pct.alert_type == "new_low"
-
-    # Low-priced noise drop: -$0.50 (< $2) and -2.5% (< 5%)
-    d_low_noise = evaluate_wantlist_alert(
-        old_price=20.0,
-        new_price=19.5,
-        old_num_for_sale=2,
-        new_num_for_sale=2,
-        prev_all_time_low=20.0,
-        target_price_usd=None,
-        alert_on_back_in_stock=True,
-        drop_pct_threshold=15.0,
-        last_alerted_price=None,
-        last_alerted_at=None,
-        cooldown_hours=24,
-        now_dt=now,
-    )
-    assert d_low_noise is None
+    assert d_clear is not None and d_clear.alert_type == "new_low"
 
 
 def test_enrich_wantlist_item_tracked_low_rules():
@@ -517,16 +534,26 @@ def test_wantlist_endpoints_expose_tracking_metadata_and_tracked_low(tmp_path: P
 
 async def test_restock_only_alerts_default_and_priority(tmp_path: Path):
     store = VinylStore(tmp_path / "vinyl.db")
-    assert store.get_settings()["wantlist_restock_only_alerts"] is True
+    settings = store.get_settings()
+    assert settings["wantlist_restock_only_alerts"] is True
+    assert settings["wantlist_grail_tracked_low_alerts"] is True
 
     store.replace_wantlist(
         [
-            {"want_id": 500, "release_id": 500, "title": "In Stock LP"},
+            {"want_id": 500, "release_id": 500, "title": "Grail In Stock LP"},
             {"want_id": 501, "release_id": 501, "title": "OOS Grail LP"},
+            {"want_id": 502, "release_id": 502, "title": "Grail FX Wobble LP"},
+            {"want_id": 503, "release_id": 503, "title": "Normal In Stock LP"},
+            {"want_id": 504, "release_id": 504, "title": "Paused In Stock LP"},
+            {"want_id": 505, "release_id": 505, "title": "Grail Disabled Check LP"},
         ]
     )
     store.upsert_wantlist_watch(500, {"priority": "high", "target_price_usd": 120.0})
     store.upsert_wantlist_watch(501, {"priority": "high", "target_price_usd": 120.0})
+    store.upsert_wantlist_watch(502, {"priority": "high", "target_price_usd": 195.0})
+    store.upsert_wantlist_watch(503, {"priority": "normal", "target_price_usd": 120.0})
+    store.upsert_wantlist_watch(504, {"priority": "paused", "target_price_usd": 120.0})
+    store.upsert_wantlist_watch(505, {"priority": "high", "target_price_usd": 120.0})
 
     client = FakeStatsClient(
         {
@@ -546,16 +573,45 @@ async def test_restock_only_alerts_default_and_priority(tmp_path: Path):
                 # Restock (0 -> 1) with price=None bypasses cooldown and fires back_in_stock
                 {"lowest_price": None, "num_for_sale": 1, "blocked_from_sale": False},
             ],
+            502: [
+                {"lowest_price": 200.0, "num_for_sale": 2, "blocked_from_sale": False},
+                # FX wobble (-$6, -3.0%) stays suppressed
+                {"lowest_price": 194.0, "num_for_sale": 2, "blocked_from_sale": False},
+            ],
+            503: [
+                {"lowest_price": 150.0, "num_for_sale": 3, "blocked_from_sale": False},
+                {"lowest_price": 90.0, "num_for_sale": 2, "blocked_from_sale": False},
+            ],
+            504: [
+                {"lowest_price": 150.0, "num_for_sale": 3, "blocked_from_sale": False},
+                {"lowest_price": 90.0, "num_for_sale": 2, "blocked_from_sale": False},
+            ],
+            505: [
+                {"lowest_price": 150.0, "num_for_sale": 3, "blocked_from_sale": False},
+                {"lowest_price": 90.0, "num_for_sale": 2, "blocked_from_sale": False},
+            ],
         }
     )
     monitor = WantlistMonitorService(store, client, FakeSyncState(), enable_scheduler=False)
 
-    # 500: baseline silenced, then 3 -> 2 drop suppressed by restock-only default
+    # 500: baseline silenced, then Grail $150 -> $90 fires new_low (NOT target_hit/price_drop)
     _, a0 = await monitor.check_single(500)
     assert a0 is None
     _, a1 = await monitor.check_single(500)
-    assert a1 is None
-    assert store.list_wantlist_alerts(release_id=500) == []
+    assert a1 is not None
+    assert a1["alert_type"] == "new_low"
+    assert a1["old_price"] == 150.0
+    assert a1["new_price"] == 90.0
+
+    # 502: Grail FX wobble ($200 -> $194) stays None
+    assert (await monitor.check_single(502))[1] is None
+    assert (await monitor.check_single(502))[1] is None
+
+    # 503 (normal) and 504 (paused) dropping $150 -> $90 stay None under defaults
+    assert (await monitor.check_single(503))[1] is None
+    assert (await monitor.check_single(503))[1] is None
+    assert (await monitor.check_single(504))[1] is None
+    assert (await monitor.check_single(504))[1] is None
 
     # 501: baseline (0 copies) silenced
     _, r0 = await monitor.check_single(501)
@@ -583,6 +639,11 @@ async def test_restock_only_alerts_default_and_priority(tmp_path: Path):
     assert r4["num_for_sale"] == 1
     assert r4["new_price"] is None
 
+    # Disabling wantlist_grail_tracked_low_alerts suppresses even Grail $150 -> $90 drops
+    store.update_settings({"wantlist_grail_tracked_low_alerts": False})
+    assert (await monitor.check_single(505))[1] is None
+    assert (await monitor.check_single(505))[1] is None
+
 
 def test_patch_settings_persists_wantlist_restock_only_alerts(tmp_path: Path):
     from fastapi.testclient import TestClient
@@ -607,12 +668,23 @@ def test_patch_settings_persists_wantlist_restock_only_alerts(tmp_path: Path):
     initial = client.get("/api/settings")
     assert initial.status_code == 200
     assert initial.json()["wantlist_restock_only_alerts"] is True
+    assert initial.json()["wantlist_grail_tracked_low_alerts"] is True
 
-    updated = client.patch("/api/settings", json={"wantlist_restock_only_alerts": False})
+    updated = client.patch(
+        "/api/settings",
+        json={"wantlist_restock_only_alerts": False, "wantlist_grail_tracked_low_alerts": False},
+    )
     assert updated.status_code == 200
     assert updated.json()["wantlist_restock_only_alerts"] is False
-    assert client.get("/api/settings").json()["wantlist_restock_only_alerts"] is False
+    assert updated.json()["wantlist_grail_tracked_low_alerts"] is False
+    persisted = client.get("/api/settings").json()
+    assert persisted["wantlist_restock_only_alerts"] is False
+    assert persisted["wantlist_grail_tracked_low_alerts"] is False
 
-    reverted = client.patch("/api/settings", json={"wantlist_restock_only_alerts": True})
+    reverted = client.patch(
+        "/api/settings",
+        json={"wantlist_restock_only_alerts": True, "wantlist_grail_tracked_low_alerts": True},
+    )
     assert reverted.status_code == 200
     assert reverted.json()["wantlist_restock_only_alerts"] is True
+    assert reverted.json()["wantlist_grail_tracked_low_alerts"] is True

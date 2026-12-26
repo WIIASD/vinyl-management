@@ -128,6 +128,70 @@ describe("restockNotifications", () => {
     expect(recorded[1].options?.tag).toBe("vinyl-restock-test");
   });
 
+  it("formats new_low body with optional old_price and listing count", () => {
+    expect(
+      formatRestockNotificationBody({
+        alert_type: "new_low",
+        title: "Grail OST",
+        old_price: 150,
+        new_price: 90,
+        num_for_sale: 2,
+      }),
+    ).toBe("Grail OST — $90.00 (was $150.00) · 2 listed");
+    expect(
+      formatRestockNotificationBody({
+        alert_type: "new_low",
+        title: "Grail OST",
+        old_price: null,
+        new_price: 90,
+        num_for_sale: 2,
+      }),
+    ).toBe("Grail OST — $90.00 · 2 listed");
+    expect(
+      formatRestockNotificationBody({
+        alert_type: "new_low",
+        title: "Grail OST",
+        old_price: 150,
+        new_price: 90,
+        num_for_sale: null,
+      }),
+    ).toBe("Grail OST — $90.00 (was $150.00)");
+    expect(
+      formatRestockNotificationBody({
+        alert_type: "new_low",
+        title: "Grail OST",
+        new_price: 90,
+        num_for_sale: 0,
+      }),
+    ).toBe("Grail OST — $90.00");
+  });
+
+  it("sends new_low notification with Tracked Low title and vinyl-low tag", () => {
+    MockNotification.permission = "granted";
+    setBrowserNotificationsEnabled(true);
+    const onClick = vi.fn();
+
+    const sent = sendBrowserRestockNotification(
+      {
+        id: 23,
+        alert_type: "new_low",
+        title: "Grail OST",
+        old_price: 150,
+        new_price: 90,
+        num_for_sale: 3,
+      },
+      { icon: "https://example.com/cover.jpg", onClick },
+    );
+    expect(sent).toBe(true);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].title).toBe("Vinyl Archive — New Tracked Low");
+    expect(recorded[0].options).toEqual({
+      body: "Grail OST — $90.00 (was $150.00) · 3 listed",
+      tag: "vinyl-low-23",
+      icon: "https://example.com/cover.jpg",
+    });
+  });
+
   it("does not construct Notification when disabled", () => {
     MockNotification.permission = "granted";
     setBrowserNotificationsEnabled(false);

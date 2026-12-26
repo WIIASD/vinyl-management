@@ -11,6 +11,7 @@ import {
   sendBrowserRestockNotification,
   setLastNotifiedRestockId,
 } from "./lib/restockNotifications";
+import { wantlistAlertLabel } from "./lib/wantlistHelpers";
 import {
   capturePageSnapshot,
   type PageSlideDirection,
@@ -486,7 +487,7 @@ export function App() {
       const fresh = alerts.filter(
         (a) =>
           !a.acknowledged &&
-          a.alert_type === "back_in_stock" &&
+          (a.alert_type === "back_in_stock" || a.alert_type === "new_low") &&
           !seenAlertIdsRef.current!.has(a.id),
       );
       for (const a of alerts) {
@@ -938,70 +939,103 @@ export function App() {
     {restockToasts.length > 0 && (
       <div
         role="region"
-        aria-label="Restock notifications"
+        aria-label="Restock and tracked low notifications"
         aria-live="polite"
         data-testid="restock-toast-stack"
         className="fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] left-4 right-4 z-[35] flex max-w-[390px] flex-col gap-2 sm:right-auto"
       >
-        {restockToasts.map((alert) => (
-          <div
-            key={alert.id}
-            data-testid="restock-toast"
-            className="rounded-[3px] border border-gain/35 border-l-2 border-l-gain bg-[#1d1915] px-3.5 py-3 shadow-[0_14px_34px_rgba(0,0,0,0.68)]"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <span className="inline-block rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] text-gain">
-                  Back in Stock
-                </span>
-                <p className="mt-1.5 truncate font-serif text-[14px] font-medium leading-snug text-ink">
-                  {alert.title}
-                </p>
-                <p className="mt-0.5 font-mono text-[11px] tabular-nums">
-                  <span className="text-[#89b4c4]">
-                    {alert.num_for_sale !== null ? `${alert.num_for_sale} listed` : "Available"}
+        {restockToasts.map((alert) => {
+          const isNewLow = alert.alert_type === "new_low";
+          return (
+            <div
+              key={alert.id}
+              data-testid="restock-toast"
+              className={`rounded-[3px] border border-l-2 bg-[#1d1915] px-3.5 py-3 shadow-[0_14px_34px_rgba(0,0,0,0.68)] ${
+                isNewLow
+                  ? "border-[#89b4c4]/35 border-l-[#89b4c4]"
+                  : "border-gain/35 border-l-gain"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <span
+                    className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] ${
+                      isNewLow
+                        ? "border-[#89b4c4]/35 bg-[#89b4c4]/10 text-[#89b4c4]"
+                        : "border-gain/35 bg-gain/10 text-gain"
+                    }`}
+                  >
+                    {wantlistAlertLabel(alert.alert_type)}
                   </span>
-                  {alert.new_price !== null && (
-                    <span className="ml-2 text-gain">{formatUsd(alert.new_price)}</span>
+                  <p className="mt-1.5 truncate font-serif text-[14px] font-medium leading-snug text-ink">
+                    {alert.title}
+                  </p>
+                  {isNewLow ? (
+                    <p className="mt-0.5 font-mono text-[11px] tabular-nums">
+                      {alert.new_price !== null && (
+                        <span className="text-[#89b4c4]">{formatUsd(alert.new_price)}</span>
+                      )}
+                      {alert.old_price !== null && (
+                        <span className="ml-1.5 text-muted">
+                          (was {formatUsd(alert.old_price)})
+                        </span>
+                      )}
+                      {alert.num_for_sale !== null && alert.num_for_sale > 0 && (
+                        <span className="ml-2 text-dim">· {alert.num_for_sale} listed</span>
+                      )}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 font-mono text-[11px] tabular-nums">
+                      <span className="text-[#89b4c4]">
+                        {alert.num_for_sale !== null ? `${alert.num_for_sale} listed` : "Available"}
+                      </span>
+                      {alert.new_price !== null && (
+                        <span className="ml-2 text-gain">{formatUsd(alert.new_price)}</span>
+                      )}
+                    </p>
                   )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => dismissRestockToast(alert.id)}
-                aria-label={`Dismiss notification for ${alert.title}`}
-                className="rounded-[2px] p-1 text-dim transition hover:bg-surface-elevated hover:text-ink"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div className="mt-2.5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  dismissRestockToast(alert.id);
-                  navigate("wantlist");
-                  if (alert.release_id > 0) {
-                    setWantlistFocusReleaseId(alert.release_id);
-                  }
-                }}
-                className="rounded-[2px] bg-gain px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#97cfa8]"
-              >
-                View
-              </button>
-              {alert.release_id > 0 && (
-                <a
-                  href={`https://www.discogs.com/sell/release/${alert.release_id}?sort=price%2Casc&ev=rb`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                </div>
+                <button
+                  type="button"
+                  onClick={() => dismissRestockToast(alert.id)}
+                  aria-label={`Dismiss notification for ${alert.title}`}
+                  className="rounded-[2px] p-1 text-dim transition hover:bg-surface-elevated hover:text-ink"
                 >
-                  Discogs <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissRestockToast(alert.id);
+                    navigate("wantlist");
+                    if (alert.release_id > 0) {
+                      setWantlistFocusReleaseId(alert.release_id);
+                    }
+                  }}
+                  className={`rounded-[2px] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition ${
+                    isNewLow
+                      ? "bg-[#89b4c4] hover:bg-[#9fc4d1]"
+                      : "bg-gain hover:bg-[#97cfa8]"
+                  }`}
+                >
+                  View
+                </button>
+                {alert.release_id > 0 && (
+                  <a
+                    href={`https://www.discogs.com/sell/release/${alert.release_id}?sort=price%2Casc&ev=rb`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                  >
+                    Discogs <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     )}
     </>
