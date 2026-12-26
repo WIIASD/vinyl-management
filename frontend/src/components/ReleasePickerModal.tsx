@@ -117,9 +117,13 @@ export function ReleasePickerModal({
                   {rel.artists.join(", ")} · {rel.year ?? "?"} · #{rel.release_id}
                 </div>
               </div>
-              {rel.purchase && (
+              {rel.purchase ? (
                 <span className="shrink-0 rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[10px] text-dim">
                   Has cost
+                </span>
+              ) : (
+                <span className="shrink-0 rounded-[2px] border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                  No Cost
                 </span>
               )}
             </button>

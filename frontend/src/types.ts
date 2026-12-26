@@ -703,6 +703,8 @@ export interface ScreenshotDateMatch {
   order_total?: number | null;
   existing_purchase_date?: string | null;
   already_dated?: boolean;
+  has_purchase?: boolean;
+  suggested_price_usd?: number | null;
 }
 
 export interface ScreenshotUnmatchedOrder {
@@ -735,6 +737,7 @@ export interface TriageReceiptCoverage {
   no_receipt?: number;
   missing_receipt: number;
   missing_date: number;
+  unpriced_missing_receipt?: number;
 }
 
 export interface TriageQueueItemRecord {

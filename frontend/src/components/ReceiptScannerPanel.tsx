@@ -215,6 +215,8 @@ export function ReceiptScannerPanel({
   const [scanError, setScanError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [matchDates, setMatchDates] = useState<Record<number, string>>({});
+  const [matchPrices, setMatchPrices] = useState<Record<number, string>>({});
+  const [matchRetailers, setMatchRetailers] = useState<Record<number, string>>({});
   const [selectedMatches, setSelectedMatches] = useState<Record<number, boolean>>({});
 
   // Inline match detail editor
@@ -253,6 +255,8 @@ export function ReceiptScannerPanel({
     const prevConf = prevConfidenceRef.current;
     const nextConf = new Map<number, TriageConfidence>();
     const nextDatesPatch: Record<number, string> = {};
+    const nextPricesPatch: Record<number, string> = {};
+    const nextRetailersPatch: Record<number, string> = {};
     const nextSelectedPatch: Record<number, boolean> = {};
     const removedIds: number[] = [];
 
@@ -261,6 +265,9 @@ export function ReceiptScannerPanel({
       const oldConf = prevConf.get(match.release_id);
       if (!oldConf || CONFIDENCE_RANK[match.confidence] > CONFIDENCE_RANK[oldConf]) {
         nextDatesPatch[match.release_id] = match.purchase_date;
+        nextPricesPatch[match.release_id] =
+          match.suggested_price_usd != null ? match.suggested_price_usd.toFixed(2) : "";
+        nextRetailersPatch[match.release_id] = match.retailer_detected || match.retailer || "";
         nextSelectedPatch[match.release_id] =
           match.confidence === "high" || match.confidence === "medium";
       }
@@ -278,6 +285,16 @@ export function ReceiptScannerPanel({
         for (const id of removedIds) delete updated[id];
         return updated;
       });
+      setMatchPrices((prev) => {
+        const updated = { ...prev, ...nextPricesPatch };
+        for (const id of removedIds) delete updated[id];
+        return updated;
+      });
+      setMatchRetailers((prev) => {
+        const updated = { ...prev, ...nextRetailersPatch };
+        for (const id of removedIds) delete updated[id];
+        return updated;
+      });
       setSelectedMatches((prev) => {
         const updated = { ...prev, ...nextSelectedPatch };
         for (const id of removedIds) delete updated[id];
@@ -285,6 +302,14 @@ export function ReceiptScannerPanel({
       });
     }
   }, [queueState]);
+
+  const releaseById = useMemo(() => {
+    const map = new Map<number, ReleaseSummary>();
+    for (const item of releases) {
+      map.set(item.release_id, item);
+    }
+    return map;
+  }, [releases]);
 
   const pricedReleases = useMemo(() => releases.filter((r) => r.purchase !== null), [releases]);
 
@@ -302,19 +327,31 @@ export function ReceiptScannerPanel({
     [pricedReleases],
   );
 
+  const missingReceiptsFallbackCount = useMemo(
+    () =>
+      releases.filter((r) => (r.receipt_count ?? 0) === 0 && !Boolean(r.purchase?.no_receipt))
+        .length,
+    [releases],
+  );
+
   const scopeItems = useMemo(() => {
     if (scanScope === "missing_dates") {
       return pricedReleases.filter((r) => !(r.purchase?.purchase_date ?? "").trim());
     }
-    return pricedReleases.filter(
+    return releases.filter(
       (r) => (r.receipt_count ?? 0) === 0 && !Boolean(r.purchase?.no_receipt),
     );
-  }, [pricedReleases, scanScope]);
+  }, [pricedReleases, releases, scanScope]);
+
+  const unpricedScopeCount = useMemo(
+    () => scopeItems.filter((r) => r.purchase === null).length,
+    [scopeItems],
+  );
 
   const scopeRetailers = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of scopeItems) {
-      const ret = item.purchase?.retailer || "Unknown";
+      const ret = item.purchase ? item.purchase.retailer || "Unknown" : "Unpriced";
       counts.set(ret, (counts.get(ret) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort(
@@ -332,7 +369,7 @@ export function ReceiptScannerPanel({
     const q = scopeQuery.trim().toLowerCase();
     return scopeItems
       .filter((item) => {
-        const ret = item.purchase?.retailer || "Unknown";
+        const ret = item.purchase ? item.purchase.retailer || "Unknown" : "Unpriced";
         if (scopeRetailer !== "ALL" && ret !== scopeRetailer) return false;
         if (!q) return true;
         const hay = [
@@ -346,8 +383,15 @@ export function ReceiptScannerPanel({
           .toLowerCase();
         return hay.includes(q);
       })
-      .sort((a, b) => (b.date_added ?? "").localeCompare(a.date_added ?? ""));
-  }, [scopeItems, scopeQuery, scopeRetailer]);
+      .sort((a, b) => {
+        if (scanScope === "missing_receipts") {
+          const aUnpriced = a.purchase === null ? 0 : 1;
+          const bUnpriced = b.purchase === null ? 0 : 1;
+          if (aUnpriced !== bUnpriced) return aUnpriced - bUnpriced;
+        }
+        return (b.date_added ?? "").localeCompare(a.date_added ?? "");
+      });
+  }, [scopeItems, scopeQuery, scopeRetailer, scanScope]);
 
   const handleJumpToMatch = (releaseId: number) => {
     setHighlightedMatchId(releaseId);
@@ -487,7 +531,7 @@ export function ReceiptScannerPanel({
   );
 
   useEffect(() => {
-    if (!llmConfigured || totalPriced === 0) return;
+    if (!llmConfigured || releases.length === 0) return;
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
@@ -505,7 +549,7 @@ export function ReceiptScannerPanel({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [llmConfigured, totalPriced, handleScanFiles]);
+  }, [llmConfigured, releases.length, handleScanFiles]);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -688,15 +732,50 @@ export function ReceiptScannerPanel({
     }
   };
 
+  const parseMatchPriceUsd = useCallback(
+    (match: ScreenshotDateMatch): number | null => {
+      const raw =
+        matchPrices[match.release_id] ??
+        (match.suggested_price_usd != null ? match.suggested_price_usd.toFixed(2) : "");
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num < 0) return null;
+      return Math.round(num * 100) / 100;
+    },
+    [matchPrices],
+  );
+
   const handleApplySingleMatch = async (match: ScreenshotDateMatch) => {
+    const isUnpriced = match.has_purchase === false;
     const dateValue = (matchDates[match.release_id] ?? match.purchase_date).trim();
-    if (!pricedById.has(match.release_id) || !dateValue) return;
+    if (!dateValue) return;
+    if (isUnpriced ? !releaseById.has(match.release_id) : !pricedById.has(match.release_id)) return;
+    const itemPayload: {
+      release_id: number;
+      purchase_date: string;
+      price_usd?: number;
+      retailer?: string;
+    } = {
+      release_id: match.release_id,
+      purchase_date: dateValue,
+    };
+    if (isUnpriced) {
+      const parsedPrice = parseMatchPriceUsd(match);
+      if (parsedPrice === null) return;
+      itemPayload.price_usd = parsedPrice;
+      const retailerVal = (
+        matchRetailers[match.release_id] ??
+        match.retailer_detected ??
+        match.retailer ??
+        ""
+      ).trim();
+      if (retailerVal) itemPayload.retailer = retailerVal;
+    }
     setSavingKey(`scan-${match.release_id}`);
     setScanError(null);
     try {
-      const next = await api.applyTriageMatches([
-        { release_id: match.release_id, purchase_date: dateValue },
-      ]);
+      const next = await api.applyTriageMatches([itemPayload]);
       if (isValidQueueResponse(next)) {
         onQueueStateChange(next);
       } else {
@@ -759,26 +838,56 @@ export function ReceiptScannerPanel({
     const linkedIds = new Set(
       scanMatches.filter((m) => m.receipt_id === linkTarget.receiptId).map((m) => m.release_id),
     );
-    return pricedReleases.filter((r) => !linkedIds.has(r.release_id));
-  }, [linkTarget, pricedReleases, scanMatches]);
+    const rank = (r: ReleaseSummary) => {
+      if (!r.purchase && (r.receipt_count ?? 0) === 0) return 0;
+      if (!r.purchase) return 1;
+      return 2;
+    };
+    return releases
+      .filter((r) => !linkedIds.has(r.release_id))
+      .sort((a, b) => rank(a) - rank(b) || (b.date_added ?? "").localeCompare(a.date_added ?? ""));
+  }, [linkTarget, releases, scanMatches]);
 
   const selectedMatchList = useMemo(() => {
     return scanMatches.filter((m) => {
       if (!selectedMatches[m.release_id]) return false;
       const dateValue = (matchDates[m.release_id] ?? m.purchase_date).trim();
-      return Boolean(dateValue && pricedById.has(m.release_id));
+      if (!dateValue) return false;
+      if (m.has_purchase === false) {
+        return releaseById.has(m.release_id) && parseMatchPriceUsd(m) !== null;
+      }
+      return pricedById.has(m.release_id);
     });
-  }, [scanMatches, selectedMatches, matchDates, pricedById]);
+  }, [scanMatches, selectedMatches, matchDates, pricedById, releaseById, parseMatchPriceUsd]);
 
   const handleApplySelectedMatches = async () => {
     if (selectedMatchList.length === 0) return;
     setSavingKey("scan-batch");
     setScanError(null);
     try {
-      const payload = selectedMatchList.map((match) => ({
-        release_id: match.release_id,
-        purchase_date: (matchDates[match.release_id] ?? match.purchase_date).trim(),
-      }));
+      const payload = selectedMatchList.map((match) => {
+        const base: {
+          release_id: number;
+          purchase_date: string;
+          price_usd?: number;
+          retailer?: string;
+        } = {
+          release_id: match.release_id,
+          purchase_date: (matchDates[match.release_id] ?? match.purchase_date).trim(),
+        };
+        if (match.has_purchase === false) {
+          const parsedPrice = parseMatchPriceUsd(match);
+          if (parsedPrice !== null) base.price_usd = parsedPrice;
+          const retailerVal = (
+            matchRetailers[match.release_id] ??
+            match.retailer_detected ??
+            match.retailer ??
+            ""
+          ).trim();
+          if (retailerVal) base.retailer = retailerVal;
+        }
+        return base;
+      });
       const next = await api.applyTriageMatches(payload);
       if (isValidQueueResponse(next)) {
         onQueueStateChange(next);
@@ -828,7 +937,7 @@ export function ReceiptScannerPanel({
             )}
           </div>
 
-          {llmConfigured && totalPriced > 0 && (
+          {llmConfigured && releases.length > 0 && (
             <div
               className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]"
               role="group"
@@ -843,7 +952,11 @@ export function ReceiptScannerPanel({
                     : "text-muted hover:text-ink"
                 }`}
               >
-                All Missing Receipts ({coverage?.missing_receipt ?? totalPriced})
+                All Missing Receipts (
+                {coverage
+                  ? (coverage.missing_receipt ?? 0) + (coverage.unpriced_missing_receipt ?? 0)
+                  : missingReceiptsFallbackCount}
+                )
               </button>
               <button
                 type="button"
@@ -871,9 +984,9 @@ export function ReceiptScannerPanel({
           </div>
         )}
 
-        {totalPriced === 0 ? (
+        {releases.length === 0 ? (
           <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-6 text-center text-xs text-dim">
-            No priced purchases yet. Add purchase entries or sync your collection to scan receipts.
+            No releases in collection yet. Sync your collection to scan receipts.
           </p>
         ) : !llmConfigured ? (
           <p className="text-xs text-muted">
@@ -1164,7 +1277,17 @@ export function ReceiptScannerPanel({
           ) : (
             <div className="space-y-2.5">
               {scanMatches.map((match) => {
+                const isUnpriced = match.has_purchase === false;
                 const dateVal = matchDates[match.release_id] ?? match.purchase_date;
+                const priceInputVal =
+                  matchPrices[match.release_id] ??
+                  (match.suggested_price_usd != null ? match.suggested_price_usd.toFixed(2) : "");
+                const retailerInputVal =
+                  matchRetailers[match.release_id] ??
+                  match.retailer_detected ??
+                  match.retailer ??
+                  "";
+                const parsedPrice = isUnpriced ? parseMatchPriceUsd(match) : null;
                 const isChecked = Boolean(selectedMatches[match.release_id]);
                 const isApplying = savingKey === `scan-${match.release_id}`;
                 const isDismissing = savingKey === `dismiss-${match.release_id}`;
@@ -1173,6 +1296,12 @@ export function ReceiptScannerPanel({
                 const isHighlighted = highlightedMatchId === match.release_id;
                 const isInSharedBundle =
                   match.receipt_id != null && sharedBundleReceiptIds.has(match.receipt_id);
+                const subtitleText = [
+                  match.artists.join(", ") || "Unknown Artist",
+                  match.retailer || (isUnpriced ? match.retailer_detected : ""),
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
                 return (
                   <div
                     id={`triage-match-${match.release_id}`}
@@ -1210,6 +1339,11 @@ export function ReceiptScannerPanel({
                             {isInSharedBundle && (
                               <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
                                 {match.receipt_filename || `Receipt #${match.receipt_id}`}
+                              </span>
+                            )}
+                            {isUnpriced && (
+                              <span className="rounded-[2px] border border-accent/45 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-accent">
+                                New Purchase
                               </span>
                             )}
                             {match.already_dated && (
@@ -1252,9 +1386,7 @@ export function ReceiptScannerPanel({
                                 </>
                               )}
                           </div>
-                          <div className="text-[11px] text-muted">
-                            {match.artists.join(", ") || "Unknown Artist"} · {match.retailer}
-                          </div>
+                          <div className="text-[11px] text-muted">{subtitleText}</div>
                           {(match.order_number ||
                             match.item_price != null ||
                             match.shipping_cost != null ||
@@ -1359,7 +1491,11 @@ export function ReceiptScannerPanel({
                         )}
                         <button
                           type="button"
-                          disabled={!dateVal || savingKey !== null}
+                          disabled={
+                            !dateVal ||
+                            (isUnpriced && parsedPrice === null) ||
+                            savingKey !== null
+                          }
                           onClick={() => handleApplySingleMatch(match)}
                           className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/25 disabled:opacity-40"
                         >
@@ -1380,6 +1516,49 @@ export function ReceiptScannerPanel({
                         </button>
                       </div>
                     </div>
+
+                    {isUnpriced && (
+                      <div className="flex flex-wrap items-end gap-2 border-t border-ink/[0.1] pt-2.5 pl-6">
+                        <label className="block">
+                          <span className="block font-mono text-[9px] uppercase tracking-[0.05em] text-accent">
+                            Paid (USD)
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`Paid (USD) for ${match.title}`}
+                            placeholder="0.00"
+                            value={priceInputVal}
+                            onChange={(e) =>
+                              setMatchPrices((prev) => ({
+                                ...prev,
+                                [match.release_id]: e.target.value,
+                              }))
+                            }
+                            className="mt-0.5 w-28 rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums placeholder:text-dim focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                        <label className="block min-w-[160px] flex-1 max-w-[260px]">
+                          <span className="block font-mono text-[9px] uppercase tracking-[0.05em] text-accent">
+                            Retailer
+                          </span>
+                          <input
+                            type="text"
+                            aria-label={`Retailer for ${match.title}`}
+                            placeholder="e.g. Xianyu, PlayAsia"
+                            value={retailerInputVal}
+                            onChange={(e) =>
+                              setMatchRetailers((prev) => ({
+                                ...prev,
+                                [match.release_id]: e.target.value,
+                              }))
+                            }
+                            className="mt-0.5 w-full rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    )}
 
                     {isEditing && (
                       <form
@@ -1512,7 +1691,7 @@ export function ReceiptScannerPanel({
         </section>
       )}
 
-      {totalPriced > 0 && (
+      {releases.length > 0 && (
         <section className="space-y-3 border-t border-ink/[0.12] pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-baseline gap-2.5">
@@ -1523,6 +1702,9 @@ export function ReceiptScannerPanel({
               </h3>
               <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim tabular-nums">
                 of {totalPriced} priced
+                {scanScope === "missing_receipts" && unpricedScopeCount > 0
+                  ? ` · ${unpricedScopeCount} unpriced`
+                  : ""}
               </span>
             </div>
             <button
@@ -1625,8 +1807,13 @@ export function ReceiptScannerPanel({
                     <div className="max-h-[420px] divide-y divide-ink/[0.08] overflow-y-auto overscroll-contain pr-1">
                       {filteredScopeItems.map((item) => {
                         const purchase = item.purchase;
-                        if (!purchase) return null;
-                        const hasDate = Boolean((purchase.purchase_date ?? "").trim());
+                        const hasDate = Boolean((purchase?.purchase_date ?? "").trim());
+                        const scopeSubtitle = [
+                          item.artists.join(", ") || "Unknown Artist",
+                          purchase?.retailer ?? "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
                         return (
                           <div
                             key={item.release_id}
@@ -1661,34 +1848,42 @@ export function ReceiptScannerPanel({
                                 {item.title}
                               </button>
                               <div className="truncate text-[11px] text-muted">
-                                {item.artists.join(", ") || "Unknown Artist"} · {purchase.retailer}
+                                {scopeSubtitle}
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-2 text-[11px]">
-                              <span className="font-mono text-ink tabular-nums">
-                                {formatUsd(purchase.price_usd)}
-                              </span>
-                              {hasDate ? (
-                                <span className="font-mono text-muted tabular-nums">
-                                  {formatDateShort(purchase.purchase_date)}
-                                </span>
+                              {purchase ? (
+                                <>
+                                  <span className="font-mono text-ink tabular-nums">
+                                    {formatUsd(purchase.price_usd)}
+                                  </span>
+                                  {hasDate ? (
+                                    <span className="font-mono text-muted tabular-nums">
+                                      {formatDateShort(purchase.purchase_date)}
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase text-accent">
+                                      No date
+                                    </span>
+                                  )}
+                                  {scanScope === "missing_receipts" && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Mark ${item.title} as no receipt`}
+                                      disabled={savingKey !== null}
+                                      onClick={() => void handleMarkNoReceipt(item)}
+                                      className="rounded-[2px] border border-ink/[0.16] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                                    >
+                                      {savingKey === `noreceipt-${item.release_id}`
+                                        ? "Saving..."
+                                        : "No receipt"}
+                                    </button>
+                                  )}
+                                </>
                               ) : (
-                                <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase text-accent">
-                                  No date
+                                <span className="rounded-[2px] border border-accent/45 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase text-accent">
+                                  No Cost
                                 </span>
-                              )}
-                              {scanScope === "missing_receipts" && (
-                                <button
-                                  type="button"
-                                  aria-label={`Mark ${item.title} as no receipt`}
-                                  disabled={savingKey !== null}
-                                  onClick={() => void handleMarkNoReceipt(item)}
-                                  className="rounded-[2px] border border-ink/[0.16] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
-                                >
-                                  {savingKey === `noreceipt-${item.release_id}`
-                                    ? "Saving..."
-                                    : "No receipt"}
-                                </button>
                               )}
                             </div>
                           </div>

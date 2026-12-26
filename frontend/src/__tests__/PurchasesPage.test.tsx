@@ -1109,4 +1109,153 @@ describe("PurchasesPage", () => {
     });
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it("shows unpriced releases in ReleasePickerModal with No Cost badge and creates purchases from unpriced matches", async () => {
+    const unpricedRelease = makeRelease({
+      instance_id: 9,
+      release_id: 901,
+      title: "Newly Synced OST",
+      artists: ["JP Composer"],
+      date_added: "2026-12-20T00:00:00Z",
+      purchase: null,
+      receipt_count: 0,
+    });
+    const releasesWithUnpriced: ReleaseSummary[] = [RELEASES[0], unpricedRelease];
+
+    let matches: Array<Record<string, unknown>> = [
+      {
+        release_id: 901,
+        title: "Newly Synced OST",
+        artists: ["JP Composer"],
+        retailer: "",
+        purchase_date: "2026-12-01",
+        confidence: "high",
+        evidence: "Order #XY958 total 958 CNY",
+        receipt_id: 55,
+        receipt_filename: "xianyu.png",
+        receipt_url: "/api/receipts/55/file",
+        order_number: "XY958",
+        retailer_detected: "Xianyu",
+        currency: "CNY",
+        item_price: 958,
+        order_total: 958,
+        has_purchase: false,
+        suggested_price_usd: 137.57,
+      },
+    ];
+    let applyPayload: unknown = null;
+
+    const buildState = () => ({
+      ...emptyQueueResponse(),
+      coverage: {
+        total_priced: 1,
+        with_receipt: 0,
+        no_receipt: 0,
+        missing_receipt: 1,
+        missing_date: 0,
+        unpriced_missing_receipt: 1,
+      },
+      items: [
+        {
+          id: 1,
+          filename: "xianyu.png",
+          status: "done",
+          scope: "missing_receipts",
+          receipt_id: 55,
+          content_type: "image/png",
+          receipt_url: "/api/receipts/55/file",
+          match_count: matches.length,
+          unmatched_count: 0,
+          total_tokens: 250,
+          cost_usd: 0.00003,
+          model: "google/gemini-2.5-flash-lite",
+          error_message: null,
+          created_at: "2026-12-21T00:00:00Z",
+          updated_at: "2026-12-21T00:00:01Z",
+        },
+      ],
+      counts: { queued: 0, scanning: 0, done: 1, error: 0, total: 1 },
+      matches,
+    });
+
+    const secondUnpriced = makeRelease({
+      instance_id: 10,
+      release_id: 902,
+      title: "Unmatched Synced LP",
+      artists: ["Indie Artist"],
+      date_added: "2026-12-21T00:00:00Z",
+      purchase: null,
+      receipt_count: 0,
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      if (url === "/api/purchases/triage/queue/apply" && init?.method === "POST") {
+        applyPayload = JSON.parse(String(init.body || "{}"));
+        matches = [];
+        return new Response(JSON.stringify(buildState()), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={[...releasesWithUnpriced, secondUnpriced]}
+        retailers={["Amazon", "Xianyu"]}
+        onRefresh={onRefresh}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    // Scope count combines missing_receipt (1) + unpriced_missing_receipt (1) = 2
+    expect(
+      await screen.findByRole("button", { name: "All Missing Receipts (2)" }),
+    ).toBeInTheDocument();
+
+    // Open ReleasePickerModal from the receipt chip's + button -> unpriced release shows No Cost
+    await user.click(screen.getByRole("button", { name: "Link record to xianyu.png" }));
+    const dialog = screen.getByRole("dialog");
+    const unpricedPickerBtn = within(dialog).getByRole("button", {
+      name: /Unmatched Synced LP/i,
+    });
+    expect(within(unpricedPickerBtn).getByText("No Cost")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+
+    // Unpriced match card renders New Purchase badge and pre-filled Paid (USD) & Retailer inputs
+    expect(screen.getByText("New Purchase")).toBeInTheDocument();
+    const priceInput = screen.getByLabelText("Paid (USD) for Newly Synced OST");
+    const retailerInput = screen.getByLabelText("Retailer for Newly Synced OST");
+    expect(priceInput).toHaveValue(137.57);
+    expect(retailerInput).toHaveValue("Xianyu");
+
+    // Edit values and apply -> POST sends price_usd + retailer + purchase_date
+    await user.clear(priceInput);
+    await user.type(priceInput, "139.25");
+    await user.clear(retailerInput);
+    await user.type(retailerInput, "Xianyu JP");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => {
+      expect(applyPayload).toEqual({
+        items: [
+          {
+            release_id: 901,
+            purchase_date: "2026-12-01",
+            price_usd: 139.25,
+            retailer: "Xianyu JP",
+          },
+        ],
+      });
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
 });

@@ -26,6 +26,22 @@ _EXT_TO_MIME = {
     "pdf": "application/pdf",
 }
 
+_CURRENCY_SYMBOLS = {
+    "USD": "$",
+    "CNY": "¥",
+    "JPY": "¥",
+    "EUR": "€",
+    "GBP": "£",
+}
+
+
+def _format_currency_amount(amount: float, currency: str) -> str:
+    code = currency.upper()
+    sym = _CURRENCY_SYMBOLS.get(code)
+    if sym:
+        return f"{sym}{amount:.2f}"
+    return f"{amount:.2f} {code}"
+
 
 def safe_unlink_in_dir(base_dir: Path, filename: str | None) -> None:
     if not filename:
@@ -165,6 +181,18 @@ class TriageQueueService:
         return self.get_state()
 
     def apply_matches(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        fx_rates: dict[str, Any] | None = None
+        pending_cache: dict[int, dict[str, Any] | None] = {}
+        receipt_link_counts: dict[int, int] = {}
+        for entry in items:
+            rid = int(entry["release_id"])
+            pending = self.store.get_triage_match(rid)
+            pending_cache[rid] = pending
+            if pending and pending.get("receipt_id") is not None:
+                rc_id = int(pending["receipt_id"])
+                if rc_id not in receipt_link_counts:
+                    receipt_link_counts[rc_id] = self.store.count_receipt_links(rc_id)
+
         for entry in items:
             release_id = int(entry["release_id"])
             raw_date = str(entry.get("purchase_date") or "")
@@ -172,16 +200,96 @@ class TriageQueueService:
             if not norm_date:
                 raise ValueError(f"Invalid purchase date for release {release_id}: {raw_date!r}")
             purchase = self.store.get_purchase(release_id)
-            if not purchase:
-                raise LookupError(f"No purchase entry found for release {release_id}")
+            if purchase:
+                self.store.upsert_purchase(
+                    release_id,
+                    price_usd=float(purchase["price_usd"]),
+                    retailer=str(purchase["retailer"]),
+                    purchase_date=norm_date,
+                    currency=str(purchase.get("currency") or "USD"),
+                    original_amount=purchase.get("original_amount"),
+                    notes=purchase.get("notes"),
+                )
+                continue
+
+            if not self.store.get_release_by_id(release_id):
+                raise LookupError(f"Release {release_id} not found in collection")
+
+            pending = pending_cache.get(release_id)
+            if fx_rates is None:
+                fx_rates = self.store.get_settings().get("fx_rates", {})
+
+            explicit_retailer = str(entry.get("retailer") or "").strip()
+            detected_retailer = str((pending or {}).get("retailer_detected") or "").strip()
+            retailer = explicit_retailer or detected_retailer or "Unknown"
+
+            cur = str((pending or {}).get("currency") or "USD").upper()
+            raw_amount: float | None = None
+            if pending:
+                receipt_id = pending.get("receipt_id")
+                shared_count = (
+                    receipt_link_counts.get(int(receipt_id), 1)
+                    if receipt_id is not None
+                    else 1
+                )
+                order_total = pending.get("order_total")
+                item_price = pending.get("item_price")
+                picked = (
+                    order_total
+                    if (shared_count <= 1 and order_total is not None)
+                    else (item_price if item_price is not None else order_total)
+                )
+                raw_amount = float(picked) if picked is not None else None
+
+            if entry.get("price_usd") is not None:
+                price_usd = round(float(entry["price_usd"]), 2)
+                if price_usd < 0:
+                    raise ValueError(f"Invalid price_usd for release {release_id}: {price_usd}")
+                if pending and raw_amount is not None:
+                    effective_currency = cur
+                    effective_original = round(raw_amount, 2)
+                else:
+                    effective_currency = "USD"
+                    effective_original = price_usd
+            else:
+                rate = float(fx_rates.get(cur, 1.0 if cur == "USD" else 0.0))
+                if raw_amount is None or rate <= 0:
+                    raise ValueError(
+                        f"Price (USD) is required to create a purchase entry "
+                        f"for release {release_id}"
+                    )
+                price_usd = round(raw_amount * rate, 2)
+                effective_currency = cur
+                effective_original = round(raw_amount, 2)
+
+            if entry.get("notes") is not None:
+                notes = str(entry["notes"]).strip() or None
+            elif pending:
+                order_number = str(pending.get("order_number") or "").strip()
+                non_usd_str = (
+                    _format_currency_amount(effective_original, effective_currency)
+                    if effective_currency != "USD" and effective_original is not None
+                    else ""
+                )
+                if order_number and non_usd_str:
+                    notes = f"Order #{order_number} ({non_usd_str})"
+                elif order_number:
+                    notes = f"Order #{order_number}"
+                elif non_usd_str:
+                    notes = non_usd_str
+                else:
+                    notes = None
+            else:
+                notes = None
+
             self.store.upsert_purchase(
                 release_id,
-                price_usd=float(purchase["price_usd"]),
-                retailer=str(purchase["retailer"]),
+                price_usd=price_usd,
+                retailer=retailer,
                 purchase_date=norm_date,
-                currency=str(purchase.get("currency") or "USD"),
-                original_amount=purchase.get("original_amount"),
-                notes=purchase.get("notes"),
+                currency=effective_currency,
+                original_amount=effective_original,
+                notes=notes,
             )
         return self.get_state()
 
