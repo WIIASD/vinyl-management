@@ -274,7 +274,7 @@ export function OrdersPanel({
               type="date"
               value={poDate}
               onChange={(e) => setPoDate(e.target.value)}
-              className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+              className="w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
             />
             <button
               type="submit"
@@ -482,7 +482,7 @@ export function OrdersPanel({
                 type="date"
                 value={uaDate}
                 onChange={(e) => setUaDate(e.target.value)}
-                className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                className="w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
               />
               <button
                 type="submit"

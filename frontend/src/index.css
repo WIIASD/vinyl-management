@@ -37,6 +37,14 @@
     scrollbar-width: thin;
     scrollbar-color: rgba(242, 236, 225, 0.16) transparent;
   }
+
+  input[type="date"] {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+  }
 }
 
 .tabular-nums {

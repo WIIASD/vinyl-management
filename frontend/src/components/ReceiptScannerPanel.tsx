@@ -1749,8 +1749,8 @@ export function ReceiptScannerPanel({
                       : "border-ink/[0.13]"
                   }`}
                 >
-                  <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <input
                         type="checkbox"
                         aria-label={`Select preorder draft for ${draft.title}`}
@@ -1761,142 +1761,26 @@ export function ReceiptScannerPanel({
                             [draft.id]: e.target.checked,
                           }))
                         }
-                        className="mt-1 h-4 w-4 accent-[#d6a054]"
+                        className="h-4 w-4 shrink-0 accent-[#d6a054]"
                       />
-                      <div className="min-w-0 flex-1 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            aria-label={`Draft title for ${draft.title}`}
-                            value={edit.title}
-                            onChange={(e) => patchDraftInline(draft, { title: e.target.value })}
-                            className="min-w-[180px] flex-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-1 font-serif text-[14px] text-ink focus:border-accent focus:outline-none"
-                          />
-                          <span
-                            className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${CONFIDENCE_STYLES[draft.confidence]}`}
-                          >
-                            {draft.confidence}
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label={`Draft title for ${draft.title}`}
+                          value={edit.title}
+                          onChange={(e) => patchDraftInline(draft, { title: e.target.value })}
+                          className="min-w-[180px] flex-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-1 font-serif text-[14px] text-ink focus:border-accent focus:outline-none"
+                        />
+                        <span
+                          className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${CONFIDENCE_STYLES[draft.confidence]}`}
+                        >
+                          {draft.confidence}
+                        </span>
+                        {draft.duplicate_preorder_id != null && (
+                          <span className="inline-flex items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-accent">
+                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                            Possible duplicate: {draft.duplicate_preorder_title}
                           </span>
-                          {draft.duplicate_preorder_id != null && (
-                            <span className="inline-flex items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-accent">
-                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                              Possible duplicate: {draft.duplicate_preorder_title}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                          <label className="block">
-                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                              Retailer
-                            </span>
-                            <input
-                              type="text"
-                              list="preorder-draft-retailers"
-                              aria-label={`Draft retailer for ${draft.title}`}
-                              placeholder="Storefront"
-                              value={edit.retailer}
-                              onChange={(e) =>
-                                patchDraftInline(draft, { retailer: e.target.value })
-                              }
-                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                              Landed USD
-                            </span>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              aria-label={`Draft landed USD for ${draft.title}`}
-                              placeholder="0.00"
-                              value={edit.priceUsd}
-                              onChange={(e) =>
-                                patchDraftInline(draft, { priceUsd: e.target.value })
-                              }
-                              className="mt-0.5 w-full rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums placeholder:text-dim focus:border-accent focus:outline-none"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                              Order Date
-                            </span>
-                            <input
-                              type="date"
-                              aria-label={`Draft order date for ${draft.title}`}
-                              value={edit.orderDate}
-                              onChange={(e) =>
-                                patchDraftInline(draft, { orderDate: e.target.value })
-                              }
-                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                              Est. Ship
-                            </span>
-                            <input
-                              type="text"
-                              aria-label={`Draft estimated ship for ${draft.title}`}
-                              placeholder="e.g. 2027-Q2"
-                              value={edit.expectedShipDate}
-                              onChange={(e) =>
-                                patchDraftInline(draft, { expectedShipDate: e.target.value })
-                              }
-                              className="mt-0.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-                            />
-                          </label>
-                        </div>
-
-                        {(draft.order_number ||
-                          draft.item_price != null ||
-                          draft.shipping_cost != null ||
-                          draft.tax_amount != null ||
-                          draft.order_total != null ||
-                          draft.receipt_url) && (
-                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                            {draft.order_number && (
-                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
-                                Order #{draft.order_number}
-                              </span>
-                            )}
-                            {draft.item_price != null && (
-                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
-                                Item {formatOrderAmount(draft.item_price, draft.currency)}
-                              </span>
-                            )}
-                            {draft.shipping_cost != null && (
-                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
-                                Ship {formatOrderAmount(draft.shipping_cost, draft.currency)}
-                              </span>
-                            )}
-                            {draft.tax_amount != null && (
-                              <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
-                                Tax {formatOrderAmount(draft.tax_amount, draft.currency)}
-                              </span>
-                            )}
-                            {draft.order_total != null && (
-                              <span className="rounded-[2px] border border-gain/25 bg-canvas-deep px-1.5 py-0.5 text-gain">
-                                Total {formatOrderAmount(draft.order_total, draft.currency)}
-                              </span>
-                            )}
-                            {draft.receipt_url && (
-                              <a
-                                href={draft.receipt_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
-                              >
-                                <FileText className="h-2.5 w-2.5" />
-                                View Receipt
-                              </a>
-                            )}
-                          </div>
-                        )}
-                        {draft.evidence && (
-                          <div className="text-[11px] italic text-dim">“{draft.evidence}”</div>
                         )}
                       </div>
                     </div>
@@ -1938,6 +1822,122 @@ export function ReceiptScannerPanel({
                         )}
                       </button>
                     </div>
+                  </div>
+
+                  <div className="space-y-2 pl-6">
+                    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Retailer
+                        </span>
+                        <input
+                          type="text"
+                          list="preorder-draft-retailers"
+                          aria-label={`Draft retailer for ${draft.title}`}
+                          placeholder="Storefront"
+                          value={edit.retailer}
+                          onChange={(e) =>
+                            patchDraftInline(draft, { retailer: e.target.value })
+                          }
+                          className="mt-0.5 block h-7 w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Landed USD
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          aria-label={`Draft landed USD for ${draft.title}`}
+                          placeholder="0.00"
+                          value={edit.priceUsd}
+                          onChange={(e) =>
+                            patchDraftInline(draft, { priceUsd: e.target.value })
+                          }
+                          className="mt-0.5 block h-7 w-full min-w-0 max-w-full rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums placeholder:text-dim focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Order Date
+                        </span>
+                        <input
+                          type="date"
+                          aria-label={`Draft order date for ${draft.title}`}
+                          value={edit.orderDate}
+                          onChange={(e) =>
+                            patchDraftInline(draft, { orderDate: e.target.value })
+                          }
+                          className="mt-0.5 block h-7 w-full min-w-0 max-w-full appearance-none rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Est. Ship
+                        </span>
+                        <input
+                          type="text"
+                          aria-label={`Draft estimated ship for ${draft.title}`}
+                          placeholder="e.g. 2027-Q2"
+                          value={edit.expectedShipDate}
+                          onChange={(e) =>
+                            patchDraftInline(draft, { expectedShipDate: e.target.value })
+                          }
+                          className="mt-0.5 block h-7 w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    {(draft.order_number ||
+                      draft.item_price != null ||
+                      draft.shipping_cost != null ||
+                      draft.tax_amount != null ||
+                      draft.order_total != null ||
+                      draft.receipt_url) && (
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                        {draft.order_number && (
+                          <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                            Order #{draft.order_number}
+                          </span>
+                        )}
+                        {draft.item_price != null && (
+                          <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                            Item {formatOrderAmount(draft.item_price, draft.currency)}
+                          </span>
+                        )}
+                        {draft.shipping_cost != null && (
+                          <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                            Ship {formatOrderAmount(draft.shipping_cost, draft.currency)}
+                          </span>
+                        )}
+                        {draft.tax_amount != null && (
+                          <span className="rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                            Tax {formatOrderAmount(draft.tax_amount, draft.currency)}
+                          </span>
+                        )}
+                        {draft.order_total != null && (
+                          <span className="rounded-[2px] border border-gain/25 bg-canvas-deep px-1.5 py-0.5 text-gain">
+                            Total {formatOrderAmount(draft.order_total, draft.currency)}
+                          </span>
+                        )}
+                        {draft.receipt_url && (
+                          <a
+                            href={draft.receipt_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
+                          >
+                            <FileText className="h-2.5 w-2.5" />
+                            View Receipt
+                          </a>
+                        )}
+                      </div>
+                    )}
+                    {draft.evidence && (
+                      <div className="text-[11px] italic text-dim">“{draft.evidence}”</div>
+                    )}
                   </div>
 
                   {isEditing && (
