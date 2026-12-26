@@ -1598,4 +1598,62 @@ describe("ShowcaseApp", () => {
     expect(searchBox).toHaveClass("flex");
     expect(searchBox).not.toHaveClass("hidden");
   });
+
+  it("displays read-only numbered edition stamps in shelf captions, table, and detail hero and filters by edition", async () => {
+    const editionData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          formats: [{ name: "Vinyl", qty: "2", text: "Pink Galaxy", descriptions: ["LP", "Numbered"] }],
+          edition: { edition_number: "0042", edition_total: 1000 },
+        },
+        {
+          ...MOCK_DATA.items[1],
+          edition: null,
+        },
+      ],
+    };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => editionData,
+    } as Response);
+
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    // Sleeve frame stays clean; compact brass stamp renders inside shelf caption
+    expect(container.querySelector(".sleeve-frame [data-edition-badge]")).toBeNull();
+    expect(container.querySelector(".shelf-captions [data-edition-badge]")).toHaveTextContent(
+      "#0042/1000",
+    );
+
+    // Filter by edition
+    const editionSelect = screen.getByLabelText("Filter by edition");
+    await user.selectOptions(editionSelect, "TRACKED");
+    expect(screen.getByRole("button", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Nier Automata" })).not.toBeInTheDocument();
+
+    // Search by copy number
+    await user.selectOptions(editionSelect, "ALL");
+    const searchInput = screen.getByPlaceholderText(/Search title/i);
+    await user.type(searchInput, "0042");
+    expect(screen.getByRole("button", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Nier Automata" })).not.toBeInTheDocument();
+
+    // Table view shows full edition stamp
+    await user.clear(searchInput);
+    await user.click(screen.getByRole("button", { name: "Table view" }));
+    const row = screen.getByText("Clair Obscur OST").closest("tr")!;
+    expect(row.querySelector("[data-edition-badge]")).toHaveTextContent("#0042 / 1000");
+
+    // Detail hero shows read-only Edition stamp without any edit buttons or extra fetches
+    await user.click(screen.getByText("Clair Obscur OST"));
+    expect(await screen.findByTestId("release-edition-badge")).toHaveTextContent(
+      "Edition#0042 / 1000",
+    );
+    expect(screen.queryByRole("button", { name: /Save Edition/i })).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });

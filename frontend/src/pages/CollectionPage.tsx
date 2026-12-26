@@ -28,7 +28,13 @@ import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { SeriesManagerModal } from "../components/SeriesManagerModal";
 import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
-import { extractCleanArtists, extractFormatTags, formatUsd } from "../lib/format";
+import {
+  extractCleanArtists,
+  extractFormatTags,
+  formatEditionStamp,
+  formatUsd,
+  isDiscogsNumberedFormat,
+} from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import {
@@ -45,6 +51,7 @@ import {
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
+  CollectionEditionFilter,
   CollectionFacets,
   CollectionGroupMode,
   CollectionPurchaseFilter,
@@ -69,6 +76,7 @@ export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
   onlyMultiGroups: true,
   showOtherBucket: false,
   purchaseFilter: "ALL",
+  editionFilter: "ALL",
   minRating: 0,
   sortBy: "date_added",
   sortDir: "desc",
@@ -164,6 +172,7 @@ export function CollectionPage({
     onlyMultiGroups,
     showOtherBucket,
     purchaseFilter,
+    editionFilter,
     minRating,
     sortBy,
     sortDir,
@@ -210,6 +219,8 @@ export function CollectionPage({
     }));
   const setPurchaseFilter = (value: CollectionPurchaseFilter) =>
     updateViewState((s) => ({ ...s, purchaseFilter: value }));
+  const setEditionFilter = (value: CollectionEditionFilter) =>
+    updateViewState((s) => ({ ...s, editionFilter: value }));
   const setMinRating = (value: number) => updateViewState((s) => ({ ...s, minRating: value }));
   const setSortBy = (value: SortKey) => updateViewState((s) => ({ ...s, sortBy: value }));
   const setSortDir = (value: "asc" | "desc" | ((cur: "asc" | "desc") => "asc" | "desc")) =>
@@ -496,6 +507,22 @@ export function CollectionPage({
       ) {
         return false;
       }
+      if (
+        editionFilter === "NUMBERED" &&
+        !item.edition &&
+        !isDiscogsNumberedFormat(item.formats)
+      ) {
+        return false;
+      }
+      if (editionFilter === "TRACKED" && !item.edition) {
+        return false;
+      }
+      if (
+        editionFilter === "NEEDS_NUMBER" &&
+        (!isDiscogsNumberedFormat(item.formats) || Boolean(item.edition))
+      ) {
+        return false;
+      }
       if (minRating > 0 && item.rating < minRating) return false;
 
       if (q) {
@@ -512,6 +539,10 @@ export function CollectionPage({
           item.notes_text || "",
           item.purchase?.retailer || "",
           item.purchase?.notes || "",
+          formatEditionStamp(item.edition) || "",
+          item.edition?.edition_number || "",
+          item.edition?.edition_total ? String(item.edition.edition_total) : "",
+          item.edition?.edition_note || "",
           String(item.release_id),
         ]
           .join(" ")
@@ -557,6 +588,7 @@ export function CollectionPage({
     mediaTypeFilter,
     groupBy,
     purchaseFilter,
+    editionFilter,
     minRating,
     sortBy,
     sortDir,
@@ -705,6 +737,7 @@ export function CollectionPage({
     (artistFilter !== "ALL" ? 1 : 0) +
     (mediaTypeFilter !== "ALL" ? 1 : 0) +
     (purchaseFilter !== "ALL" ? 1 : 0) +
+    (editionFilter !== "ALL" ? 1 : 0) +
     (minRating > 0 ? 1 : 0) +
     (sortBy !== "date_added" || sortDir !== "desc" ? 1 : 0);
 
@@ -938,26 +971,46 @@ export function CollectionPage({
           </div>
         </div>
 
-        <div className="min-w-0">
-          <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-            Purchase Status
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Purchase Status
+            </div>
+            <select
+              aria-label="Filter by purchase status"
+              value={purchaseFilter}
+              onChange={(e) =>
+                setPurchaseFilter(e.target.value as CollectionPurchaseFilter)
+              }
+              className={selectCls}
+            >
+              <option value="ALL">All Purchase Status</option>
+              <option value="PRICED">Has Purchase Data</option>
+              <option value="MISSING">Missing Purchase Data</option>
+              <option value="MISSING_RECEIPT">Missing Receipt</option>
+              <option value="HAS_RECEIPT">Has Archived Receipt</option>
+              <option value="NO_RECEIPT">No Receipt (In-Person)</option>
+              <option value="MISSING_DATE">Missing Purchase Date</option>
+            </select>
           </div>
-          <select
-            aria-label="Filter by purchase status"
-            value={purchaseFilter}
-            onChange={(e) =>
-              setPurchaseFilter(e.target.value as CollectionPurchaseFilter)
-            }
-            className={selectCls}
-          >
-            <option value="ALL">All Purchase Status</option>
-            <option value="PRICED">Has Purchase Data</option>
-            <option value="MISSING">Missing Purchase Data</option>
-            <option value="MISSING_RECEIPT">Missing Receipt</option>
-            <option value="HAS_RECEIPT">Has Archived Receipt</option>
-            <option value="NO_RECEIPT">No Receipt (In-Person)</option>
-            <option value="MISSING_DATE">Missing Purchase Date</option>
-          </select>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Edition
+            </div>
+            <select
+              aria-label="Filter by edition"
+              value={editionFilter}
+              onChange={(e) =>
+                setEditionFilter(e.target.value as CollectionEditionFilter)
+              }
+              className={selectCls}
+            >
+              <option value="ALL">All Editions</option>
+              <option value="NUMBERED">Numbered Editions</option>
+              <option value="TRACKED">Tracked Copy #</option>
+              <option value="NEEDS_NUMBER">Numbered (Missing #)</option>
+            </select>
+          </div>
         </div>
 
         <div className="min-w-0">

@@ -207,6 +207,44 @@ def _sanitize_pressing_override(
     }
 
 
+def _sanitize_edition(raw_edition: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not raw_edition or not isinstance(raw_edition, dict):
+        return None
+    raw_num = raw_edition.get("edition_number")
+    num = str(raw_num).strip() if raw_num is not None else ""
+    edition_number = num or None
+    raw_total = raw_edition.get("edition_total")
+    edition_total: int | None = None
+    if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > 0:
+        edition_total = raw_total
+    if edition_number is None and edition_total is None:
+        return None
+    return {
+        "edition_number": edition_number,
+        "edition_total": edition_total,
+    }
+
+
+def _format_stub_edition(edition: Any) -> str | None:
+    if not isinstance(edition, dict):
+        return None
+    raw_num = edition.get("edition_number")
+    num = str(raw_num).strip() if raw_num is not None else ""
+    raw_total = edition.get("edition_total")
+    total = (
+        raw_total
+        if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > 0
+        else None
+    )
+    if num and total is not None:
+        return f"#{num} / {total}"
+    if num:
+        return f"#{num}"
+    if total is not None:
+        return f"Ltd. {total}"
+    return None
+
+
 def _sanitize_public_url(raw: str | None) -> str | None:
     if not raw:
         return None
@@ -261,6 +299,10 @@ def _build_release_stub_html(
     raw_year = item.get("year")
     if isinstance(raw_year, int) and raw_year > 0:
         desc_parts.append(str(raw_year))
+
+    edition_stamp = _format_stub_edition(item.get("edition"))
+    if edition_stamp:
+        desc_parts.append(f"Edition {edition_stamp}")
 
     series_obj = item.get("series") if isinstance(item.get("series"), dict) else None
     series_name = str(series_obj.get("name") or "").strip() if series_obj else ""
@@ -375,6 +417,7 @@ def build_showcase_payload(
     purchases = store.list_purchases()
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
+    editions_map = store.list_release_editions()
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
     previews_map = store.list_all_track_previews()
@@ -405,6 +448,7 @@ def build_showcase_payload(
         rel_styles = [str(s).strip() for s in (rel.get("styles") or []) if str(s).strip()]
 
         pressing_override = _sanitize_pressing_override(rid, pressing_overrides.get(rid))
+        edition = _sanitize_edition(editions_map.get(rid))
         disc_count = _count_release_discs(formats, pressing_override)
 
         series_row = series_map.get(rid)
@@ -506,6 +550,7 @@ def build_showcase_payload(
                 "cover_palette": cover_palette,
                 "series": series_tag,
                 "pressing_override": pressing_override,
+                "edition": edition,
                 "track_titles": track_titles,
                 "tracklist": tracklist,
                 "videos": videos,

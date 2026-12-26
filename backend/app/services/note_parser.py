@@ -175,3 +175,208 @@ def parse_purchase_note(
         "suggested_retailer": retailer,
         "confidence": confidence,
     }
+
+
+_EDITION_DISQUALIFIERS = frozenset(
+    {
+        "order",
+        "ord",
+        "invoice",
+        "inv",
+        "receipt",
+        "tracking",
+        "track",
+        "shipment",
+        "ship",
+        "cat",
+        "catno",
+        "catalog",
+        "catalogue",
+        "item",
+        "sku",
+        "vol",
+        "volume",
+        "disc",
+        "disk",
+        "lp",
+        "side",
+        "part",
+        "pt",
+        "season",
+        "ep",
+        "episode",
+        "box",
+        "act",
+        "ch",
+        "chapter",
+        "tel",
+        "phone",
+        "zip",
+        "apt",
+        "suite",
+        "id",
+        "ref",
+        "case",
+        "lot",
+        "po",
+        "batch",
+        "pkg",
+        "package",
+        "parcel",
+        "confirmation",
+        "conf",
+    }
+)
+
+_EDITION_CLAUSE_SPLIT_RE = re.compile(r"[.;|\n(\[]")
+_EDITION_WORD_RE = re.compile(r"[A-Za-z]+")
+_EDITION_CURRENCY_BEFORE_RE = re.compile(
+    r"(?:[$¥￥€£]\s*$|\b(?:usd|rmb|cny|jpy|eur|gbp)\s*$)",
+    re.IGNORECASE,
+)
+_EDITION_CURRENCY_AFTER_RE = re.compile(
+    r"(?:^\s*[$¥￥€£]|^\s*(?:usd|rmb|cny|jpy|eur|gbp)\b)",
+    re.IGNORECASE,
+)
+
+# Tier 1: Explicit marker + copy number + total run (e.g. No. 1311 / 2000, #0042 / 1000)
+_EDITION_EXPLICIT_PAIR_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:(?:no\.?|num\.?|copy|edition|ed\.?)\s*#?\s*|#)"
+    r"(?P<num>\d{1,5})\s*(?:/|\bof\b)\s*(?P<total>\d{2,6})"
+    r"(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+
+# Tier 2: Explicit marker + copy number without total (e.g. No.1311, Numbered #42, Copy #7)
+_EDITION_EXPLICIT_SINGLE_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:no\.?\s*#?|numbered\s*#?|copy\s*#)\s*"
+    r"(?P<num>\d{1,5})"
+    r"(?![A-Za-z0-9])"
+    r"(?!\s*(?:/|\bof\b)\s*\d)",
+    re.IGNORECASE,
+)
+
+# Tier 3: Bare N/M (only when Discogs format descriptions include "Numbered")
+_EDITION_BARE_PAIR_RE = re.compile(
+    r"(?<![A-Za-z0-9./-])(?P<num>\d{1,5})\s*/\s*(?P<total>\d{2,6})(?![A-Za-z0-9./-])"
+)
+
+
+def _has_numbered_format(formats: list[dict[str, Any]] | None) -> bool:
+    for fmt in formats or []:
+        for desc in fmt.get("descriptions") or []:
+            if str(desc).strip().casefold() == "numbered":
+                return True
+    return False
+
+
+def _is_disqualified_edition_match(text: str, match: re.Match[str]) -> bool:
+    start, end = match.start(), match.end()
+    prefix = text[:start]
+    suffix = text[end:]
+
+    # Reject adjacent decimals (e.g. 38.9/2) or hyphenated IDs (e.g. 547347-196989)
+    if re.search(r"\d\.$", prefix) or re.match(r"^\.\d", suffix):
+        return True
+    if re.search(r"[A-Za-z0-9]-$", prefix) or re.match(r"^-[A-Za-z0-9]", suffix):
+        return True
+
+    # Reject adjacent currency symbols or codes
+    if _EDITION_CURRENCY_BEFORE_RE.search(prefix) or _EDITION_CURRENCY_AFTER_RE.match(suffix):
+        return True
+
+    # Check the immediately preceding 1-2 words within the current clause
+    clause_parts = _EDITION_CLAUSE_SPLIT_RE.split(prefix)
+    clause_before = clause_parts[-1] if clause_parts else ""
+    prev_words = [w.lower() for w in _EDITION_WORD_RE.findall(clause_before)[-2:]]
+    if any(word in _EDITION_DISQUALIFIERS for word in prev_words):
+        return True
+
+    return False
+
+
+def _extract_edition_from_text(
+    text: str,
+    *,
+    source: str,
+    is_numbered_format: bool,
+) -> dict[str, Any] | None:
+    # Tier 1: Explicit marker + copy & total
+    for m in _EDITION_EXPLICIT_PAIR_RE.finditer(text):
+        if _is_disqualified_edition_match(text, m):
+            continue
+        num_str = m.group("num")
+        total_str = m.group("total")
+        num_val = int(num_str)
+        total_val = int(total_str)
+        if 1 <= num_val <= 99_999 and 10 <= total_val <= 100_000 and num_val <= total_val:
+            return {
+                "edition_number": num_str,
+                "edition_total": total_val,
+                "source": source,
+                "matched_text": m.group(0).strip(),
+            }
+
+    # Tier 2: Explicit marker without total
+    for m in _EDITION_EXPLICIT_SINGLE_RE.finditer(text):
+        if _is_disqualified_edition_match(text, m):
+            continue
+        num_str = m.group("num")
+        num_val = int(num_str)
+        if 1 <= num_val <= 99_999:
+            return {
+                "edition_number": num_str,
+                "edition_total": None,
+                "source": source,
+                "matched_text": m.group(0).strip(),
+            }
+
+    # Tier 3: Bare N/M strictly when Discogs formats tag includes "Numbered"
+    if is_numbered_format:
+        for m in _EDITION_BARE_PAIR_RE.finditer(text):
+            if _is_disqualified_edition_match(text, m):
+                continue
+            num_str = m.group("num")
+            total_str = m.group("total")
+            num_val = int(num_str)
+            total_val = int(total_str)
+            if not (
+                1 <= num_val <= 99_999 and 50 <= total_val <= 100_000 and num_val <= total_val
+            ):
+                continue
+            # Reject calendar dates like 04/2026
+            if num_val <= 31 and 1900 <= total_val <= 2099:
+                continue
+            return {
+                "edition_number": num_str,
+                "edition_total": total_val,
+                "source": source,
+                "matched_text": m.group(0).strip(),
+            }
+
+    return None
+
+
+def extract_edition_hint(
+    notes_text: str | None,
+    purchase_notes: str | None,
+    formats: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Detect a numbered edition hint from Discogs notes or purchase notes."""
+    is_numbered_format = _has_numbered_format(formats)
+    for raw_text, source in (
+        (notes_text, "discogs_notes"),
+        (purchase_notes, "purchase_notes"),
+    ):
+        if not raw_text or not raw_text.strip():
+            continue
+        hint = _extract_edition_from_text(
+            raw_text.strip(),
+            source=source,
+            is_numbered_format=is_numbered_format,
+        )
+        if hint is not None:
+            return hint
+    return None

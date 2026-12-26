@@ -8,12 +8,18 @@ from app.models import (
     CoverAuditInfo,
     CoverPaletteInfo,
     DiscogsUpdateInput,
+    EditionBackfillCandidate,
+    EditionBackfillResponse,
+    EditionHint,
     PressingOverrideInput,
     PressingOverrideRecord,
     PressingOverrideResponse,
     PurchaseInput,
     PurchaseRecord,
     ReleaseDetail,
+    ReleaseEditionInput,
+    ReleaseEditionRecord,
+    ReleaseEditionResponse,
     ReleaseReceiptRecord,
     ReleaseReceiptUpdateInput,
     ReleaseSummary,
@@ -21,6 +27,7 @@ from app.models import (
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
+from app.services.note_parser import extract_edition_hint
 from app.services.preview_service import (
     attach_previews_to_tracklist,
     infer_external_listen_label,
@@ -59,6 +66,7 @@ def _build_release_summary(
     receipt_count: int = 0,
     series_row: dict | None = None,
     pressing_override: dict | None = None,
+    edition: dict | None = None,
 ) -> ReleaseSummary:
     purchase_price = (
         float(purchase["price_usd"]) if purchase and purchase.get("price_usd") is not None else None
@@ -110,6 +118,7 @@ def _build_release_summary(
         pressing_override=(
             PressingOverrideRecord(**pressing_override) if pressing_override else None
         ),
+        edition=ReleaseEditionRecord(**edition) if edition else None,
         valuation=val.to_dict(),
     )
 
@@ -125,6 +134,7 @@ async def list_collection(request: Request) -> CollectionResponse:
     last_known = store.get_last_known_prices(floor=floor)
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
+    editions = store.list_release_editions()
     receipt_counts = store.get_receipt_counts()
     series_map = store.list_release_series()
 
@@ -150,6 +160,7 @@ async def list_collection(request: Request) -> CollectionResponse:
                 receipt_count=receipt_counts.get(rid, 0),
                 series_row=series_row,
                 pressing_override=pressing_overrides.get(rid),
+                edition=editions.get(rid),
             )
         )
         genres.update(rel.get("genres") or [])
@@ -182,6 +193,68 @@ async def list_collection(request: Request) -> CollectionResponse:
     )
 
 
+@router.post("/editions/backfill", response_model=EditionBackfillResponse)
+async def backfill_release_editions(
+    request: Request,
+    dry_run: bool = Query(default=True),
+) -> EditionBackfillResponse:
+    store = request.app.state.store
+    releases = store.list_releases()
+    purchases = store.list_purchases()
+    existing_editions = store.list_release_editions()
+
+    seen_ids: set[int] = set()
+    scanned = 0
+    candidates: list[EditionBackfillCandidate] = []
+    applied = 0
+
+    for rel in releases:
+        rid = int(rel["release_id"])
+        if rid in seen_ids:
+            continue
+        seen_ids.add(rid)
+        if rid in existing_editions:
+            continue
+        scanned += 1
+        purchase = purchases.get(rid)
+        hint = extract_edition_hint(
+            rel.get("notes_text"),
+            purchase.get("notes") if purchase else None,
+            rel.get("formats"),
+        )
+        if not hint:
+            continue
+        candidates.append(
+            EditionBackfillCandidate(
+                release_id=rid,
+                title=str(rel.get("title") or ""),
+                edition_number=hint["edition_number"],
+                edition_total=hint["edition_total"],
+                source=hint["source"],
+                matched_text=hint["matched_text"],
+            )
+        )
+        if not dry_run:
+            store.upsert_release_edition(
+                rid,
+                edition_number=hint["edition_number"],
+                edition_total=hint["edition_total"],
+                edition_note=None,
+            )
+            applied += 1
+
+    if not dry_run and applied > 0:
+        request.app.state.showcase_exporter.schedule_export()
+
+    return EditionBackfillResponse(
+        dry_run=dry_run,
+        scanned=scanned,
+        matched=len(candidates),
+        applied=applied,
+        candidates=candidates,
+    )
+
+
 @router.get("/{release_id}", response_model=ReleaseDetail)
 async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
     store = request.app.state.store
@@ -194,6 +267,16 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     last_known = store.get_last_known_prices(floor=floor).get(release_id)
     cover_override = store.get_cover_override(release_id)
     pressing_override = store.get_pressing_override(release_id)
+    edition = store.get_release_edition(release_id)
+    edition_hint = (
+        None
+        if edition
+        else extract_edition_hint(
+            rel.get("notes_text"),
+            purchase.get("notes") if purchase else None,
+            rel.get("formats"),
+        )
+    )
     receipts = [
         {
             "id": int(r["id"]),
@@ -227,6 +310,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         receipt_count=len(receipts),
         series_row=store.get_release_series(release_id),
         pressing_override=pressing_override,
+        edition=edition,
     )
     history = [
         {
@@ -279,6 +363,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         cover_palette=cover_palette,
         external_listen_url=ext_url,
         external_listen_label=ext_label,
+        edition_hint=EditionHint(**edition_hint) if edition_hint else None,
     )
 
 
@@ -475,6 +560,53 @@ async def delete_pressing_override(
     store.delete_pressing_override(release_id)
     request.app.state.showcase_exporter.schedule_export()
     return PressingOverrideResponse(release_id=release_id, override=None)
+
+
+@router.get("/{release_id}/edition", response_model=ReleaseEditionResponse)
+async def get_release_edition(release_id: int, request: Request) -> ReleaseEditionResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    row = store.get_release_edition(release_id)
+    return ReleaseEditionResponse(
+        release_id=release_id,
+        edition=ReleaseEditionRecord(**row) if row else None,
+    )
+
+
+@router.put("/{release_id}/edition", response_model=ReleaseEditionResponse)
+async def upsert_release_edition(
+    release_id: int,
+    payload: ReleaseEditionInput,
+    request: Request,
+) -> ReleaseEditionResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    saved = store.upsert_release_edition(
+        release_id,
+        edition_number=payload.edition_number,
+        edition_total=payload.edition_total,
+        edition_note=payload.edition_note,
+    )
+    request.app.state.showcase_exporter.schedule_export()
+    return ReleaseEditionResponse(
+        release_id=release_id,
+        edition=ReleaseEditionRecord(**saved),
+    )
+
+
+@router.delete("/{release_id}/edition", response_model=ReleaseEditionResponse)
+async def delete_release_edition(
+    release_id: int,
+    request: Request,
+) -> ReleaseEditionResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    store.delete_release_edition(release_id)
+    request.app.state.showcase_exporter.schedule_export()
+    return ReleaseEditionResponse(release_id=release_id, edition=None)
 
 
 @router.patch("/{release_id}/receipts/{receipt_id}", response_model=ReleaseReceiptRecord)

@@ -44,8 +44,10 @@ import {
   extractCleanArtists,
   extractFormatTags,
   formatDateShort,
+  formatEditionStamp,
   formatPct,
   formatUsd,
+  isDiscogsNumberedFormat,
   valueSourceLabel,
 } from "../lib/format";
 import {
@@ -468,6 +470,14 @@ export function ReleaseDetailPage({
   const [seriesDraftMedia, setSeriesDraftMedia] = useState<SeriesMediaType>("other");
   const [savingSeries, setSavingSeries] = useState(false);
 
+  // Numbered edition local editor
+  const [editionNumberDraft, setEditionNumberDraft] = useState("");
+  const [editionTotalDraft, setEditionTotalDraft] = useState("");
+  const [editionNoteDraft, setEditionNoteDraft] = useState("");
+  const [editionValidationError, setEditionValidationError] = useState<string | null>(null);
+  const [savingEdition, setSavingEdition] = useState(false);
+  const pendingEditionScrollRef = useRef(false);
+
   const navIndex = useMemo(() => navReleaseIds.indexOf(releaseId), [navReleaseIds, releaseId]);
   const showNav = navReleaseIds.length > 1 && navIndex !== -1;
   const prevReleaseId = showNav && navIndex > 0 ? navReleaseIds[navIndex - 1] : null;
@@ -814,6 +824,8 @@ export function ReleaseDetailPage({
     setEditingSeries(false);
     setEditingReceiptId(null);
     setConfirmDelete(false);
+    setEditionValidationError(null);
+    pendingEditionScrollRef.current = false;
     const preservePalette = preservePaletteOnSwitchRef.current;
     preservePaletteOnSwitchRef.current = false;
     if (!preservePalette) {
@@ -845,6 +857,11 @@ export function ReleaseDetailPage({
         setNotesText(data.notes_text ?? "");
         setSeriesDraftName(data.series?.name ?? "");
         setSeriesDraftMedia(data.series?.media_type ?? "other");
+        setEditionNumberDraft(data.edition?.edition_number ?? "");
+        setEditionTotalDraft(
+          data.edition?.edition_total != null ? String(data.edition.edition_total) : "",
+        );
+        setEditionNoteDraft(data.edition?.edition_note ?? "");
 
         if (!data.cover_palette && (data.cover_image || data.thumb)) {
           api
@@ -1576,6 +1593,165 @@ export function ReleaseDetailPage({
       setError(err instanceof Error ? err.message : "Failed to save franchise");
     } finally {
       setSavingSeries(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== "manage" || !activeDetail || !pendingEditionScrollRef.current) return;
+    pendingEditionScrollRef.current = false;
+    const raf = window.requestAnimationFrame(() => {
+      const el = document.getElementById("edition-editor-section");
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "center",
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeTab, activeDetail]);
+
+  const jumpToEditionEditor = () => {
+    pendingEditionScrollRef.current = true;
+    if (activeTab === "manage") {
+      pendingEditionScrollRef.current = false;
+      const el = document.getElementById("edition-editor-section");
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "center",
+        });
+      }
+    } else {
+      setActiveTab("manage");
+    }
+  };
+
+  const handleApplyEditionHint = () => {
+    const hint = activeDetail?.edition_hint;
+    if (!hint) return;
+    setEditionNumberDraft(hint.edition_number);
+    setEditionTotalDraft(hint.edition_total != null ? String(hint.edition_total) : "");
+    setEditionValidationError(null);
+  };
+
+  const parsedEditionDraft = useMemo(() => {
+    const strippedNum = editionNumberDraft
+      .trim()
+      .replace(/^(?:(?:no|num)\.?\s*#?\s*|#\s*)/i, "")
+      .trim();
+    const rawTotal = editionTotalDraft.trim();
+    let totalVal: number | null = null;
+    if (rawTotal !== "") {
+      if (/^[0-9]+$/.test(rawTotal)) {
+        const parsed = Number.parseInt(rawTotal, 10);
+        if (parsed >= 1 && parsed <= 1_000_000) {
+          totalVal = parsed;
+        }
+      }
+    }
+    const numValid =
+      strippedNum === "" ||
+      (!strippedNum.includes("/") &&
+        strippedNum.length <= 24 &&
+        (!/^[0-9]+$/.test(strippedNum) || Number.parseInt(strippedNum, 10) >= 1));
+    const totalValid = rawTotal === "" || totalVal !== null;
+    const rangeValid =
+      strippedNum === "" ||
+      totalVal === null ||
+      !/^[0-9]+$/.test(strippedNum) ||
+      Number.parseInt(strippedNum, 10) <= totalVal;
+    const stamp =
+      numValid && totalValid && rangeValid && (strippedNum !== "" || totalVal !== null)
+        ? formatEditionStamp({
+            edition_number: strippedNum || null,
+            edition_total: totalVal,
+          })
+        : null;
+    return { strippedNum, rawTotal, totalVal, stamp };
+  }, [editionNumberDraft, editionTotalDraft]);
+
+  const handleSaveEdition = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeDetail) return;
+    const { strippedNum, rawTotal, totalVal } = parsedEditionDraft;
+    if (strippedNum.includes("/")) {
+      setEditionValidationError("Enter copy number only and use Edition Size for the total run.");
+      return;
+    }
+    if (strippedNum.length > 24) {
+      setEditionValidationError("Copy number must be 24 characters or fewer.");
+      return;
+    }
+    if (strippedNum !== "" && /^[0-9]+$/.test(strippedNum) && Number.parseInt(strippedNum, 10) < 1) {
+      setEditionValidationError("Copy number must be at least 1.");
+      return;
+    }
+    if (rawTotal !== "" && totalVal === null) {
+      setEditionValidationError("Edition size must be a whole number between 1 and 1,000,000.");
+      return;
+    }
+    if (!strippedNum && totalVal === null) {
+      setEditionValidationError("Enter a copy number or edition size.");
+      return;
+    }
+    if (
+      strippedNum !== "" &&
+      totalVal !== null &&
+      /^[0-9]+$/.test(strippedNum) &&
+      Number.parseInt(strippedNum, 10) > totalVal
+    ) {
+      setEditionValidationError("Copy number cannot exceed edition size.");
+      return;
+    }
+
+    setSavingEdition(true);
+    setEditionValidationError(null);
+    setError(null);
+    try {
+      const res = await api.upsertReleaseEdition(activeDetail.release_id, {
+        edition_number: strippedNum || null,
+        edition_total: totalVal,
+        edition_note: editionNoteDraft.trim() || null,
+      });
+      setDetail((cur) =>
+        cur && cur.release_id === activeDetail.release_id
+          ? { ...cur, edition: res.edition, edition_hint: null }
+          : cur,
+      );
+      setEditionNumberDraft(res.edition?.edition_number ?? "");
+      setEditionTotalDraft(
+        res.edition?.edition_total != null ? String(res.edition.edition_total) : "",
+      );
+      setEditionNoteDraft(res.edition?.edition_note ?? "");
+      onChanged();
+      showToast("Edition saved");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save edition");
+    } finally {
+      setSavingEdition(false);
+    }
+  };
+
+  const handleClearEdition = async () => {
+    if (!activeDetail) return;
+    setSavingEdition(true);
+    setEditionValidationError(null);
+    setError(null);
+    try {
+      await api.deleteReleaseEdition(activeDetail.release_id);
+      setDetail((cur) =>
+        cur && cur.release_id === activeDetail.release_id ? { ...cur, edition: null } : cur,
+      );
+      setEditionNumberDraft("");
+      setEditionTotalDraft("");
+      setEditionNoteDraft("");
+      onChanged();
+      showToast("Edition cleared");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear edition");
+    } finally {
+      setSavingEdition(false);
     }
   };
 
@@ -2349,8 +2525,8 @@ export function ReleaseDetailPage({
                   ) : null}
                 </p>
 
-                {/* Inline Franchise Tag / Editor */}
-                <div className="pt-0.5">
+                {/* Inline Franchise Tag / Editor & Edition Stamp */}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {editingSeries && activeDetail ? (
                     <form
                       onSubmit={(e) => {
@@ -2464,6 +2640,31 @@ export function ReleaseDetailPage({
                       + Add Franchise
                     </button>
                   )}
+
+                  {formatEditionStamp(heroItem.edition) ? (
+                    <button
+                      type="button"
+                      data-testid="release-edition-badge"
+                      title="Edit numbered edition"
+                      onClick={jumpToEditionEditor}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] transition hover:border-[#d6a054] tabular-nums"
+                    >
+                      <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
+                      <span>{formatEditionStamp(heroItem.edition)}</span>
+                    </button>
+                  ) : activeDetail &&
+                    (isDiscogsNumberedFormat(heroItem.formats) || activeDetail.edition_hint) ? (
+                    <button
+                      type="button"
+                      data-testid="release-edition-add-btn"
+                      onClick={jumpToEditionEditor}
+                      className="rounded-[2px] border border-dashed border-[#d6a054]/40 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#d6a054] transition hover:border-[#d6a054] hover:bg-[#d6a054]/10"
+                    >
+                      {activeDetail.edition_hint
+                        ? `Hint: #${activeDetail.edition_hint.edition_number} · Add`
+                        : "+ Add Edition #"}
+                    </button>
+                  ) : null}
                 </div>
 
                 {/* Hairline Valuation Ledger */}
@@ -2737,6 +2938,21 @@ export function ReleaseDetailPage({
                                 : "None"}
                           </dd>
                         </div>
+                        {activeDetail.edition && formatEditionStamp(activeDetail.edition) ? (
+                          <div className="col-span-2">
+                            <dt className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.5)]">
+                              Edition
+                            </dt>
+                            <dd className="mt-0.5 font-mono text-xs text-[#d6a054] tabular-nums">
+                              {formatEditionStamp(activeDetail.edition)}
+                            </dd>
+                            {activeDetail.edition.edition_note ? (
+                              <dd className="mt-0.5 text-[11px] text-[rgba(246,241,232,0.62)]">
+                                {activeDetail.edition.edition_note}
+                              </dd>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </dl>
 
                       {receiptsCount > 0 && (
@@ -3318,6 +3534,148 @@ export function ReleaseDetailPage({
                         </div>
                       </section>
                     )}
+
+                    <section
+                      id="edition-editor-section"
+                      className="space-y-3 border-t border-[rgba(246,241,232,0.12)] pt-6"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+                          Numbered Edition (Local)
+                        </h2>
+                        {isDiscogsNumberedFormat(activeDetail.formats) && (
+                          <span className="font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#a39686]">
+                            Discogs tagged: Numbered
+                          </span>
+                        )}
+                      </div>
+
+                      {!activeDetail.edition && activeDetail.edition_hint && (
+                        <div
+                          data-testid="edition-hint-banner"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-[#d6a054]/30 border-l-2 border-l-[#d6a054] bg-[#d6a054]/[0.07] px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-[11px] font-medium text-[#d6a054] tabular-nums">
+                                {formatEditionStamp(activeDetail.edition_hint)}
+                              </span>
+                              <span className="font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#a39686]">
+                                Detected in{" "}
+                                {activeDetail.edition_hint.source === "discogs_notes"
+                                  ? "Discogs notes"
+                                  : "Purchase notes"}
+                              </span>
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-[rgba(246,241,232,0.68)]">
+                              Matched: &ldquo;{activeDetail.edition_hint.matched_text}&rdquo;
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleApplyEditionHint}
+                            className="shrink-0 rounded-[2px] border border-[#d6a054]/55 bg-[#d6a054]/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:bg-[#d6a054] hover:text-[#161310]"
+                          >
+                            Apply Hint
+                          </button>
+                        </div>
+                      )}
+
+                      <form onSubmit={handleSaveEdition} className="space-y-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#796d5e]">
+                              Copy #
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label="Edition copy number"
+                              value={editionNumberDraft}
+                              onChange={(e) => {
+                                setEditionNumberDraft(e.target.value);
+                                setEditionValidationError(null);
+                              }}
+                              placeholder="e.g. 1311 or 0042"
+                              className="mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2.5 py-1.5 font-mono text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none tabular-nums"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#796d5e]">
+                              Edition Size
+                            </span>
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              aria-label="Edition size"
+                              value={editionTotalDraft}
+                              onChange={(e) => {
+                                setEditionTotalDraft(e.target.value);
+                                setEditionValidationError(null);
+                              }}
+                              placeholder="e.g. 2000"
+                              className="mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2.5 py-1.5 font-mono text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none tabular-nums"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="block">
+                          <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#796d5e]">
+                            Edition Note (private)
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={300}
+                            aria-label="Edition note"
+                            value={editionNoteDraft}
+                            onChange={(e) => setEditionNoteDraft(e.target.value)}
+                            placeholder="Optional provenance note (kept private, never exported)"
+                            className="mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f] px-2.5 py-1.5 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none"
+                          />
+                        </label>
+
+                        {editionValidationError && (
+                          <p className="font-mono text-[10.5px] text-[#d98276]">
+                            {editionValidationError}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="font-mono text-[10px] text-[#a39686] tabular-nums">
+                            {parsedEditionDraft.stamp ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/40 bg-[#d6a054]/10 px-2 py-0.5 text-[#d6a054]">
+                                Preview: {parsedEditionDraft.stamp}
+                              </span>
+                            ) : (
+                              <span className="text-[#796d5e]">
+                                Local only — never modifies Discogs notes
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {activeDetail.edition && (
+                              <button
+                                type="button"
+                                disabled={savingEdition}
+                                onClick={handleClearEdition}
+                                className="rounded-[2px] border border-[#d98276]/45 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[#d98276] transition hover:bg-[#d98276]/10 disabled:opacity-50"
+                              >
+                                Clear edition
+                              </button>
+                            )}
+                            <button
+                              type="submit"
+                              disabled={savingEdition}
+                              className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#161310] transition hover:bg-[#e1ae64] disabled:opacity-50"
+                            >
+                              <Save className="h-3 w-3" />
+                              {savingEdition ? "Saving..." : "Save Edition"}
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    </section>
 
                     <PressingOverrideEditor
                       key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
