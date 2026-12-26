@@ -259,6 +259,14 @@ CREATE TABLE IF NOT EXISTS pressing_overrides (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS release_editions (
+    release_id INTEGER PRIMARY KEY,
+    edition_number TEXT,
+    edition_total INTEGER,
+    edition_note TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS collection_fields (
     field_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -2032,6 +2040,70 @@ class VinylStore:
         with self.connect() as conn:
             cur = conn.execute(
                 "DELETE FROM pressing_overrides WHERE release_id = ?", (release_id,)
+            )
+        return cur.rowcount > 0
+
+    # ── Numbered Release Editions ────────────────────────────────────────────
+    @staticmethod
+    def _row_to_edition(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "release_id": int(row["release_id"]),
+            "edition_number": (
+                str(row["edition_number"]) if row["edition_number"] is not None else None
+            ),
+            "edition_total": (
+                int(row["edition_total"]) if row["edition_total"] is not None else None
+            ),
+            "edition_note": (
+                str(row["edition_note"]) if row["edition_note"] is not None else None
+            ),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def list_release_editions(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM release_editions").fetchall()
+        return {int(r["release_id"]): self._row_to_edition(r) for r in rows}
+
+    def get_release_edition(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM release_editions WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_edition(row) if row else None
+
+    def upsert_release_edition(
+        self,
+        release_id: int,
+        *,
+        edition_number: str | None = None,
+        edition_total: int | None = None,
+        edition_note: str | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO release_editions (
+                    release_id, edition_number, edition_total, edition_note, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    edition_number = excluded.edition_number,
+                    edition_total = excluded.edition_total,
+                    edition_note = excluded.edition_note,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, edition_number, edition_total, edition_note, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM release_editions WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_edition(row)
+
+    def delete_release_edition(self, release_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM release_editions WHERE release_id = ?", (release_id,)
             )
         return cur.rowcount > 0
 

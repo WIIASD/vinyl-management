@@ -3196,4 +3196,117 @@ describe("ReleaseDetailPage", () => {
     expect(trigger).toHaveFocus();
     expect(onBack).not.toHaveBeenCalled();
   });
+
+  it("shows hero edition hint, applies hint, saves, renders in overview, and clears local edition", async () => {
+    const initialDetail: ReleaseDetail = {
+      ...DETAIL,
+      cover_image: null,
+      thumb: null,
+      formats: [{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP", "Numbered"] }],
+      edition: null,
+      edition_hint: {
+        edition_number: "1311",
+        edition_total: null,
+        source: "purchase_notes",
+        matched_text: "No.1311",
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init || !init.method || init.method === "GET")) {
+        return new Response(JSON.stringify(initialDetail), { status: 200 });
+      }
+      if (url === "/api/collection/500/edition" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            release_id: 500,
+            edition: {
+              release_id: 500,
+              edition_number: body.edition_number,
+              edition_total: body.edition_total,
+              edition_note: body.edition_note,
+              updated_at: "2026-12-26T00:00:00Z",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/collection/500/edition" && init?.method === "DELETE") {
+        return new Response(JSON.stringify({ release_id: 500, edition: null }), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    const addHintBtn = await screen.findByTestId("release-edition-add-btn");
+    expect(addHintBtn).toHaveTextContent("Hint: #1311 · Add");
+    await user.click(addHintBtn);
+
+    const banner = await screen.findByTestId("edition-hint-banner");
+    expect(banner).toHaveTextContent("#1311");
+    expect(banner).toHaveTextContent(/Purchase notes/i);
+    await user.click(within(banner).getByRole("button", { name: "Apply Hint" }));
+
+    const copyInput = screen.getByLabelText("Edition copy number");
+    const sizeInput = screen.getByLabelText("Edition size");
+    const noteInput = screen.getByLabelText("Edition note");
+    expect(copyInput).toHaveValue("1311");
+    await user.type(sizeInput, "2000");
+    await user.type(noteInput, "Back sleeve stamp");
+    expect(screen.getByText("Preview: #1311 / 2000")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Save Edition/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/500/edition",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({
+            edition_number: "1311",
+            edition_total: 2000,
+            edition_note: "Back sleeve stamp",
+          }),
+        }),
+      );
+    });
+    expect(await screen.findByTestId("release-edition-badge")).toHaveTextContent("#1311 / 2000");
+    expect(screen.queryByTestId("edition-hint-banner")).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    // Overview Details shows saved edition and private note
+    await user.click(screen.getByRole("button", { name: /^Overview$/i }));
+    expect(await screen.findByText("Back sleeve stamp")).toBeInTheDocument();
+    expect(screen.getAllByText("#1311 / 2000").length).toBeGreaterThanOrEqual(2);
+
+    // Clear edition via hero badge jump
+    await user.click(screen.getByTestId("release-edition-badge"));
+    await user.click(await screen.findByRole("button", { name: /Clear edition/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/collection/500/edition",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+    expect(screen.queryByTestId("release-edition-badge")).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
 });

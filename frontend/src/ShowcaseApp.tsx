@@ -18,7 +18,12 @@ import { FloatingVinylPuck } from "./components/FloatingVinylPuck";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
-import { extractCleanArtists, extractFormatTags } from "./lib/format";
+import {
+  extractCleanArtists,
+  extractFormatTags,
+  formatEditionStamp,
+  isDiscogsNumberedFormat,
+} from "./lib/format";
 import { mediaTypeLabel } from "./lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
 import {
@@ -100,6 +105,7 @@ export function ShowcaseApp() {
   const [styleFilter, setStyleFilter] = useState("ALL");
   const [genreFilter, setGenreFilter] = useState("ALL");
   const [formatFilter, setFormatFilter] = useState("ALL");
+  const [editionFilter, setEditionFilter] = useState<"ALL" | "NUMBERED" | "TRACKED">("ALL");
   const [seriesFilter, setSeriesFilter] = useState("ALL");
   const [artistFilter, setArtistFilter] = useState("ALL");
   const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
@@ -446,6 +452,16 @@ export function ShowcaseApp() {
       if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
         return false;
       }
+      if (
+        editionFilter === "NUMBERED" &&
+        !item.edition &&
+        !isDiscogsNumberedFormat(item.formats)
+      ) {
+        return false;
+      }
+      if (editionFilter === "TRACKED" && !item.edition) {
+        return false;
+      }
       if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
       if (
         seriesFilter !== "ALL" &&
@@ -480,6 +496,8 @@ export function ShowcaseApp() {
           ...item.styles,
           ...item.genres,
           ...item.track_titles,
+          formatEditionStamp(item.edition) || "",
+          item.edition?.edition_number || "",
         ]
           .join(" ")
           .toLowerCase();
@@ -514,6 +532,7 @@ export function ShowcaseApp() {
     styleFilter,
     genreFilter,
     formatFilter,
+    editionFilter,
     seriesFilter,
     artistFilter,
     groupBy,
@@ -598,6 +617,7 @@ export function ShowcaseApp() {
     (styleFilter !== "ALL" ? 1 : 0) +
     (genreFilter !== "ALL" ? 1 : 0) +
     (formatFilter !== "ALL" ? 1 : 0) +
+    (editionFilter !== "ALL" ? 1 : 0) +
     (seriesFilter !== "ALL" ? 1 : 0) +
     (artistFilter !== "ALL" ? 1 : 0) +
     (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0) +
@@ -610,6 +630,7 @@ export function ShowcaseApp() {
     setStyleFilter("ALL");
     setGenreFilter("ALL");
     setFormatFilter("ALL");
+    setEditionFilter("ALL");
     setSeriesFilter("ALL");
     setArtistFilter("ALL");
     setMediaTypeFilter("ALL");
@@ -819,6 +840,23 @@ export function ShowcaseApp() {
                   {f}
                 </option>
               ))}
+            </select>
+          </div>
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Edition
+            </div>
+            <select
+              aria-label="Filter by edition"
+              value={editionFilter}
+              onChange={(e) =>
+                setEditionFilter(e.target.value as "ALL" | "NUMBERED" | "TRACKED")
+              }
+              className={selectCls}
+            >
+              <option value="ALL">All Editions</option>
+              <option value="NUMBERED">Numbered Editions</option>
+              <option value="TRACKED">Tracked Copy #</option>
             </select>
           </div>
         </div>

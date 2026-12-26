@@ -1,6 +1,12 @@
 import type { MouseEvent } from "react";
 import { Star } from "lucide-react";
-import { formatPct, formatUsd, valueSourceLabel } from "../lib/format";
+import {
+  type EditionStampLike,
+  formatEditionStamp,
+  formatPct,
+  formatUsd,
+  valueSourceLabel,
+} from "../lib/format";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
@@ -24,6 +30,7 @@ export interface ReleaseTableItem {
   thumb: string | null;
   cover_image: string | null;
   pressing_override?: PressingOverrideRecord | null;
+  edition?: EditionStampLike | null;
   series?: { name: string; media_type: SeriesMediaType } | null;
   purchase?: { retailer: string; price_usd: number } | null;
   valuation?: ReleaseValuation;
@@ -66,6 +73,7 @@ export function ReleaseTable({
           <tbody className="divide-y divide-[rgba(242,236,225,0.08)]">
             {items.map((item) => {
               const pressing = parseVinylPressing(item.formats);
+              const editionFull = formatEditionStamp(item.edition);
               return (
                 <tr
                   key={item.instance_id ?? item.release_id}
@@ -108,7 +116,15 @@ export function ReleaseTable({
                     </div>
                   </td>
                   <td className="px-3 py-2.5 font-mono text-[11px] text-[#a39686]">
-                    {pressing.shortPkg}
+                    <div>{pressing.shortPkg}</div>
+                    {editionFull ? (
+                      <div
+                        data-edition-badge
+                        className="mt-0.5 whitespace-nowrap font-mono text-[10px] tracking-[0.04em] text-[#d6a054] tabular-nums"
+                      >
+                        {editionFull}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2.5 font-mono text-[11.5px] text-[#a39686]">
                     {item.year ?? "—"}
@@ -149,6 +165,7 @@ export function ReleaseTable({
             const gainPct = item.valuation?.gain_pct ?? null;
             const isUp = (gain ?? 0) >= 0;
             const pressing = parseVinylPressing(item.formats);
+            const editionFull = formatEditionStamp(item.edition);
             return (
               <tr
                 key={item.instance_id ?? item.release_id}
@@ -191,7 +208,15 @@ export function ReleaseTable({
                   </div>
                 </td>
                 <td className="px-3 py-2.5 font-mono text-[11px] text-[#a39686]">
-                  {pressing.shortPkg}
+                  <div>{pressing.shortPkg}</div>
+                  {editionFull ? (
+                    <div
+                      data-edition-badge
+                      className="mt-0.5 whitespace-nowrap font-mono text-[10px] tracking-[0.04em] text-[#d6a054] tabular-nums"
+                    >
+                      {editionFull}
+                    </div>
+                  ) : null}
                 </td>
                 <td className="px-3 py-2.5 font-mono text-[11.5px] text-[#a39686]">
                   {item.year ?? "—"}

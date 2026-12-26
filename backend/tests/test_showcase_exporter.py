@@ -128,6 +128,12 @@ def _seed_store(tmp_path: Path) -> tuple[VinylStore, Path, Path, Path]:
             },
         ],
     )
+    store.upsert_release_edition(
+        101,
+        edition_number="0042",
+        edition_total=1000,
+        edition_note="CANARY_EDITION_NOTE",
+    )
     store.create_preorder(
         title="CANARY_PREORDER", price_usd=44.44, retailer="CANARY_PREORDER_SHOP"
     )
@@ -160,6 +166,8 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
     assert zebra["cover_palette"]["primary"] == "#274e6c"
     assert zebra["series"] == {"name": "Zebra Series", "media_type": "game"}
     assert len(zebra["pressing_override"]["discs"]) == 2
+    assert zebra["edition"] == {"edition_number": "0042", "edition_total": 1000}
+    assert alpha["edition"] is None
     assert zebra["disc_count"] == 2
     assert payload["facets"]["artists"] == ["Composer A", "Composer B"]
     assert payload["facets"]["series"] == ["Zebra Series"]
@@ -175,6 +183,7 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
         "receipt_count",
         "notes",
         "notes_text",
+        "edition_note",
         "rating",
         "date_added",
         "media_condition",
@@ -188,6 +197,9 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
     }
     for item in payload["items"]:
         assert forbidden_keys.isdisjoint(item.keys())
+        if isinstance(item.get("edition"), dict):
+            assert forbidden_keys.isdisjoint(item["edition"].keys())
+            assert set(item["edition"].keys()) == {"edition_number", "edition_total"}
     assert forbidden_keys.isdisjoint(payload["facets"].keys())
 
     raw = json.dumps(payload)
@@ -197,6 +209,7 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
         "CANARY_RETAILER",
         "CANARY_DISCOGS_NOTE",
         "CANARY_PURCHASE_NOTE",
+        "CANARY_EDITION_NOTE",
         "CANARY_MEDIA_COND",
         "CANARY_SLEEVE_COND",
         "CANARY_PREORDER",
@@ -286,7 +299,11 @@ def test_showcase_release_stubs_with_public_url_and_pruning(tmp_path: Path) -> N
     stub_202 = (export_dir / "release" / "202" / "index.html").read_text("utf-8")
 
     assert 'property="og:title" content="Zebra Soundtrack — Composer A"' in stub_101
-    assert "2×LP · 2024 · Zebra Series · Video Game Music · 2 tracks · audio previews" in stub_101
+    assert (
+        "2×LP · 2024 · Edition #0042 / 1000 · Zebra Series · Video Game Music"
+        " · 2 tracks · audio previews" in stub_101
+    )
+    assert "CANARY_EDITION_NOTE" not in stub_101
     assert (
         'property="og:image" content="https://showcase.example.com/covers/101.jpg?v=' in stub_101
     )

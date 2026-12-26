@@ -55,6 +55,49 @@ export interface PressingOverrideResponse {
   override: PressingOverrideRecord | null;
 }
 
+export interface ReleaseEditionRecord {
+  release_id: number;
+  edition_number: string | null;
+  edition_total: number | null;
+  edition_note: string | null;
+  updated_at: string;
+}
+
+export interface ReleaseEditionInput {
+  edition_number?: string | null;
+  edition_total?: number | null;
+  edition_note?: string | null;
+}
+
+export interface ReleaseEditionResponse {
+  release_id: number;
+  edition: ReleaseEditionRecord | null;
+}
+
+export interface EditionHint {
+  edition_number: string;
+  edition_total: number | null;
+  source: "discogs_notes" | "purchase_notes";
+  matched_text: string;
+}
+
+export interface EditionBackfillCandidate {
+  release_id: number;
+  title: string;
+  edition_number: string;
+  edition_total: number | null;
+  source: "discogs_notes" | "purchase_notes";
+  matched_text: string;
+}
+
+export interface EditionBackfillResponse {
+  dry_run: boolean;
+  scanned: number;
+  matched: number;
+  applied: number;
+  candidates: EditionBackfillCandidate[];
+}
+
 export interface LabelInfo {
   name: string;
   catno: string | null;
@@ -231,6 +274,7 @@ export interface ReleaseSummary {
   receipt_count?: number;
   series?: SeriesTag | null;
   pressing_override?: PressingOverrideRecord | null;
+  edition?: ReleaseEditionRecord | null;
   valuation: ReleaseValuation;
 }
 
@@ -275,6 +319,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   cover_palette?: CoverPaletteInfo | null;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
+  edition_hint?: EditionHint | null;
 }
 
 export type CollectionSortKey =
@@ -299,6 +344,8 @@ export type CollectionPurchaseFilter =
   | "NO_RECEIPT"
   | "MISSING_DATE";
 
+export type CollectionEditionFilter = "ALL" | "NUMBERED" | "TRACKED" | "NEEDS_NUMBER";
+
 export interface CollectionViewState {
   query: string;
   styleFilter: string;
@@ -312,6 +359,7 @@ export interface CollectionViewState {
   onlyMultiGroups: boolean;
   showOtherBucket: boolean;
   purchaseFilter: CollectionPurchaseFilter;
+  editionFilter: CollectionEditionFilter;
   minRating: number;
   sortBy: CollectionSortKey;
   sortDir: "asc" | "desc";

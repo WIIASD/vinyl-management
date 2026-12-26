@@ -9,6 +9,7 @@ import type {
   CoverOverrideResponse,
   CoverPaletteResponse,
   DiscogsUpdateInput,
+  EditionBackfillResponse,
   InboxItem,
   JobType,
   ManualTriageMatchInput,
@@ -25,6 +26,8 @@ import type {
   PurchaseRecord,
   ReceiptDetailsUpdateInput,
   ReleaseDetail,
+  ReleaseEditionInput,
+  ReleaseEditionResponse,
   ReleaseReceiptRecord,
   ReleaseSeriesResponse,
   ResolvePreviewResponse,
@@ -175,6 +178,22 @@ export const api = {
   deletePressingOverride: (releaseId: number) =>
     request<PressingOverrideResponse>(`/api/collection/${releaseId}/pressing`, {
       method: "DELETE",
+    }),
+
+  getReleaseEdition: (releaseId: number) =>
+    request<ReleaseEditionResponse>(`/api/collection/${releaseId}/edition`),
+  upsertReleaseEdition: (releaseId: number, payload: ReleaseEditionInput) =>
+    request<ReleaseEditionResponse>(`/api/collection/${releaseId}/edition`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteReleaseEdition: (releaseId: number) =>
+    request<ReleaseEditionResponse>(`/api/collection/${releaseId}/edition`, {
+      method: "DELETE",
+    }),
+  backfillReleaseEditions: (dryRun = true) =>
+    request<EditionBackfillResponse>(`/api/collection/editions/backfill?dry_run=${dryRun}`, {
+      method: "POST",
     }),
 
   getCoverCandidates: (releaseId: number, query?: string) =>

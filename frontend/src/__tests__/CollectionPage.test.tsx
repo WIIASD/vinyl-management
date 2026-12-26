@@ -751,4 +751,92 @@ describe("CollectionPage", () => {
     fireEvent.blur(searchInput, { relatedTarget: null });
     expect(searchBox).toHaveClass("hidden", "sm:flex");
   });
+
+  it("renders numbered edition stamps in captions and table cells, searches, and filters by edition", async () => {
+    const user = userEvent.setup();
+    const editionItems: ReleaseSummary[] = [
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 1,
+        release_id: 101,
+        title: "Tracked Numbered LP",
+        formats: [{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP", "Numbered"] }],
+        edition: {
+          release_id: 101,
+          edition_number: "1311",
+          edition_total: 2000,
+          edition_note: "Hand-stamped sleeve",
+          updated_at: "2026-12-26T00:00:00Z",
+        },
+      },
+      {
+        ...SAMPLE_ITEMS[1],
+        instance_id: 2,
+        release_id: 202,
+        title: "Unnumbered Copy LP",
+        formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP", "Numbered"] }],
+        edition: null,
+      },
+      {
+        ...SAMPLE_ITEMS[1],
+        instance_id: 3,
+        release_id: 303,
+        title: "Standard Pressing LP",
+        formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }],
+        edition: null,
+      },
+    ];
+
+    const { container } = render(
+      <CollectionPage
+        items={editionItems}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    // Sleeve frames stay clean — badge renders only inside shelf captions
+    expect(container.querySelector(".sleeve-frame [data-edition-badge]")).toBeNull();
+    expect(container.querySelector(".shelf-captions [data-edition-badge]")).toHaveTextContent(
+      "#1311 / 2000",
+    );
+
+    // Filter by edition options
+    const editionSelect = screen.getByLabelText("Filter by edition");
+    await user.selectOptions(editionSelect, "NUMBERED");
+    expect(screen.getByText("Tracked Numbered LP")).toBeInTheDocument();
+    expect(screen.getByText("Unnumbered Copy LP")).toBeInTheDocument();
+    expect(screen.queryByText("Standard Pressing LP")).not.toBeInTheDocument();
+
+    await user.selectOptions(editionSelect, "TRACKED");
+    expect(screen.getByText("Tracked Numbered LP")).toBeInTheDocument();
+    expect(screen.queryByText("Unnumbered Copy LP")).not.toBeInTheDocument();
+
+    await user.selectOptions(editionSelect, "NEEDS_NUMBER");
+    expect(screen.getByText("Unnumbered Copy LP")).toBeInTheDocument();
+    expect(screen.queryByText("Tracked Numbered LP")).not.toBeInTheDocument();
+    expect(screen.queryByText("Standard Pressing LP")).not.toBeInTheDocument();
+
+    // Reset filter and search by copy number & private note
+    await user.selectOptions(editionSelect, "ALL");
+    const search = screen.getByPlaceholderText(/Search title/i);
+    await user.type(search, "1311");
+    expect(screen.getByText("Tracked Numbered LP")).toBeInTheDocument();
+    expect(screen.queryByText("Unnumbered Copy LP")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "hand-stamped");
+    expect(screen.getByText("Tracked Numbered LP")).toBeInTheDocument();
+    expect(screen.queryByText("Standard Pressing LP")).not.toBeInTheDocument();
+
+    // Table view shows edition stamp in Format cell
+    await user.clear(search);
+    await user.click(screen.getByLabelText("Table view"));
+    const tableRow = screen.getByText("Tracked Numbered LP").closest("tr")!;
+    expect(tableRow.querySelector("[data-edition-badge]")).toHaveTextContent("#1311 / 2000");
+  });
 });

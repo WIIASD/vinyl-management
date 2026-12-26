@@ -162,3 +162,40 @@ export function extractCleanArtists(artists: string[] | null | undefined): strin
   }
   return out;
 }
+
+export interface EditionStampLike {
+  edition_number?: string | null;
+  edition_total?: number | null;
+}
+
+export function formatEditionStamp(
+  edition: EditionStampLike | null | undefined,
+  options?: { compact?: boolean },
+): string | null {
+  if (!edition) return null;
+  const num = String(edition.edition_number ?? "").trim();
+  const total =
+    typeof edition.edition_total === "number" &&
+    Number.isFinite(edition.edition_total) &&
+    edition.edition_total > 0
+      ? edition.edition_total
+      : null;
+  const compact = Boolean(options?.compact);
+  if (num && total !== null) {
+    return compact ? `#${num}/${total}` : `#${num} / ${total}`;
+  }
+  if (num) return `#${num}`;
+  if (total !== null) return compact ? `/${total}` : `Ltd. ${total}`;
+  return null;
+}
+
+export function isDiscogsNumberedFormat(formats: FormatInfo[] | null | undefined): boolean {
+  for (const fmt of formats || []) {
+    for (const desc of fmt.descriptions || []) {
+      if (String(desc).trim().toLowerCase() === "numbered") {
+        return true;
+      }
+    }
+  }
+  return false;
+}

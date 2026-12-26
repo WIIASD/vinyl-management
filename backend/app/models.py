@@ -3,9 +3,11 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_EDITION_PREFIX_RE = re.compile(r"^(?:(?:no|num)\.?\s*#?\s*|#\s*)", re.IGNORECASE)
+_ASCII_DIGITS_RE = re.compile(r"^[0-9]+$")
 
 ValueSource = Literal["marketplace", "history", "purchase", "raw"]
 PreorderStatus = Literal["pending", "shipped", "arrived"]
@@ -73,6 +75,88 @@ class PressingOverrideRecord(BaseModel):
 class PressingOverrideResponse(BaseModel):
     release_id: int
     override: PressingOverrideRecord | None = None
+
+
+class ReleaseEditionRecord(BaseModel):
+    release_id: int
+    edition_number: str | None = None
+    edition_total: int | None = None
+    edition_note: str | None = None
+    updated_at: str
+
+
+class ReleaseEditionInput(BaseModel):
+    edition_number: str | None = Field(default=None, max_length=32)
+    edition_total: int | None = Field(default=None, ge=1, le=1_000_000)
+    edition_note: str | None = Field(default=None, max_length=300)
+
+    @field_validator("edition_number")
+    @classmethod
+    def _validate_edition_number(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _EDITION_PREFIX_RE.sub("", value.strip()).strip()
+        if not cleaned:
+            return None
+        if "/" in cleaned:
+            raise ValueError("Enter copy number only and use Edition Size for the total run")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("Copy number contains invalid control characters")
+        if len(cleaned) > 24:
+            raise ValueError("Copy number must be 24 characters or fewer")
+        if _ASCII_DIGITS_RE.match(cleaned) and int(cleaned) < 1:
+            raise ValueError("Copy number must be at least 1")
+        return cleaned
+
+    @field_validator("edition_note")
+    @classmethod
+    def _validate_edition_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_edition_fields(self) -> ReleaseEditionInput:
+        if self.edition_number is None and self.edition_total is None:
+            raise ValueError("Enter a copy number or edition size")
+        if (
+            self.edition_number is not None
+            and _ASCII_DIGITS_RE.match(self.edition_number)
+            and self.edition_total is not None
+            and int(self.edition_number) > self.edition_total
+        ):
+            raise ValueError("Copy number cannot exceed edition size")
+        return self
+
+
+class ReleaseEditionResponse(BaseModel):
+    release_id: int
+    edition: ReleaseEditionRecord | None = None
+
+
+class EditionHint(BaseModel):
+    edition_number: str
+    edition_total: int | None = None
+    source: Literal["discogs_notes", "purchase_notes"]
+    matched_text: str
+
+
+class EditionBackfillCandidate(BaseModel):
+    release_id: int
+    title: str
+    edition_number: str
+    edition_total: int | None = None
+    source: Literal["discogs_notes", "purchase_notes"]
+    matched_text: str
+
+
+class EditionBackfillResponse(BaseModel):
+    dry_run: bool
+    scanned: int
+    matched: int
+    applied: int
+    candidates: list[EditionBackfillCandidate] = Field(default_factory=list)
 
 
 class CoverAuditInfo(BaseModel):
@@ -243,6 +327,7 @@ class ReleaseSummary(BaseModel):
     receipt_count: int = 0
     series: SeriesTag | None = None
     pressing_override: PressingOverrideRecord | None = None
+    edition: ReleaseEditionRecord | None = None
     valuation: ReleaseValuationModel
 
 
@@ -265,6 +350,7 @@ class ReleaseDetail(ReleaseSummary):
     cover_palette: CoverPaletteInfo | None = None
     external_listen_url: str | None = None
     external_listen_label: str | None = None
+    edition_hint: EditionHint | None = None
 
 
 class FolderInfo(BaseModel):

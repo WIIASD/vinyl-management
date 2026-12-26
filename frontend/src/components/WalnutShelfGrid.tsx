@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { formatPct, formatUsd } from "../lib/format";
+import { type EditionStampLike, formatEditionStamp, formatPct, formatUsd } from "../lib/format";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import type {
@@ -19,6 +19,7 @@ export interface WalnutShelfItem {
   thumb: string | null;
   formats: FormatInfo[];
   pressing_override?: PressingOverrideRecord | null;
+  edition?: EditionStampLike | null;
   purchase?: object | null;
   valuation?: ReleaseValuation;
 }
@@ -75,6 +76,8 @@ export function WalnutShelfGrid({
           <div className="shelf-captions">
             {row.map((item) => {
               const pressing = parseVinylPressing(item.formats);
+              const editionFull = formatEditionStamp(item.edition);
+              const editionCompact = formatEditionStamp(item.edition, { compact: true });
               const gainPct = item.valuation?.gain_pct ?? null;
               const hasGain =
                 captionMode === "full" &&
@@ -102,29 +105,52 @@ export function WalnutShelfGrid({
                       onSelect,
                     );
                   }}
-                  className="shelf-caption-btn w-full max-w-[198px] min-w-0 text-left transition hover:opacity-90"
+                  className="shelf-caption-btn w-full max-w-[198px] min-w-0 self-start text-left transition hover:opacity-90"
                 >
                   <div className="truncate font-serif text-[14.5px] font-medium leading-snug text-[#f2ece1] sm:text-[15.5px]">
                     {item.title}
                   </div>
                   {captionMode === "showcase" ? (
                     <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
-                      <span className="truncate">{pressing.shortPkg}</span>
-                      {item.year ? <span>{item.year}</span> : null}
+                      <span className="truncate">
+                        {pressing.shortPkg}
+                        {editionCompact ? (
+                          <span
+                            data-edition-badge
+                            title={`Numbered edition ${editionFull ?? editionCompact}`}
+                            className="text-[#d6a054]"
+                          >
+                            {" "}
+                            · {editionCompact}
+                          </span>
+                        ) : null}
+                      </span>
+                      {item.year ? <span className="shrink-0">{item.year}</span> : null}
                     </div>
                   ) : (
-                    <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
-                      <span className="truncate">
-                        {pressing.shortPkg} · {formatUsd(item.valuation?.fallback_value ?? 0)}
-                      </span>
-                      {hasGain ? (
-                        <span className={isUp ? "text-[#85c299]" : "text-[#d98276]"}>
-                          {formatPct(gainPct)}
+                    <>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
+                        <span className="truncate">
+                          {pressing.shortPkg} · {formatUsd(item.valuation?.fallback_value ?? 0)}
                         </span>
-                      ) : !item.purchase ? (
-                        <span className="text-[#d6a054]">No Cost</span>
+                        {hasGain ? (
+                          <span className={isUp ? "text-[#85c299]" : "text-[#d98276]"}>
+                            {formatPct(gainPct)}
+                          </span>
+                        ) : !item.purchase ? (
+                          <span className="text-[#d6a054]">No Cost</span>
+                        ) : null}
+                      </div>
+                      {editionFull ? (
+                        <div
+                          data-edition-badge
+                          title={`Numbered edition ${editionFull}`}
+                          className="mt-0.5 truncate font-mono text-[9px] tracking-[0.05em] text-[#d6a054] tabular-nums"
+                        >
+                          {editionFull}
+                        </div>
                       ) : null}
-                    </div>
+                    </>
                   )}
                 </button>
               );

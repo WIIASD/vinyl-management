@@ -23,7 +23,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { extractCleanArtists, extractFormatTags } from "../lib/format";
+import { extractCleanArtists, extractFormatTags, formatEditionStamp } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
 import {
   buildShowcaseShareUrl,
@@ -1941,18 +1941,29 @@ export function ShowcaseReleaseDetail({
                   {release.year ? <span className="opacity-70"> · {release.year}</span> : null}
                 </p>
 
-                {release.series && (
-                  <div className="pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onFilterSeries?.(release.series!.name)}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.3)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
-                    >
-                      <span>{release.series.name}</span>
-                      <span className="text-[var(--detail-accent)]">
-                        {mediaTypeLabel(release.series.media_type)}
+                {(release.series || formatEditionStamp(release.edition)) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {release.series && (
+                      <button
+                        type="button"
+                        onClick={() => onFilterSeries?.(release.series!.name)}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.3)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
+                      >
+                        <span>{release.series.name}</span>
+                        <span className="text-[var(--detail-accent)]">
+                          {mediaTypeLabel(release.series.media_type)}
+                        </span>
+                      </button>
+                    )}
+                    {formatEditionStamp(release.edition) && (
+                      <span
+                        data-testid="release-edition-badge"
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] tabular-nums"
+                      >
+                        <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
+                        <span>{formatEditionStamp(release.edition)}</span>
                       </span>
-                    </button>
+                    )}
                   </div>
                 )}
 

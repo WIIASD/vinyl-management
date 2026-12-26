@@ -15,6 +15,11 @@ export interface ShowcaseSeriesTag {
   media_type: SeriesMediaType;
 }
 
+export interface ShowcaseEditionInfo {
+  edition_number: string | null;
+  edition_total: number | null;
+}
+
 export interface ShowcaseRelease {
   release_id: number;
   title: string;
@@ -29,6 +34,7 @@ export interface ShowcaseRelease {
   cover_palette: CoverPaletteInfo | null;
   series: ShowcaseSeriesTag | null;
   pressing_override: PressingOverrideRecord | null;
+  edition?: ShowcaseEditionInfo | null;
   track_titles: string[];
   tracklist: TrackItem[];
   videos: VideoItem[];
