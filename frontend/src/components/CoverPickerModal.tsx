@@ -1,5 +1,6 @@
 import { Check, ExternalLink, Link2, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
@@ -83,10 +84,13 @@ export function CoverPickerModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, onClose]);
 
   if (!mounted || !displayRelease) return null;
@@ -152,15 +156,22 @@ export function CoverPickerModal({
   const currentCoverUrl = data?.current_cover_url ?? displayRelease.cover_image;
   const isOverridden = currentSource !== "discogs";
 
-  return (
+  const modalNode = (
     <div
+      data-testid="cover-picker-backdrop"
       aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className={`fixed inset-0 z-[52] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`drawer-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
+        role="dialog"
+        aria-modal="true"
+        aria-label="Upgrade Cover Art"
+        className={`drawer-panel flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
@@ -375,4 +386,6 @@ export function CoverPickerModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

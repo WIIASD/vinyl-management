@@ -139,6 +139,8 @@ describe("CoverPickerModal", () => {
     );
 
     expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    const backdrop = document.querySelector('[data-testid="cover-picker-backdrop"]') as HTMLElement;
+    expect(backdrop.parentElement).toBe(document.body);
     expect(screen.getByText("Laced")).toBeInTheDocument();
     expect(screen.getByText("96%")).toBeInTheDocument();
     const googleLink = screen.getByRole("link", { name: /Google Images/i });
@@ -215,5 +217,9 @@ describe("CoverPickerModal", () => {
       );
     });
     expect(onUpdated).toHaveBeenCalledTimes(4);
+
+    // Clicking backdrop closes modal
+    await user.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(5);
   });
 });

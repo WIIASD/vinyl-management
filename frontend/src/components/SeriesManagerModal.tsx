@@ -1,5 +1,6 @@
 import { Check, Layers, Pencil, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { extractCleanArtists, formatUsd } from "../lib/format";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
@@ -199,7 +200,7 @@ export function SeriesManagerModal({
   const primaryLabel =
     status && status.tagged_count === 0 ? "Auto-Tag Collection (AI)" : "Auto-Tag Untagged (AI)";
 
-  return (
+  const modalNode = (
     <div
       aria-hidden={exiting || undefined}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
@@ -216,7 +217,7 @@ export function SeriesManagerModal({
         role="dialog"
         aria-modal="true"
         aria-label="Manage Franchises"
-        className={`relative z-10 flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
+        className={`relative z-10 flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
@@ -581,4 +582,6 @@ export function SeriesManagerModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

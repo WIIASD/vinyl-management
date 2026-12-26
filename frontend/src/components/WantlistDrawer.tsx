@@ -1,5 +1,6 @@
 import { Bell, Check, ExternalLink, RefreshCw, Save, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { formatRelativeTime, formatUsd } from "../lib/format";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
@@ -163,7 +164,7 @@ export function WantlistDrawer({
 
   const historyUrl = `https://www.discogs.com/sell/history/${displayReleaseId}`;
 
-  return (
+  const drawerNode = (
     <div
       aria-hidden={exiting || undefined}
       className={`fixed inset-0 z-40 flex justify-end ${exiting ? "pointer-events-none" : ""}`}
@@ -476,4 +477,6 @@ export function WantlistDrawer({
       </aside>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;
 }

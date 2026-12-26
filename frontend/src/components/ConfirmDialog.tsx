@@ -1,5 +1,6 @@
 import { AlertTriangle, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 
 interface ConfirmDialogProps {
@@ -26,16 +27,35 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const { mounted, exiting } = useAnimatedMount(open, 150);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, busy, onCancel]);
+
   if (!mounted) return null;
 
-  return (
+  const modalNode = (
     <div
+      data-testid="confirm-dialog-backdrop"
       aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+      className={`fixed inset-0 z-[54] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         className={`w-full max-w-md rounded-[3px] border border-ink/[0.15] bg-surface p-6 shadow-[0_24px_60px_rgba(0,0,0,0.7)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
@@ -85,4 +105,6 @@ export function ConfirmDialog({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

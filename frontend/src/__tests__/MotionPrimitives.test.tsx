@@ -82,7 +82,7 @@ describe("MotionPrimitives", () => {
       dispatchEvent: vi.fn(),
     }));
 
-    const { container, rerender } = render(
+    const { rerender } = render(
       <ConfirmDialog
         open
         title="Delete record?"
@@ -92,6 +92,8 @@ describe("MotionPrimitives", () => {
       />,
     );
     expect(screen.getByText("Delete record?")).toBeInTheDocument();
+    const initialBackdrop = document.querySelector('[data-testid="confirm-dialog-backdrop"]');
+    expect(initialBackdrop?.parentElement).toBe(document.body);
 
     rerender(
       <ConfirmDialog
@@ -102,13 +104,15 @@ describe("MotionPrimitives", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(container.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
-    expect(container.firstElementChild?.className).toContain("modal-backdrop-exit");
+    const backdrop = document.querySelector('[data-testid="confirm-dialog-backdrop"]');
+    expect(backdrop?.parentElement).toBe(document.body);
+    expect(backdrop?.getAttribute("aria-hidden")).toBe("true");
+    expect(backdrop?.className).toContain("modal-backdrop-exit");
 
     act(() => {
       vi.advanceTimersByTime(160);
     });
-    expect(container.firstElementChild).toBeNull();
+    expect(document.querySelector('[data-testid="confirm-dialog-backdrop"]')).toBeNull();
   });
 
   it("Layout renders sliding active nav pill when tab button has non-zero offsetWidth", () => {

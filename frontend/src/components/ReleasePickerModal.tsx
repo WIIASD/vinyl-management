@@ -1,5 +1,6 @@
 import { Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import type { ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -37,17 +38,34 @@ export function ReleasePickerModal({
     return list.slice(0, 30);
   }, [query, releases]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onClose]);
+
   if (!mounted) return null;
 
-  return (
+  const modalNode = (
     <div
       aria-hidden={exiting || undefined}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`flex max-h-[80vh] w-full max-w-lg flex-col rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.7)] ${
+        role="dialog"
+        aria-modal="true"
+        className={`flex max-h-[80dvh] w-full max-w-lg flex-col rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.7)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
@@ -113,4 +131,6 @@ export function ReleasePickerModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

@@ -1,5 +1,6 @@
 import { Check, ImagePlus, RotateCcw, Search, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
@@ -169,15 +170,18 @@ export function CoverAuditModal({
     }
   };
 
-  return (
+  const modalNode = (
     <div
       aria-hidden={exiting || undefined}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !pickerItem) onClose();
+      }}
       className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
-        className={`drawer-panel flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
+        className={`drawer-panel flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
@@ -411,13 +415,18 @@ export function CoverAuditModal({
           )}
         </div>
       </div>
+    </div>
+  );
 
+  return (
+    <>
+      {typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode}
       <CoverPickerModal
         open={pickerItem !== null}
         release={pickerItem}
         onUpdated={onRefresh}
         onClose={() => setPickerItem(null)}
       />
-    </div>
+    </>
   );
 }
