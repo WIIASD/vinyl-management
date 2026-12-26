@@ -30,6 +30,7 @@ import {
 import { createPortal } from "react-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverPickerModal } from "../components/CoverPickerModal";
+import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
@@ -1963,29 +1964,7 @@ export function ReleaseDetailPage({
                     </button>
                   </div>
                 )}
-                {heroItem && (
-                  <>
-                    <a
-                      href={`https://www.discogs.com/release/${heroItem.release_id}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-                    >
-                      Discogs <ExternalLink className="h-3 w-3" />
-                    </a>
-                    <a
-                      href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label="Discogs Sales History"
-                      title="View Discogs sales history"
-                      className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-                    >
-                      <span className="hidden sm:inline">Sales </span>History{" "}
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </>
-                )}
+                {heroItem && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}
               </div>
             </div>
           </div>

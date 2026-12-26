@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WantlistPage } from "../pages/WantlistPage";
@@ -421,7 +421,7 @@ describe("WantlistPage", () => {
     assertLinks();
   });
 
-  it("renders Discogs release links in WantlistDrawer header and hero metadata", async () => {
+  it("collapses WantlistDrawer Discogs links into a header dropdown and removes duplicate hero links", async () => {
     const detail: WantlistDetail = { ...ITEMS[0], price_events: [], alerts: [] };
     vi.stubGlobal(
       "fetch",
@@ -448,54 +448,58 @@ describe("WantlistPage", () => {
     await user.click(screen.getByText("Grail Soundtrack", { selector: "h3" }));
     expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
 
-    const headerLink = screen.getByRole("link", { name: "View release on Discogs" });
-    expect(headerLink).toHaveAttribute("href", "https://www.discogs.com/release/101");
-    expect(headerLink).toHaveAttribute("target", "_blank");
-    expect(headerLink).toHaveAttribute("rel", "noopener noreferrer");
-    expect(headerLink).toHaveTextContent("#101");
+    expect(screen.getByText("#101")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View release on Discogs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Discogs$/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Checked /)).toBeInTheDocument();
 
-    const heroLink = screen.getByRole("link", { name: /^Discogs$/i });
-    expect(heroLink).toHaveAttribute("href", "https://www.discogs.com/release/101");
-    expect(heroLink).toHaveAttribute("target", "_blank");
-    expect(heroLink).toHaveAttribute("rel", "noopener noreferrer");
-  });
-
-  it("renders direct Discogs sales history links in WantlistDrawer hero metadata and Price Events header", async () => {
-    const detail: WantlistDetail = { ...ITEMS[0], price_events: [], alerts: [] };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input) === "/api/wantlist/101") {
-          return new Response(JSON.stringify(detail), { status: 200 });
-        }
-        return new Response("Not found", { status: 404 });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(
-      <WantlistPage
-        items={ITEMS}
-        alerts={[]}
-        monitorStatus={STATUS}
-        discogsConfigured
-        onRefresh={vi.fn()}
-        onRefreshAllPrices={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByText("Grail Soundtrack", { selector: "h3" }));
-    expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
-
-    const expectedHref = "https://www.discogs.com/sell/history/101";
+    const priceEventsSection = screen.getByText("Price Events").closest("section");
+    expect(priceEventsSection).not.toBeNull();
     const historyLinks = screen.getAllByRole("link", { name: /^Sales History$/i });
-    expect(historyLinks).toHaveLength(2);
-    for (const link of historyLinks) {
-      expect(link).toHaveAttribute("href", expectedHref);
-      expect(link).toHaveAttribute("target", "_blank");
-      expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    }
-    expect(screen.getByText("Price Events").closest("section")).toContainElement(historyLinks[1]);
+    expect(historyLinks).toHaveLength(1);
+    expect(priceEventsSection).toContainElement(historyLinks[0]);
+    expect(historyLinks[0]).toHaveAttribute("href", "https://www.discogs.com/sell/history/101");
+    expect(historyLinks[0]).toHaveAttribute("target", "_blank");
+    expect(historyLinks[0]).toHaveAttribute("rel", "noopener noreferrer");
+
+    const trigger = screen.getByRole("button", { name: "Discogs links" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("menu", { name: "Discogs links" });
+
+    const menuItems = within(menu).getAllByRole("menuitem");
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual([
+      "Buy Lowest",
+      "Release Page",
+      "Sales History",
+    ]);
+
+    const buyItem = within(menu).getByRole("menuitem", { name: "Buy Lowest" });
+    expect(buyItem).toHaveAttribute(
+      "href",
+      "https://www.discogs.com/sell/release/101?sort=price%2Casc&ev=rb",
+    );
+    expect(buyItem).toHaveAttribute("target", "_blank");
+    expect(buyItem).toHaveAttribute("rel", "noopener noreferrer");
+
+    const releaseItem = within(menu).getByRole("menuitem", { name: "Release Page" });
+    expect(releaseItem).toHaveAttribute("href", "https://www.discogs.com/release/101");
+    expect(releaseItem).toHaveAttribute("target", "_blank");
+    expect(releaseItem).toHaveAttribute("rel", "noopener noreferrer");
+
+    const historyItem = within(menu).getByRole("menuitem", { name: "Sales History" });
+    expect(historyItem).toHaveAttribute("href", "https://www.discogs.com/sell/history/101");
+    expect(historyItem).toHaveAttribute("target", "_blank");
+    expect(historyItem).toHaveAttribute("rel", "noopener noreferrer");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Discogs links" })).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(screen.getByText(/Watch & Alert Settings/i)).toBeInTheDocument();
   });
 
   it("collapses and expands mobile search inline while preserving and clearing query", async () => {

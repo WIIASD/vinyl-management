@@ -12,6 +12,7 @@ import {
 } from "../lib/wantlistHelpers";
 import type { WantlistPriority } from "../types";
 import { CoverArt } from "./CoverArt";
+import { DiscogsLinksMenu } from "./DiscogsLinksMenu";
 import { DrawerPriceChart } from "./DrawerPriceChart";
 
 interface WantlistDrawerProps {
@@ -160,8 +161,6 @@ export function WantlistDrawer({
     }
   };
 
-  const releaseUrl = `https://www.discogs.com/release/${displayReleaseId}`;
-  const buyUrl = `https://www.discogs.com/sell/release/${displayReleaseId}?sort=price%2Casc&ev=rb`;
   const historyUrl = `https://www.discogs.com/sell/history/${displayReleaseId}`;
 
   return (
@@ -182,17 +181,9 @@ export function WantlistDrawer({
       >
         <div className="flex items-center justify-between border-b border-ink/[0.12] bg-canvas-deep/55 px-5 py-3.5">
           <div className="flex items-center gap-2.5 text-xs text-muted">
-            <a
-              href={releaseUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="View release on Discogs"
-              title="View release on Discogs"
-              className="inline-flex items-center gap-1 font-mono text-[11px] uppercase tracking-[0.06em] text-muted transition hover:text-accent"
-            >
+            <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-muted">
               #{displayReleaseId}
-              <ExternalLink className="h-3 w-3" />
-            </a>
+            </span>
             {toast && (
               <span className="inline-flex items-center gap-1 rounded-[2px] border border-gain/35 bg-gain/10 px-2 py-0.5 font-mono text-[10px] font-medium text-gain">
                 <Check className="h-3 w-3" />
@@ -210,14 +201,11 @@ export function WantlistDrawer({
               <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
               Check Now
             </button>
-            <a
-              href={buyUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66]"
-            >
-              Buy Lowest <ExternalLink className="h-3 w-3" />
-            </a>
+            <DiscogsLinksMenu
+              releaseId={displayReleaseId}
+              variant="accent"
+              marketplaceFirst
+            />
             <button
               type="button"
               onClick={onClose}
@@ -280,24 +268,8 @@ export function WantlistDrawer({
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 font-mono text-[10px] text-dim">
-                    <span>Checked {formatRelativeTime(detail.price_updated_at)}</span>
-                    <a
-                      href={releaseUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:underline"
-                    >
-                      Discogs <ExternalLink className="h-3 w-3" />
-                    </a>
-                    <a
-                      href={historyUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:underline"
-                    >
-                      Sales History <ExternalLink className="h-3 w-3" />
-                    </a>
+                  <div className="pt-1 font-mono text-[10px] text-dim">
+                    Checked {formatRelativeTime(detail.price_updated_at)}
                   </div>
                 </div>
               </div>

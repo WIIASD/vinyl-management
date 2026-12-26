@@ -3119,7 +3119,7 @@ describe("ReleaseDetailPage", () => {
     }
   });
 
-  it("renders direct Discogs sales history links in top action bar and Market Price Trend header", async () => {
+  it("collapses top-right Discogs links into a dropdown while keeping Market Price Trend sales history direct", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -3130,6 +3130,8 @@ describe("ReleaseDetailPage", () => {
       }),
     );
 
+    const onBack = vi.fn();
+    const user = userEvent.setup();
     render(
       <ReleaseDetailPage
         releaseId={500}
@@ -3139,7 +3141,7 @@ describe("ReleaseDetailPage", () => {
         retailers={["HMV Japan"]}
         fxRates={{ USD: 1 }}
         discogsConfigured
-        onBack={vi.fn()}
+        onBack={onBack}
         onSelectRelease={vi.fn()}
         onChanged={vi.fn()}
       />,
@@ -3147,17 +3149,51 @@ describe("ReleaseDetailPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
 
-    const expectedHref = "https://www.discogs.com/sell/history/500";
-    const topBarLink = screen.getByRole("link", { name: "Discogs Sales History" });
-    expect(topBarLink).toHaveAttribute("href", expectedHref);
-    expect(topBarLink).toHaveAttribute("target", "_blank");
-    expect(topBarLink).toHaveAttribute("rel", "noopener noreferrer");
+    const trigger = screen.getByRole("button", { name: "Discogs links" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu", { name: "Discogs links" })).not.toBeInTheDocument();
 
     const trendSection = screen.getByText("Market Price Trend").closest("section");
     expect(trendSection).not.toBeNull();
     const trendLink = within(trendSection!).getByRole("link", { name: /^Sales History$/i });
-    expect(trendLink).toHaveAttribute("href", expectedHref);
+    expect(trendLink).toHaveAttribute("href", "https://www.discogs.com/sell/history/500");
     expect(trendLink).toHaveAttribute("target", "_blank");
     expect(trendLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("menu", { name: "Discogs links" });
+
+    const releaseItem = within(menu).getByRole("menuitem", { name: "Release Page" });
+    expect(releaseItem).toHaveAttribute("href", "https://www.discogs.com/release/500");
+    expect(releaseItem).toHaveAttribute("target", "_blank");
+    expect(releaseItem).toHaveAttribute("rel", "noopener noreferrer");
+
+    const historyItem = within(menu).getByRole("menuitem", { name: "Sales History" });
+    expect(historyItem).toHaveAttribute("href", "https://www.discogs.com/sell/history/500");
+    expect(historyItem).toHaveAttribute("target", "_blank");
+    expect(historyItem).toHaveAttribute("rel", "noopener noreferrer");
+
+    const marketItem = within(menu).getByRole("menuitem", { name: "Marketplace" });
+    expect(marketItem).toHaveAttribute(
+      "href",
+      "https://www.discogs.com/sell/release/500?sort=price%2Casc&ev=rb",
+    );
+    expect(marketItem).toHaveAttribute("target", "_blank");
+    expect(marketItem).toHaveAttribute("rel", "noopener noreferrer");
+
+    const menuItems = within(menu).getAllByRole("menuitem");
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual([
+      "Release Page",
+      "Sales History",
+      "Marketplace",
+    ]);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Discogs links" })).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(onBack).not.toHaveBeenCalled();
   });
 });
