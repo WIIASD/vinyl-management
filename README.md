@@ -235,3 +235,9 @@ backend/.venv/bin/python -m app.services.importer \
 - Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.
 - The **private dashboard** is designed for **LAN / VPN** access; use the **zero-API static showcase** (`SHOWCASE_EXPORT_DIR` + `:ro` static server) for public sharing so no database, secrets, or API endpoints are internet-facing.
 - See [DESIGN.md](DESIGN.md) for the Warm Analog Listening Room visual system, motion choreography, and showcase privacy boundary.
+
+---
+
+## License
+
+This project's source code is released under the [MIT License](LICENSE). Third-party album artwork, metadata, and audio previews fetched from external services remain the property of their respective rights holders.
