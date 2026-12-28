@@ -35,6 +35,10 @@ interface SettingsPageProps {
   onSettingsSaved: (next: AppSettings) => void;
   activeSubTab?: SettingsSubTab | null;
   onSelectSubTab?: (subTab: SettingsSubTab) => void;
+  sandboxEnabled?: boolean;
+  sandboxCount?: number;
+  onToggleSandbox?: (enabled: boolean) => void;
+  onOpenSandboxDrawer?: () => void;
 }
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -70,6 +74,10 @@ export function SettingsPage({
   onSettingsSaved,
   activeSubTab,
   onSelectSubTab,
+  sandboxEnabled = false,
+  sandboxCount = 0,
+  onToggleSandbox,
+  onOpenSandboxDrawer,
 }: SettingsPageProps) {
   const savedForm = useMemo(
     () => (syncStatus?.settings ? normalizeSettings(syncStatus.settings) : null),
@@ -675,6 +683,51 @@ export function SettingsPage({
                   <RefreshCw className={`h-3.5 w-3.5 ${exportingShowcase ? "animate-spin" : ""}`} />
                   {exportingShowcase ? "Exporting..." : "Rebuild Now"}
                 </button>
+              </div>
+            </section>
+          )}
+
+          {onToggleSandbox && (
+            <section
+              data-testid="settings-sandbox-section"
+              className="border-b border-ink/[0.12] pb-5 sm:pb-7"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="max-w-xl">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                      Developer Sandbox
+                    </h2>
+                    {sandboxEnabled && (
+                      <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054] tabular-nums">
+                        {sandboxCount} active
+                      </span>
+                    )}
+                  </div>
+                  <label className="mt-3 flex items-center gap-2.5 text-xs text-ink/90">
+                    <input
+                      type="checkbox"
+                      checked={sandboxEnabled}
+                      onChange={(e) => onToggleSandbox(e.target.checked)}
+                      className="accent-[#d6a054]"
+                    />
+                    Enable Developer Sandbox Mode
+                  </label>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                    Browser-only mock releases stored in localStorage with zero SQLite or backend
+                    writes. You can also launch it directly with{" "}
+                    <code className="font-mono text-[10.5px] text-ink/90">?dev=1</code>.
+                  </p>
+                </div>
+                {sandboxEnabled && onOpenSandboxDrawer && (
+                  <button
+                    type="button"
+                    onClick={onOpenSandboxDrawer}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[#d6a054] transition hover:bg-[#d6a054]/25"
+                  >
+                    Open Sandbox Drawer
+                  </button>
+                )}
               </div>
             </section>
           )}

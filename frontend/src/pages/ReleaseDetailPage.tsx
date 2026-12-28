@@ -238,6 +238,8 @@ interface ReleaseDetailPageProps {
   globalPreview?: GlobalTrackPreviewController;
   focusPlayingDiscSeq?: number;
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
+  sandboxDetail?: ReleaseDetail | null;
+  onRemoveSandboxItem?: (releaseId: number) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -280,7 +282,10 @@ export function ReleaseDetailPage({
   globalPreview,
   focusPlayingDiscSeq,
   onPlayingDiscFocusedChange,
+  sandboxDetail = null,
+  onRemoveSandboxItem,
 }: ReleaseDetailPageProps) {
+  const isSandbox = Boolean(sandboxDetail && sandboxDetail.release_id === releaseId);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [palette, setPalette] = useState<CoverPaletteInfo | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "manage">("overview");
@@ -886,6 +891,37 @@ export function ReleaseDetailPage({
       setPalette(null);
     }
 
+    if (isSandbox && sandboxDetail) {
+      setDetail(sandboxDetail);
+      setPalette(sandboxDetail.cover_palette ?? null);
+      setActiveTab("overview");
+      setPaidUsd(sandboxDetail.purchase ? String(sandboxDetail.purchase.price_usd) : "");
+      setRetailer(sandboxDetail.purchase?.retailer ?? "");
+      setPurchaseDate(sandboxDetail.purchase?.purchase_date ?? "");
+      setPurchaseNotes(sandboxDetail.purchase?.notes ?? "");
+      setPurchaseCurrency(sandboxDetail.purchase?.currency ?? "USD");
+      setOrigAmount(sandboxDetail.purchase?.original_amount ?? null);
+      setNoReceipt(Boolean(sandboxDetail.purchase?.no_receipt));
+      setRating(sandboxDetail.rating || 0);
+      setFolderId(sandboxDetail.folder_id || 1);
+      setMediaCond(sandboxDetail.media_condition ?? "");
+      setSleeveCond(sandboxDetail.sleeve_condition ?? "");
+      setNotesText(sandboxDetail.notes_text ?? "");
+      setSeriesDraftName(sandboxDetail.series?.name ?? "");
+      setSeriesDraftMedia(sandboxDetail.series?.media_type ?? "other");
+      setEditionNumberDraft(sandboxDetail.edition?.edition_number ?? "");
+      setEditionTotalDraft(
+        sandboxDetail.edition?.edition_total != null
+          ? String(sandboxDetail.edition.edition_total)
+          : "",
+      );
+      setEditionNoteDraft(sandboxDetail.edition?.edition_note ?? "");
+      setLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     api
       .getRelease(releaseId)
       .then((data) => {
@@ -940,7 +976,7 @@ export function ReleaseDetailPage({
     return () => {
       cancelled = true;
     };
-  }, [releaseId]);
+  }, [releaseId, isSandbox, sandboxDetail]);
 
   const prevSyncRunningRef = useRef(syncRunning);
   const needsDetailRefresh = Boolean(activeDetail && !activeDetail.details_fetched_at);
@@ -956,7 +992,7 @@ export function ReleaseDetailPage({
   useEffect(() => {
     const syncEnded = prevSyncRunningRef.current && !syncRunning;
     prevSyncRunningRef.current = syncRunning;
-    if (!needsDetailRefresh) return undefined;
+    if (isSandbox || !needsDetailRefresh) return undefined;
 
     let cancelled = false;
     let inFlight = false;
@@ -1001,7 +1037,7 @@ export function ReleaseDetailPage({
       cancelled = true;
       stopPolling();
     };
-  }, [releaseId, syncRunning, needsDetailRefresh, hasDetailTracks, summaryHasNewTracks]);
+  }, [releaseId, syncRunning, isSandbox, needsDetailRefresh, hasDetailTracks, summaryHasNewTracks]);
 
   useEffect(() => {
     if (isClosing) {
@@ -2378,6 +2414,14 @@ export function ReleaseDetailPage({
                 <span className="font-mono text-[10px] tracking-[0.06em] text-[rgba(246,241,232,0.48)]">
                   #{releaseId}
                 </span>
+                {isSandbox && (
+                  <span
+                    data-testid="sandbox-detail-badge"
+                    className="rounded-[2px] border border-[#d6a054]/55 bg-[#d6a054]/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] text-[#d6a054]"
+                  >
+                    Sandbox · Local Only
+                  </span>
+                )}
                 {toast && (
                   <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#85c299]/35 bg-[#85c299]/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#85c299]">
                     <Check className="h-3 w-3" />
@@ -2422,8 +2466,18 @@ export function ReleaseDetailPage({
                     </button>
                   </div>
                 )}
-                {heroItem && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}
-                {heroWebsite && (
+                {isSandbox && onRemoveSandboxItem && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveSandboxItem(releaseId)}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f0b4ab] transition hover:bg-[#d98276]/20"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove Mock
+                  </button>
+                )}
+                {heroItem && !isSandbox && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}
+                {heroWebsite && !isSandbox && (
                   <a
                     href={heroWebsite.url}
                     target="_blank"
@@ -2500,30 +2554,32 @@ export function ReleaseDetailPage({
                 className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
-                  <div
-                    aria-hidden={hideOverviewForFocus || undefined}
-                    className={`flex items-center gap-2 ${metaAnimClass}`}
-                  >
-                    <button
-                      type="button"
-                      disabled={!activeDetail}
-                      onClick={() => setCoverPickerOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                  {!isSandbox && (
+                    <div
+                      aria-hidden={hideOverviewForFocus || undefined}
+                      className={`flex items-center gap-2 ${metaAnimClass}`}
                     >
-                      <ImagePlus className="h-3 w-3" />
-                      Change Cover
-                    </button>
-                    {heroItem.cover_audit?.status === "flagged" && (
-                      <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
-                        Flag
-                      </span>
-                    )}
-                    {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
-                      <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
-                        HD
-                      </span>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        disabled={!activeDetail}
+                        onClick={() => setCoverPickerOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <ImagePlus className="h-3 w-3" />
+                        Change Cover
+                      </button>
+                      {heroItem.cover_audit?.status === "flagged" && (
+                        <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
+                          Flag
+                        </span>
+                      )}
+                      {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
+                        <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
+                          HD
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2756,17 +2812,19 @@ export function ReleaseDetailPage({
                       <ArrowLeft className="h-3 w-3" />
                       Full Album Overview
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        autoFocusDoneForReleaseRef.current = releaseId;
-                        setAutoFocusReleaseId(null);
-                        setActiveTab("manage");
-                      }}
-                      className="text-[var(--detail-accent)] hover:underline"
-                    >
-                      Manage &amp; Ledger →
-                    </button>
+                    {!isSandbox && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          autoFocusDoneForReleaseRef.current = releaseId;
+                          setAutoFocusReleaseId(null);
+                          setActiveTab("manage");
+                        }}
+                        className="text-[var(--detail-accent)] hover:underline"
+                      >
+                        Manage &amp; Ledger →
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -2905,21 +2963,23 @@ export function ReleaseDetailPage({
                           </span>
                         </span>
                       )}
-                      <button
-                        type="button"
-                        aria-label="Edit franchise"
-                        disabled={!activeDetail}
-                        onClick={() => {
-                          setSeriesDraftName(heroItem.series?.name ?? "");
-                          setSeriesDraftMedia(heroItem.series?.media_type ?? "other");
-                          setEditingSeries(true);
-                        }}
-                        className="rounded-[2px] border border-[rgba(246,241,232,0.16)] p-1 text-[rgba(246,241,232,0.65)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-40"
-                      >
-                        <Pencil className="h-3 w-3" />
-                      </button>
+                      {!isSandbox && (
+                        <button
+                          type="button"
+                          aria-label="Edit franchise"
+                          disabled={!activeDetail}
+                          onClick={() => {
+                            setSeriesDraftName(heroItem.series?.name ?? "");
+                            setSeriesDraftMedia(heroItem.series?.media_type ?? "other");
+                            setEditingSeries(true);
+                          }}
+                          className="rounded-[2px] border border-[rgba(246,241,232,0.16)] p-1 text-[rgba(246,241,232,0.65)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-40"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
-                  ) : (
+                  ) : !isSandbox ? (
                     <button
                       type="button"
                       disabled={!activeDetail}
@@ -2932,20 +2992,31 @@ export function ReleaseDetailPage({
                     >
                       + Add Franchise
                     </button>
-                  )}
+                  ) : null}
 
                   {formatEditionStamp(heroItem.edition) ? (
-                    <button
-                      type="button"
-                      data-testid="release-edition-badge"
-                      title="Edit numbered edition"
-                      onClick={jumpToEditionEditor}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] transition hover:border-[#d6a054] tabular-nums"
-                    >
-                      <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
-                      <span>{formatEditionStamp(heroItem.edition)}</span>
-                    </button>
-                  ) : activeDetail &&
+                    isSandbox ? (
+                      <span
+                        data-testid="release-edition-badge"
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] tabular-nums"
+                      >
+                        <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
+                        <span>{formatEditionStamp(heroItem.edition)}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="release-edition-badge"
+                        title="Edit numbered edition"
+                        onClick={jumpToEditionEditor}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] transition hover:border-[#d6a054] tabular-nums"
+                      >
+                        <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
+                        <span>{formatEditionStamp(heroItem.edition)}</span>
+                      </button>
+                    )
+                  ) : !isSandbox &&
+                    activeDetail &&
                     (isDiscogsNumberedFormat(heroItem.formats) || activeDetail.edition_hint) ? (
                     <button
                       type="button"
@@ -3047,32 +3118,34 @@ export function ReleaseDetailPage({
                   >
                     Overview
                   </button>
-                  <button
-                    ref={setDetailTabItemRef("manage")}
-                    type="button"
-                    onClick={() => {
-                      autoFocusDoneForReleaseRef.current = releaseId;
-                      setAutoFocusReleaseId(null);
-                      setActiveTab("manage");
-                    }}
-                    className={`relative z-10 inline-flex items-center gap-2 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
-                      activeTab === "manage"
-                        ? "text-[#f6f1e8]"
-                        : "text-[rgba(246,241,232,0.56)] hover:text-[rgba(246,241,232,0.9)]"
-                    }`}
-                  >
-                    <span>Manage &amp; Ledger</span>
-                    {receiptsCount > 0 ? (
-                      <span className="rounded-[2px] bg-[rgba(246,241,232,0.12)] px-1.5 py-px font-mono text-[9.5px] text-[#f6f1e8] tabular-nums">
-                        {receiptsCount}
-                      </span>
-                    ) : !heroItem.purchase ? (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#d6a054]"
-                        title="Purchase details missing"
-                      />
-                    ) : null}
-                  </button>
+                  {!isSandbox && (
+                    <button
+                      ref={setDetailTabItemRef("manage")}
+                      type="button"
+                      onClick={() => {
+                        autoFocusDoneForReleaseRef.current = releaseId;
+                        setAutoFocusReleaseId(null);
+                        setActiveTab("manage");
+                      }}
+                      className={`relative z-10 inline-flex items-center gap-2 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
+                        activeTab === "manage"
+                          ? "text-[#f6f1e8]"
+                          : "text-[rgba(246,241,232,0.56)] hover:text-[rgba(246,241,232,0.9)]"
+                      }`}
+                    >
+                      <span>Manage &amp; Ledger</span>
+                      {receiptsCount > 0 ? (
+                        <span className="rounded-[2px] bg-[rgba(246,241,232,0.12)] px-1.5 py-px font-mono text-[9.5px] text-[#f6f1e8] tabular-nums">
+                          {receiptsCount}
+                        </span>
+                      ) : !heroItem.purchase ? (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-[#d6a054]"
+                          title="Purchase details missing"
+                        />
+                      ) : null}
+                    </button>
+                  )}
                 </div>
 
                 {!activeDetail && loading && <div className="min-h-[240px]" aria-busy="true" />}
@@ -3147,14 +3220,16 @@ export function ReleaseDetailPage({
                           <span>
                             {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
                           </span>
-                          <a
-                            href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[var(--detail-accent)] transition hover:underline"
-                          >
-                            Sales History <ExternalLink className="h-3 w-3" />
-                          </a>
+                          {!isSandbox && (
+                            <a
+                              href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[var(--detail-accent)] transition hover:underline"
+                            >
+                              Sales History <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
                         </span>
                       </div>
                       {chartData.length >= 2 ? (
@@ -3183,17 +3258,19 @@ export function ReleaseDetailPage({
                         <span className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
                           Pressing &amp; Ownership
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            autoFocusDoneForReleaseRef.current = releaseId;
-                            setAutoFocusReleaseId(null);
-                            setActiveTab("manage");
-                          }}
-                          className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--detail-accent)] hover:underline"
-                        >
-                          Edit Ledger →
-                        </button>
+                        {!isSandbox && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              autoFocusDoneForReleaseRef.current = releaseId;
+                              setAutoFocusReleaseId(null);
+                              setActiveTab("manage");
+                            }}
+                            className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--detail-accent)] hover:underline"
+                          >
+                            Edit Ledger →
+                          </button>
+                        )}
                       </div>
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-xs">
                         <div>
@@ -3338,7 +3415,7 @@ export function ReleaseDetailPage({
                 )}
 
                 {/* MANAGE & LEDGER PANE */}
-                {activeDetail && activeTab === "manage" && (
+                {activeDetail && !isSandbox && activeTab === "manage" && (
                   <div key="manage" className={`mt-5 space-y-7 ${subTabAnimClass}`}>
                     <section>
                       <h2 className="mb-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">

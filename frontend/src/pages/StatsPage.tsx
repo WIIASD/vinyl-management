@@ -43,6 +43,7 @@ interface StatsPageProps {
   activeSubTab?: StatsSubTab;
   onSelectSubTab?: (sub: StatsSubTab) => void;
   overlayOpen?: boolean;
+  extraPalettes?: CoverPaletteMap;
 }
 
 type RangeKey = "30D" | "90D" | "6M" | "ALL";
@@ -153,6 +154,7 @@ export const StatsPage = memo(function StatsPage({
   activeSubTab,
   onSelectSubTab,
   overlayOpen = false,
+  extraPalettes,
 }: StatsPageProps) {
   const [internalSubTab, setInternalSubTab] = useState<StatsSubTab>("portfolio");
   const currentSubTab = activeSubTab ?? internalSubTab;
@@ -199,7 +201,10 @@ export const StatsPage = memo(function StatsPage({
         setPaletteStatus("ready");
         // Colors are only read from locally cached covers; fetch the rest once.
         const missing = items.some(
-          (item) => (item.cover_image || item.thumb) && !loaded[String(item.release_id)],
+          (item) =>
+            item.release_id > 0 &&
+            (item.cover_image || item.thumb) &&
+            !loaded[String(item.release_id)],
         );
         if (!missing) return;
         const warmed = await api.warmCoverPalettes();
@@ -221,6 +226,11 @@ export const StatsPage = memo(function StatsPage({
       onSelectRelease(releaseId);
     },
     [onPrepareTransition, onSelectRelease],
+  );
+
+  const mergedPalettes = useMemo(
+    () => (extraPalettes ? { ...palettes, ...extraPalettes } : palettes),
+    [palettes, extraPalettes],
   );
 
   const pressingItems = useMemo(
@@ -884,7 +894,7 @@ export const StatsPage = memo(function StatsPage({
             <>
               <ColorSpectrumLab
                 items={pressingItems}
-                palettes={palettes}
+                palettes={mergedPalettes}
                 paletteStatus={paletteStatus === "ready" || paletteStatus === "error" ? paletteStatus : "loading"}
                 onOpenRelease={handleOpenLabRelease}
                 formatCoverSrc={formatDnaCoverSrc}

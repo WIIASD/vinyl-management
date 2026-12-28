@@ -1,7 +1,8 @@
-import { ExternalLink, X } from "lucide-react";
+import { ExternalLink, Layers, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
+import { SandboxDrawer } from "./components/SandboxDrawer";
 import {
   FloatingVinylPuck,
   type PuckCorner,
@@ -9,6 +10,18 @@ import {
 } from "./components/FloatingVinylPuck";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
+import {
+  extractSandboxPalettes,
+  getActiveSandboxReleases,
+  hasDevUrlFlag,
+  mergeSandboxFacets,
+  resolveInitialSandboxState,
+  type SandboxPresetId,
+  type SandboxRelease,
+  type SandboxShelfMode,
+  type SandboxState,
+  saveSandboxState,
+} from "./lib/sandbox";
 import {
   getBrowserNotificationsEnabled,
   getLastNotifiedRestockId,
@@ -265,6 +278,44 @@ export function App() {
   const [returnTab, setReturnTab] = useState<"collection" | "stats" | "purchases">("collection");
   const [collectionViewState, setCollectionViewState] = useState<CollectionViewState>(
     initialCollectionViewState,
+  );
+  const [sandboxState, setSandboxState] = useState<SandboxState>(() => resolveInitialSandboxState());
+  const [sandboxDrawerOpen, setSandboxDrawerOpen] = useState<boolean>(() => {
+    if (!hasDevUrlFlag()) return false;
+    return getActiveSandboxReleases(resolveInitialSandboxState()).length === 0;
+  });
+  const devFlagPersistedRef = useRef(false);
+  useEffect(() => {
+    if (!devFlagPersistedRef.current && hasDevUrlFlag() && sandboxState.enabled) {
+      devFlagPersistedRef.current = true;
+      saveSandboxState(sandboxState);
+    }
+  }, [sandboxState]);
+
+  const updateSandboxState = useCallback((updater: (prev: SandboxState) => SandboxState) => {
+    setSandboxState((prev) => {
+      const next = updater(prev);
+      saveSandboxState(next);
+      return next;
+    });
+  }, []);
+
+  const sandboxReleases = useMemo(
+    () => getActiveSandboxReleases(sandboxState),
+    [sandboxState],
+  );
+  const effectiveItems = useMemo(() => {
+    if (!sandboxState.enabled) return items;
+    if (sandboxState.mode === "replace") return sandboxReleases;
+    return [...sandboxReleases, ...items];
+  }, [sandboxState.enabled, sandboxState.mode, sandboxReleases, items]);
+  const effectiveFacets = useMemo(
+    () => (sandboxState.enabled ? mergeSandboxFacets(facets, sandboxReleases) : facets),
+    [sandboxState.enabled, facets, sandboxReleases],
+  );
+  const sandboxPalettes = useMemo(
+    () => (sandboxState.enabled ? extractSandboxPalettes(sandboxReleases) : undefined),
+    [sandboxState.enabled, sandboxReleases],
   );
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
@@ -595,18 +646,131 @@ export function App() {
       } else {
         setOverlayState("open");
       }
-      setHashSilently(`#/release/${releaseId}`);
+      if (releaseId >= 0) {
+        setHashSilently(`#/release/${releaseId}`);
+      }
       setSelectedReleaseId(releaseId);
     },
     [setHashSilently],
   );
 
+  const selectedSandboxDetail = useMemo(
+    () =>
+      sandboxState.enabled && selectedReleaseId !== null && selectedReleaseId < 0
+        ? sandboxReleases.find((r) => r.release_id === selectedReleaseId) ?? null
+        : null,
+    [sandboxState.enabled, selectedReleaseId, sandboxReleases],
+  );
+
   const selectedSummary = useMemo(
     () =>
       selectedReleaseId !== null
-        ? items.find((i) => i.release_id === selectedReleaseId) ?? null
+        ? effectiveItems.find((i) => i.release_id === selectedReleaseId) ?? null
         : null,
-    [items, selectedReleaseId],
+    [effectiveItems, selectedReleaseId],
+  );
+
+  const closeSandboxOverlayIfOpen = useCallback(() => {
+    if (selectedReleaseIdRef.current !== null && selectedReleaseIdRef.current < 0) {
+      setDiscFocused(false);
+      setSelectedReleaseId(null);
+      setOverlayState("closed");
+      setTransitionOrigin(null);
+    }
+  }, []);
+
+  const handleToggleSandbox = useCallback(
+    (enabled: boolean) => {
+      updateSandboxState((prev) => ({ ...prev, enabled }));
+      if (!enabled) {
+        setSandboxDrawerOpen(false);
+        closeSandboxOverlayIfOpen();
+        setCollectionViewState((prev) =>
+          prev.mediumFilter.length > 0 ? { ...prev, mediumFilter: [] } : prev,
+        );
+      }
+    },
+    [updateSandboxState, closeSandboxOverlayIfOpen],
+  );
+
+  const handleSandboxModeChange = useCallback(
+    (mode: SandboxShelfMode) => {
+      updateSandboxState((prev) => ({ ...prev, mode }));
+    },
+    [updateSandboxState],
+  );
+
+  const handleToggleSandboxPreset = useCallback(
+    (presetId: SandboxPresetId) => {
+      updateSandboxState((prev) => {
+        const exists = prev.activePresets.includes(presetId);
+        return {
+          ...prev,
+          activePresets: exists
+            ? prev.activePresets.filter((p) => p !== presetId)
+            : [...prev.activePresets, presetId],
+        };
+      });
+    },
+    [updateSandboxState],
+  );
+
+  const handleAddSandboxItem = useCallback(
+    (item: SandboxRelease) => {
+      updateSandboxState((prev) => ({
+        ...prev,
+        enabled: true,
+        customItems: [item, ...prev.customItems],
+        nextId: Math.min(prev.nextId, item.release_id) - 1,
+      }));
+    },
+    [updateSandboxState],
+  );
+
+  const handleRemoveSandboxItem = useCallback(
+    (releaseId: number) => {
+      const target = sandboxReleases.find((r) => r.release_id === releaseId);
+      if (target?.sandbox_source === "preset" && target.sandbox_preset) {
+        const presetId = target.sandbox_preset;
+        updateSandboxState((prev) => ({
+          ...prev,
+          activePresets: prev.activePresets.filter((p) => p !== presetId),
+        }));
+      } else {
+        updateSandboxState((prev) => ({
+          ...prev,
+          customItems: prev.customItems.filter((item) => item.release_id !== releaseId),
+        }));
+      }
+      if (selectedReleaseIdRef.current === releaseId) {
+        finishCloseRelease();
+      }
+    },
+    [sandboxReleases, updateSandboxState, finishCloseRelease],
+  );
+
+  const handleResetSandbox = useCallback(() => {
+    updateSandboxState(() => ({
+      enabled: true,
+      mode: "append",
+      activePresets: [],
+      customItems: [],
+      nextId: -1001,
+    }));
+    closeSandboxOverlayIfOpen();
+    setCollectionViewState((prev) =>
+      prev.mediumFilter.length > 0 ? { ...prev, mediumFilter: [] } : prev,
+    );
+  }, [updateSandboxState, closeSandboxOverlayIfOpen]);
+
+  const handleOpenSandboxItem = useCallback(
+    (releaseId: number) => {
+      if (typeof window !== "undefined" && window.innerWidth < 640) {
+        setSandboxDrawerOpen(false);
+      }
+      openRelease(releaseId, "collection");
+    },
+    [openRelease],
   );
 
   const handleOpenInbox = useCallback(
@@ -997,11 +1161,14 @@ export function App() {
   );
 
   const collectionSummary = useMemo(() => {
+    if (sandboxState.enabled && sandboxState.mode === "replace") {
+      return `${effectiveItems.length} Sandbox Releases`;
+    }
     if (!stats && items.length === 0) return null;
     const count = stats?.total_records ?? items.length;
     const val = stats ? formatUsd(stats.fallback_value_usd) : null;
     return val ? `${count} Releases · ${val}` : `${count} Releases`;
-  }, [stats, items.length]);
+  }, [sandboxState.enabled, sandboxState.mode, effectiveItems.length, stats, items.length]);
 
   if (!authChecked) {
     return (
@@ -1102,8 +1269,55 @@ export function App() {
         globalPreview={globalPreview}
         focusPlayingDiscSeq={focusPlayingDiscSeq}
         onPlayingDiscFocusedChange={setPlayingDiscFocused}
+        sandboxDetail={selectedSandboxDetail}
+        onRemoveSandboxItem={handleRemoveSandboxItem}
       />
     ) : null;
+
+  const sandboxBanner = sandboxState.enabled ? (
+    <div
+      data-testid="sandbox-top-banner"
+      className="border-b border-[#d6a054]/40 bg-[#231a11] px-4 py-1.5 sm:px-9"
+    >
+      <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.07em]">
+        <div className="flex min-w-0 items-center gap-2 text-[#f2ece1]">
+          <span className="rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#161310]">
+            Sandbox
+          </span>
+          <span className="truncate text-[#e6c999]">
+            {sandboxState.mode === "replace" ? "Sandbox only" : "Appended to shelf"}
+          </span>
+          <span className="text-[#a39686] tabular-nums">· {sandboxReleases.length} mock</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSandboxDrawerOpen(true)}
+            className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2 py-0.5 text-[9.5px] font-semibold text-[#d6a054] transition hover:bg-[#d6a054]/25"
+          >
+            <Layers className="h-3 w-3" />
+            Sandbox Drawer
+          </button>
+          <button
+            type="button"
+            onClick={handleResetSandbox}
+            className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+          >
+            <RotateCcw className="h-2.5 w-2.5" />
+            Reset
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleSandbox(false)}
+            className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d98276]/60 hover:text-[#f0b4ab]"
+          >
+            <X className="h-2.5 w-2.5" />
+            Exit
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -1115,7 +1329,13 @@ export function App() {
       wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
       collectionSummary={collectionSummary}
-      collectionGainPct={stats ? stats.traded_gain_pct : null}
+      collectionGainPct={
+        sandboxState.enabled && sandboxState.mode === "replace"
+          ? null
+          : stats
+            ? stats.traded_gain_pct
+            : null
+      }
       onQuickSync={handleQuickSync}
       scrollContainerRef={scrollContainerRef}
       overlay={releaseOverlay}
@@ -1127,6 +1347,7 @@ export function App() {
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}
       readOnly={Boolean(authStatus?.read_only)}
+      topBanner={sandboxBanner}
     >
       {error && (
         <div className="mb-4 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-4 py-3 text-xs text-[#f2ece1]">
@@ -1138,8 +1359,8 @@ export function App() {
         <div key={activeTab} ref={pageBodyRef} className={pageAnimClass}>
           {activeTab === "collection" && (
             <CollectionPage
-              items={items}
-              facets={facets}
+              items={effectiveItems}
+              facets={effectiveFacets}
               artistSortNames={artistSortNames}
               stats={stats}
               inboxCount={inbox.length}
@@ -1161,7 +1382,7 @@ export function App() {
 
           {activeTab === "stats" && (
             <StatsPage
-              items={items}
+              items={effectiveItems}
               stats={stats}
               loading={loading}
               onSelectRelease={handleSelectStatsRelease}
@@ -1170,6 +1391,7 @@ export function App() {
               activeSubTab={statsSubTab}
               onSelectSubTab={navigateStatsSubTab}
               overlayOpen={overlayState === "open"}
+              extraPalettes={sandboxPalettes}
             />
           )}
 
@@ -1212,11 +1434,30 @@ export function App() {
               onSettingsSaved={handleSettingsSaved}
               activeSubTab={settingsSubTab}
               onSelectSubTab={navigateSettingsSubTab}
+              sandboxEnabled={sandboxState.enabled}
+              sandboxCount={sandboxReleases.length}
+              onToggleSandbox={handleToggleSandbox}
+              onOpenSandboxDrawer={() => setSandboxDrawerOpen(true)}
             />
           )}
         </div>
       </div>
     </Layout>
+    {sandboxState.enabled && sandboxDrawerOpen && (
+      <SandboxDrawer
+        open={sandboxDrawerOpen}
+        state={sandboxState}
+        activeItems={sandboxReleases}
+        realItems={items}
+        onClose={() => setSandboxDrawerOpen(false)}
+        onModeChange={handleSandboxModeChange}
+        onTogglePreset={handleToggleSandboxPreset}
+        onAddItem={handleAddSandboxItem}
+        onRemoveItem={handleRemoveSandboxItem}
+        onReset={handleResetSandbox}
+        onOpenItem={handleOpenSandboxItem}
+      />
+    )}
     <FloatingVinylPuck
       open={showFloatingVinylPuck}
       meta={globalPreview.meta}
