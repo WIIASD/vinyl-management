@@ -949,6 +949,7 @@ export function App() {
         seriesOptions={facets.series ?? []}
         fxRates={syncStatus?.settings.fx_rates ?? DEFAULT_FX_RATES}
         discogsConfigured={syncStatus?.discogs_configured ?? false}
+        syncRunning={Boolean(syncStatus?.progress.running)}
         onBack={requestCloseRelease}
         onDiscFocusChange={setDiscFocused}
         onSelectRelease={handleSelectDetailRelease}

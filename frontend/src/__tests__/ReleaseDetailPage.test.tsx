@@ -119,6 +119,88 @@ describe("ReleaseDetailPage", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/covers/500/palette", expect.anything());
   });
 
+  it("fills in a record opened during the first sync once its details are saved", async () => {
+    vi.useFakeTimers();
+    try {
+      let detailsSaved = false;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/collection/500") {
+          const body = detailsSaved
+            ? DETAIL
+            : { ...DETAIL, tracklist: [], track_titles: [], details_fetched_at: null };
+          return new Response(JSON.stringify(body), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const props = {
+        releaseId: 500,
+        backLabel: "Collection",
+        folders: [{ folder_id: 1, name: "Uncategorized", count: 1 }],
+        fields: [],
+        retailers: [],
+        fxRates: { USD: 1 },
+        discogsConfigured: true,
+        onBack: vi.fn(),
+        onSelectRelease: vi.fn(),
+        onChanged: vi.fn(),
+      };
+      const releaseReads = () =>
+        fetchMock.mock.calls.filter(([url]) => String(url) === "/api/collection/500").length;
+
+      const { rerender } = render(<ReleaseDetailPage {...props} syncRunning />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(screen.getByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+      expect(screen.queryByText("Undine")).toBeNull();
+
+      detailsSaved = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.getByText("Undine")).toBeInTheDocument();
+
+      const readsAfterFill = releaseReads();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      rerender(<ReleaseDetailPage {...props} syncRunning={false} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(releaseReads()).toBe(readsAfterFill);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-reads a record still missing details when the sync finishes", async () => {
+    let detailsSaved = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/collection/500") {
+        const body = detailsSaved
+          ? DETAIL
+          : { ...DETAIL, tracklist: [], track_titles: [], details_fetched_at: null };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const props = {
+      releaseId: 500,
+      backLabel: "Collection",
+      folders: [{ folder_id: 1, name: "Uncategorized", count: 1 }],
+      fields: [],
+      retailers: [],
+      fxRates: { USD: 1 },
+      discogsConfigured: true,
+      onBack: vi.fn(),
+      onSelectRelease: vi.fn(),
+      onChanged: vi.fn(),
+    };
+
+    const { rerender } = render(<ReleaseDetailPage {...props} syncRunning />);
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    expect(screen.queryByText("Undine")).toBeNull();
+
+    detailsSaved = true;
+    rerender(<ReleaseDetailPage {...props} syncRunning={false} />);
+    expect(await screen.findByText("Undine")).toBeInTheDocument();
+  });
+
   it("submits purchase and Discogs updates from the Manage & Ledger tab", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

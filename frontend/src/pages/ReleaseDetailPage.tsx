@@ -220,6 +220,7 @@ interface ReleaseDetailPageProps {
   seriesOptions?: string[];
   fxRates: Record<string, number>;
   discogsConfigured: boolean;
+  syncRunning?: boolean;
   onBack: () => void;
   onDiscFocusChange?: (focused: boolean) => void;
   isClosing?: boolean;
@@ -260,6 +261,7 @@ export function ReleaseDetailPage({
   seriesOptions = [],
   fxRates,
   discogsConfigured,
+  syncRunning = false,
   onBack,
   onDiscFocusChange,
   isClosing = false,
@@ -919,6 +921,42 @@ export function ReleaseDetailPage({
       cancelled = true;
     };
   }, [releaseId]);
+
+  // A record opened during the first Discogs import only has overview data. Re-read it
+  // while the sync runs (and once when it finishes) so its tracklist fills in.
+  const detailsPending =
+    detail !== null &&
+    detail.release_id === releaseId &&
+    !detail.details_fetched_at &&
+    !detail.tracklist?.length;
+  const wasSyncRunningRef = useRef(syncRunning);
+  useEffect(() => {
+    const syncJustFinished = wasSyncRunningRef.current && !syncRunning;
+    wasSyncRunningRef.current = syncRunning;
+    if (!detailsPending || !(syncRunning || syncJustFinished)) return;
+    let cancelled = false;
+    const refresh = () => {
+      api
+        .getRelease(releaseId)
+        .then((data) => {
+          if (!cancelled && (data.details_fetched_at || data.tracklist?.length)) setDetail(data);
+        })
+        .catch(() => {
+          // Try again on the next tick or when the sync finishes.
+        });
+    };
+    if (!syncRunning) {
+      refresh();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setInterval(refresh, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [detailsPending, syncRunning, releaseId]);
 
   useEffect(() => {
     if (isClosing) {

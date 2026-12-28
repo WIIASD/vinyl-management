@@ -537,7 +537,8 @@ async function runConfigured(cdp, opts, jsErrors, screenshots) {
     25000,
     async (res) => {
       const payload = await res.json();
-      return payload.total_records === opts.expectedRecords;
+      // The first export is published from the collection overview; wait for the one with details.
+      return payload.total_records === opts.expectedRecords && payload.pending_details !== true;
     },
   );
 
