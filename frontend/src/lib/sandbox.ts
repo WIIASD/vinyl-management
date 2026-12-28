@@ -12,6 +12,7 @@ import type {
   VinylFinishType,
 } from "../types";
 import { extractCleanArtists, extractFormatTags, extractMediaTypes } from "./format";
+import { resolveVinylPressing } from "./vinylPressing";
 
 export const SANDBOX_STORAGE_KEY = "vinyl-archive:dev-sandbox:v1";
 
@@ -55,7 +56,7 @@ export type SandboxCoverStyle =
   | "none";
 
 export interface SandboxRelease extends ReleaseDetail {
-  sandbox_source: "preset" | "custom" | "clone";
+  sandbox_source: "preset" | "custom" | "clone" | "discogs";
   sandbox_preset?: SandboxPresetId;
   sandbox_label?: string;
 }
@@ -1173,84 +1174,240 @@ export function createCustomSandboxRelease(
   });
 }
 
-function adaptTracklistForClone(tracklist: TrackItem[], targetFormat: SandboxCloneFormat): TrackItem[] {
+const DISCOGS_RELEASE_URL_RE =
+  /^(?:https?:\/\/)?(?:www\.)?discogs\.com\/(?:[a-z]{2}\/)?(?:sell\/)?release\/(\d+)(?:[-/?#].*)?$/i;
+const DISCOGS_MASTER_URL_RE =
+  /^(?:https?:\/\/)?(?:www\.)?discogs\.com\/(?:[a-z]{2}\/)?master\/(\d+)(?:[-/?#].*)?$/i;
+const DISCOGS_BARE_RELEASE_RE = /^(?:\[r(\d+)\]|r(\d+)|(\d+))$/i;
+const DISCOGS_BARE_MASTER_RE = /^(?:\[m(\d+)\]|m(\d+))$/i;
+
+export function parseDiscogsRefHint(
+  raw: string,
+): { kind: "release" | "master"; id: number } | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const patterns: Array<["release" | "master", RegExp]> = [
+    ["release", DISCOGS_RELEASE_URL_RE],
+    ["master", DISCOGS_MASTER_URL_RE],
+    ["release", DISCOGS_BARE_RELEASE_RE],
+    ["master", DISCOGS_BARE_MASTER_RE],
+  ];
+  for (const [kind, re] of patterns) {
+    const match = text.match(re);
+    if (!match) continue;
+    const digits = match.slice(1).find(Boolean);
+    if (!digits) return null;
+    const id = Number.parseInt(digits, 10);
+    return Number.isSafeInteger(id) && id > 0 ? { kind, id } : null;
+  }
+  return null;
+}
+
+export function importDiscogsReleaseToSandbox(
+  detail: ReleaseDetail,
+  id: number,
+): SandboxRelease {
+  const safeId = id < 0 ? Math.trunc(id) : -Math.max(1001, Math.abs(Math.trunc(id)));
+  const now = new Date().toISOString();
+  const fallbackPrice =
+    typeof detail.lowest_price === "number" && detail.lowest_price > 0
+      ? round2(detail.lowest_price)
+      : 20;
+
+  return {
+    ...detail,
+    instance_id: safeId,
+    release_id: safeId,
+    formats: (detail.formats ?? []).map((f) => ({
+      ...f,
+      descriptions: [...(f.descriptions ?? [])],
+    })),
+    tracklist: (detail.tracklist ?? []).map((t) => ({ ...t })),
+    track_titles: [...(detail.track_titles ?? [])],
+    pressing_override: null,
+    receipts: [],
+    receipt_count: 0,
+    date_added: now,
+    purchase: detail.purchase
+      ? { ...detail.purchase, release_id: safeId }
+      : {
+          release_id: safeId,
+          price_usd: fallbackPrice,
+          retailer: "Discogs Sandbox",
+          purchase_date: now.slice(0, 10),
+          currency: "USD",
+          original_amount: fallbackPrice,
+          notes: `Imported from Discogs release #${detail.release_id}`,
+          no_receipt: true,
+          created_at: now,
+          updated_at: now,
+        },
+    edition: detail.edition ? { ...detail.edition, release_id: safeId } : null,
+    series: detail.series ? { ...detail.series } : null,
+    cover_palette: detail.cover_palette ? { ...detail.cover_palette } : null,
+    sandbox_source: "discogs",
+    sandbox_label: `Discogs #${detail.release_id}`,
+  };
+}
+
+export function getCloneSourceDiscCount(
+  sourceDetail: Pick<ReleaseDetail, "formats" | "pressing_override">,
+): number {
+  return Math.min(
+    8,
+    Math.max(
+      1,
+      resolveVinylPressing(sourceDetail.formats ?? [], sourceDetail.pressing_override ?? null)
+        .discCount,
+    ),
+  );
+}
+
+function extractVinylSideLetter(position: string | undefined): string | null {
+  const pos = (position || "").trim().toUpperCase();
+  const prefixed = pos.match(/^(?:LP|EP|VINYL)\s*\d*\s*[-–.:]\s*([A-P])\d*/);
+  if (prefixed) return prefixed[1];
+  const plain = pos.match(/^([A-P])\d*/);
+  return plain ? plain[1] : null;
+}
+
+function distributeEvenly<T>(items: T[], bucketCount: number): Array<{ bucketIdx: number; itemIdx: number; item: T }> {
+  const total = items.length;
+  const buckets = Math.max(1, bucketCount);
+  if (total === 0) return [];
+  const base = Math.floor(total / buckets);
+  const rem = total % buckets;
+  const result: Array<{ bucketIdx: number; itemIdx: number; item: T }> = [];
+  let cursor = 0;
+  for (let b = 0; b < buckets; b++) {
+    const size = base + (b < rem ? 1 : 0);
+    for (let i = 0; i < size && cursor < total; i++) {
+      result.push({ bucketIdx: b, itemIdx: i, item: items[cursor] });
+      cursor += 1;
+    }
+  }
+  return result;
+}
+
+function adaptTracklistForClone(
+  tracklist: TrackItem[],
+  targetFormat: SandboxCloneFormat,
+  targetDiscCount: number,
+): TrackItem[] {
   const realTracks = (tracklist ?? []).filter((t) => t.type !== "heading");
+  const discs = Math.min(8, Math.max(1, Math.trunc(targetDiscCount || 1)));
   const cloneMeta = (t: TrackItem, position: string): TrackItem => ({
     ...t,
     position,
   });
 
-  if (
-    targetFormat === "cd_jewel" ||
-    targetFormat === "cd_digipak" ||
-    targetFormat === "digital" ||
-    targetFormat === "dvd" ||
-    targetFormat === "bluray"
-  ) {
+  if (targetFormat === "digital") {
     return realTracks.map((t, idx) => cloneMeta(t, String(idx + 1)));
   }
 
-  if (targetFormat === "cd_2x") {
-    const split = Math.max(1, Math.ceil(realTracks.length / 2));
-    return realTracks.map((t, idx) => {
-      const disc = idx < split ? 1 : 2;
-      const num = idx < split ? idx + 1 : idx - split + 1;
-      return cloneMeta(t, `${disc}-${num}`);
-    });
+  const sideLetters = realTracks.map((t) => extractVinylSideLetter(t.position));
+  const allHaveSides = realTracks.length > 0 && sideLetters.every((l): l is string => l !== null);
+  const letterDiscNumbers = allHaveSides
+    ? sideLetters.map((l) => Math.floor((l.charCodeAt(0) - 65) / 2) + 1)
+    : [];
+  const maxLetterDisc = letterDiscNumbers.length > 0 ? Math.max(...letterDiscNumbers) : 0;
+
+  if (
+    targetFormat === "cd_jewel" ||
+    targetFormat === "cd_digipak" ||
+    targetFormat === "cd_2x" ||
+    targetFormat === "dvd" ||
+    targetFormat === "bluray"
+  ) {
+    if (discs === 1) {
+      return realTracks.map((t, idx) => cloneMeta(t, String(idx + 1)));
+    }
+    if (allHaveSides && maxLetterDisc === discs) {
+      const counters = new Map<number, number>();
+      return realTracks.map((t, idx) => {
+        const discNum = letterDiscNumbers[idx];
+        const trackNum = (counters.get(discNum) ?? 0) + 1;
+        counters.set(discNum, trackNum);
+        return cloneMeta(t, `${discNum}-${trackNum}`);
+      });
+    }
+    return distributeEvenly(realTracks, discs).map(({ bucketIdx, itemIdx, item }) =>
+      cloneMeta(item, `${bucketIdx + 1}-${itemIdx + 1}`),
+    );
   }
 
   if (targetFormat === "vinyl_7") {
-    const subset = realTracks.slice(0, 4);
-    if (subset.length === 1) return [cloneMeta(subset[0], "A1")];
-    if (subset.length === 2) return [cloneMeta(subset[0], "A1"), cloneMeta(subset[1], "B1")];
-    if (subset.length === 3) {
-      return [
-        cloneMeta(subset[0], "A1"),
-        cloneMeta(subset[1], "A2"),
-        cloneMeta(subset[2], "B1"),
-      ];
+    if (discs === 1) {
+      const subset = realTracks.slice(0, 4);
+      if (subset.length === 1) return [cloneMeta(subset[0], "A1")];
+      if (subset.length === 2) return [cloneMeta(subset[0], "A1"), cloneMeta(subset[1], "B1")];
+      if (subset.length === 3) {
+        return [
+          cloneMeta(subset[0], "A1"),
+          cloneMeta(subset[1], "A2"),
+          cloneMeta(subset[2], "B1"),
+        ];
+      }
+      return subset.map((t, idx) => cloneMeta(t, idx < 2 ? `A${idx + 1}` : `B${idx - 1}`));
     }
-    return subset.map((t, idx) => cloneMeta(t, idx < 2 ? `A${idx + 1}` : `B${idx - 1}`));
+    const sideCount = Math.min(16, discs * 2);
+    return distributeEvenly(realTracks, sideCount).map(({ bucketIdx, itemIdx, item }) =>
+      cloneMeta(item, `${String.fromCharCode(65 + bucketIdx)}${itemIdx + 1}`),
+    );
   }
 
-  // cassette or vinyl_10: keep A/B side letters when already present, else split half A / half B
-  const hasSideLetters =
-    realTracks.length > 0 && realTracks.every((t) => /^[A-P]\d*/i.test((t.position || "").trim()));
-  if (hasSideLetters) {
+  // cassette or vinyl_10: keep side letters when disc count matches, else distribute evenly across 2 sides per disc
+  if (allHaveSides && maxLetterDisc === discs) {
     return realTracks.map((t) => ({ ...t }));
   }
-  const split = Math.max(1, Math.ceil(realTracks.length / 2));
-  return realTracks.map((t, idx) => {
-    const side = idx < split ? "A" : "B";
-    const num = idx < split ? idx + 1 : idx - split + 1;
-    return cloneMeta(t, `${side}${num}`);
-  });
+  const sideCount = Math.min(16, discs * 2);
+  return distributeEvenly(realTracks, sideCount).map(({ bucketIdx, itemIdx, item }) =>
+    cloneMeta(item, `${String.fromCharCode(65 + bucketIdx)}${itemIdx + 1}`),
+  );
 }
 
-function buildCloneFormats(targetFormat: SandboxCloneFormat): { formats: FormatInfo[]; label: string; isVinyl: boolean } {
+function buildCloneFormats(
+  targetFormat: SandboxCloneFormat,
+  targetDiscCount: number,
+  sourceHadBoxSet: boolean,
+): { formats: FormatInfo[]; label: string; isVinyl: boolean } {
+  const discs = Math.min(8, Math.max(1, Math.trunc(targetDiscCount || 1)));
+  const qty = String(discs);
+  const prefix = discs > 1 ? `${discs}×` : "";
+  const maybeBox = discs >= 4 || sourceHadBoxSet ? ["Box Set"] : [];
+
   switch (targetFormat) {
     case "cd_jewel":
       return {
-        formats: [{ name: "CD", qty: "1", text: "Jewel Case", descriptions: ["Album"] }],
-        label: "CD Jewel",
+        formats: [{ name: "CD", qty, text: "Jewel Case", descriptions: ["Album", ...maybeBox] }],
+        label: `${prefix}CD Jewel`,
         isVinyl: false,
       };
     case "cd_digipak":
       return {
-        formats: [{ name: "CD", qty: "1", text: "Digipak", descriptions: ["Album", "Digipak"] }],
-        label: "CD Digipak",
+        formats: [
+          { name: "CD", qty, text: "Digipak", descriptions: ["Album", "Digipak", ...maybeBox] },
+        ],
+        label: `${prefix}CD Digipak`,
         isVinyl: false,
       };
     case "cd_2x":
       return {
-        formats: [{ name: "CD", qty: "2", text: "Double Jewel Case", descriptions: ["Album", "Deluxe Edition"] }],
-        label: "2×CD",
+        formats: [
+          {
+            name: "CD",
+            qty,
+            text: discs >= 4 ? "Multi-Disc Jewel Case" : "Double Jewel Case",
+            descriptions: ["Album", "Deluxe Edition", ...maybeBox],
+          },
+        ],
+        label: `${prefix}CD`,
         isVinyl: false,
       };
     case "cassette":
       return {
-        formats: [{ name: "Cassette", qty: "1", text: "Clear Shell", descriptions: ["Album"] }],
-        label: "Cassette",
+        formats: [{ name: "Cassette", qty, text: "Clear Shell", descriptions: ["Album", ...maybeBox] }],
+        label: `${prefix}Cassette`,
         isVinyl: false,
       };
     case "digital":
@@ -1261,29 +1418,47 @@ function buildCloneFormats(targetFormat: SandboxCloneFormat): { formats: FormatI
       };
     case "vinyl_7":
       return {
-        formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ['7"', "Single", "45 RPM"] }],
-        label: '7" Single',
+        formats: [
+          { name: "Vinyl", qty, text: "", descriptions: ['7"', "Single", "45 RPM", ...maybeBox] },
+        ],
+        label: `${prefix}7" Single`,
         isVinyl: true,
       };
     case "vinyl_10":
       return {
-        formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: ['10"', "EP"] }],
-        label: '10" EP',
+        formats: [{ name: "Vinyl", qty, text: "", descriptions: ['10"', "EP", ...maybeBox] }],
+        label: `${prefix}10" EP`,
         isVinyl: true,
       };
     case "dvd":
       return {
-        formats: [{ name: "DVD", qty: "1", text: "", descriptions: ["Album"] }],
-        label: "DVD",
+        formats: [{ name: "DVD", qty, text: "", descriptions: ["Album", ...maybeBox] }],
+        label: `${prefix}DVD`,
         isVinyl: false,
       };
     case "bluray":
       return {
-        formats: [{ name: "Blu-ray", qty: "1", text: "", descriptions: ["Album"] }],
-        label: "Blu-ray",
+        formats: [{ name: "Blu-ray", qty, text: "", descriptions: ["Album", ...maybeBox] }],
+        label: `${prefix}Blu-ray`,
         isVinyl: false,
       };
   }
+}
+
+export function resolveCloneTargetDiscCount(
+  targetFormat: SandboxCloneFormat,
+  sourceDiscCount: number,
+  discCountOverride?: number | null,
+): number {
+  const safeSource = Math.min(8, Math.max(1, Math.trunc(sourceDiscCount || 1)));
+  const override =
+    typeof discCountOverride === "number" && Number.isFinite(discCountOverride)
+      ? Math.min(8, Math.max(1, Math.trunc(discCountOverride)))
+      : null;
+  if (targetFormat === "digital") return 1;
+  if (targetFormat === "cd_2x") return override ?? 2;
+  if (targetFormat === "vinyl_7") return override ?? 1;
+  return override ?? safeSource;
 }
 
 export function cloneReleaseToSandbox(
@@ -1291,17 +1466,52 @@ export function cloneReleaseToSandbox(
   targetFormat: SandboxCloneFormat,
   id: number,
   customTitle?: string,
+  discCountOverride?: number | null,
 ): SandboxRelease {
   const safeId = id < 0 ? Math.trunc(id) : -Math.max(1001, Math.abs(Math.trunc(id)));
-  const { formats, label, isVinyl } = buildCloneFormats(targetFormat);
-  const adaptedTracks = adaptTracklistForClone(sourceDetail.tracklist ?? [], targetFormat);
+  const sourceDiscCount = getCloneSourceDiscCount(sourceDetail);
+  const targetDiscCount = resolveCloneTargetDiscCount(
+    targetFormat,
+    sourceDiscCount,
+    discCountOverride,
+  );
+  const sourceHadBoxSet = (sourceDetail.formats ?? []).some(
+    (f) =>
+      /box\s*set/i.test(f.name || "") ||
+      (f.descriptions ?? []).some((d) => /box\s*set/i.test(d)) ||
+      /box/i.test(f.text || ""),
+  );
+  const { formats, label, isVinyl } = buildCloneFormats(
+    targetFormat,
+    targetDiscCount,
+    sourceHadBoxSet,
+  );
+  const adaptedTracks = adaptTracklistForClone(
+    sourceDetail.tracklist ?? [],
+    targetFormat,
+    targetDiscCount,
+  );
   const title = (customTitle ?? "").trim() || `${sourceDetail.title} (${label})`;
   const clonedOverride: PressingOverrideRecord | null =
-    isVinyl && sourceDetail.pressing_override
+    isVinyl && sourceDetail.pressing_override && sourceDetail.pressing_override.discs.length > 0
       ? {
           ...sourceDetail.pressing_override,
           release_id: safeId,
-          discs: sourceDetail.pressing_override.discs.map((d) => ({ ...d })),
+          packaging:
+            targetDiscCount >= 4
+              ? "boxset"
+              : targetDiscCount === 3
+                ? "3lp"
+                : targetDiscCount === 2
+                  ? "2lp"
+                  : "1lp",
+          discs: Array.from({ length: targetDiscCount }, (_, idx) => {
+            const srcDisc =
+              sourceDetail.pressing_override!.discs[
+                idx % sourceDetail.pressing_override!.discs.length
+              ];
+            return { ...srcDisc };
+          }),
         }
       : null;
 
@@ -1337,6 +1547,42 @@ export function cloneReleaseToSandbox(
     sandbox_source: "clone",
     sandbox_label: label,
   };
+}
+
+export function cloneReleaseToSandboxFormats(
+  sourceDetail: ReleaseDetail,
+  targetFormats: SandboxCloneFormat[],
+  startId: number,
+  customTitle?: string,
+  discCountOverride?: number | null,
+): SandboxRelease[] {
+  const safeStart =
+    startId < 0 ? Math.trunc(startId) : -Math.max(1001, Math.abs(Math.trunc(startId)));
+  const trimmedCustom = (customTitle ?? "").trim();
+  const uniqueFormats = Array.from(new Set(targetFormats));
+  const sourceDiscCount = getCloneSourceDiscCount(sourceDetail);
+  const sourceHadBoxSet = (sourceDetail.formats ?? []).some(
+    (f) =>
+      /box\s*set/i.test(f.name || "") ||
+      (f.descriptions ?? []).some((d) => /box\s*set/i.test(d)) ||
+      /box/i.test(f.text || ""),
+  );
+
+  return uniqueFormats.map((fmt, idx) => {
+    const targetDiscCount = resolveCloneTargetDiscCount(fmt, sourceDiscCount, discCountOverride);
+    const { label } = buildCloneFormats(fmt, targetDiscCount, sourceHadBoxSet);
+    const perFormatTitle =
+      uniqueFormats.length === 1
+        ? trimmedCustom || undefined
+        : `${trimmedCustom || sourceDetail.title} (${label})`;
+    return cloneReleaseToSandbox(
+      sourceDetail,
+      fmt,
+      safeStart - idx,
+      perFormatTitle,
+      discCountOverride,
+    );
+  });
 }
 
 export function getActiveSandboxReleases(state: SandboxState): SandboxRelease[] {

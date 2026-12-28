@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
+from app.services.discogs_client import DiscogsError
 
 
 class MockDiscogs:
@@ -62,6 +63,16 @@ class MockDiscogs:
             "num_for_sale": self.stats_for_sale,
             "blocked_from_sale": False,
         }
+
+    async def get_release(self, release_id: int):
+        if hasattr(self, "releases_map") and release_id in self.releases_map:
+            return self.releases_map[release_id]
+        raise DiscogsError(f"Release {release_id} not found", status_code=404)
+
+    async def get_master(self, master_id: int):
+        if hasattr(self, "masters_map") and master_id in self.masters_map:
+            return self.masters_map[master_id]
+        raise DiscogsError(f"Master {master_id} not found", status_code=404)
 
 
 def _build_client(tmp_path: Path):
@@ -491,3 +502,115 @@ def test_archive_title_fallback_persistence_and_showcase_export(tmp_path: Path, 
         )
         assert login_res.status_code == 200
         assert login_res.json()["archive_title"] == "Auth Room"
+
+
+def test_sandbox_discogs_lookup_read_only(tmp_path: Path):
+    client, mock_discogs = _build_client(tmp_path)
+    sample_release = {
+        "id": 13803602,
+        "title": "Celeste Piano Collections",
+        "artists": [{"name": "Lena Raine"}],
+        "year": 2019,
+        "genres": ["Stage & Screen"],
+        "styles": ["Soundtrack"],
+        "labels": [{"name": "Materia Collective", "catno": "MCCD-001"}],
+        "formats": [
+            {"name": "CD", "qty": "2", "text": "Digipak", "descriptions": ["Album", "Digipak"]}
+        ],
+        "images": [
+            {
+                "type": "secondary",
+                "uri": "https://i.discogs.com/secondary.jpg",
+                "uri150": "https://i.discogs.com/secondary-150.jpg",
+            },
+            {
+                "type": "primary",
+                "uri": "https://i.discogs.com/primary.jpg",
+                "uri150": "https://i.discogs.com/primary-150.jpg",
+            },
+        ],
+        "thumb": "https://i.discogs.com/thumb.jpg",
+        "master_id": 42,
+        "lowest_price": 24.5,
+        "num_for_sale": 7,
+        "tracklist": [
+            {"position": "1-1", "title": "First Steps", "duration": "3:12", "type_": "track"},
+            {"position": "2-1", "title": "Resurrections", "duration": "4:20", "type_": "track"},
+        ],
+        "identifiers": [{"type": "Barcode", "value": "123456"}],
+        "community": {"have": 400, "want": 900, "rating": {"average": 4.85}},
+        "videos": [{"title": "Preview", "uri": "https://www.youtube.com/watch?v=abc"}],
+    }
+    mock_discogs.releases_map = {13803602: sample_release}
+    mock_discogs.masters_map = {
+        42: {"id": 42, "main_release": 13803602},
+        99: {"id": 99},
+    }
+
+    before_count = client.get("/api/health").json()["total_records"]
+    assert before_count == 1
+
+    valid_refs = [
+        "https://www.discogs.com/release/13803602-Lena-Raine-Celeste-Piano-Collections?utm_source=test",
+        "https://www.discogs.com/zh/release/13803602-Artist-Title",
+        "https://www.discogs.com/sell/release/13803602?ev=rb",
+        "https://www.discogs.com/master/42-Celeste-Piano-Collections",
+        "13803602",
+        "[r13803602]",
+        "[m42]",
+    ]
+    for ref in valid_refs:
+        resp = client.get("/api/collection/sandbox/discogs", params={"ref": ref})
+        assert resp.status_code == 200, (
+            f"Expected 200 for {ref}, got {resp.status_code}: {resp.text}"
+        )
+        data = resp.json()
+        assert data["release_id"] == 13803602
+        assert data["instance_id"] == 13803602
+        assert data["folder_id"] == 0
+        assert data["date_added"] is None
+        assert data["rating"] == 0
+        assert data["title"] == "Celeste Piano Collections"
+        assert data["artists"] == ["Lena Raine"]
+        assert data["cover_image"] == "https://i.discogs.com/primary.jpg"
+        assert data["discogs_cover_image"] == "https://i.discogs.com/primary.jpg"
+        assert data["cover_source"] == "discogs"
+        assert data["thumb"] == "https://i.discogs.com/thumb.jpg"
+        assert data["master_id"] == 42
+        assert data["formats"][0]["qty"] == "2"
+        assert data["track_titles"] == ["First Steps", "Resurrections"]
+        assert data["tracklist"][0]["type"] == "track"
+        assert data["community"]["rating"] == 4.85
+        assert data["videos"][0]["url"] == "https://www.youtube.com/watch?v=abc"
+        assert data["valuation"]["fallback_value"] == 24.5
+        assert data["price_history"] == []
+        assert data["receipts"] == []
+
+    # Invalid references rejected cleanly (SSRF-safe)
+    for bad_ref in [
+        "https://evil.example/release/123",
+        "https://discogs.com.evil.example/release/123",
+        "not-a-discogs-ref",
+        "0",
+        "[r13803602",
+    ]:
+        resp = client.get("/api/collection/sandbox/discogs", params={"ref": bad_ref})
+        assert resp.status_code == 422, f"Expected 422 for {bad_ref}, got {resp.status_code}"
+
+    # Discogs 404 & master without main_release
+    assert (
+        client.get("/api/collection/sandbox/discogs", params={"ref": "99999999"}).status_code == 404
+    )
+    assert client.get("/api/collection/sandbox/discogs", params={"ref": "[m99]"}).status_code == 404
+
+    # Missing Discogs token returns 503
+    mock_discogs.is_configured = False
+    assert (
+        client.get("/api/collection/sandbox/discogs", params={"ref": "13803602"}).status_code == 503
+    )
+
+    # Zero SQLite writes
+    after_count = client.get("/api/health").json()["total_records"]
+    assert after_count == before_count
+    assert client.get("/api/collection").json()["total"] == 1
+    assert client.get("/api/collection/13803602").status_code == 404

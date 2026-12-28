@@ -715,14 +715,18 @@ export function App() {
     [updateSandboxState],
   );
 
-  const handleAddSandboxItem = useCallback(
-    (item: SandboxRelease) => {
-      updateSandboxState((prev) => ({
-        ...prev,
-        enabled: true,
-        customItems: [item, ...prev.customItems],
-        nextId: Math.min(prev.nextId, item.release_id) - 1,
-      }));
+  const handleAddSandboxItems = useCallback(
+    (newItems: SandboxRelease[]) => {
+      if (newItems.length === 0) return;
+      updateSandboxState((prev) => {
+        const minId = newItems.reduce((acc, item) => Math.min(acc, item.release_id), prev.nextId);
+        return {
+          ...prev,
+          enabled: true,
+          customItems: [...newItems, ...prev.customItems],
+          nextId: minId - 1,
+        };
+      });
     },
     [updateSandboxState],
   );
@@ -1452,7 +1456,7 @@ export function App() {
         onClose={() => setSandboxDrawerOpen(false)}
         onModeChange={handleSandboxModeChange}
         onTogglePreset={handleToggleSandboxPreset}
-        onAddItem={handleAddSandboxItem}
+        onAddItems={handleAddSandboxItems}
         onRemoveItem={handleRemoveSandboxItem}
         onReset={handleResetSandbox}
         onOpenItem={handleOpenSandboxItem}

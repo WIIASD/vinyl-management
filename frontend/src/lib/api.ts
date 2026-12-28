@@ -148,6 +148,8 @@ export const api = {
   },
 
   getCollection: () => request<CollectionResponse>("/api/collection"),
+  lookupSandboxDiscogs: (ref: string) =>
+    request<ReleaseDetail>(`/api/collection/sandbox/discogs?ref=${encodeURIComponent(ref.trim())}`),
   getRelease: (releaseId: number) => request<ReleaseDetail>(`/api/collection/${releaseId}`),
   updateDiscogs: (releaseId: number, payload: DiscogsUpdateInput) =>
     request<ReleaseDetail>(`/api/collection/${releaseId}/discogs`, {

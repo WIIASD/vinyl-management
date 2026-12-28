@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import re
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
@@ -281,6 +282,233 @@ async def backfill_release_editions(
         matched=len(candidates),
         applied=applied,
         candidates=candidates,
+    )
+
+
+_DISCOGS_RELEASE_URL_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?discogs\.com/(?:[a-z]{2}/)?(?:sell/)?release/(\d+)(?:[-/?#].*)?$",
+    re.IGNORECASE,
+)
+_DISCOGS_MASTER_URL_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?discogs\.com/(?:[a-z]{2}/)?master/(\d+)(?:[-/?#].*)?$",
+    re.IGNORECASE,
+)
+_DISCOGS_BARE_RELEASE_RE = re.compile(r"^(?:\[r(\d+)\]|r(\d+)|(\d+))$", re.IGNORECASE)
+_DISCOGS_BARE_MASTER_RE = re.compile(r"^(?:\[m(\d+)\]|m(\d+))$", re.IGNORECASE)
+
+
+def _parse_discogs_ref(raw: str) -> tuple[str, int] | None:
+    text = raw.strip()
+    if not text:
+        return None
+    for kind, pattern in (
+        ("release", _DISCOGS_RELEASE_URL_RE),
+        ("master", _DISCOGS_MASTER_URL_RE),
+        ("release", _DISCOGS_BARE_RELEASE_RE),
+        ("master", _DISCOGS_BARE_MASTER_RE),
+    ):
+        match = pattern.match(text)
+        if not match:
+            continue
+        id_str = next((g for g in match.groups() if g), "")
+        if not id_str:
+            return None
+        parsed_id = int(id_str)
+        return (kind, parsed_id) if parsed_id > 0 else None
+    return None
+
+
+def _safe_http_image_url(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in cleaned):
+        return None
+    if cleaned.startswith(("https://", "http://")):
+        return cleaned
+    return None
+
+
+def _extract_discogs_cover(details: dict) -> tuple[str | None, str | None]:
+    images = [img for img in (details.get("images") or []) if isinstance(img, dict)]
+    primary_uri: str | None = None
+    fallback_uri: str | None = None
+    fallback_uri150: str | None = None
+    for img in images:
+        uri = _safe_http_image_url(img.get("uri"))
+        uri150 = _safe_http_image_url(img.get("uri150"))
+        if img.get("type") == "primary" and uri and primary_uri is None:
+            primary_uri = uri
+        if uri and fallback_uri is None:
+            fallback_uri = uri
+        if uri150 and fallback_uri150 is None:
+            fallback_uri150 = uri150
+    raw_thumb = _safe_http_image_url(details.get("thumb"))
+    cover_image = primary_uri or fallback_uri or fallback_uri150 or raw_thumb
+    thumb = raw_thumb or fallback_uri150 or cover_image
+    return cover_image, thumb
+
+
+@router.get("/sandbox/discogs", response_model=ReleaseDetail)
+async def lookup_sandbox_discogs_release(
+    request: Request,
+    ref: str = Query(..., min_length=1, max_length=500),
+) -> ReleaseDetail:
+    parsed = _parse_discogs_ref(ref)
+    if parsed is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Enter a Discogs release/master URL or numeric release ID",
+        )
+    kind, ref_id = parsed
+
+    client = request.app.state.discogs_client
+    if not client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs token is not configured")
+
+    try:
+        target_release_id = ref_id
+        if kind == "master":
+            master = await client.get_master(ref_id)
+            main_release = master.get("main_release") if isinstance(master, dict) else None
+            if (
+                not isinstance(main_release, int)
+                or isinstance(main_release, bool)
+                or main_release <= 0
+            ):
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Discogs master {ref_id} has no main release",
+                )
+            target_release_id = main_release
+        details = await client.get_release(target_release_id)
+    except DiscogsError as exc:
+        if exc.status_code == 404:
+            status = 404
+        elif exc.status_code in (429, 503):
+            status = exc.status_code
+        else:
+            status = 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    if not isinstance(details, dict):
+        raise HTTPException(status_code=502, detail="Unexpected response from Discogs")
+
+    raw_id = details.get("id")
+    rid = (
+        raw_id
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0
+        else target_release_id
+    )
+    cover_image, thumb = _extract_discogs_cover(details)
+    artists = [
+        str(a.get("name", "")).strip()
+        for a in (details.get("artists") or [])
+        if isinstance(a, dict) and str(a.get("name", "")).strip()
+    ]
+    labels = [
+        {
+            "name": str(lb.get("name", "")).strip(),
+            "catno": str(lb.get("catno") or "").strip() or None,
+        }
+        for lb in (details.get("labels") or [])
+        if isinstance(lb, dict) and str(lb.get("name", "")).strip()
+    ]
+    formats = [
+        {
+            "name": str(f.get("name")).strip() if f.get("name") else None,
+            "qty": str(f.get("qty")) if f.get("qty") is not None else None,
+            "text": str(f.get("text")) if f.get("text") is not None else None,
+            "descriptions": [str(d) for d in (f.get("descriptions") or []) if d is not None],
+        }
+        for f in (details.get("formats") or [])
+        if isinstance(f, dict)
+    ]
+    tracklist = [
+        {
+            "position": str(t.get("position") or ""),
+            "title": str(t.get("title") or ""),
+            "duration": str(t.get("duration") or ""),
+            "type": str(t.get("type_") or "track"),
+        }
+        for t in (details.get("tracklist") or [])
+        if isinstance(t, dict)
+    ]
+    track_titles = [t["title"].strip() for t in tracklist if t["title"].strip()]
+    identifiers = [
+        {"type": str(i.get("type") or ""), "value": str(i.get("value") or "")}
+        for i in (details.get("identifiers") or [])
+        if isinstance(i, dict)
+    ]
+    community_raw = details.get("community")
+    rating_raw = community_raw.get("rating") if isinstance(community_raw, dict) else None
+    community = {
+        "have": community_raw.get("have") if isinstance(community_raw, dict) else None,
+        "want": community_raw.get("want") if isinstance(community_raw, dict) else None,
+        "rating": rating_raw.get("average") if isinstance(rating_raw, dict) else None,
+    }
+    videos = [
+        {"title": str(v.get("title") or ""), "url": str(v.get("uri") or "")}
+        for v in (details.get("videos") or [])
+        if isinstance(v, dict)
+    ]
+
+    raw_lowest = details.get("lowest_price")
+    lowest_price = (
+        float(raw_lowest)
+        if isinstance(raw_lowest, (int, float)) and not isinstance(raw_lowest, bool)
+        else None
+    )
+    raw_for_sale = details.get("num_for_sale")
+    num_for_sale = (
+        int(raw_for_sale)
+        if isinstance(raw_for_sale, int) and not isinstance(raw_for_sale, bool)
+        else None
+    )
+    raw_year = details.get("year")
+    year = (
+        int(raw_year)
+        if isinstance(raw_year, int) and not isinstance(raw_year, bool) and raw_year > 0
+        else None
+    )
+    raw_master = details.get("master_id")
+    master_id = (
+        int(raw_master)
+        if isinstance(raw_master, int) and not isinstance(raw_master, bool) and raw_master > 0
+        else None
+    )
+
+    floor = float(request.app.state.store.get_settings().get("price_floor_usd", 2.0))
+    valuation = compute_release_valuation(lowest_price, None, None, floor=floor)
+
+    return ReleaseDetail(
+        instance_id=rid,
+        release_id=rid,
+        folder_id=0,
+        date_added=None,
+        rating=0,
+        title=str(details.get("title") or f"Discogs Release {rid}"),
+        artists=artists,
+        year=year,
+        genres=[str(g) for g in (details.get("genres") or []) if g],
+        styles=[str(s) for s in (details.get("styles") or []) if s],
+        labels=labels,
+        formats=formats,
+        cover_image=cover_image,
+        thumb=thumb,
+        cover_source="discogs",
+        discogs_cover_image=cover_image,
+        master_id=master_id,
+        lowest_price=lowest_price,
+        num_for_sale=num_for_sale,
+        track_titles=track_titles,
+        tracklist=tracklist,
+        identifiers=identifiers,
+        community=community,
+        videos=videos,
+        valuation=valuation.to_dict(),
+        price_history=[],
+        receipts=[],
     )
 
 

@@ -6,12 +6,15 @@ import { api } from "../lib/api";
 import {
   buildPresetReleases,
   cloneReleaseToSandbox,
+  cloneReleaseToSandboxFormats,
   createCustomSandboxRelease,
   extractSandboxPalettes,
   getActiveSandboxReleases,
   hasDevUrlFlag,
+  importDiscogsReleaseToSandbox,
   loadSandboxState,
   mergeSandboxFacets,
+  parseDiscogsRefHint,
   SANDBOX_STORAGE_KEY,
   saveSandboxState,
 } from "../lib/sandbox";
@@ -225,6 +228,55 @@ const EMPTY_STATS: PortfolioStats = {
   acquisitions_confirmed_by_month: [],
   flatline_start: null,
   flatline_end: null,
+};
+
+const FOUR_LP_BOX_DETAIL: ReleaseDetail = {
+  ...REAL_RELEASE_DETAIL,
+  instance_id: 9002,
+  release_id: 5002,
+  title: "Four-Disc Symphony Box",
+  formats: [
+    { name: "Vinyl", qty: "4", text: "Colored", descriptions: ["LP", "Box Set"] },
+  ],
+  pressing_override: null,
+  track_titles: ["A-1", "B-1", "C-1", "D-1", "E-1", "F-1", "G-1", "H-1"],
+  tracklist: [
+    { position: "A1", title: "A-1", duration: "3:00", type: "track", preview_url: "https://audio.example/a1.m4a" },
+    { position: "B1", title: "B-1", duration: "3:10", type: "track" },
+    { position: "C1", title: "C-1", duration: "3:20", type: "track" },
+    { position: "D1", title: "D-1", duration: "3:30", type: "track" },
+    { position: "E1", title: "E-1", duration: "3:40", type: "track" },
+    { position: "F1", title: "F-1", duration: "3:50", type: "track" },
+    { position: "G1", title: "G-1", duration: "4:00", type: "track" },
+    { position: "H1", title: "H-1", duration: "4:10", type: "track" },
+  ],
+};
+
+const DISCOGS_IMPORT_DETAIL: ReleaseDetail = {
+  ...REAL_RELEASE_DETAIL,
+  instance_id: 13803602,
+  release_id: 13803602,
+  folder_id: 0,
+  date_added: null,
+  rating: 0,
+  title: "Celeste Piano Collections",
+  artists: ["Lena Raine"],
+  year: 2019,
+  formats: [{ name: "CD", qty: "2", text: "Digipak", descriptions: ["Album", "Digipak"] }],
+  cover_image: "https://i.discogs.com/celeste.jpg",
+  thumb: "https://i.discogs.com/celeste-thumb.jpg",
+  cover_source: "discogs",
+  discogs_cover_image: "https://i.discogs.com/celeste.jpg",
+  lowest_price: 29.5,
+  purchase: null,
+  pressing_override: null,
+  track_titles: ["First Steps", "Resurrections"],
+  tracklist: [
+    { position: "1-1", title: "First Steps", duration: "3:12", type: "track" },
+    { position: "2-1", title: "Resurrections", duration: "4:20", type: "track" },
+  ],
+  price_history: [],
+  receipts: [],
 };
 
 function mockAppApis() {
@@ -501,6 +553,91 @@ describe("sandbox helpers", () => {
     expect(asCassette.pressing_override).toBeNull();
   });
 
+  it("mirrors source disc count, supports overrides, and batch-clones multiple formats", () => {
+    const as4CdJewel = cloneReleaseToSandbox(FOUR_LP_BOX_DETAIL, "cd_jewel", -1020);
+    expect(as4CdJewel.formats[0].qty).toBe("4");
+    expect(as4CdJewel.formats[0].descriptions).toContain("Box Set");
+    expect(as4CdJewel.sandbox_label).toBe("4×CD Jewel");
+    expect(as4CdJewel.tracklist.map((t) => t.position)).toEqual([
+      "1-1",
+      "1-2",
+      "2-1",
+      "2-2",
+      "3-1",
+      "3-2",
+      "4-1",
+      "4-2",
+    ]);
+    expect(as4CdJewel.tracklist[0].preview_url).toBe("https://audio.example/a1.m4a");
+
+    const asOverride3Cd = cloneReleaseToSandbox(
+      REAL_RELEASE_DETAIL,
+      "cd_jewel",
+      -1021,
+      undefined,
+      3,
+    );
+    expect(asOverride3Cd.formats[0].qty).toBe("3");
+    expect(asOverride3Cd.tracklist.map((t) => t.position)).toEqual(["1-1", "1-2", "2-1", "3-1"]);
+
+    const batch = cloneReleaseToSandboxFormats(
+      FOUR_LP_BOX_DETAIL,
+      ["cd_jewel", "cd_digipak", "cassette"],
+      -1030,
+      "My Box",
+    );
+    expect(batch).toHaveLength(3);
+    expect(batch.map((r) => r.release_id)).toEqual([-1030, -1031, -1032]);
+    expect(batch.map((r) => r.title)).toEqual([
+      "My Box (4×CD Jewel)",
+      "My Box (4×CD Digipak)",
+      "My Box (4×Cassette)",
+    ]);
+    expect(batch[2].tracklist.map((t) => t.position)).toEqual([
+      "A1",
+      "B1",
+      "C1",
+      "D1",
+      "E1",
+      "F1",
+      "G1",
+      "H1",
+    ]);
+  });
+
+  it("parses Discogs references strictly and imports releases with negative IDs", () => {
+    expect(
+      parseDiscogsRefHint("https://www.discogs.com/release/13803602-Lena-Raine-Celeste?foo=1"),
+    ).toEqual({ kind: "release", id: 13803602 });
+    expect(parseDiscogsRefHint("https://www.discogs.com/zh/release/13803602")).toEqual({
+      kind: "release",
+      id: 13803602,
+    });
+    expect(parseDiscogsRefHint("https://www.discogs.com/sell/release/13803602")).toEqual({
+      kind: "release",
+      id: 13803602,
+    });
+    expect(parseDiscogsRefHint("https://www.discogs.com/master/42-Album")).toEqual({
+      kind: "master",
+      id: 42,
+    });
+    expect(parseDiscogsRefHint("13803602")).toEqual({ kind: "release", id: 13803602 });
+    expect(parseDiscogsRefHint("[r13803602]")).toEqual({ kind: "release", id: 13803602 });
+    expect(parseDiscogsRefHint("[m42]")).toEqual({ kind: "master", id: 42 });
+    expect(parseDiscogsRefHint("https://evil.example/release/123")).toBeNull();
+    expect(parseDiscogsRefHint("0")).toBeNull();
+
+    const imported = importDiscogsReleaseToSandbox(DISCOGS_IMPORT_DETAIL, -1040);
+    expect(imported.release_id).toBe(-1040);
+    expect(imported.instance_id).toBe(-1040);
+    expect(imported.sandbox_source).toBe("discogs");
+    expect(imported.sandbox_label).toBe("Discogs #13803602");
+    expect(imported.formats[0].qty).toBe("2");
+    expect(imported.purchase?.price_usd).toBe(29.5);
+    expect(imported.purchase?.no_receipt).toBe(true);
+    expect(imported.purchase?.retailer).toBe("Discogs Sandbox");
+  });
+
   it("detects ?dev=1 and hash query ?dev=true flags", () => {
     expect(hasDevUrlFlag()).toBe(false);
     window.history.replaceState({}, "", "/?dev=1#/");
@@ -647,20 +784,26 @@ describe("sandbox UI integration", () => {
     await userEvent.click(within(drawer).getByRole("button", { name: /mixed media pack/i }));
     expect(within(drawer).getByText("8 active")).toBeInTheDocument();
 
-    // Switch to Sandbox only mode
-    await userEvent.click(within(drawer).getByRole("button", { name: /sandbox only/i }));
+    // Switch to Hide my collection mode
+    await userEvent.click(within(drawer).getByRole("button", { name: /hide my collection/i }));
     expect(screen.getByTestId("sandbox-top-banner")).toHaveTextContent(/sandbox only/i);
 
-    // Clone Real tab (read-only api.getRelease)
+    // Clone Real tab (read-only api.getRelease; multi-select formats adds in one call)
     await userEvent.click(within(drawer).getByRole("tab", { name: /clone real/i }));
     await userEvent.click(within(drawer).getByRole("button", { name: /real pressing lp/i }));
     await userEvent.click(within(drawer).getByRole("button", { name: /cd digipak/i }));
-    await userEvent.click(within(drawer).getByRole("button", { name: /clone to shelf/i }));
+    await userEvent.click(within(drawer).getByRole("button", { name: /^cassette$/i }));
+    await userEvent.click(within(drawer).getByRole("button", { name: /clone 3 formats to shelf/i }));
 
-    await waitFor(() => expect(getReleaseSpy).toHaveBeenCalledWith(5001));
-    await waitFor(() => expect(within(drawer).getByText("9 active")).toBeInTheDocument());
+    await waitFor(() => expect(getReleaseSpy).toHaveBeenCalledTimes(1));
+    expect(getReleaseSpy).toHaveBeenCalledWith(5001);
+    await waitFor(() => expect(within(drawer).getByText("11 active")).toBeInTheDocument());
 
-    // Reset clears mock items and reverts to Append mode
+    // Switch back to Show with mine mode
+    await userEvent.click(within(drawer).getByRole("button", { name: /show with mine/i }));
+    expect(screen.getByTestId("sandbox-top-banner")).toHaveTextContent(/appended to shelf/i);
+
+    // Reset clears mock items and reverts to Show with mine mode
     await userEvent.click(within(drawer).getByRole("button", { name: /^reset$/i }));
     expect(within(drawer).getByText("0 active")).toBeInTheDocument();
     expect(screen.getByTestId("sandbox-top-banner")).toHaveTextContent(/appended to shelf/i);
@@ -669,5 +812,73 @@ describe("sandbox UI integration", () => {
     await userEvent.click(within(screen.getByTestId("sandbox-top-banner")).getByRole("button", { name: /exit/i }));
     expect(screen.queryByTestId("sandbox-top-banner")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sandbox-drawer")).not.toBeInTheDocument();
+  });
+
+  it("imports a Discogs URL read-only in drawer and renders cloned 4LP->4xCD switcher", async () => {
+    mockAppApis();
+    vi.spyOn(api, "getCollection").mockResolvedValue({
+      items: [FOUR_LP_BOX_DETAIL],
+      facets: BASE_FACETS,
+      total: 1,
+      price_floor_usd: 2,
+    });
+    const lookupSpy = vi
+      .spyOn(api, "lookupSandboxDiscogs")
+      .mockResolvedValue(DISCOGS_IMPORT_DETAIL);
+    const getReleaseSpy = vi.spyOn(api, "getRelease").mockResolvedValue(FOUR_LP_BOX_DETAIL);
+
+    window.history.replaceState({}, "", "/#/?dev=1");
+    render(<App />);
+
+    const drawer = await screen.findByTestId("sandbox-drawer");
+    await userEvent.click(within(drawer).getByRole("tab", { name: /discogs url/i }));
+
+    // Client-side rejection triggers zero API calls
+    const refInput = within(drawer).getByLabelText("Discogs URL or Release ID");
+    await userEvent.type(refInput, "https://evil.example/release/123");
+    await userEvent.click(within(drawer).getByRole("button", { name: /import to shelf/i }));
+    expect(lookupSpy).not.toHaveBeenCalled();
+    expect(within(drawer).getByRole("alert")).toBeInTheDocument();
+
+    // Valid Discogs URL imports into sandbox and opens without calling getRelease
+    await userEvent.clear(refInput);
+    await userEvent.type(refInput, "https://www.discogs.com/release/13803602-Lena-Raine-Celeste");
+    await userEvent.click(within(drawer).getByRole("button", { name: /import to shelf/i }));
+    await waitFor(() =>
+      expect(lookupSpy).toHaveBeenCalledWith(
+        "https://www.discogs.com/release/13803602-Lena-Raine-Celeste",
+      ),
+    );
+    const confirmation = await within(drawer).findByTestId("discogs-import-confirmation");
+    expect(confirmation).toHaveTextContent("Celeste Piano Collections");
+    await userEvent.click(within(confirmation).getByRole("button", { name: /open/i }));
+    expect(await screen.findByTestId("sandbox-detail-badge")).toBeInTheDocument();
+    expect(getReleaseSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders CD 1 | CD 2 | CD 3 | CD 4 | All switcher for a cloned 4LP->4xCD release", async () => {
+    const cloned4Cd = cloneReleaseToSandbox(FOUR_LP_BOX_DETAIL, "cd_jewel", -1099);
+    render(
+      <ReleaseDetailPage
+        releaseId={cloned4Cd.release_id}
+        initialSummary={cloned4Cd}
+        backLabel="Collection"
+        folders={BASE_FACETS.folders}
+        fields={BASE_FACETS.fields}
+        retailers={BASE_FACETS.retailers}
+        fxRates={BASE_SETTINGS.fx_rates}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        sandboxDetail={cloned4Cd}
+        onRemoveSandboxItem={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("button", { name: "CD 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "CD 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "CD 3" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "CD 4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
   });
 });

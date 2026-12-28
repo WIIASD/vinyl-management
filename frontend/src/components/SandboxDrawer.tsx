@@ -6,6 +6,7 @@ import {
   ExternalLink,
   ImagePlus,
   Layers,
+  Link2,
   Loader2,
   Plus,
   RotateCcw,
@@ -17,9 +18,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { extractCleanArtists } from "../lib/format";
 import {
-  cloneReleaseToSandbox,
+  cloneReleaseToSandboxFormats,
   createCustomSandboxRelease,
   downscaleImageFileToDataUrl,
+  getCloneSourceDiscCount,
+  importDiscogsReleaseToSandbox,
+  parseDiscogsRefHint,
   SANDBOX_CLONE_FORMATS,
   SANDBOX_COVER_STYLES,
   SANDBOX_CUSTOM_MEDIUMS,
@@ -32,10 +36,14 @@ import {
   type SandboxShelfMode,
   type SandboxState,
 } from "../lib/sandbox";
-import { PRESSING_COLOR_PRESETS, PRESSING_FINISH_OPTIONS } from "../lib/vinylPressing";
+import {
+  PRESSING_COLOR_PRESETS,
+  PRESSING_FINISH_OPTIONS,
+  resolveVinylPressing,
+} from "../lib/vinylPressing";
 import type { ReleaseSummary, SeriesMediaType, VinylFinishType } from "../types";
 
-type DrawerTab = "presets" | "custom" | "clone";
+type DrawerTab = "presets" | "discogs" | "custom" | "clone";
 
 interface SandboxDrawerProps {
   open: boolean;
@@ -45,7 +53,7 @@ interface SandboxDrawerProps {
   onClose: () => void;
   onModeChange: (mode: SandboxShelfMode) => void;
   onTogglePreset: (presetId: SandboxPresetId) => void;
-  onAddItem: (item: SandboxRelease) => void;
+  onAddItems: (items: SandboxRelease[]) => void;
   onRemoveItem: (releaseId: number) => void;
   onReset: () => void;
   onOpenItem: (releaseId: number) => void;
@@ -59,7 +67,7 @@ export function SandboxDrawer({
   onClose,
   onModeChange,
   onTogglePreset,
-  onAddItem,
+  onAddItems,
   onRemoveItem,
   onReset,
   onOpenItem,
@@ -85,10 +93,21 @@ export function SandboxDrawer({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
 
+  // Discogs URL import state
+  const [discogsRef, setDiscogsRef] = useState("");
+  const [importingDiscogs, setImportingDiscogs] = useState(false);
+  const [discogsError, setDiscogsError] = useState<string | null>(null);
+  const [lastDiscogsImported, setLastDiscogsImported] = useState<{
+    releaseId: number;
+    title: string;
+    label: string;
+  } | null>(null);
+
   // Clone Real form state
   const [cloneQuery, setCloneQuery] = useState("");
   const [selectedRealId, setSelectedRealId] = useState<number | null>(null);
-  const [cloneFormat, setCloneFormat] = useState<SandboxCloneFormat>("cd_jewel");
+  const [cloneFormats, setCloneFormats] = useState<SandboxCloneFormat[]>(["cd_jewel"]);
+  const [cloneDiscCount, setCloneDiscCount] = useState<string>("mirror");
   const [cloneTitle, setCloneTitle] = useState("");
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
@@ -120,6 +139,28 @@ export function SandboxDrawer({
     return list.slice(0, 40);
   }, [realItems, cloneQuery]);
 
+  const selectedRealItem = useMemo(
+    () =>
+      selectedRealId !== null
+        ? realItems.find((item) => item.release_id === selectedRealId) ?? null
+        : null,
+    [realItems, selectedRealId],
+  );
+
+  const selectedSourceDiscCount = useMemo(
+    () => (selectedRealItem ? getCloneSourceDiscCount(selectedRealItem) : 1),
+    [selectedRealItem],
+  );
+
+  const activeDiscogsConfirmation = useMemo(
+    () =>
+      lastDiscogsImported &&
+      activeItems.some((item) => item.release_id === lastDiscogsImported.releaseId)
+        ? lastDiscogsImported
+        : null,
+    [lastDiscogsImported, activeItems],
+  );
+
   if (!open) return null;
 
   const handleUploadCover = async (file: File) => {
@@ -131,6 +172,38 @@ export function SandboxDrawer({
       setUploadError(err instanceof Error ? err.message : "Could not load image.");
     } finally {
       if (coverInputRef.current) coverInputRef.current.value = "";
+    }
+  };
+
+  const handleImportDiscogs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (importingDiscogs) return;
+    const raw = discogsRef.trim();
+    if (!parseDiscogsRefHint(raw)) {
+      setDiscogsError("Enter a Discogs release/master URL or numeric release ID.");
+      setLastDiscogsImported(null);
+      return;
+    }
+    setImportingDiscogs(true);
+    setDiscogsError(null);
+    try {
+      const detail = await api.lookupSandboxDiscogs(raw);
+      const imported = importDiscogsReleaseToSandbox(detail, state.nextId);
+      const spec = resolveVinylPressing(imported.formats, imported.pressing_override);
+      onAddItems([imported]);
+      setLastDiscogsImported({
+        releaseId: imported.release_id,
+        title: imported.title,
+        label: `${imported.sandbox_label || "Discogs"} · ${spec.label}`,
+      });
+      setDiscogsRef("");
+    } catch (err) {
+      setDiscogsError(
+        err instanceof Error ? err.message : "Could not import release from Discogs.",
+      );
+      setLastDiscogsImported(null);
+    } finally {
+      setImportingDiscogs(false);
     }
   };
 
@@ -157,20 +230,34 @@ export function SandboxDrawer({
       },
       state.nextId,
     );
-    onAddItem(created);
+    onAddItems([created]);
     setTitle("");
     setEditionNumber("");
     setEditionTotal("");
   };
 
+  const handleToggleCloneFormat = (fmt: SandboxCloneFormat) => {
+    setCloneFormats((prev) =>
+      prev.includes(fmt) ? prev.filter((item) => item !== fmt) : [...prev, fmt],
+    );
+  };
+
   const handleCloneReal = async () => {
-    if (selectedRealId === null || cloning) return;
+    if (selectedRealId === null || cloneFormats.length === 0 || cloning) return;
     setCloning(true);
     setCloneError(null);
     try {
       const detail = await api.getRelease(selectedRealId);
-      const cloned = cloneReleaseToSandbox(detail, cloneFormat, state.nextId, cloneTitle);
-      onAddItem(cloned);
+      const override =
+        cloneDiscCount === "mirror" ? null : Number.parseInt(cloneDiscCount, 10) || null;
+      const cloned = cloneReleaseToSandboxFormats(
+        detail,
+        cloneFormats,
+        state.nextId,
+        cloneTitle,
+        override,
+      );
+      onAddItems(cloned);
       setCloneTitle("");
     } catch (err) {
       setCloneError(err instanceof Error ? err.message : "Failed to load release details.");
@@ -246,7 +333,7 @@ export function SandboxDrawer({
                   : "text-[#a39686] hover:text-[#f2ece1]"
               }`}
             >
-              Append to shelf
+              Show with mine
             </button>
             <button
               type="button"
@@ -258,15 +345,16 @@ export function SandboxDrawer({
                   : "text-[#a39686] hover:text-[#f2ece1]"
               }`}
             >
-              Sandbox only
+              Hide my collection
             </button>
           </div>
 
           {/* Drawer Tabs */}
-          <div className="flex items-center gap-4 border-t border-[rgba(242,236,225,0.08)] pt-2.5 font-mono text-[10.5px] uppercase tracking-[0.06em]">
+          <div className="flex items-center justify-between gap-2 border-t border-[rgba(242,236,225,0.08)] pt-2.5 font-mono text-[9.5px] uppercase tracking-[0.04em] sm:justify-start sm:gap-3.5 sm:text-[10px] sm:tracking-[0.05em]">
             {(
               [
                 { id: "presets", label: "Presets", Icon: Layers },
+                { id: "discogs", label: "Discogs URL", Icon: Link2 },
                 { id: "custom", label: "Add Custom", Icon: Plus },
                 { id: "clone", label: "Clone Real", Icon: Copy },
               ] as const
@@ -277,13 +365,13 @@ export function SandboxDrawer({
                 role="tab"
                 aria-selected={tab === id}
                 onClick={() => setTab(id)}
-                className={`inline-flex items-center gap-1.5 border-b-2 pb-1.5 transition ${
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 pb-1.5 transition ${
                   tab === id
                     ? "border-[#d6a054] text-[#f2ece1]"
                     : "border-transparent text-[#9e9181] hover:text-[#f2ece1]"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3 w-3 shrink-0" />
                 {label}
               </button>
             ))}
@@ -350,6 +438,100 @@ export function SandboxDrawer({
                 );
               })}
             </div>
+          )}
+
+          {tab === "discogs" && (
+            <form
+              onSubmit={(e) => void handleImportDiscogs(e)}
+              className="space-y-3"
+              role="tabpanel"
+              aria-label="Discogs URL"
+            >
+              <p className="text-xs leading-relaxed text-[#a39686]">
+                Paste any Discogs release or master link (or bare ID) to preview how it looks on the
+                shelf. Read-only lookup — never saved to SQLite.
+              </p>
+
+              <label className={labelCls}>
+                Discogs URL or Release ID
+                <input
+                  type="text"
+                  aria-label="Discogs URL or Release ID"
+                  value={discogsRef}
+                  onChange={(e) => {
+                    setDiscogsRef(e.target.value);
+                    if (discogsError) setDiscogsError(null);
+                  }}
+                  placeholder="https://www.discogs.com/release/13803602-..."
+                  className={inputCls}
+                />
+              </label>
+
+              <div className="flex flex-wrap gap-1.5 font-mono text-[9.5px] text-[#9e9181]">
+                {["release URL", "master URL", "13803602", "[r13803602]", "[m42]"].map((hint) => (
+                  <span
+                    key={hint}
+                    className="rounded-[2px] border border-[rgba(242,236,225,0.12)] bg-[#14110e] px-1.5 py-0.5"
+                  >
+                    {hint}
+                  </span>
+                ))}
+              </div>
+
+              {discogsError && (
+                <div
+                  role="alert"
+                  className="rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/10 px-3 py-2 text-xs text-[#f0b4ab]"
+                >
+                  {discogsError}
+                </div>
+              )}
+
+              {activeDiscogsConfirmation && (
+                <div
+                  data-testid="discogs-import-confirmation"
+                  className="flex items-center justify-between gap-2.5 rounded-[3px] border border-[#d6a054]/45 bg-[#241c14] px-3 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-[9px] uppercase tracking-[0.08em] text-[#d6a054]">
+                      Imported to shelf
+                    </div>
+                    <div className="mt-0.5 truncate text-xs font-medium text-[#f2ece1]">
+                      {activeDiscogsConfirmation.title}
+                    </div>
+                    <div className="truncate font-mono text-[9.5px] text-[#a39686]">
+                      {activeDiscogsConfirmation.label}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenItem(activeDiscogsConfirmation.releaseId)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/55 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#f2ece1] transition hover:bg-[#d6a054]/25"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Open
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={importingDiscogs || !discogsRef.trim()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.07em] text-[#161310] transition hover:bg-[#e0ae66] disabled:opacity-45"
+              >
+                {importingDiscogs ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Importing...
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3.5 w-3.5" />
+                    Import to Shelf
+                  </>
+                )}
+              </button>
+            </form>
           )}
 
           {tab === "custom" && (
@@ -686,25 +868,72 @@ export function SandboxDrawer({
               </div>
 
               <div>
-                <span className={labelCls}>Target Format</span>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                  {SANDBOX_CLONE_FORMATS.map((fmt) => (
+                <div className="flex items-center justify-between gap-2">
+                  <span className={labelCls}>
+                    Target Formats · {cloneFormats.length} selected
+                  </span>
+                  <div className="flex items-center gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
                     <button
-                      key={fmt.id}
                       type="button"
-                      aria-pressed={cloneFormat === fmt.id}
-                      onClick={() => setCloneFormat(fmt.id)}
-                      className={`rounded-[2px] border px-2 py-1.5 font-mono text-[10px] transition ${
-                        cloneFormat === fmt.id
-                          ? "border-[#d6a054] bg-[#d6a054]/20 font-semibold text-[#f2ece1]"
-                          : "border-[rgba(242,236,225,0.14)] bg-[#1d1915] text-[#a39686] hover:text-[#f2ece1]"
-                      }`}
+                      onClick={() =>
+                        setCloneFormats(SANDBOX_CLONE_FORMATS.map((fmt) => fmt.id))
+                      }
+                      className="text-[#d6a054] hover:underline"
                     >
-                      {fmt.label}
+                      Select all
                     </button>
-                  ))}
+                    <span className="text-[#5e5448]">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setCloneFormats([])}
+                      className="text-[#a39686] hover:text-[#f2ece1]"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  {SANDBOX_CLONE_FORMATS.map((fmt) => {
+                    const selected = cloneFormats.includes(fmt.id);
+                    return (
+                      <button
+                        key={fmt.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => handleToggleCloneFormat(fmt.id)}
+                        className={`rounded-[2px] border px-2 py-1.5 font-mono text-[10px] transition ${
+                          selected
+                            ? "border-[#d6a054] bg-[#d6a054]/20 font-semibold text-[#f2ece1]"
+                            : "border-[rgba(242,236,225,0.14)] bg-[#1d1915] text-[#a39686] hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        {fmt.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              <label className={labelCls}>
+                Disc count
+                <select
+                  aria-label="Clone disc count"
+                  value={cloneDiscCount}
+                  onChange={(e) => setCloneDiscCount(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="mirror">
+                    {selectedRealItem
+                      ? `Mirror source (${selectedSourceDiscCount} ${selectedSourceDiscCount === 1 ? "disc" : "discs"})`
+                      : "Mirror source"}
+                  </option>
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={String(n)}>
+                      {n} {n === 1 ? "disc" : "discs"}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               <label className={labelCls}>
                 Custom Title Override (Optional)
@@ -725,7 +954,7 @@ export function SandboxDrawer({
 
               <button
                 type="button"
-                disabled={selectedRealId === null || cloning}
+                disabled={selectedRealId === null || cloneFormats.length === 0 || cloning}
                 onClick={() => void handleCloneReal()}
                 className="flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.07em] text-[#161310] transition hover:bg-[#e0ae66] disabled:opacity-45"
               >
@@ -737,7 +966,9 @@ export function SandboxDrawer({
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    Clone to Shelf
+                    {cloneFormats.length > 1
+                      ? `Clone ${cloneFormats.length} Formats to Shelf`
+                      : "Clone to Shelf"}
                   </>
                 )}
               </button>
