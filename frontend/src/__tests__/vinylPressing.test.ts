@@ -1068,6 +1068,122 @@ describe("vinylPressing", () => {
     });
   });
 
+  it("partitions multi-disc optical tracklists across numeric, medium-prefixed, and heading notations", () => {
+    const mk = (position: string, title = `Track ${position}`, type = "track") => ({
+      position,
+      title,
+      duration: "3:00",
+      type,
+    });
+
+    // Notation A: numeric disc-track prefix ("1-1", "2-1", "1.04", "2–1")
+    const numericMulti = [mk("1-1", "Intro"), mk("1.04", "Interlude"), mk("2-1", "Act II"), mk("2–2", "Finale")];
+    const byNumeric = partitionTracksByDisc(numericMulti, 2, { isVinyl: false, unit: "CD" });
+    expect(byNumeric).toEqual([
+      [{ side: "CD 1", tracks: [numericMulti[0], numericMulti[1]] }],
+      [{ side: "CD 2", tracks: [numericMulti[2], numericMulti[3]] }],
+    ]);
+    expect(resolveTrackDiscAndSide(numericMulti[0], 2, false)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(numericMulti[2], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(numericMulti[3], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(mk("2-1"), 2, true)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "Side A",
+    });
+    // Single-disc keeps returning [] even for dashed numeric positions
+    expect(partitionTracksByDisc([mk("1-1"), mk("1-2")], 1, { isVinyl: false, unit: "CD" })).toEqual([]);
+
+    // Notation B: medium+disc prefix when !isVinyl (including Disc 2-1 not misread as Side D)
+    const medMulti = [mk("CD1-1", "One"), mk("CD 2-1", "Two"), mk("SACD2-3", "Three"), mk("DVD2-1", "Four"), mk("Disc 2-1", "Five")];
+    const byMedium = partitionTracksByDisc(medMulti, 2, { isVinyl: false, unit: "CD" });
+    expect(byMedium).toEqual([
+      [{ side: "CD 1", tracks: [medMulti[0]] }],
+      [{ side: "CD 2", tracks: [medMulti[1], medMulti[2], medMulti[3], medMulti[4]] }],
+    ]);
+    expect(resolveTrackDiscAndSide(medMulti[0], 2, false)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(medMulti[1], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(medMulti[2], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(medMulti[4], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    // Mixed Vinyl + Bonus CD keeps routing CD2-1 to partitionOtherMediaTracks()
+    expect(partitionTracksByDisc([mk("CD1-1"), mk("CD2-1")], 2, { isVinyl: true, unit: "LP" })).toEqual([]);
+    expect(partitionOtherMediaTracks([mk("CD-1"), mk("CD2-1")])).toHaveLength(2);
+    // Default isVinyl = true keeps CD-3 returning { discIdx: 0, face: "front", sideLabel: "CD" }
+    expect(resolveTrackDiscAndSide(mk("CD-3"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "CD",
+    });
+
+    // Notation C: disc heading dividers ("Disc 1"/"Disc 2" and word numerals "Disc One"/"Disc Two")
+    const headingTracks = [
+      mk("", "Disc 1", "heading"),
+      mk("1", "Opening"),
+      mk("2", "Theme"),
+      mk("", "Disc 2", "heading"),
+      mk("1", "Encore"),
+    ];
+    const byHeading = partitionTracksByDisc(headingTracks, 2, { isVinyl: false, unit: "CD" });
+    expect(byHeading).toEqual([
+      [{ side: "CD 1", tracks: [headingTracks[1], headingTracks[2]] }],
+      [{ side: "CD 2", tracks: [headingTracks[4]] }],
+    ]);
+    // Reference equality and cloned position+title lookup both resolve discIdx from discSides
+    expect(resolveTrackDiscAndSide(headingTracks[4], 2, false, byHeading)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide({ ...headingTracks[4] }, 2, false, byHeading)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+
+    const wordHeadingTracks = [
+      mk("", "Disc One", "heading"),
+      mk("1", "First Movement"),
+      mk("", "Disc Two", "heading"),
+      mk("1", "Second Movement"),
+    ];
+    const byWordHeading = partitionTracksByDisc(wordHeadingTracks, 2, { isVinyl: false, unit: "CD" });
+    expect(byWordHeading).toEqual([
+      [{ side: "CD 1", tracks: [wordHeadingTracks[1]] }],
+      [{ side: "CD 2", tracks: [wordHeadingTracks[3]] }],
+    ]);
+
+    // Plain flat [1, 2, 3] with no headings still returns [] even when discCount > 1
+    expect(partitionTracksByDisc([mk("1"), mk("2"), mk("3")], 2, { isVinyl: false, unit: "CD" })).toEqual([]);
+  });
+
   it("renders side labels on standard and picture discs while keeping mini thumbnails uncluttered", () => {
     const stdSpec: VinylDiscSpec = {
       label: "Amber Swirl",

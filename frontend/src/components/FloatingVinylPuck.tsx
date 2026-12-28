@@ -844,11 +844,12 @@ export function FloatingVinylPuck({
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
   const unitLabel = activeMeta.unit || "LP";
+  const discTag = `${unitLabel} ${activeMeta.discIdx + 1}`;
   const metaLabel =
-    activeMeta.discCount > 1 && !activeMeta.disc.optical
-      ? activeMeta.sideLabel
-        ? `${unitLabel} ${activeMeta.discIdx + 1} · ${activeMeta.sideLabel}`
-        : `${unitLabel} ${activeMeta.discIdx + 1}`
+    activeMeta.discCount > 1
+      ? activeMeta.sideLabel && activeMeta.sideLabel !== discTag
+        ? `${discTag} · ${activeMeta.sideLabel}`
+        : discTag
       : activeMeta.sideLabel || activeMeta.releaseTitle;
   const animClass = exiting ? "floating-puck-slide-out" : "floating-puck-pop-in";
   const resolvedJumpLabel = jumpLabel || "Open playing album";

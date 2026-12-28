@@ -2489,7 +2489,34 @@ describe("TrackPreview", () => {
     expect(container.querySelector('svg[data-finish="optical"]')).toBeInTheDocument();
     expect(container.querySelector('[data-spin-state="running"]')).toBeInTheDocument();
     expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 1");
+    expect(screen.getByTestId("floating-puck-meta-label")).not.toHaveTextContent("CD 1 · CD 1");
     expect(screen.getByTestId("floating-puck-meta-label")).not.toHaveTextContent("LP 1");
+
+    // 2xCD track on disc 2 with empty sideLabel still displays "CD 2"
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={{
+          releaseId: 901,
+          releaseTitle: "Two Disc CD",
+          discIdx: 1,
+          discCount: 2,
+          disc: cdDisc,
+          face: "front",
+          sideLabel: "",
+          position: "2-1",
+          title: "Encore",
+          coverSrc: "https://example.com/cd.jpg",
+          accentColor: "#d6a054",
+          hasDisc: true,
+          unit: "CD",
+        }}
+        preview={preview}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 2");
+    expect(screen.getByTestId("floating-puck-meta-label")).not.toHaveTextContent("Two Disc CD");
 
     const cassetteDisc: VinylDiscSpec = {
       label: "Cassette",

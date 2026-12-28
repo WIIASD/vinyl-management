@@ -667,9 +667,19 @@ export function buildAlbumPreviewQueue(params: {
   isVinyl?: boolean;
   hasDisc?: boolean;
   unit?: string;
+  discSides?: DiscSideGroup[][];
 }): PreviewQueueItem[] {
-  const { releaseId, releaseTitle, sides, tracklist, discs, coverSrc, accentColor, keyScope } =
-    params;
+  const {
+    releaseId,
+    releaseTitle,
+    sides,
+    tracklist,
+    discs,
+    coverSrc,
+    accentColor,
+    keyScope,
+    discSides,
+  } = params;
   const isVinyl = params.isVinyl ?? true;
   const hasDisc = params.hasDisc ?? true;
   const unit = params.unit ?? "LP";
@@ -678,7 +688,12 @@ export function buildAlbumPreviewQueue(params: {
     if (t.type === "heading") return;
     const cleanUrl = (t.preview_url || "").trim();
     if (!cleanUrl.startsWith("https://")) return;
-    const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(t, discs.length, isVinyl);
+    const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
+      t,
+      discs.length,
+      isVinyl,
+      discSides,
+    );
     const disc = discs[discIdx] ?? discs[0];
     if (!disc) return;
     queue.push({

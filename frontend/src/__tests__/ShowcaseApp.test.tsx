@@ -2203,4 +2203,121 @@ describe("ShowcaseApp", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
   });
+
+  it("partitions a 2xCD showcase release with inline pills, clean focused header, and synced playback", async () => {
+    const playSpy = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      removeEventListener(evt: string, cb: () => void) {
+        const list = this.listeners[evt];
+        if (!list) return;
+        this.listeners[evt] = list.filter((fn) => fn !== cb);
+      }
+      play() {
+        this.paused = false;
+        for (const cb of this.listeners.playing ?? []) cb();
+        return playSpy();
+      }
+      pause() {
+        this.paused = true;
+        for (const cb of this.listeners.pause ?? []) cb();
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+    vi.stubGlobal("Audio", MockAudio);
+
+    const cdData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      total_records: 1,
+      total_discs: 2,
+      items: [
+        {
+          release_id: 401,
+          title: "Prism Sessions (Deluxe)",
+          artists: ["Sora Ensemble"],
+          year: 2026,
+          genres: ["Electronic"],
+          styles: ["Ambient"],
+          labels: [{ name: "Northstar", catno: "NSCD-02" }],
+          formats: [{ name: "CD", qty: "2", text: "Double Jewel Case", descriptions: ["Album"] }],
+          cover_image: "https://example.invalid/401.jpg",
+          thumb: "https://example.invalid/401.jpg",
+          cover_palette: {
+            primary: "#2a4559",
+            secondary: "#121b24",
+            accent: "#84c7e8",
+            is_monochrome: false,
+          },
+          series: null,
+          pressing_override: null,
+          track_titles: ["Dawn", "Glass", "Midnight", "Horizon"],
+          tracklist: [
+            { position: "1-1", title: "Dawn", duration: "3:10", type: "track" },
+            { position: "1-2", title: "Glass", duration: "4:05", type: "track" },
+            {
+              position: "2-1",
+              title: "Midnight",
+              duration: "3:42",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/midnight.m4a",
+            },
+            { position: "2-2", title: "Horizon", duration: "4:28", type: "track" },
+          ],
+          videos: [],
+          disc_count: 2,
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => cdData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Prism Sessions (Deluxe)")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Prism Sessions (Deluxe)" }));
+      expect(await screen.findByRole("heading", { name: "Prism Sessions (Deluxe)" })).toBeInTheDocument();
+
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 1" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 2" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "All" })).toBeInTheDocument();
+
+      // Click CD 2 -> filters strictly to CD 2 tracks with clean header (no "Side CD 2")
+      await user.click(within(inlineSwitcher).getByRole("button", { name: "CD 2" }));
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      expect(focusPanel).toHaveTextContent("CD 2 of 2");
+      expect(focusPanel).not.toHaveTextContent("Side CD 2");
+      expect(within(focusPanel).getByText("Midnight")).toBeInTheDocument();
+      expect(within(focusPanel).getByText("Horizon")).toBeInTheDocument();
+      expect(within(focusPanel).queryByText("Dawn")).not.toBeInTheDocument();
+      expect(within(focusPanel).queryByText("Glass")).not.toBeInTheDocument();
+
+      // Play track 2-1 -> targets discIdx 1 on the puck & stage
+      await user.click(within(focusPanel).getByRole("button", { name: "Preview Midnight" }));
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-layer",
+        "foreground",
+      );
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
+      expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

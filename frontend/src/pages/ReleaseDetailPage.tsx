@@ -460,15 +460,21 @@ export function ReleaseDetailPage({
   );
 
   const discSides = useMemo(
-    () => partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length),
-    [activeDetail?.tracklist, pressing.discs.length],
+    () =>
+      partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length, {
+        isVinyl: pressing.isVinyl,
+        unit: pressing.unit,
+      }),
+    [activeDetail?.tracklist, pressing.discs.length, pressing.isVinyl, pressing.unit],
   );
   const allSides = useMemo(
     () =>
       discSides.length > 0
-        ? [...discSides.flat(), ...partitionOtherMediaTracks(activeDetail?.tracklist ?? [])]
+        ? pressing.isVinyl
+          ? [...discSides.flat(), ...partitionOtherMediaTracks(activeDetail?.tracklist ?? [])]
+          : discSides.flat()
         : [],
-    [discSides, activeDetail?.tracklist],
+    [discSides, activeDetail?.tracklist, pressing.isVinyl],
   );
 
   useEffect(() => {
@@ -1222,7 +1228,9 @@ export function ReleaseDetailPage({
       : [];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
   const shownSidesLabel =
-    shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
+    shownSides.length > 0 && shownSides.some((s) => s.side.startsWith("Side "))
+      ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")
+      : "";
   const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx, pressing.isVinyl);
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
@@ -1356,6 +1364,7 @@ export function ReleaseDetailPage({
         isVinyl: pressing.isVinyl,
         hasDisc: pressing.hasDisc,
         unit: pressing.unit,
+        discSides,
       }),
     [
       releaseId,
@@ -1366,6 +1375,7 @@ export function ReleaseDetailPage({
       pressing.isVinyl,
       pressing.hasDisc,
       pressing.unit,
+      discSides,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -1380,6 +1390,7 @@ export function ReleaseDetailPage({
         track,
         pressing.discs.length,
         pressing.isVinyl,
+        discSides,
       );
       const disc = pressing.discs[discIdx] ?? pressing.discs[0];
       const nextMeta: NowPlayingMeta = {
@@ -1423,6 +1434,7 @@ export function ReleaseDetailPage({
       pressing.isVinyl,
       pressing.hasDisc,
       pressing.unit,
+      discSides,
       releaseId,
       heroItem?.title,
       earlyCoverSrc,

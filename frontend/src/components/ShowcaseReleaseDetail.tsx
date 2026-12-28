@@ -284,15 +284,21 @@ export function ShowcaseReleaseDetail({
   );
 
   const discSides = useMemo(
-    () => partitionTracksByDisc(release.tracklist, pressing.discs.length),
-    [release.tracklist, pressing.discs.length],
+    () =>
+      partitionTracksByDisc(release.tracklist, pressing.discs.length, {
+        isVinyl: pressing.isVinyl,
+        unit: pressing.unit,
+      }),
+    [release.tracklist, pressing.discs.length, pressing.isVinyl, pressing.unit],
   );
   const allSides = useMemo(
     () =>
       discSides.length > 0
-        ? [...discSides.flat(), ...partitionOtherMediaTracks(release.tracklist)]
+        ? pressing.isVinyl
+          ? [...discSides.flat(), ...partitionOtherMediaTracks(release.tracklist)]
+          : discSides.flat()
         : [],
-    [discSides, release.tracklist],
+    [discSides, release.tracklist, pressing.isVinyl],
   );
 
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -414,7 +420,9 @@ export function ShowcaseReleaseDetail({
       : [];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
   const shownSidesLabel =
-    shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
+    shownSides.length > 0 && shownSides.some((s) => s.side.startsWith("Side "))
+      ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")
+      : "";
   const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx, pressing.isVinyl);
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
@@ -547,6 +555,7 @@ export function ShowcaseReleaseDetail({
         isVinyl: pressing.isVinyl,
         hasDisc: pressing.hasDisc,
         unit: pressing.unit,
+        discSides,
       }),
     [
       releaseId,
@@ -557,6 +566,7 @@ export function ShowcaseReleaseDetail({
       pressing.isVinyl,
       pressing.hasDisc,
       pressing.unit,
+      discSides,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -571,6 +581,7 @@ export function ShowcaseReleaseDetail({
         track,
         pressing.discs.length,
         pressing.isVinyl,
+        discSides,
       );
       const disc = pressing.discs[discIdx] ?? pressing.discs[0];
       const nextMeta: NowPlayingMeta = {
@@ -614,6 +625,7 @@ export function ShowcaseReleaseDetail({
       pressing.isVinyl,
       pressing.hasDisc,
       pressing.unit,
+      discSides,
       releaseId,
       release.title,
       earlyCoverSrc,

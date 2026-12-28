@@ -1000,13 +1000,50 @@ type TrackPositionKind =
   | { kind: "side"; letter: string }
   | { kind: "medium"; medium: string };
 
+const NUMERIC_DISC_TRACK_RE = /^(\d{1,2})\s*[-–.:]\s*\d+[A-Z]?$/i;
+const MEDIUM_DISC_TRACK_RE =
+  /^(?:BLU-?RAY|DISC|DISK|CD|CDR|SACD|HDCD|DVD|BD|MD|MC|CS|CASS|CASSETTE)\s*(\d{1,2})\s*[-–.:]\s*(.+)$/i;
+const DISC_HEADING_RE =
+  /^(?:cd|disc|disk|sacd|dvd|blu-?ray|tape|cassette)\s*(\d{1,2}|one|two|three|four|five|six|seven|eight)\b/i;
+const DISC_WORD_TO_NUM: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+};
+
+function parseExplicitDiscNumber(position: string | undefined, isVinyl: boolean): number | null {
+  const pos = (position || "").trim();
+  const numeric = pos.match(NUMERIC_DISC_TRACK_RE);
+  if (numeric) return Number.parseInt(numeric[1], 10);
+  if (!isVinyl) {
+    const medium = pos.match(MEDIUM_DISC_TRACK_RE);
+    if (medium) return Number.parseInt(medium[1], 10);
+  }
+  return null;
+}
+
+function parseDiscHeadingNumber(title: string | undefined): number | null {
+  const m = (title || "").trim().match(DISC_HEADING_RE);
+  if (!m) return null;
+  const token = m[1].toLowerCase();
+  if (token in DISC_WORD_TO_NUM) return DISC_WORD_TO_NUM[token];
+  return Number.parseInt(token, 10);
+}
+
 // Box sets on Discogs prefix positions with their medium ("LP-A1", "CD-3",
-// "CD2-1", "DVD-1"), so a bare first-letter match would misread "CD-3" as Side C.
+// "CD2-1", "DVD-1"), so a bare first-letter match would misread "CD-3" as Side C
+// or "Disc 2-1" as Side D.
 function classifyTrackPosition(position: string | undefined): TrackPositionKind | null {
   const pos = (position || "").trim().toUpperCase();
   const prefixed = pos.match(/^(BLU-?RAY|[A-Z]+)\s*(\d*)\s*[-–.:]\s*(.+)$/);
   if (prefixed && prefixed[1].length > 1) {
     const prefix = prefixed[1].replace("-", "");
+    if (prefix === "DISC" || prefix === "DISK") return null;
     if (OTHER_MEDIUM_PREFIXES.has(prefix)) {
       const medium = prefix === "BLURAY" ? "Blu-ray" : prefix;
       return { kind: "medium", medium: prefixed[2] ? `${medium} ${prefixed[2]}` : medium };
@@ -1023,8 +1060,11 @@ function classifyTrackPosition(position: string | undefined): TrackPositionKind 
 export function partitionTracksByDisc(
   tracklist: TrackItem[],
   discCount: number,
+  options?: { isVinyl?: boolean; unit?: string },
 ): DiscSideGroup[][] {
   const count = Math.max(1, discCount);
+  const isVinyl = options?.isVinyl ?? true;
+  const unit = options?.unit || (isVinyl ? "LP" : "Disc");
   const sideBuckets: Map<string, TrackItem[]>[] = Array.from(
     { length: count },
     () => new Map<string, TrackItem[]>(),
@@ -1044,9 +1084,50 @@ export function partitionTracksByDisc(
     matchedAny = true;
   }
 
-  if (!matchedAny) return [];
-  return sideBuckets.map((map) =>
-    Array.from(map.entries()).map(([side, tracks]) => ({ side, tracks })),
+  if (matchedAny) {
+    return sideBuckets.map((map) =>
+      Array.from(map.entries()).map(([side, tracks]) => ({ side, tracks })),
+    );
+  }
+
+  if (count <= 1) return [];
+
+  // Pass 2 (multi-disc non-side-lettered tracklists): numeric ("1-1", "2.04")
+  // and medium+disc prefixes ("CD1-1", "Disc 2-1" when !isVinyl).
+  const discBuckets: TrackItem[][] = Array.from({ length: count }, () => []);
+  let matchedExplicitDisc = false;
+  for (const t of tracklist) {
+    if (t.type === "heading") continue;
+    const discNum = parseExplicitDiscNumber(t.position, isVinyl);
+    if (discNum === null) continue;
+    const discIdx = Math.min(count - 1, Math.max(0, discNum - 1));
+    discBuckets[discIdx].push(t);
+    matchedExplicitDisc = true;
+  }
+  if (matchedExplicitDisc) {
+    return discBuckets.map((tracks, idx) =>
+      tracks.length > 0 ? [{ side: `${unit} ${idx + 1}`, tracks }] : [],
+    );
+  }
+
+  // Notation C: disc heading dividers ("Disc 1", "CD 2", "Disc One", ...).
+  const headingBuckets: TrackItem[][] = Array.from({ length: count }, () => []);
+  let currentDiscIdx = 0;
+  let matchedHeading = false;
+  for (const t of tracklist) {
+    if (t.type === "heading") {
+      const headingDisc = parseDiscHeadingNumber(t.title);
+      if (headingDisc !== null) {
+        currentDiscIdx = Math.min(count - 1, Math.max(0, headingDisc - 1));
+        matchedHeading = true;
+      }
+      continue;
+    }
+    headingBuckets[currentDiscIdx].push(t);
+  }
+  if (!matchedHeading) return [];
+  return headingBuckets.map((tracks, idx) =>
+    tracks.length > 0 ? [{ side: `${unit} ${idx + 1}`, tracks }] : [],
   );
 }
 
@@ -1085,16 +1166,67 @@ export function resolveTrackDiscAndSide(
   track: TrackItem,
   discCount: number,
   isVinyl = true,
+  discSides?: DiscSideGroup[][],
 ): { discIdx: number; face: DiscFace; sideLabel: string } {
+  const count = Math.max(1, discCount);
   const parsed = classifyTrackPosition(track.position);
+  if (parsed?.kind === "side") {
+    const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
+    const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
+    const face: DiscFace = letterIdx % 2 === 0 ? "front" : "back";
+    return { discIdx, face, sideLabel: `Side ${parsed.letter}` };
+  }
   if (parsed?.kind === "medium") {
+    if (!isVinyl && count > 1) {
+      const explicitDisc = parseExplicitDiscNumber(track.position, isVinyl);
+      if (explicitDisc !== null) {
+        return {
+          discIdx: Math.min(count - 1, Math.max(0, explicitDisc - 1)),
+          face: "front",
+          sideLabel: "",
+        };
+      }
+    }
     return { discIdx: 0, face: "front", sideLabel: parsed.medium };
   }
-  if (!parsed) {
-    return { discIdx: 0, face: "front", sideLabel: isVinyl ? "Side A" : "" };
+  if (count > 1) {
+    const explicitDisc = parseExplicitDiscNumber(track.position, isVinyl);
+    if (explicitDisc !== null) {
+      return {
+        discIdx: Math.min(count - 1, Math.max(0, explicitDisc - 1)),
+        face: "front",
+        sideLabel: isVinyl ? "Side A" : "",
+      };
+    }
   }
-  const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
-  const discIdx = Math.min(Math.max(1, discCount) - 1, Math.floor(letterIdx / 2));
-  const face: DiscFace = letterIdx % 2 === 0 ? "front" : "back";
-  return { discIdx, face, sideLabel: `Side ${parsed.letter}` };
+  if (discSides && discSides.length > 0) {
+    for (let d = 0; d < discSides.length; d += 1) {
+      for (const group of discSides[d]) {
+        if (group.tracks.includes(track)) {
+          return {
+            discIdx: Math.min(count - 1, Math.max(0, d)),
+            face: "front",
+            sideLabel: isVinyl ? group.side : "",
+          };
+        }
+      }
+    }
+    const targetPos = (track.position || "").trim();
+    for (let d = 0; d < discSides.length; d += 1) {
+      for (const group of discSides[d]) {
+        if (
+          group.tracks.some(
+            (t) => (t.position || "").trim() === targetPos && t.title === track.title,
+          )
+        ) {
+          return {
+            discIdx: Math.min(count - 1, Math.max(0, d)),
+            face: "front",
+            sideLabel: isVinyl ? group.side : "",
+          };
+        }
+      }
+    }
+  }
+  return { discIdx: 0, face: "front", sideLabel: isVinyl ? "Side A" : "" };
 }

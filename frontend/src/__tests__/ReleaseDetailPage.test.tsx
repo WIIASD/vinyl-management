@@ -3597,4 +3597,120 @@ describe("ReleaseDetailPage", () => {
     await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
     expect(screen.getByLabelText("Discogs Notes (Field 3)")).toHaveValue("My draft note");
   });
+
+  it("partitions a 2xCD release tracklist, focuses CD 2 cleanly without 'Side CD 2', and targets discIdx 1 on play", async () => {
+    const playSpy = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      removeEventListener(evt: string, cb: () => void) {
+        const list = this.listeners[evt];
+        if (!list) return;
+        this.listeners[evt] = list.filter((fn) => fn !== cb);
+      }
+      play() {
+        this.paused = false;
+        for (const cb of this.listeners.playing ?? []) cb();
+        return playSpy();
+      }
+      pause() {
+        this.paused = true;
+        for (const cb of this.listeners.pause ?? []) cb();
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+    vi.stubGlobal("Audio", MockAudio);
+
+    const cdDetail: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 701,
+      title: "Prism Sessions (Deluxe)",
+      formats: [{ name: "CD", qty: "2", text: "Double Jewel Case", descriptions: ["Album"] }],
+      cover_image: null,
+      thumb: null,
+      track_titles: ["Dawn", "Glass", "Midnight", "Horizon"],
+      tracklist: [
+        { position: "1-1", title: "Dawn", duration: "3:10", type: "track" },
+        { position: "1-2", title: "Glass", duration: "4:05", type: "track" },
+        {
+          position: "2-1",
+          title: "Midnight",
+          duration: "3:42",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/midnight.m4a",
+        },
+        { position: "2-2", title: "Horizon", duration: "4:28", type: "track" },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/collection/701"
+          ? new Response(JSON.stringify(cdDetail), { status: 200 })
+          : new Response("Not found", { status: 404 }),
+      ),
+    );
+
+    function Harness() {
+      const globalPreview = useGlobalTrackPreview();
+      return (
+        <ReleaseDetailPage
+          releaseId={701}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+          globalPreview={globalPreview}
+        />
+      );
+    }
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<Harness />);
+      expect(await screen.findByRole("heading", { name: "Prism Sessions (Deluxe)" })).toBeInTheDocument();
+
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 1" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 2" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "All" })).toBeInTheDocument();
+
+      await user.click(within(inlineSwitcher).getByRole("button", { name: "CD 2" }));
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      expect(focusPanel).toHaveTextContent("CD 2 of 2");
+      expect(focusPanel).not.toHaveTextContent("Side CD 2");
+      expect(within(focusPanel).getByText("Midnight")).toBeInTheDocument();
+      expect(within(focusPanel).getByText("Horizon")).toBeInTheDocument();
+      expect(within(focusPanel).queryByText("Dawn")).not.toBeInTheDocument();
+
+      const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+      expect(mobileSheet).not.toHaveTextContent("Side CD 2");
+
+      await user.click(within(focusPanel).getByRole("button", { name: "Preview Midnight" }));
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-layer",
+        "foreground",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
