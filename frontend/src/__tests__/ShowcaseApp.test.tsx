@@ -1043,12 +1043,15 @@ describe("ShowcaseApp", () => {
     await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
     expect(ids()).toEqual(["302"]);
     expect(window.location.hash).toBe("#/?media=CD");
+    expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
     await user.click(options.getByRole("checkbox", { name: "Vinyl (1)" }));
     expect(ids()).toEqual(["302", "301"]);
     expect(window.location.hash).toBe("#/?media=CD&media=Vinyl");
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(ids()).toEqual(["302", "301"]);
     expect(window.location.hash).toBe("#/");
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
 
     act(() => {
       window.location.hash = "#/?media=CD";
@@ -1056,6 +1059,7 @@ describe("ShowcaseApp", () => {
     });
     await waitFor(() => expect(ids()).toEqual(["302"]));
     expect(media).toHaveTextContent("CD");
+    expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
   });
 
   it("shows a CD as an optical disc that flips between its label and play sides", async () => {

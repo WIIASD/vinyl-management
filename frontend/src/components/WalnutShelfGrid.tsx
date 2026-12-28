@@ -7,7 +7,7 @@ import {
   formatUsd,
 } from "../lib/format";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
-import { parseVinylPressing } from "../lib/vinylPressing";
+import { inferShelfSize, parseVinylPressing } from "../lib/vinylPressing";
 import type {
   FormatInfo,
   PressingOverrideRecord,
@@ -52,6 +52,8 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   captionMode = "full",
   formatCoverSrc,
 }: WalnutShelfGridProps) {
+  const isCdOnlyShelf =
+    items.length > 0 && items.every((item) => inferShelfSize(item.formats) === "cd");
   const chunks: WalnutShelfItem[][] = [];
   for (let i = 0; i < items.length; i += cols) {
     chunks.push(items.slice(i, i + cols));
@@ -60,6 +62,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   return (
     <div
       className="flex flex-col gap-7 sm:gap-8"
+      data-shelf-scale={isCdOnlyShelf ? "cd-only" : undefined}
       style={{ "--shelf-cols": cols } as CSSProperties}
     >
       {chunks.map((row, rowIdx) => (
@@ -67,7 +70,10 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
           key={row.map((r) => r.instance_id ?? r.release_id).join("-") || rowIdx}
           className="walnut-shelf-block"
         >
-          <div className="shelf-row">
+          <div
+            className="shelf-row"
+            data-shelf-scale={isCdOnlyShelf ? "cd-only" : undefined}
+          >
             {row.map((item) => (
               <ReleaseCard
                 key={item.instance_id ?? item.release_id}

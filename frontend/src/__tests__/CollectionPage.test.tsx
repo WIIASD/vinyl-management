@@ -246,6 +246,90 @@ describe("CollectionPage", () => {
     expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
   });
 
+  it("toggles data-shelf-scale=cd-only for CD-filtered shelves and CD-only groups", async () => {
+    const user = userEvent.setup();
+    const cdFmt = [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }];
+    const mixedItems: ReleaseSummary[] = [
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 1,
+        release_id: 101,
+        title: "Mixed Vinyl LP",
+        artists: ["Mixed Artist"],
+        series: { name: "Mixed Franchise", media_type: "game", source: "manual", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 2,
+        release_id: 102,
+        title: "Mixed Companion CD",
+        artists: ["Mixed Artist"],
+        formats: cdFmt,
+        series: { name: "Mixed Franchise", media_type: "game", source: "manual", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 103,
+        title: "Compact Album One",
+        artists: ["CD Artist"],
+        formats: cdFmt,
+        series: { name: "CD Franchise", media_type: "other", source: "manual", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 4,
+        release_id: 104,
+        title: "Compact Album Two",
+        artists: ["CD Artist"],
+        formats: [{ name: "CD", qty: "1", text: "Digipak", descriptions: ["Album"] }],
+        series: { name: "CD Franchise", media_type: "other", source: "manual", confidence: "high" },
+      },
+    ];
+
+    const { container } = render(
+      <CollectionPage
+        items={mixedItems}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    // Unfiltered mixed shelf omits cd-only
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // Filtering Media -> CD toggles cd-only on
+    await user.click(screen.getByRole("button", { name: "Filter by media" }));
+    const options = within(screen.getByRole("group", { name: "Media options" }));
+    await user.click(options.getByRole("checkbox", { name: "CD (3)" }));
+    expect(container.querySelectorAll('.shelf-row[data-shelf-scale="cd-only"]').length).toBeGreaterThan(0);
+
+    // Re-enabling Vinyl toggles cd-only off
+    await user.click(options.getByRole("checkbox", { name: "Vinyl (1)" }));
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // Reset media filter to All Media and inspect grouped shelves
+    await user.click(options.getByRole("checkbox", { name: "All Media" }));
+
+    // By Franchise: CD Franchise gets cd-only, Mixed Franchise omits it
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    const cdFranchiseSection = screen.getByRole("heading", { name: "CD Franchise" }).closest("section")!;
+    const mixedFranchiseSection = screen.getByRole("heading", { name: "Mixed Franchise" }).closest("section")!;
+    expect(cdFranchiseSection.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
+    expect(mixedFranchiseSection.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // By Artist: CD Artist gets cd-only, Mixed Artist omits it
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    const cdArtistSection = screen.getByRole("heading", { name: "CD Artist" }).closest("section")!;
+    const mixedArtistSection = screen.getByRole("heading", { name: "Mixed Artist" }).closest("section")!;
+    expect(cdArtistSection.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
+    expect(mixedArtistSection.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+  });
+
   it("filters by archived receipt and missing receipt status", async () => {
     const user = userEvent.setup();
     const withReceipts: ReleaseSummary[] = [

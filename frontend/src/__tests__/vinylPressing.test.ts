@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
+import { WalnutShelfGrid, type WalnutShelfItem } from "../components/WalnutShelfGrid";
 import { extractMediaTypes } from "../lib/format";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
@@ -933,6 +934,64 @@ describe("vinylPressing", () => {
     expect(mixed?.className).toContain("sleeve-size-12in");
     expect(mixed?.hasAttribute("data-cd-case")).toBe(false);
     expect(inferShelfSize([{ name: "DVD", qty: "1", text: null, descriptions: [] }])).toBe("12in");
+  });
+
+  it("scales WalnutShelfGrid to cd-only only when every item on the shelf is a CD or SACD", () => {
+    const mkItem = (releaseId: number, formats: FormatInfo[]): WalnutShelfItem => ({
+      release_id: releaseId,
+      title: `Release ${releaseId}`,
+      cover_image: null,
+      thumb: null,
+      formats,
+    });
+    const renderGrid = (items: WalnutShelfItem[], cols = 2) =>
+      render(createElement(WalnutShelfGrid, { items, cols, onSelect: () => {} })).container;
+
+    const cdJewel: FormatInfo = { name: "CD", qty: "1", text: "", descriptions: ["Album"] };
+    const cdDigipak: FormatInfo = { name: "CD", qty: "1", text: "Digipak", descriptions: ["Album"] };
+    const sacd: FormatInfo = { name: "SACD", qty: "1", text: "", descriptions: ["Album"] };
+    const lp12: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] };
+    const lp10: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ['10"'] };
+    const lp7: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ['7"'] };
+    const cassette: FormatInfo = { name: "Cassette", qty: "1", text: "", descriptions: [] };
+    const digital: FormatInfo = { name: "File", qty: "1", text: "", descriptions: ["FLAC"] };
+
+    // All CDs/SACDs (mix of jewel case + digipak) across multiple rows -> cd-only on grid and every .shelf-row
+    const cdOnly = renderGrid(
+      [mkItem(1, [cdJewel]), mkItem(2, [cdDigipak]), mkItem(3, [sacd])],
+      2,
+    );
+    expect(cdOnly.firstElementChild?.getAttribute("data-shelf-scale")).toBe("cd-only");
+    const cdRows = Array.from(cdOnly.querySelectorAll(".shelf-row"));
+    expect(cdRows).toHaveLength(2);
+    expect(cdRows.every((r) => r.getAttribute("data-shelf-scale") === "cd-only")).toBe(true);
+
+    // Even one vinyl (12", 10", 7", or Vinyl+CD bundle) disables cd-only across the whole grid,
+    // including row 2 when row 2 holds only CDs
+    for (const [label, mixedFormats] of [
+      ["12in", [lp12]],
+      ["10in", [lp10]],
+      ["7in", [lp7]],
+      ["vinyl+cd", [lp12, cdJewel]],
+      ["cassette", [cassette]],
+      ["digital", [digital]],
+    ] as Array<[string, FormatInfo[]]>) {
+      const container = renderGrid(
+        [mkItem(10, mixedFormats), mkItem(11, [cdJewel]), mkItem(12, [cdDigipak]), mkItem(13, [sacd])],
+        2,
+      );
+      expect(container.firstElementChild?.hasAttribute("data-shelf-scale"), label).toBe(false);
+      const rows = Array.from(container.querySelectorAll(".shelf-row"));
+      expect(rows, label).toHaveLength(2);
+      expect(
+        rows.every((r) => !r.hasAttribute("data-shelf-scale")),
+        label,
+      ).toBe(true);
+    }
+
+    // Empty shelf omits data-shelf-scale
+    const empty = renderGrid([]);
+    expect(empty.firstElementChild?.hasAttribute("data-shelf-scale")).toBe(false);
   });
 
   it("derives front/back side labels from discSides with A/B/C/D/E/F fallbacks", () => {

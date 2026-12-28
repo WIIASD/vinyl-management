@@ -272,6 +272,25 @@
   }
 }
 
+/*
+ * CD-only shelf: scale CDs up to fit the slot like vinyl jackets.
+ * The jewel case adds -15% left hinge and -3.3% right lip outside the square booklet
+ * (outer width = 1.183 × booklet, outer height = 1.042 × booklet).
+ * At 84.5% booklet width, the outer jewel case spans 100% × 88% of the slot;
+ * digipaks at 88% match the exact 88% roofline without a plastic hinge.
+ * margin-left: 9.9% centers the outer case over its caption;
+ * margin-bottom: 1.8% rests the bottom case edge flush on the walnut plank.
+ */
+.shelf-row[data-shelf-scale="cd-only"] .sleeve-card.sleeve-size-cd .sleeve-frame {
+  width: 88%;
+}
+
+.shelf-row[data-shelf-scale="cd-only"] .sleeve-card[data-cd-case="jewel"] .sleeve-frame {
+  width: 84.5%;
+  margin-left: 9.9%;
+  margin-bottom: 1.8%;
+}
+
 .walnut-plank {
   position: relative;
   z-index: 1;
