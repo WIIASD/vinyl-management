@@ -678,4 +678,89 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     expect(facts.getByText("Neon Saga")).toBeInTheDocument();
     expect(facts.getByText("Tiny Press")).toBeInTheDocument();
   });
+
+  it("lazy-loads Year in Vinyl only when the 3rd sub-tab is selected", async () => {
+    const yearSpy = vi.spyOn(api, "getYearInVinyl").mockResolvedValue({
+      available_years: [2026],
+      selected_year: 2026,
+      date_mode: "all",
+      undated_count: 0,
+      fallback_dated_count: 0,
+      fingerprint: "fp",
+      footprint: {
+        total_records: 0,
+        total_discs: 0,
+        vinyl_count: 0,
+        non_vinyl_count: 0,
+        unit_counts: [],
+        shelf_width_cm: 0,
+        kallax_cubes: 0,
+        weight_kg: 0,
+      },
+      first_pickup: null,
+      last_pickup: null,
+      records: [],
+      months: [],
+      peak_month: null,
+      peak_spend_month: null,
+      active_months: 0,
+      longest_month_streak: 0,
+      longest_dry_spell_days: null,
+      palette_swatches: [],
+      pressing: {
+        colored_count: 0,
+        classic_black_count: 0,
+        colored_pct: 0,
+        top_finish: null,
+        by_finish: [],
+        by_disc_config: [],
+      },
+      listening: {
+        total_tracks: 0,
+        timed_tracks: 0,
+        total_duration_seconds: 0,
+        total_sides: 0,
+      },
+      taste: {
+        oldest_release: null,
+        newest_release: null,
+        median_release_year: null,
+        by_decade: [],
+        top_styles: [],
+        top_genres: [],
+        top_artists: [],
+        top_labels: [],
+        new_artists_count: 0,
+        returning_artists_count: 0,
+        new_artists_sample: [],
+      },
+      rarity: null,
+      ledger: null,
+      retailers: null,
+      franchises: null,
+      editions: null,
+      preorders: null,
+      ratings: null,
+      narrative: null,
+      llm_configured: false,
+      llm_model: null,
+    });
+
+    render(
+      <StatsPage
+        items={[makeRelease(1, "Crimson Tide", "Red Splatter")]}
+        stats={BASE_STATS}
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(yearSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "Year in Vinyl" }));
+    await waitFor(() => expect(yearSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("tab", { name: "Year in Vinyl" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
 });

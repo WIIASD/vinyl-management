@@ -60,6 +60,8 @@ import type {
   WantlistMonitorStatus,
   WantlistSyncResponse,
   WantlistWatchUpdate,
+  YearInVinylNarrative,
+  YearInVinylResponse,
 } from "../types";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
 
@@ -258,6 +260,24 @@ export const api = {
     }),
 
   getStats: (limit = 10) => request<PortfolioStats>(`/api/stats?limit=${limit}`),
+  getYearInVinyl: (year?: number | null, confirmedOnly = false) => {
+    const params = new URLSearchParams();
+    if (year !== undefined && year !== null) params.set("year", String(year));
+    if (confirmedOnly) params.set("confirmed_only", "true");
+    const qs = params.toString();
+    return request<YearInVinylResponse>(`/api/stats/year-in-vinyl${qs ? `?${qs}` : ""}`);
+  },
+  generateYearInVinylNarrative: (
+    year: number,
+    body: { confirmed_only?: boolean; force?: boolean } = {},
+  ) =>
+    request<YearInVinylNarrative>(`/api/stats/year-in-vinyl/${year}/narrative`, {
+      method: "POST",
+      body: JSON.stringify({
+        confirmed_only: Boolean(body.confirmed_only),
+        force: Boolean(body.force),
+      }),
+    }),
   getCoverPalettes: () => request<CoverPalettesResponse>("/api/stats/palettes"),
   warmCoverPalettes: () =>
     request<{ total: number; cached: number; newly_extracted: number; failed: number }>(

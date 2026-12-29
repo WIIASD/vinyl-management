@@ -532,6 +532,18 @@ CREATE TABLE IF NOT EXISTS release_plex_tracks (
     part_key TEXT NOT NULL,
     PRIMARY KEY (release_id, track_index)
 );
+
+CREATE TABLE IF NOT EXISTS year_in_vinyl_narratives (
+    year INTEGER NOT NULL,
+    date_mode TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    headline TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    highlights_json TEXT NOT NULL,
+    model TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (year, date_mode)
+);
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
@@ -4758,3 +4770,93 @@ class VinylStore:
                 )
                 updated += int(cur.rowcount or 0)
         return updated
+
+    # ── Year in Vinyl Narratives ─────────────────────────────────────────────
+    @staticmethod
+    def _row_to_year_narrative(row: sqlite3.Row) -> dict[str, Any]:
+        raw_highlights = _loads(row["highlights_json"], [])
+        highlights = (
+            [str(h).strip() for h in raw_highlights if str(h).strip()]
+            if isinstance(raw_highlights, list)
+            else []
+        )
+        return {
+            "year": int(row["year"]),
+            "date_mode": str(row["date_mode"]),
+            "fingerprint": str(row["fingerprint"]),
+            "headline": str(row["headline"]),
+            "summary": str(row["summary"]),
+            "highlights": highlights[:3],
+            "model": str(row["model"]) if row["model"] is not None else None,
+            "created_at": str(row["created_at"]),
+        }
+
+    def get_year_narrative(self, year: int, date_mode: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM year_in_vinyl_narratives
+                WHERE year = ? AND date_mode = ?
+                """,
+                (int(year), str(date_mode)),
+            ).fetchone()
+        return self._row_to_year_narrative(row) if row else None
+
+    def upsert_year_narrative(
+        self,
+        year: int,
+        date_mode: str,
+        *,
+        fingerprint: str,
+        headline: str,
+        summary: str,
+        highlights: list[str],
+        model: str | None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        clean_highlights = [str(h).strip()[:240] for h in highlights if str(h).strip()][:3]
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO year_in_vinyl_narratives (
+                    year, date_mode, fingerprint, headline, summary,
+                    highlights_json, model, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(year, date_mode) DO UPDATE SET
+                    fingerprint = excluded.fingerprint,
+                    headline = excluded.headline,
+                    summary = excluded.summary,
+                    highlights_json = excluded.highlights_json,
+                    model = excluded.model,
+                    created_at = excluded.created_at
+                """,
+                (
+                    int(year),
+                    str(date_mode),
+                    str(fingerprint),
+                    str(headline).strip()[:160],
+                    str(summary).strip()[:1200],
+                    json.dumps(clean_highlights, ensure_ascii=False),
+                    str(model).strip()[:120] if model else None,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                """
+                SELECT * FROM year_in_vinyl_narratives
+                WHERE year = ? AND date_mode = ?
+                """,
+                (int(year), str(date_mode)),
+            ).fetchone()
+        assert row is not None
+        return self._row_to_year_narrative(row)
+
+    def delete_year_narrative(self, year: int, date_mode: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                DELETE FROM year_in_vinyl_narratives
+                WHERE year = ? AND date_mode = ?
+                """,
+                (int(year), str(date_mode)),
+            )

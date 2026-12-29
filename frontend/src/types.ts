@@ -15,7 +15,7 @@ export type WantlistAlertType = "target_hit" | "back_in_stock" | "price_drop" | 
 export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
 export type PurchasesSubTab = "receipts" | "orders" | "triage";
-export type StatsSubTab = "portfolio" | "dna";
+export type StatsSubTab = "portfolio" | "dna" | "year";
 export type SettingsSubTab = "general" | "sync" | "alerts" | "previews" | "integrations";
 
 export type VinylPackagingType = "1lp" | "2lp" | "3lp" | "boxset";
@@ -1307,4 +1307,216 @@ export interface ResolvePreviewResponse {
   release_id: number;
   meta: ReleasePreviewMeta;
   tracklist: TrackItem[];
+}
+
+export interface YearInVinylNarrative {
+  year: number;
+  date_mode: "all" | "confirmed";
+  fingerprint: string;
+  headline: string;
+  summary: string;
+  highlights: string[];
+  model: string | null;
+  created_at: string;
+  stale: boolean;
+}
+
+export interface YearInVinylReleaseRef {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  cover_image: string | null;
+  acquired_date: string | null;
+  used_fallback_date: boolean;
+  dominant_color: string | null;
+  hue_bucket: string | null;
+  price_usd: number | null;
+  market_value_usd: number | null;
+  gain_usd: number | null;
+  gain_pct: number | null;
+  have: number | null;
+  want: number | null;
+  want_have_ratio: number | null;
+  edition_stamp: string | null;
+  wait_days: number | null;
+  rating: number | null;
+  pressing_label: string | null;
+  is_non_vinyl: boolean;
+}
+
+export interface YearInVinylMonthPoint {
+  month: string;
+  label: string;
+  count: number;
+  discs: number;
+  spend_usd: number;
+  priced_count: number;
+}
+
+export interface YearInVinylPaletteSwatch {
+  key: string;
+  hex: string;
+  label: string;
+  count: number;
+  pct: number;
+  release_ids: number[];
+}
+
+export interface YearInVinylFootprint {
+  total_records: number;
+  total_discs: number;
+  vinyl_count: number;
+  non_vinyl_count: number;
+  unit_counts: string[];
+  shelf_width_cm: number;
+  kallax_cubes: number;
+  weight_kg: number;
+}
+
+export interface YearInVinylPressingSummary {
+  colored_count: number;
+  classic_black_count: number;
+  colored_pct: number;
+  top_finish: string | null;
+  by_finish: PressingBucket[];
+  by_disc_config: PressingBucket[];
+}
+
+export interface YearInVinylListeningSummary {
+  total_tracks: number;
+  timed_tracks: number;
+  total_duration_seconds: number;
+  total_sides: number;
+}
+
+export interface YearInVinylCountItem {
+  label: string;
+  count: number;
+  is_new: boolean;
+}
+
+export interface YearInVinylTasteSummary {
+  oldest_release: YearInVinylReleaseRef | null;
+  newest_release: YearInVinylReleaseRef | null;
+  median_release_year: number | null;
+  by_decade: YearInVinylCountItem[];
+  top_styles: YearInVinylCountItem[];
+  top_genres: YearInVinylCountItem[];
+  top_artists: YearInVinylCountItem[];
+  top_labels: YearInVinylCountItem[];
+  new_artists_count: number;
+  returning_artists_count: number;
+  new_artists_sample: string[];
+}
+
+export interface YearInVinylRaritySummary {
+  tracked_count: number;
+  median_have: number;
+  rarest_pickup: YearInVinylReleaseRef | null;
+  most_wanted_pickup: YearInVinylReleaseRef | null;
+  off_market_count: number;
+  off_market_sample: YearInVinylReleaseRef[];
+}
+
+export interface YearInVinylCurrencyItem {
+  code: string;
+  count: number;
+  spend_usd: number;
+}
+
+export interface YearInVinylLedger {
+  priced_count: number;
+  total_spend_usd: number;
+  avg_cost_per_record_usd: number;
+  avg_cost_per_disc_usd: number;
+  cohort_traded_count: number;
+  cohort_traded_cost_usd: number;
+  cohort_traded_value_usd: number;
+  cohort_gain_usd: number;
+  cohort_gain_pct: number;
+  priciest_pickup: YearInVinylReleaseRef | null;
+  best_bargain: YearInVinylReleaseRef | null;
+  biggest_gainer: YearInVinylReleaseRef | null;
+  currencies: YearInVinylCurrencyItem[];
+}
+
+export interface YearInVinylRetailerItem {
+  label: string;
+  count: number;
+  spend_usd: number;
+  is_new: boolean;
+}
+
+export interface YearInVinylRetailerSummary {
+  total_retailers: number;
+  top_retailers: YearInVinylRetailerItem[];
+  new_retailers_count: number;
+  new_retailers_sample: string[];
+}
+
+export interface YearInVinylFranchiseItem {
+  name: string;
+  media_type: string;
+  count: number;
+  sample_release_ids: number[];
+}
+
+export interface YearInVinylFranchiseSummary {
+  tagged_count: number;
+  tagged_pct: number;
+  media_split: YearInVinylCountItem[];
+  top_franchises: YearInVinylFranchiseItem[];
+}
+
+export interface YearInVinylEditionSummary {
+  numbered_count: number;
+  tracked_number_count: number;
+  lowest_numbered: YearInVinylReleaseRef | null;
+}
+
+export interface YearInVinylPreorderSummary {
+  arrived_count: number;
+  avg_wait_days: number;
+  longest_wait: YearInVinylReleaseRef | null;
+}
+
+export interface YearInVinylRatingsSummary {
+  rated_count: number;
+  avg_rating: number;
+  five_star_count: number;
+  top_rated: YearInVinylReleaseRef[];
+}
+
+export interface YearInVinylResponse {
+  available_years: number[];
+  selected_year: number | null;
+  date_mode: "all" | "confirmed";
+  undated_count: number;
+  fallback_dated_count: number;
+  fingerprint: string;
+  footprint: YearInVinylFootprint;
+  first_pickup: YearInVinylReleaseRef | null;
+  last_pickup: YearInVinylReleaseRef | null;
+  records: YearInVinylReleaseRef[];
+  months: YearInVinylMonthPoint[];
+  peak_month: YearInVinylMonthPoint | null;
+  peak_spend_month: YearInVinylMonthPoint | null;
+  active_months: number;
+  longest_month_streak: number;
+  longest_dry_spell_days: number | null;
+  palette_swatches: YearInVinylPaletteSwatch[];
+  pressing: YearInVinylPressingSummary;
+  listening: YearInVinylListeningSummary;
+  taste: YearInVinylTasteSummary;
+  rarity: YearInVinylRaritySummary | null;
+  ledger: YearInVinylLedger | null;
+  retailers: YearInVinylRetailerSummary | null;
+  franchises: YearInVinylFranchiseSummary | null;
+  editions: YearInVinylEditionSummary | null;
+  preorders: YearInVinylPreorderSummary | null;
+  ratings: YearInVinylRatingsSummary | null;
+  narrative: YearInVinylNarrative | null;
+  llm_configured: boolean;
+  llm_model: string | null;
 }

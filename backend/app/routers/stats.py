@@ -5,10 +5,16 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.models import PortfolioStats
+from app.models import (
+    PortfolioStats,
+    YearInVinylNarrative,
+    YearInVinylNarrativeRequest,
+    YearInVinylResponse,
+)
 from app.services.cover_service import CoverError, CoverFetchError, effective_cover_url
+from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media import shelf_releases
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
@@ -17,6 +23,7 @@ from app.services.palette import (
     save_true_palettes_cache,
 )
 from app.services.valuation import compute_portfolio_stats
+from app.services.year_in_vinyl import compute_year_in_vinyl, generate_year_narrative
 
 logger = logging.getLogger(__name__)
 
@@ -223,3 +230,112 @@ async def warm_stats_palettes(request: Request) -> dict[str, int]:
         "newly_extracted": newly_extracted,
         "failed": failed,
     }
+
+
+def _build_year_in_vinyl_summary(
+    request: Request,
+    *,
+    year: int | None,
+    confirmed_only: bool,
+) -> dict[str, Any]:
+    store = request.app.state.store
+    app_settings = store.get_settings()
+    floor = float(app_settings.get("price_floor_usd", 2.0))
+    path = _cache_path(request)
+    true_palettes = _load_true_palettes_cache(path)
+    return compute_year_in_vinyl(
+        releases=shelf_releases(
+            store.list_releases(),
+            show_non_vinyl=bool(app_settings.get("show_non_vinyl")),
+        ),
+        purchases_by_rid=store.list_purchases(),
+        last_known_prices=store.get_last_known_prices(floor=floor),
+        preorders=store.list_preorders(),
+        release_series=store.list_release_series(),
+        release_editions=store.list_release_editions(),
+        pressing_overrides=store.list_pressing_overrides(),
+        cover_overrides=store.list_cover_overrides(),
+        cover_palettes=store.list_cover_palettes(),
+        true_palettes=true_palettes,
+        year=year,
+        confirmed_only=confirmed_only,
+        floor=floor,
+    )
+
+
+@router.get("/year-in-vinyl", response_model=YearInVinylResponse)
+async def get_year_in_vinyl(
+    request: Request,
+    year: int | None = Query(default=None, ge=1900, le=2100),
+    confirmed_only: bool = False,
+) -> YearInVinylResponse:
+    store = request.app.state.store
+    llm_client = request.app.state.llm_client
+    summary = _build_year_in_vinyl_summary(request, year=year, confirmed_only=confirmed_only)
+    selected_year = summary.get("selected_year")
+    narrative_obj: YearInVinylNarrative | None = None
+    if selected_year is not None:
+        cached = store.get_year_narrative(selected_year, summary["date_mode"])
+        if cached is not None:
+            narrative_obj = YearInVinylNarrative(
+                **cached,
+                stale=(cached["fingerprint"] != summary["fingerprint"]),
+            )
+    return YearInVinylResponse(
+        **summary,
+        narrative=narrative_obj,
+        llm_configured=bool(llm_client.is_configured),
+        llm_model=llm_client.default_model if llm_client.is_configured else None,
+    )
+
+
+@router.post("/year-in-vinyl/{year}/narrative", response_model=YearInVinylNarrative)
+async def create_year_in_vinyl_narrative(
+    year: int,
+    payload: YearInVinylNarrativeRequest,
+    request: Request,
+) -> YearInVinylNarrative:
+    if not (1900 <= year <= 2100):
+        raise HTTPException(status_code=400, detail="Year must be between 1900 and 2100")
+
+    store = request.app.state.store
+    llm_client = request.app.state.llm_client
+    if not llm_client.is_configured:
+        raise HTTPException(
+            status_code=400,
+            detail="LLM API key is not configured for AI Liner Notes.",
+        )
+
+    summary = _build_year_in_vinyl_summary(
+        request,
+        year=year,
+        confirmed_only=payload.confirmed_only,
+    )
+    if summary["footprint"]["total_records"] == 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No records found for {year} in the selected date mode.",
+        )
+
+    date_mode = summary["date_mode"]
+    cached = store.get_year_narrative(year, date_mode)
+    if cached is not None and not payload.force and cached["fingerprint"] == summary["fingerprint"]:
+        return YearInVinylNarrative(**cached, stale=False)
+
+    try:
+        generated = await generate_year_narrative(summary, llm_client)
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    saved = store.upsert_year_narrative(
+        year,
+        date_mode,
+        fingerprint=summary["fingerprint"],
+        headline=generated["headline"],
+        summary=generated["summary"],
+        highlights=generated["highlights"],
+        model=generated["model"],
+    )
+    return YearInVinylNarrative(**saved, stale=False)

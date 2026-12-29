@@ -1,4 +1,4 @@
-import { Flame, Gem, Info, Layers, Palette, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { Calendar, Flame, Gem, Info, Layers, Palette, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -23,6 +23,7 @@ import {
   PressingBreakdownSection,
 } from "../components/PressingBreakdownSection";
 import { ShelfFactsStrip } from "../components/ShelfFactsStrip";
+import { YearInVinylView } from "../components/YearInVinylView";
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
@@ -408,6 +409,24 @@ export const StatsPage = memo(function StatsPage({
           >
             <Palette className="hidden h-3.5 w-3.5 text-accent sm:block" />
             <span>Collector DNA</span>
+          </button>
+
+          <button
+            ref={setSubTabItemRef("year")}
+            type="button"
+            role="tab"
+            aria-selected={currentSubTab === "year"}
+            onClick={() => selectSubTab("year")}
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10.5px] uppercase tracking-[0.05em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] ${
+              currentSubTab === "year"
+                ? subTabPill.width > 0
+                  ? "text-ink"
+                  : "border-b-2 border-accent text-ink"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            <Calendar className="hidden h-3.5 w-3.5 text-accent sm:block" />
+            <span>Year in Vinyl</span>
           </button>
         </div>
         <span className="hidden pb-2.5 font-mono text-[10px] text-dim tabular-nums sm:inline">
@@ -1264,6 +1283,38 @@ export const StatsPage = memo(function StatsPage({
           )}
         </div>
       )}
+      {currentSubTab === "year" &&
+        (sandboxReplaceMode ? (
+          <div
+            role="tabpanel"
+            aria-label="Year in Vinyl"
+            data-testid="sandbox-year-hidden"
+            className="border-b border-ink/[0.12] py-16 text-center"
+          >
+            <Layers className="mx-auto h-6 w-6 text-accent" />
+            <h2 className="mt-3 font-serif text-xl text-ink">
+              Year in Vinyl is hidden
+            </h2>
+            <p className="mx-auto mt-1 max-w-md text-xs text-muted">
+              Hide-my-collection sandbox mode is active, so annual acquisition recaps, ledger totals, and liner notes are hidden.
+            </p>
+            {onOpenSandboxDrawer && (
+              <button
+                type="button"
+                onClick={onOpenSandboxDrawer}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Open Sandbox Drawer
+              </button>
+            )}
+          </div>
+        ) : (
+          <YearInVinylView
+            onSelectRelease={onSelectRelease}
+            onPrepareTransition={onPrepareTransition}
+          />
+        ))}
     </div>
   );
 });

@@ -138,6 +138,15 @@ function parseHashRoute(): {
         releaseId: null,
       };
     }
+    if (sub === "year" || sub === "year-in-review" || sub === "year-in-vinyl") {
+      return {
+        tab: "stats",
+        purchasesSubTab: "receipts",
+        statsSubTab: "year",
+        settingsSubTab: null,
+        releaseId: null,
+      };
+    }
     return {
       tab: "stats",
       purchasesSubTab: "receipts",
@@ -477,7 +486,9 @@ export function App() {
       returnTab === "stats"
         ? statsSubTabRef.current === "dna"
           ? "#/stats/dna"
-          : "#/stats"
+          : statsSubTabRef.current === "year"
+            ? "#/stats/year"
+            : "#/stats"
         : returnTab === "purchases"
           ? `#/purchases/${purchasesSubTab}`
           : "#/";
@@ -599,7 +610,13 @@ export function App() {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
       updatePeerTabDirection("stats");
-      setHashSilently(subTab === "dna" ? "#/stats/dna" : "#/stats");
+      const hash =
+        subTab === "dna"
+          ? "#/stats/dna"
+          : subTab === "year"
+            ? "#/stats/year"
+            : "#/stats";
+      setHashSilently(hash);
       setOverlayState("closed");
       setSelectedReleaseId(null);
       setActiveTab("stats");
@@ -704,7 +721,9 @@ export function App() {
           resolvedReturn === "stats"
             ? statsSubTabRef.current === "dna"
               ? "#/stats/dna"
-              : "#/stats"
+              : statsSubTabRef.current === "year"
+                ? "#/stats/year"
+                : "#/stats"
             : resolvedReturn === "purchases"
               ? `#/purchases/${purchasesSubTab}`
               : "#/";
@@ -1333,7 +1352,9 @@ export function App() {
           returnTab === "stats"
             ? statsSubTab === "dna"
               ? "Collector DNA"
-              : "Portfolio"
+              : statsSubTab === "year"
+                ? "Year in Vinyl"
+                : "Portfolio"
             : returnTab === "purchases"
               ? "Purchases"
               : "Collection"

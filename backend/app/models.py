@@ -1578,3 +1578,220 @@ class ResolvePreviewResponse(BaseModel):
     release_id: int
     meta: ReleasePreviewMeta
     tracklist: list[TrackItem] = Field(default_factory=list)
+
+
+class YearInVinylNarrative(BaseModel):
+    year: int
+    date_mode: Literal["all", "confirmed"] = "all"
+    fingerprint: str
+    headline: str
+    summary: str
+    highlights: list[str] = Field(default_factory=list)
+    model: str | None = None
+    created_at: str
+    stale: bool = False
+
+
+class YearInVinylNarrativeRequest(BaseModel):
+    confirmed_only: bool = False
+    force: bool = False
+
+
+class YearInVinylReleaseRef(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str] = Field(default_factory=list)
+    year: int | None = None
+    cover_image: str | None = None
+    acquired_date: str | None = None
+    used_fallback_date: bool = False
+    dominant_color: str | None = None
+    hue_bucket: str | None = None
+    price_usd: float | None = None
+    market_value_usd: float | None = None
+    gain_usd: float | None = None
+    gain_pct: float | None = None
+    have: int | None = None
+    want: int | None = None
+    want_have_ratio: float | None = None
+    edition_stamp: str | None = None
+    wait_days: int | None = None
+    rating: int | None = None
+    pressing_label: str | None = None
+    is_non_vinyl: bool = False
+
+
+class YearInVinylMonthPoint(BaseModel):
+    month: str
+    label: str
+    count: int = 0
+    discs: int = 0
+    spend_usd: float = 0.0
+    priced_count: int = 0
+
+
+class YearInVinylPaletteSwatch(BaseModel):
+    key: str
+    hex: str
+    label: str
+    count: int = 0
+    pct: float = 0.0
+    release_ids: list[int] = Field(default_factory=list)
+
+
+class YearInVinylFootprint(BaseModel):
+    total_records: int = 0
+    total_discs: int = 0
+    vinyl_count: int = 0
+    non_vinyl_count: int = 0
+    unit_counts: list[str] = Field(default_factory=list)
+    shelf_width_cm: float = 0.0
+    kallax_cubes: float = 0.0
+    weight_kg: float = 0.0
+
+
+class YearInVinylPressingSummary(BaseModel):
+    colored_count: int = 0
+    classic_black_count: int = 0
+    colored_pct: float = 0.0
+    top_finish: str | None = None
+    by_finish: list[PressingBucket] = Field(default_factory=list)
+    by_disc_config: list[PressingBucket] = Field(default_factory=list)
+
+
+class YearInVinylListeningSummary(BaseModel):
+    total_tracks: int = 0
+    timed_tracks: int = 0
+    total_duration_seconds: int = 0
+    total_sides: int = 0
+
+
+class YearInVinylCountItem(BaseModel):
+    label: str
+    count: int
+    is_new: bool = False
+
+
+class YearInVinylTasteSummary(BaseModel):
+    oldest_release: YearInVinylReleaseRef | None = None
+    newest_release: YearInVinylReleaseRef | None = None
+    median_release_year: int | None = None
+    by_decade: list[YearInVinylCountItem] = Field(default_factory=list)
+    top_styles: list[YearInVinylCountItem] = Field(default_factory=list)
+    top_genres: list[YearInVinylCountItem] = Field(default_factory=list)
+    top_artists: list[YearInVinylCountItem] = Field(default_factory=list)
+    top_labels: list[YearInVinylCountItem] = Field(default_factory=list)
+    new_artists_count: int = 0
+    returning_artists_count: int = 0
+    new_artists_sample: list[str] = Field(default_factory=list)
+
+
+class YearInVinylRaritySummary(BaseModel):
+    tracked_count: int = 0
+    median_have: int = 0
+    rarest_pickup: YearInVinylReleaseRef | None = None
+    most_wanted_pickup: YearInVinylReleaseRef | None = None
+    off_market_count: int = 0
+    off_market_sample: list[YearInVinylReleaseRef] = Field(default_factory=list)
+
+
+class YearInVinylCurrencyItem(BaseModel):
+    code: str
+    count: int
+    spend_usd: float = 0.0
+
+
+class YearInVinylLedger(BaseModel):
+    priced_count: int = 0
+    total_spend_usd: float = 0.0
+    avg_cost_per_record_usd: float = 0.0
+    avg_cost_per_disc_usd: float = 0.0
+    cohort_traded_count: int = 0
+    cohort_traded_cost_usd: float = 0.0
+    cohort_traded_value_usd: float = 0.0
+    cohort_gain_usd: float = 0.0
+    cohort_gain_pct: float = 0.0
+    priciest_pickup: YearInVinylReleaseRef | None = None
+    best_bargain: YearInVinylReleaseRef | None = None
+    biggest_gainer: YearInVinylReleaseRef | None = None
+    currencies: list[YearInVinylCurrencyItem] = Field(default_factory=list)
+
+
+class YearInVinylRetailerItem(BaseModel):
+    label: str
+    count: int
+    spend_usd: float = 0.0
+    is_new: bool = False
+
+
+class YearInVinylRetailerSummary(BaseModel):
+    total_retailers: int = 0
+    top_retailers: list[YearInVinylRetailerItem] = Field(default_factory=list)
+    new_retailers_count: int = 0
+    new_retailers_sample: list[str] = Field(default_factory=list)
+
+
+class YearInVinylFranchiseItem(BaseModel):
+    name: str
+    media_type: str
+    count: int
+    sample_release_ids: list[int] = Field(default_factory=list)
+
+
+class YearInVinylFranchiseSummary(BaseModel):
+    tagged_count: int = 0
+    tagged_pct: float = 0.0
+    media_split: list[YearInVinylCountItem] = Field(default_factory=list)
+    top_franchises: list[YearInVinylFranchiseItem] = Field(default_factory=list)
+
+
+class YearInVinylEditionSummary(BaseModel):
+    numbered_count: int = 0
+    tracked_number_count: int = 0
+    lowest_numbered: YearInVinylReleaseRef | None = None
+
+
+class YearInVinylPreorderSummary(BaseModel):
+    arrived_count: int = 0
+    avg_wait_days: float = 0.0
+    longest_wait: YearInVinylReleaseRef | None = None
+
+
+class YearInVinylRatingsSummary(BaseModel):
+    rated_count: int = 0
+    avg_rating: float = 0.0
+    five_star_count: int = 0
+    top_rated: list[YearInVinylReleaseRef] = Field(default_factory=list)
+
+
+class YearInVinylResponse(BaseModel):
+    available_years: list[int] = Field(default_factory=list)
+    selected_year: int | None = None
+    date_mode: Literal["all", "confirmed"] = "all"
+    undated_count: int = 0
+    fallback_dated_count: int = 0
+    fingerprint: str
+    footprint: YearInVinylFootprint = Field(default_factory=YearInVinylFootprint)
+    first_pickup: YearInVinylReleaseRef | None = None
+    last_pickup: YearInVinylReleaseRef | None = None
+    records: list[YearInVinylReleaseRef] = Field(default_factory=list)
+    months: list[YearInVinylMonthPoint] = Field(default_factory=list)
+    peak_month: YearInVinylMonthPoint | None = None
+    peak_spend_month: YearInVinylMonthPoint | None = None
+    active_months: int = 0
+    longest_month_streak: int = 0
+    longest_dry_spell_days: int | None = None
+    palette_swatches: list[YearInVinylPaletteSwatch] = Field(default_factory=list)
+    pressing: YearInVinylPressingSummary = Field(default_factory=YearInVinylPressingSummary)
+    listening: YearInVinylListeningSummary = Field(default_factory=YearInVinylListeningSummary)
+    taste: YearInVinylTasteSummary = Field(default_factory=YearInVinylTasteSummary)
+    rarity: YearInVinylRaritySummary | None = None
+    ledger: YearInVinylLedger | None = None
+    retailers: YearInVinylRetailerSummary | None = None
+    franchises: YearInVinylFranchiseSummary | None = None
+    editions: YearInVinylEditionSummary | None = None
+    preorders: YearInVinylPreorderSummary | None = None
+    ratings: YearInVinylRatingsSummary | None = None
+    narrative: YearInVinylNarrative | None = None
+    llm_configured: bool = False
+    llm_model: str | None = None
