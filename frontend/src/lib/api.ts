@@ -474,6 +474,10 @@ export const api = {
     request<TelegramTestResponse>("/api/wantlist/notifications/test", {
       method: "POST",
     }),
+  sendTestDiscordAlert: () =>
+    request<TelegramTestResponse>("/api/wantlist/notifications/discord/test", {
+      method: "POST",
+    }),
   deleteWantlistItem: (releaseId: number) =>
     request<void>(`/api/wantlist/${releaseId}`, { method: "DELETE" }),
 

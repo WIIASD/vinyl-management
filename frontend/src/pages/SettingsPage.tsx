@@ -55,6 +55,8 @@ function normalizeSettings(s: AppSettings): AppSettings {
     telegram_enabled: s.telegram_enabled ?? true,
     telegram_chat_id: s.telegram_chat_id ?? "",
     telegram_thread_id: s.telegram_thread_id ?? null,
+    discord_enabled: s.discord_enabled ?? true,
+    discord_thread_id: s.discord_thread_id ?? "",
   };
 }
 
@@ -113,6 +115,9 @@ export function SettingsPage({
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [telegramResult, setTelegramResult] = useState<TelegramTestResponse | null>(null);
   const [telegramError, setTelegramError] = useState<string | null>(null);
+  const [testingDiscord, setTestingDiscord] = useState(false);
+  const [discordResult, setDiscordResult] = useState<TelegramTestResponse | null>(null);
+  const [discordError, setDiscordError] = useState<string | null>(null);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
@@ -311,7 +316,9 @@ export function SettingsPage({
       form.wantlist_alert_cooldown_hours !== savedForm.wantlist_alert_cooldown_hours ||
       Boolean(form.telegram_enabled) !== Boolean(savedForm.telegram_enabled) ||
       (form.telegram_chat_id ?? "").trim() !== (savedForm.telegram_chat_id ?? "").trim() ||
-      (form.telegram_thread_id ?? null) !== (savedForm.telegram_thread_id ?? null);
+      (form.telegram_thread_id ?? null) !== (savedForm.telegram_thread_id ?? null) ||
+      Boolean(form.discord_enabled) !== Boolean(savedForm.discord_enabled) ||
+      (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim();
     return { general, sync, alerts };
   }, [form, savedForm]);
 
@@ -333,6 +340,7 @@ export function SettingsPage({
       onSettingsSaved(updated);
       refreshNotifStatus();
       setTelegramError(null);
+      setDiscordError(null);
       showToast("Settings saved");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
@@ -367,11 +375,33 @@ export function SettingsPage({
     }
   };
 
+  const handleTestDiscord = async () => {
+    setTestingDiscord(true);
+    setDiscordError(null);
+    setDiscordResult(null);
+    try {
+      const res = await api.sendTestDiscordAlert();
+      setDiscordResult(res);
+    } catch (err) {
+      setDiscordError(err instanceof Error ? err.message : "Failed to send test embed");
+    } finally {
+      setTestingDiscord(false);
+      refreshNotifStatus();
+    }
+  };
+
   const telegramTargetDirty = Boolean(
     form &&
       savedForm &&
       ((form.telegram_chat_id ?? "").trim() !== (savedForm.telegram_chat_id ?? "").trim() ||
         (form.telegram_thread_id ?? null) !== (savedForm.telegram_thread_id ?? null)),
+  );
+
+  const discordStatus = notifStatus?.discord ?? null;
+  const discordTargetDirty = Boolean(
+    form &&
+      savedForm &&
+      (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim(),
   );
 
   const telegramStatusBadge = !notifStatus?.bot_configured
@@ -394,6 +424,21 @@ export function SettingsPage({
             cls: "border-gain/35 bg-gain/10 text-gain",
           };
 
+  const discordStatusBadge = !discordStatus?.webhook_configured
+    ? {
+        label: "Webhook Needed",
+        cls: "border-ink/[0.16] bg-canvas-deep text-muted",
+      }
+    : !discordStatus.enabled
+      ? {
+          label: "Paused",
+          cls: "border-accent/35 bg-accent/10 text-accent",
+        }
+      : {
+          label: "Ready",
+          cls: "border-gain/35 bg-gain/10 text-gain",
+        };
+
   const pendingPreviewCount =
     (previewStatus?.partial_releases ?? 0) + (previewStatus?.unmatched_releases ?? 0);
   const previewRunning = Boolean(previewStatus?.progress.running);
@@ -405,7 +450,7 @@ export function SettingsPage({
     pill: subTabPill,
   } = useSlidingPill<SettingsSubTab>(currentSubTab, [
     dirtyGroups.join(","),
-    Boolean(notifStatus?.ready),
+    Boolean(notifStatus?.ready || notifStatus?.discord?.ready),
     pendingPreviewCount,
     previewRunning,
     discogsMissing,
@@ -530,9 +575,9 @@ export function SettingsPage({
                 className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
               />
             ) : (
-              notifStatus?.ready && (
+              (notifStatus?.ready || notifStatus?.discord?.ready) && (
                 <span
-                  aria-label="Telegram alerts ready"
+                  aria-label="Push alerts ready"
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-gain"
                 />
               )
@@ -1206,7 +1251,7 @@ export function SettingsPage({
                 </div>
               </section>
 
-              <section>
+              <section className="border-b border-ink/[0.12] pb-5 sm:pb-7">
                 <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1384,6 +1429,154 @@ export function SettingsPage({
                   </p>
                 )}
               </section>
+
+              <section>
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                        Discord Webhook Alerts
+                      </h2>
+                      <span
+                        className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] ${discordStatusBadge.cls}`}
+                      >
+                        {discordStatusBadge.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted">
+                      Send rich embed wantlist deal alerts with album cover thumbnails to a Discord
+                      channel or forum thread.
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-start gap-1 sm:items-end">
+                    <button
+                      type="button"
+                      disabled={
+                        !discordStatus?.webhook_configured || testingDiscord || discordTargetDirty
+                      }
+                      onClick={handleTestDiscord}
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      {testingDiscord ? "Sending..." : "Send Test Embed"}
+                    </button>
+                    {discordTargetDirty && (
+                      <span className="font-mono text-[10px] text-accent">
+                        Save settings first to test changes
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-ink/[0.1] pb-3">
+                  <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                    <input
+                      type="checkbox"
+                      checked={form.discord_enabled ?? true}
+                      onChange={(e) =>
+                        setForm({ ...form, discord_enabled: e.target.checked })
+                      }
+                      className="accent-[#d6a054]"
+                    />
+                    Enable Discord wantlist alerts
+                  </label>
+                  {discordStatus?.webhook_configured && discordStatus.webhook_id_masked && (
+                    <span className="font-mono text-[10px] text-dim">
+                      Webhook ID: {discordStatus.webhook_id_masked}
+                    </span>
+                  )}
+                  {discordStatus?.thread_id_source === "env" &&
+                    discordStatus.effective_thread_id && (
+                      <span className="font-mono text-[10px] text-dim">
+                        Env Thread ID: {discordStatus.effective_thread_id}
+                      </span>
+                    )}
+                </div>
+
+                <div className="max-w-md">
+                  <label className="block">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                      Forum / Thread ID (optional)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder={
+                        discordStatus?.thread_id_source === "env" &&
+                        discordStatus.effective_thread_id
+                          ? `Using env (${discordStatus.effective_thread_id})`
+                          : "Optional forum or thread ID"
+                      }
+                      value={form.discord_thread_id ?? ""}
+                      onChange={(e) =>
+                        setForm({ ...form, discord_thread_id: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                    />
+                    <span className="mt-1 block text-[10px] text-dim">
+                      Blank clears override (inherits DISCORD_THREAD_ID if set).
+                    </span>
+                  </label>
+                </div>
+
+                {!discordStatus?.webhook_configured && (
+                  <div className="mt-4 rounded-[2px] border border-ink/[0.12] bg-surface/45 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted">
+                    Webhook URL is env-only and never stored in SQLite. Set{" "}
+                    <code className="font-mono text-[10px] text-ink">DISCORD_ENV_FILE</code> or{" "}
+                    <code className="font-mono text-[10px] text-ink">DISCORD_WEBHOOK_URL</code>{" "}
+                    (plus optional{" "}
+                    <code className="font-mono text-[10px] text-ink">DISCORD_THREAD_ID</code> and{" "}
+                    <code className="font-mono text-[10px] text-ink">APP_PUBLIC_URL</code>) and
+                    restart the container.
+                  </div>
+                )}
+
+                {discordResult && (
+                  <div
+                    role="status"
+                    className="mt-3 rounded-[2px] border border-gain/35 border-l-2 border-l-gain bg-gain/10 px-3.5 py-2 text-xs text-gain"
+                  >
+                    {discordResult.detail}
+                    {discordResult.sent_at && (
+                      <span className="ml-2 font-mono text-[10px] text-gain/80">
+                        {discordResult.sent_at.slice(0, 19).replace("T", " ")}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {discordError && (
+                  <div
+                    role="alert"
+                    className="mt-3 rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2 text-xs text-[#f0b4ab]"
+                  >
+                    {discordError}
+                  </div>
+                )}
+
+                {discordStatus?.last_status && (
+                  <p className="mt-3 font-mono text-[10px] text-muted">
+                    Last delivery:{" "}
+                    <span
+                      className={
+                        discordStatus.last_status === "sent"
+                          ? "text-gain"
+                          : discordStatus.last_status === "failed"
+                            ? "text-loss"
+                            : "text-dim"
+                      }
+                    >
+                      {discordStatus.last_status}
+                    </span>
+                    {discordStatus.last_sent_at && (
+                      <> · {discordStatus.last_sent_at.slice(0, 19).replace("T", " ")}</>
+                    )}
+                    {discordStatus.last_error && (
+                      <span className="ml-1 text-loss">— {discordStatus.last_error}</span>
+                    )}
+                  </p>
+                )}
+              </section>
             </form>
           ) : (
             <p className="py-6 text-center text-xs text-dim">Loading alert settings...</p>
@@ -1500,7 +1693,7 @@ export function SettingsPage({
             <h2 className="mb-4 font-serif text-lg font-medium text-ink sm:text-xl">
               Connection Status Overview
             </h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
@@ -1581,6 +1774,33 @@ export function SettingsPage({
                       ? `Topic #${notifStatus.effective_thread_id}`
                       : "Push alerts ready"
                     : "Env-only via TELEGRAM_ENV_FILE"}
+                </p>
+              </div>
+
+              <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Discord Webhook
+                  </span>
+                  <span
+                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] ${discordStatusBadge.cls}`}
+                  >
+                    {discordStatusBadge.label}
+                  </span>
+                </div>
+                <p className="mt-2 truncate font-mono text-[11px] text-ink/90">
+                  {discordStatus?.webhook_configured
+                    ? discordStatus.webhook_id_masked
+                      ? `Webhook ${discordStatus.webhook_id_masked}`
+                      : "Webhook set"
+                    : "Not configured"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  {discordStatus?.ready
+                    ? discordStatus.effective_thread_id
+                      ? `Thread #${discordStatus.effective_thread_id}`
+                      : "Embed alerts ready"
+                    : "Env-only via DISCORD_ENV_FILE"}
                 </p>
               </div>
 

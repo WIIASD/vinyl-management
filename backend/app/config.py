@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+_DISCORD_THREAD_ID_RE = re.compile(r"^\d{1,22}$")
 
 
 def _read_env_file(path: Path) -> dict[str, str]:
@@ -60,6 +63,15 @@ def _parse_optional_positive_int(raw: str | None) -> int | None:
     except ValueError:
         return None
     return value if value > 0 else None
+
+
+def _parse_optional_discord_thread_id(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned or not _DISCORD_THREAD_ID_RE.match(cleaned):
+        return None
+    return cleaned
 
 
 def _parse_positive_float(raw: str | None, default: float) -> float:
@@ -160,11 +172,19 @@ class Settings:
     telegram_thread_id: int | None = None
     telegram_api_base: str = "https://api.telegram.org"
     telegram_timeout_seconds: float = 10.0
+    discord_env_file: Path | None = None
+    discord_webhook_url: str | None = None
+    discord_thread_id: str | None = None
+    discord_timeout_seconds: float = 10.0
     app_public_url: str | None = None
 
     @property
     def telegram_bot_configured(self) -> bool:
         return bool(self.telegram_bot_token)
+
+    @property
+    def discord_webhook_configured(self) -> bool:
+        return bool(self.discord_webhook_url)
 
     @property
     def llm_configured(self) -> bool:
@@ -302,7 +322,27 @@ def load_settings() -> Settings:
         _first_val("TELEGRAM_TIMEOUT_SECONDS", telegram_file_values),
         10.0,
     )
-    raw_app_public_url = _sanitize_http_url(_first_val("APP_PUBLIC_URL", telegram_file_values))
+
+    discord_env_raw = os.environ.get("DISCORD_ENV_FILE", "").strip()
+    discord_env_file = Path(discord_env_raw) if discord_env_raw else None
+    discord_file_values = (
+        _read_env_file(discord_env_file) if discord_env_file is not None else {}
+    )
+    discord_webhook_url = _sanitize_http_url(
+        _clean_secret(_first_val("DISCORD_WEBHOOK_URL", discord_file_values))
+    )
+    discord_thread_id = _parse_optional_discord_thread_id(
+        _first_val("DISCORD_THREAD_ID", discord_file_values)
+    )
+    discord_timeout_seconds = _parse_positive_float(
+        _first_val("DISCORD_TIMEOUT_SECONDS", discord_file_values),
+        10.0,
+    )
+
+    raw_app_public_url = _sanitize_http_url(
+        _first_val("APP_PUBLIC_URL", telegram_file_values)
+        or _first_val("APP_PUBLIC_URL", discord_file_values)
+    )
     app_public_url = raw_app_public_url.rstrip("/") if raw_app_public_url else None
 
     return Settings(
@@ -344,5 +384,9 @@ def load_settings() -> Settings:
         telegram_thread_id=telegram_thread_id,
         telegram_api_base=telegram_api_base,
         telegram_timeout_seconds=telegram_timeout_seconds,
+        discord_env_file=discord_env_file,
+        discord_webhook_url=discord_webhook_url,
+        discord_thread_id=discord_thread_id,
+        discord_timeout_seconds=discord_timeout_seconds,
         app_public_url=app_public_url,
     )

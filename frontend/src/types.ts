@@ -690,6 +690,18 @@ export interface WantlistAlertRecord {
   notify_error?: string | null;
 }
 
+export interface DiscordNotificationStatus {
+  webhook_configured: boolean;
+  ready: boolean;
+  enabled: boolean;
+  webhook_id_masked: string | null;
+  thread_id_source: "env" | "settings" | "none";
+  effective_thread_id: string | null;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
 export interface TelegramNotificationStatus {
   bot_configured: boolean;
   chat_configured: boolean;
@@ -702,6 +714,7 @@ export interface TelegramNotificationStatus {
   last_sent_at: string | null;
   last_status: string | null;
   last_error: string | null;
+  discord?: DiscordNotificationStatus | null;
 }
 
 export interface TelegramTestResponse {
@@ -791,6 +804,8 @@ export interface AppSettings {
   telegram_enabled?: boolean;
   telegram_chat_id?: string;
   telegram_thread_id?: number | null;
+  discord_enabled?: boolean;
+  discord_thread_id?: string;
 }
 
 export interface SyncStatus {

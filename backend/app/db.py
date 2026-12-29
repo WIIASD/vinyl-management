@@ -36,6 +36,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "telegram_enabled": True,
     "telegram_chat_id": "",
     "telegram_thread_id": None,
+    "discord_enabled": True,
+    "discord_thread_id": "",
 }
 
 DEFAULT_FIELDS: list[tuple[int, str, str, list[str], int]] = [
@@ -211,7 +213,8 @@ CREATE TABLE IF NOT EXISTS wantlist_alerts (
     created_at TEXT NOT NULL,
     notify_status TEXT,
     notified_at TEXT,
-    notify_error TEXT
+    notify_error TEXT,
+    notify_results TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_wantlist_alerts_created
     ON wantlist_alerts(created_at DESC);
@@ -884,6 +887,7 @@ class VinylStore:
                 ("notify_status", "TEXT"),
                 ("notified_at", "TEXT"),
                 ("notify_error", "TEXT"),
+                ("notify_results", "TEXT"),
             ):
                 if col_name not in wa_cols:
                     conn.execute(f"ALTER TABLE wantlist_alerts ADD COLUMN {col_name} {col_def}")
@@ -2010,32 +2014,80 @@ class VinylStore:
         status: str,
         notified_at: str | None = None,
         error: str | None = None,
+        results: dict[str, Any] | None = None,
     ) -> None:
         with self.connect() as conn:
-            conn.execute(
-                """
-                UPDATE wantlist_alerts
-                SET notify_status = ?, notified_at = ?, notify_error = ?
-                WHERE id = ?
-                """,
-                (status, notified_at, error, int(alert_id)),
-            )
+            if results is not None:
+                conn.execute(
+                    """
+                    UPDATE wantlist_alerts
+                    SET notify_status = ?, notified_at = ?, notify_error = ?, notify_results = ?
+                    WHERE id = ?
+                    """,
+                    (status, notified_at, error, json.dumps(results), int(alert_id)),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE wantlist_alerts
+                    SET notify_status = ?, notified_at = ?, notify_error = ?
+                    WHERE id = ?
+                    """,
+                    (status, notified_at, error, int(alert_id)),
+                )
 
-    def get_last_wantlist_alert_delivery(self) -> dict[str, Any] | None:
+    def get_last_wantlist_alert_delivery(
+        self,
+        provider: str | None = None,
+    ) -> dict[str, Any] | None:
+        if provider is None:
+            with self.connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT * FROM wantlist_alerts
+                    WHERE notify_status IS NOT NULL
+                    ORDER BY COALESCE(notified_at, created_at) DESC, id DESC
+                    LIMIT 1
+                    """
+                ).fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            item["acknowledged"] = bool(item["acknowledged"])
+            return item
+
+        if provider not in ("telegram", "discord"):
+            return None
+
         with self.connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 """
                 SELECT * FROM wantlist_alerts
                 WHERE notify_status IS NOT NULL
                 ORDER BY COALESCE(notified_at, created_at) DESC, id DESC
-                LIMIT 1
+                LIMIT 100
                 """
-            ).fetchone()
-        if not row:
-            return None
-        item = dict(row)
-        item["acknowledged"] = bool(item["acknowledged"])
-        return item
+            ).fetchall()
+
+        for row in rows:
+            raw_results = row["notify_results"]
+            if raw_results is None:
+                if provider == "telegram":
+                    item = dict(row)
+                    item["acknowledged"] = bool(item["acknowledged"])
+                    return item
+                continue
+            parsed = _loads(str(raw_results), None)
+            if not isinstance(parsed, dict):
+                continue
+            entry = parsed.get(provider)
+            if isinstance(entry, dict):
+                return {
+                    "notify_status": entry.get("status"),
+                    "notified_at": entry.get("notified_at") or row["created_at"],
+                    "notify_error": entry.get("error"),
+                }
+        return None
 
     def delete_wantlist_item(self, release_id: int) -> bool:
         with self.connect() as conn:

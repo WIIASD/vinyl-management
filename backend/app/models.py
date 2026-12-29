@@ -741,6 +741,18 @@ class WantlistAlertRecord(BaseModel):
     notify_error: str | None = None
 
 
+class DiscordNotificationStatus(BaseModel):
+    webhook_configured: bool
+    ready: bool
+    enabled: bool
+    webhook_id_masked: str | None = None
+    thread_id_source: Literal["env", "settings", "none"]
+    effective_thread_id: str | None = None
+    last_sent_at: str | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+
+
 class TelegramNotificationStatus(BaseModel):
     bot_configured: bool
     chat_configured: bool
@@ -753,6 +765,7 @@ class TelegramNotificationStatus(BaseModel):
     last_sent_at: str | None = None
     last_status: str | None = None
     last_error: str | None = None
+    discord: DiscordNotificationStatus | None = None
 
 
 class TelegramTestResponse(BaseModel):
@@ -847,6 +860,8 @@ class AppSettings(BaseModel):
     telegram_enabled: bool = True
     telegram_chat_id: str = ""
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    discord_enabled: bool = True
+    discord_thread_id: str = ""
 
 
 class SettingsUpdate(BaseModel):
@@ -870,6 +885,8 @@ class SettingsUpdate(BaseModel):
     telegram_enabled: bool | None = None
     telegram_chat_id: str | None = None
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    discord_enabled: bool | None = None
+    discord_thread_id: str | None = None
 
 
 class SyncStatus(BaseModel):

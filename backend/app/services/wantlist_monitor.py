@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from app.db import VinylStore, utc_now_iso
 from app.services.discogs_client import DiscogsClient, DiscogsError
-from app.services.notifier import redact_telegram_secret
+from app.services.notifier import redact_notification_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -375,9 +375,15 @@ class WantlistMonitorService:
                     notify_status = result.status
                     notified_at = result.notified_at
                     notify_error = result.error
+                    notify_results = getattr(result, "provider_results", None)
                 except Exception as exc:
                     bot_token = getattr(self.notifier_service, "bot_token", None)
-                    safe_err = redact_telegram_secret(str(exc), bot_token)
+                    webhook_url = getattr(self.notifier_service, "webhook_url", None)
+                    safe_err = redact_notification_secrets(
+                        str(exc),
+                        bot_token=bot_token,
+                        webhook_url=webhook_url,
+                    )
                     logger.warning(
                         "Wantlist notification dispatch failed for release %s: %s",
                         release_id,
@@ -386,11 +392,13 @@ class WantlistMonitorService:
                     notify_status = "failed"
                     notified_at = utc_now_iso()
                     notify_error = safe_err
+                    notify_results = None
                 self.store.update_wantlist_alert_delivery(
                     int(alert_record["id"]),
                     status=notify_status,
                     notified_at=notified_at,
                     error=notify_error,
+                    results=notify_results,
                 )
                 alert_record["notify_status"] = notify_status
                 alert_record["notified_at"] = notified_at

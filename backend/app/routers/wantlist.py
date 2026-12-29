@@ -242,6 +242,16 @@ async def send_test_wantlist_notification(request: Request) -> TelegramTestRespo
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.post("/notifications/discord/test", response_model=TelegramTestResponse)
+async def send_test_discord_wantlist_notification(request: Request) -> TelegramTestResponse:
+    try:
+        return await request.app.state.notifier_service.send_discord_test_alert()
+    except NotifierConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NotifierDeliveryError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/alerts/ack-all")
 async def ack_all_wantlist_alerts(request: Request) -> dict[str, int]:
     count = request.app.state.store.acknowledge_all_wantlist_alerts()

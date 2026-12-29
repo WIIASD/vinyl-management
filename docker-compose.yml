@@ -24,11 +24,14 @@ services:
       - SHOWCASE_TITLE=${SHOWCASE_TITLE:-Vinyl Archive}
       - SHOWCASE_GITHUB_URL=${SHOWCASE_GITHUB_URL:-}
       - SHOWCASE_PUBLIC_URL=${SHOWCASE_PUBLIC_URL:-}
-      # Optional: Telegram wantlist deal alerts (bot token is env-only):
+      # Optional: wantlist deal alerts (bot token & webhook URL are env-only):
       # - TELEGRAM_ENV_FILE=/run/secrets/telegram.env
       # - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       # - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
       # - TELEGRAM_THREAD_ID=${TELEGRAM_THREAD_ID:-}
+      # - DISCORD_ENV_FILE=/run/secrets/discord.env
+      # - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      # - DISCORD_THREAD_ID=${DISCORD_THREAD_ID:-}
       # - APP_PUBLIC_URL=${APP_PUBLIC_URL:-}
       # Optional: uncomment if mounting read-only secret files instead of inline env vars:
       # - DISCOGS_ENV_FILE=/run/secrets/discogs.env
@@ -41,6 +44,7 @@ services:
       # - ./llm.env:/run/secrets/llm.env:ro
       # - ./vinyl-auth.env:/run/secrets/vinyl-auth.env:ro
       # - ./telegram.env:/run/secrets/telegram.env:ro
+      # - ./discord.env:/run/secrets/discord.env:ro
 
   vinyl-showcase:
     image: nginx:alpine

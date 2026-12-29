@@ -83,8 +83,8 @@ Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens,
 - **Purchases (`#/purchases`):**
   - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDF batch intake (OpenRouter vision/PDF), direct **mobile camera receipt capture**, structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
   - **Orders & Pre-orders:** Unified view with an `order` / `preorder` type toggle, full CRUD, *Arrived → Link Release*, and *Match to Release* workflows.
-- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, change-only price history charts, and optional **Telegram push notifications** (cover-art photo cards with automatic text fallback, direct **Buy on Discogs** inline button, optional dashboard link via `APP_PUBLIC_URL`, and forum topic support).
-- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, **Telegram Push Alerts** (enable toggle, Chat ID / Thread ID overrides, delivery status, and **Send Test Alert**), Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
+- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, change-only price history charts, and optional **Telegram & Discord push notifications** (Telegram cover-art photo cards with automatic text fallback, Discord rich embeds with square cover thumbnails and automatic JSON fallback, direct **Buy on Discogs** links, optional dashboard links via `APP_PUBLIC_URL`, and forum/topic support).
+- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, **Telegram Push Alerts** (enable toggle, Chat ID / Thread ID overrides, delivery status, and **Send Test Alert**), **Discord Webhook Alerts** (enable toggle, Forum / Thread ID override, independent delivery status, and **Send Test Embed**), Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
 
 ---
 
@@ -165,7 +165,7 @@ A **Discogs Personal Access Token** is the only credential required to run Vinyl
 
 | Tier | Features | Credentials |
 | :--- | :--- | :--- |
-| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor, restock alerts & optional Telegram push alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only *(optional `TELEGRAM_BOT_TOKEN` for Telegram)* |
+| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor, restock alerts & optional Telegram / Discord push alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only *(optional `TELEGRAM_BOT_TOKEN` / `DISCORD_WEBHOOK_URL` for push alerts)* |
 | **Optional AI Add-ons** | AI receipt intake & pre-order OCR · AI franchise auto-tagging · AI preview fallback | `LLM_API_KEY` (OpenRouter, any OpenAI-compatible endpoint, or local Ollama via `LLM_BASE_URL` & `LLM_MODEL`) |
 
 ---
@@ -214,7 +214,11 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `TELEGRAM_BOT_TOKEN` | Optional Telegram Bot API token for wantlist deal alerts (env-only) | — |
 | `TELEGRAM_CHAT_ID` | Optional default Telegram chat/group ID (overridable in Settings UI) | — |
 | `TELEGRAM_THREAD_ID` | Optional default Telegram forum topic / thread ID (overridable in Settings UI) | — |
-| `APP_PUBLIC_URL` | Optional dashboard URL added as a second inline button in Telegram alerts | — |
+| `DISCORD_ENV_FILE` | Optional read-only `.env` file supplying `DISCORD_*` / `APP_PUBLIC_URL` values | — |
+| `DISCORD_WEBHOOK_URL` | Optional Discord webhook URL for wantlist deal alert embeds (env-only) | — |
+| `DISCORD_THREAD_ID` | Optional default Discord forum/thread ID (overridable in Settings UI) | — |
+| `DISCORD_TIMEOUT_SECONDS` | Request timeout in seconds for Discord webhook calls | `10` |
+| `APP_PUBLIC_URL` | Optional dashboard URL added as a link in Telegram and Discord alerts | — |
 
 ---
 
@@ -239,7 +243,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
    ```
    Open `http://localhost:7578`. The `vinyl-showcase` sidecar (`nginx:alpine`) mounts only `${DATA_HOST_DIR}/showcase-site` read-only — with zero database, secrets, or API access.
 
-> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`, `TELEGRAM_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
+> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`, `TELEGRAM_ENV_FILE`, `DISCORD_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
 
 ### Optional: Telegram Wantlist Deal Alerts
 
@@ -250,7 +254,17 @@ Get rich cover-art photo cards (with automatic text fallback) and a direct **Buy
 3. Find your **Chat ID**:
    - **1-on-1 DM:** Message `@userinfobot` for your numeric user ID (leave **Topic / Thread ID** blank).
    - **Private group / topic:** Copy a message link from that topic (`https://t.me/c/<GROUP_DIGITS>/<TOPIC_ID>/<MSG_ID>`) — use `-100<GROUP_DIGITS>` as **Chat ID** and `<TOPIC_ID>` as **Topic / Thread ID**.
-4. Open **Settings → Telegram Push Alerts**, enter your **Chat ID** (if not set via env), click **Save Settings**, and click **Send Test Alert**.
+4. Open **Settings → Wantlist & Alerts → Telegram Push Alerts**, enter your **Chat ID** (if not set via env), click **Save Settings**, and click **Send Test Alert**.
+
+### Optional: Discord Wantlist Deal Alerts
+
+Get compact rich embeds with a right-aligned album cover thumbnail (automatic JSON fallback if image upload fails), color-coded alert accents, inline `Price` / `Target` / `Available` fields, and direct **Buy on Discogs** links:
+
+1. In Discord, open **Channel Settings → Integrations → Webhooks → New Webhook** (or pick an existing channel webhook) and copy the webhook URL.
+2. Set `DISCORD_WEBHOOK_URL` in `.env` (or mount a read-only env file via `DISCORD_ENV_FILE`) and restart the container. Optionally set `DISCORD_THREAD_ID` (for forum posts or threads) and `APP_PUBLIC_URL` (adds an **Open Dashboard** link).
+3. Open **Settings → Wantlist & Alerts → Discord Webhook Alerts**, optionally set a **Forum / Thread ID**, click **Save Settings**, and click **Send Test Embed**.
+
+Both Telegram and Discord can be enabled simultaneously; alerts fan out independently to each configured and enabled provider.
 
 ### Optional: Play on Plex Links
 
@@ -299,7 +313,7 @@ backend/.venv/bin/python -m app.services.importer \
 
 ## Security Notes
 
-- `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
+- `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DISCORD_WEBHOOK_URL`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
 - The optional Plex sign-in token is stored in SQLite (outside the settings table), is left out of JSON/CSV backups and the static showcase, and is never returned in API responses.
 - Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
 - Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.

@@ -11,7 +11,12 @@ from fastapi.testclient import TestClient
 from app.config import Settings, load_settings
 from app.db import VinylStore
 from app.main import create_app
-from app.services.notifier import NotifierService, redact_telegram_secret
+from app.services.notifier import (
+    NotifierService,
+    redact_discord_secret,
+    redact_notification_secrets,
+    redact_telegram_secret,
+)
 from app.services.wantlist_monitor import WantlistMonitorService
 
 
@@ -43,6 +48,8 @@ def _make_settings(
     bot_token: str | None = "123456:SECRET_TEST_TOKEN_XYZ",
     chat_id: str | None = "-100999888777",
     thread_id: int | None = None,
+    discord_webhook_url: str | None = None,
+    discord_thread_id: str | None = None,
     app_public_url: str | None = None,
     api_base: str = "https://api.telegram.test",
 ) -> Settings:
@@ -60,6 +67,9 @@ def _make_settings(
         telegram_thread_id=thread_id,
         telegram_api_base=api_base,
         telegram_timeout_seconds=5.0,
+        discord_webhook_url=discord_webhook_url,
+        discord_thread_id=discord_thread_id,
+        discord_timeout_seconds=5.0,
         app_public_url=app_public_url,
     )
 
@@ -518,4 +528,385 @@ def test_wantlist_alerts_migration_adds_notify_columns(tmp_path: Path) -> None:
             str(r["name"])
             for r in verify_conn.execute("PRAGMA table_info(wantlist_alerts)").fetchall()
         }
-    assert {"notify_status", "notified_at", "notify_error"}.issubset(cols)
+    assert {"notify_status", "notified_at", "notify_error", "notify_results"}.issubset(cols)
+
+
+def test_load_settings_reads_discord_env_file_and_app_public_url_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    env_file = tmp_path / "discord.env"
+    webhook = "https://discord.test/api/webhooks/12345678901234321/FAKE_WEBHOOK_TOKEN_abc"
+    snowflake = "1234567890123456789"
+    env_file.write_text(
+        "\n".join(
+            [
+                f'DISCORD_WEBHOOK_URL="{webhook}"',
+                f"DISCORD_THREAD_ID={snowflake}",
+                "DISCORD_TIMEOUT_SECONDS=15.5",
+                "APP_PUBLIC_URL=https://vinyl.example.com/",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for key in (
+        "TELEGRAM_ENV_FILE",
+        "DISCORD_WEBHOOK_URL",
+        "DISCORD_THREAD_ID",
+        "DISCORD_TIMEOUT_SECONDS",
+        "APP_PUBLIC_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DISCORD_ENV_FILE", str(env_file))
+
+    settings = load_settings()
+    assert settings.discord_webhook_configured is True
+    assert settings.discord_webhook_url == webhook
+    assert settings.discord_thread_id == snowflake
+    assert isinstance(settings.discord_thread_id, str)
+    assert settings.discord_timeout_seconds == 15.5
+    assert settings.app_public_url == "https://vinyl.example.com"
+
+    # Invalid thread ID is ignored rather than raising or coercing
+    monkeypatch.setenv("DISCORD_THREAD_ID", "not-numeric")
+    assert load_settings().discord_thread_id is None
+
+
+def test_discord_send_multipart_embed_and_thread_query(tmp_path: Path) -> None:
+    covers_dir = tmp_path / "covers"
+    covers_dir.mkdir(parents=True, exist_ok=True)
+    (covers_dir / "rel_555001.jpg").write_bytes(b"\xff\xd8\xff\xe0DISCORD_LOCAL_JPEG")
+
+    webhook = "https://discord.test/api/webhooks/9988776655443321/FAKE_TOKEN_XYZ_999"
+    snowflake = "9876543210987654321"
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json={"id": "msg-1"})
+
+    async def _run() -> None:
+        settings = _make_settings(
+            tmp_path,
+            bot_token=None,
+            chat_id=None,
+            discord_webhook_url=webhook,
+            discord_thread_id=snowflake,
+            app_public_url="https://vinyl.example.com",
+        )
+        store = VinylStore(settings.db_path)
+        item = _seed_wantlist_item(store, 555001)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            notifier = NotifierService(
+                store, settings, covers_dir=covers_dir, http_client=client
+            )
+            result = await notifier.notify_wantlist_alert(
+                _make_alert(old_price=50.0, new_price=42.0, target_price=45.0, num_for_sale=3),
+                item,
+            )
+        assert result.status == "sent"
+        assert result.used_photo is True
+        assert result.error is None
+        assert result.provider_results is not None
+        assert result.provider_results["discord"]["status"] == "sent"
+
+    asyncio.run(_run())
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.url.params["wait"] == "true"
+    assert req.url.params["thread_id"] == snowflake
+    raw_body = req.content.decode("latin-1")
+    assert "DISCORD_LOCAL_JPEG" in raw_body
+    assert 'name="files[0]"' in raw_body
+    assert "attachment://rel_555001.jpg" in raw_body
+    assert "Buy on Discogs" in raw_body
+    assert "https://vinyl.example.com/#/wantlist" in raw_body
+    assert "Open Dashboard" in raw_body
+    assert "**$42.00** (was $50.00, -16.0%)" in raw_body
+    assert "$45.00" in raw_body
+    assert "3 for sale" in raw_body
+    assert "14065748" in raw_body  # 0xD6A054 back_in_stock color accent
+    assert "Grail" in raw_body
+
+
+def test_discord_fallback_json_on_multipart_failure_and_unsafe_cover(tmp_path: Path) -> None:
+    covers_dir = tmp_path / "covers"
+    covers_dir.mkdir(parents=True, exist_ok=True)
+    (covers_dir / "rel_555001.jpg").write_bytes(b"\xff\xd8\xff\xe0BAD_DISCORD_IMG")
+    webhook = "https://discord.test/api/webhooks/1111222233334444/FAKE_FALLBACK_TOKEN"
+    requests_seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ctype = request.headers.get("content-type", "")
+        requests_seen.append((str(request.url), ctype))
+        if "multipart/form-data" in ctype:
+            return httpx.Response(413, json={"message": "Request entity too large", "code": 40005})
+        payload = json.loads(request.content.decode("utf-8"))
+        embed = payload["embeds"][0]
+        assert "thumbnail" not in embed
+        assert embed["author"]["name"].startswith("🎯")
+        assert embed["color"] == 0x5EA87A
+        return httpx.Response(200, json={"id": "msg-2"})
+
+    async def _run() -> None:
+        settings = _make_settings(
+            tmp_path,
+            bot_token=None,
+            chat_id=None,
+            discord_webhook_url=webhook,
+        )
+        store = VinylStore(settings.db_path)
+        item = _seed_wantlist_item(store, 555001)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            notifier = NotifierService(
+                store, settings, covers_dir=covers_dir, http_client=client
+            )
+            res = await notifier.notify_wantlist_alert(_make_alert(alert_type="target_hit"), item)
+            assert res.status == "sent"
+            assert res.used_photo is False
+
+            # Unsafe URL skips fetch and multipart entirely
+            requests_seen.clear()
+            unsafe_item = dict(item, release_id=555009, cover_image="http://127.0.0.1/x.jpg")
+            res2 = await notifier.notify_wantlist_alert(
+                _make_alert(release_id=555009, alert_type="target_hit"),
+                unsafe_item,
+            )
+            assert res2.status == "sent"
+            assert res2.used_photo is False
+
+    asyncio.run(_run())
+    assert len(requests_seen) == 1
+    assert "application/json" in requests_seen[0][1]
+
+
+def test_discord_secret_redaction_and_fanout_partial_and_disabled(tmp_path: Path) -> None:
+    tg_secret = "123456:FAKE_TG_SECRET_999"
+    dc_token = "FAKE_DC_SECRET_TOKEN_XYZ"
+    dc_webhook = f"https://discord.test/api/webhooks/7777888899994321/{dc_token}"
+
+    assert dc_token not in redact_discord_secret(f"POST {dc_webhook}?wait=true", dc_webhook)
+    assert dc_token not in redact_discord_secret(
+        f"path=/api/v10/webhooks/12345/{dc_token}", None
+    )
+    assert "/webhooks/12345/[REDACTED]" in redact_discord_secret(
+        f"POST /webhooks/12345/{dc_token}", None
+    )
+    combined = redact_notification_secrets(
+        f"tg=bot{tg_secret} dc={dc_webhook}",
+        bot_token=tg_secret,
+        webhook_url=dc_webhook,
+    )
+    assert tg_secret not in combined
+    assert dc_token not in combined
+
+    mode = {"tg_fail": False, "dc_fail": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "telegram" in request.url.host:
+            if mode["tg_fail"]:
+                raise httpx.ConnectError(f"POST /bot{tg_secret}/sendMessage failed")
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+        if "discord" in request.url.host:
+            if mode["dc_fail"]:
+                return httpx.Response(
+                    500,
+                    json={"message": f"Webhook failure {dc_webhook}", "code": 50001},
+                )
+            return httpx.Response(200, json={"id": "dc-1"})
+        return httpx.Response(404)
+
+    async def _run() -> None:
+        settings = _make_settings(
+            tmp_path,
+            bot_token=tg_secret,
+            chat_id="-100444555666",
+            discord_webhook_url=dc_webhook,
+        )
+        store = VinylStore(settings.db_path)
+        _seed_wantlist_item(store, 555001)
+        stats_client = _FakeStatsClient(
+            {
+                555001: [
+                    {"lowest_price": 80.0, "num_for_sale": 0},
+                    {"lowest_price": 45.0, "num_for_sale": 2},
+                    {"lowest_price": 80.0, "num_for_sale": 0},
+                    {"lowest_price": 44.0, "num_for_sale": 1},
+                ]
+            }
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            notifier = NotifierService(
+                store, settings, covers_dir=tmp_path / "covers", http_client=client
+            )
+            monitor = WantlistMonitorService(
+                store,
+                stats_client,  # type: ignore[arg-type]
+                _FakeSyncState(),
+                enable_scheduler=False,
+                notifier_service=notifier,
+            )
+            # Both succeed -> sent
+            item = store.get_wantlist_item(555001)
+            assert item is not None
+            res_both = await notifier.notify_wantlist_alert(_make_alert(), item)
+            assert res_both.status == "sent"
+            assert set((res_both.provider_results or {}).keys()) == {"telegram", "discord"}
+
+            # One fails, one succeeds -> partial with independent status rows
+            mode["dc_fail"] = True
+            await monitor.check_single(555001)  # baseline silence
+            _, alert = await monitor.check_single(555001)
+            assert alert is not None
+            assert alert["notify_status"] == "partial"
+            assert alert["notify_error"] is not None
+            assert dc_token not in alert["notify_error"]
+
+            status = notifier.get_telegram_status()
+            assert status.last_status == "sent"
+            assert status.discord is not None
+            assert status.discord.last_status == "failed"
+            assert status.discord.webhook_id_masked == "…4321"
+            assert status.discord.last_error is not None
+            assert dc_token not in status.discord.last_error
+
+            # Both fail -> joined error string
+            mode["tg_fail"] = True
+            res_fail = await notifier.notify_wantlist_alert(_make_alert(), item)
+            assert res_fail.status == "failed"
+            assert res_fail.error is not None
+            assert "telegram:" in res_fail.error and "discord:" in res_fail.error
+            assert tg_secret not in res_fail.error
+            assert dc_token not in res_fail.error
+
+            # Telegram disabled, Discord enabled -> sent
+            mode["dc_fail"] = False
+            mode["tg_fail"] = False
+            store.update_settings({"telegram_enabled": False, "discord_enabled": True})
+            res_dc_only = await notifier.notify_wantlist_alert(_make_alert(), item)
+            assert res_dc_only.status == "sent"
+            assert list((res_dc_only.provider_results or {}).keys()) == ["discord"]
+
+    asyncio.run(_run())
+
+
+def test_discord_api_routes_thread_validation_and_legacy_telegram_history(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    # Unconfigured Discord -> 400 + settings validation
+    unconf_settings = _make_settings(tmp_path / "unconf", bot_token=None, chat_id=None)
+    unconf_app = create_app(unconf_settings)
+    with TestClient(unconf_app) as client:
+        st = client.get("/api/wantlist/notifications/status")
+        assert st.status_code == 200
+        dc = st.json()["discord"]
+        assert dc["webhook_configured"] is False
+        assert dc["ready"] is False
+        assert dc["thread_id_source"] == "none"
+
+        resp_400 = client.post("/api/wantlist/notifications/discord/test")
+        assert resp_400.status_code == 400
+
+        csrf_resp = client.post(
+            "/api/wantlist/notifications/discord/test",
+            headers={"Origin": "https://evil.example"},
+        )
+        assert csrf_resp.status_code == 403
+
+        bad_thread = client.patch("/api/settings", json={"discord_thread_id": "abc123"})
+        assert bad_thread.status_code == 422
+
+        snowflake = "1234567890123456789"
+        good_thread = client.patch(
+            "/api/settings",
+            json={"discord_enabled": True, "discord_thread_id": f" {snowflake} "},
+        )
+        assert good_thread.status_code == 200
+        assert good_thread.json()["discord_thread_id"] == snowflake
+
+    # Configured Discord -> 200 and 502 with redaction
+    dc_token = "FAKE_API_DISCORD_SECRET"
+    dc_webhook = f"https://discord.test/api/webhooks/5555666677774321/{dc_token}"
+    mode = {"fail": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if mode["fail"]:
+            return httpx.Response(500, json={"message": f"Boom {dc_webhook}"})
+        return httpx.Response(200, json={"id": "ok-1"})
+
+    conf_settings = _make_settings(
+        tmp_path / "conf",
+        bot_token=None,
+        chat_id=None,
+        discord_webhook_url=dc_webhook,
+    )
+    conf_store = VinylStore(conf_settings.db_path)
+
+    async def _exercise() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+            notifier = NotifierService(
+                conf_store,
+                conf_settings,
+                covers_dir=conf_settings.data_dir / "covers",
+                http_client=http_client,
+            )
+            app = create_app(conf_settings, store=conf_store, notifier_service=notifier)
+            with TestClient(app) as client:
+                st = client.get("/api/wantlist/notifications/status")
+                assert st.status_code == 200
+                assert st.json()["discord"]["ready"] is True
+                assert st.json()["discord"]["webhook_id_masked"] == "…4321"
+                assert dc_token not in st.text
+
+                ok_resp = client.post("/api/wantlist/notifications/discord/test")
+                assert ok_resp.status_code == 200
+                assert ok_resp.json()["ok"] is True
+                assert ok_resp.json()["used_photo"] is False
+
+                mode["fail"] = True
+                fail_resp = client.post("/api/wantlist/notifications/discord/test")
+                assert fail_resp.status_code == 502
+                assert dc_token not in fail_resp.text
+                assert "[REDACTED]" in fail_resp.json()["detail"]
+
+    asyncio.run(_exercise())
+
+    # Legacy pre-Discord row (notify_results IS NULL) stays visible for Telegram only
+    legacy_db = tmp_path / "legacy_row.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.execute(
+        """
+        CREATE TABLE wantlist_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            release_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            alert_type TEXT NOT NULL,
+            old_price REAL,
+            new_price REAL,
+            target_price REAL,
+            num_for_sale INTEGER,
+            acknowledged INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            notify_status TEXT,
+            notified_at TEXT,
+            notify_error TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO wantlist_alerts (
+            release_id, title, alert_type, created_at, notify_status, notified_at, notify_error
+        ) VALUES (1, 'Legacy Album', 'back_in_stock', '2026-12-01T00:00:00+00:00',
+                  'sent', '2026-12-01T00:00:05+00:00', NULL)
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    legacy_store = VinylStore(legacy_db)
+    tg_last = legacy_store.get_last_wantlist_alert_delivery("telegram")
+    assert tg_last is not None
+    assert tg_last["notify_status"] == "sent"
+    assert legacy_store.get_last_wantlist_alert_delivery("discord") is None
