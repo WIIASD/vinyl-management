@@ -2734,7 +2734,7 @@ describe("TrackPreview", () => {
     expect(edgeTab).toHaveAttribute("data-side", "right");
     expect(edgeTab).toHaveAttribute("tabindex", "0");
     expect(edgeTab).toHaveAttribute("aria-label", "Show mini player");
-    expect(edgeTab).toHaveClass("right-0", "rounded-l-[10px]", "border-r-0");
+    expect(edgeTab).toHaveClass("right-0", "rounded-l-full", "border-r-0");
     expect(screen.getByTestId("floating-puck-edge-playing-dot")).toHaveClass("animate-pulse");
 
     // Clicking edge pull-tab restores puck still playing
@@ -2786,7 +2786,7 @@ describe("TrackPreview", () => {
     expect(puck).toHaveAttribute("data-docked", "false");
     expect(puck).toHaveAttribute("data-puck-state", "paused");
 
-    // 4. Left-edge corners dock flush left with rounded-r-[10px] and inward ChevronRight
+    // 4. Left-edge corners dock flush left with rounded-r-full and inward ChevronRight
     rerender(
       <FloatingVinylPuck
         open
@@ -2802,8 +2802,8 @@ describe("TrackPreview", () => {
     const leftTab = screen.getByTestId("floating-puck-edge-tab");
     expect(leftTab).toHaveAttribute("data-side", "left");
     expect(leftTab).toHaveAttribute("data-corner", "top-left");
-    expect(leftTab).toHaveClass("left-0", "rounded-r-[10px]", "border-l-0");
-    expect(leftTab.className).toContain("top-[calc(22px+env(safe-area-inset-top,0px))]");
+    expect(leftTab).toHaveClass("left-0", "rounded-r-full", "border-l-0");
+    expect(leftTab.className).toContain("top-[calc(20px+env(safe-area-inset-top,0px))]");
     expect(leftTab.querySelector("svg")).toHaveClass("lucide-chevron-right");
     expect(leftTuckBtn.querySelector("svg")).toHaveClass("lucide-chevron-left");
     expect(puck.parentElement).toHaveAttribute("data-docked", "true");

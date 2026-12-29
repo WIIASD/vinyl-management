@@ -58,8 +58,8 @@ const CORNER_POSITION_CLASSES: Record<PuckCorner, string> = {
 };
 
 const EDGE_TAB_VERTICAL_CLASSES = {
-  bottom: "bottom-[calc(22px+env(safe-area-inset-bottom,0px))] sm:bottom-[30px]",
-  top: "top-[calc(22px+env(safe-area-inset-top,0px))] sm:top-[30px]",
+  bottom: "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] sm:bottom-7",
+  top: "top-[calc(20px+env(safe-area-inset-top,0px))] sm:top-7",
 } as const;
 
 const PUCK_BADGE_CLS =
@@ -1392,7 +1392,7 @@ export function FloatingVinylPuck({
         title={`Show mini player · ${trackLine}`}
         style={{ ["--puck-accent" as string]: accentColor }}
         onClick={() => setDockedState(false)}
-        className={`floating-puck-edge-tab fixed z-[32] flex h-[48px] w-[24px] flex-col items-center justify-center gap-1 border bg-[#191512] text-[var(--puck-accent)] shadow-[0_10px_24px_rgba(0,0,0,0.68)] hover:bg-[#221c17] hover:text-[#f6f1e8] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${EDGE_TAB_VERTICAL_CLASSES[isBottom ? "bottom" : "top"]} ${isLeft ? "left-0 rounded-r-[10px] border-l-0" : "right-0 rounded-l-[10px] border-r-0"}`}
+        className={`floating-puck-edge-tab fixed z-[32] flex h-[50px] w-[25px] flex-col items-center justify-center gap-1 border bg-[#191512] text-[var(--puck-accent)] shadow-[0_10px_24px_rgba(0,0,0,0.68)] hover:bg-[#221c17] hover:text-[#f6f1e8] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[27px] ${EDGE_TAB_VERTICAL_CLASSES[isBottom ? "bottom" : "top"]} ${isLeft ? "left-0 rounded-r-full border-l-0 pr-1" : "right-0 rounded-l-full border-r-0 pl-1"}`}
       >
         {showEdgePlayingDot && (
           <span
