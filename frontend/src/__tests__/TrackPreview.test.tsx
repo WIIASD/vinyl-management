@@ -2711,15 +2711,18 @@ describe("TrackPreview", () => {
     writeSavedPuckDocked(false);
     expect(readSavedPuckDocked()).toBe(false);
 
-    // 1. Tucking while playing keeps audio playing and shows pulsing accent dot on right pull-tab
-    const { rerender, unmount } = render(
+    // 1. Tucking while playing keeps the real spinning disc half-tucked with peek chevron (no separate edge tab)
+    const { container, rerender, unmount } = render(
       <FloatingVinylPuck open meta={meta} preview={makePreview({ isPlaying: true })} onDismiss={onDismiss} />,
     );
     const puck = screen.getByTestId("floating-vinyl-puck");
-    const edgeTab = screen.getByTestId("floating-puck-edge-tab");
+    const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+    const dockShell = puck.parentElement as HTMLElement;
     expect(puck).toHaveAttribute("data-docked", "false");
-    expect(edgeTab).toHaveAttribute("data-visible", "false");
-    expect(edgeTab).toHaveAttribute("tabindex", "-1");
+    expect(dockShell).toHaveAttribute("data-docked", "false");
+    expect(dockShell).not.toHaveAttribute("aria-hidden");
+    expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-peek-chevron")).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("floating-puck-tuck-btn"));
     expect(stop).not.toHaveBeenCalled();
@@ -2727,26 +2730,62 @@ describe("TrackPreview", () => {
     expect(onDismiss).not.toHaveBeenCalled();
     expect(puck).toHaveAttribute("data-docked", "true");
     expect(puck).toHaveAttribute("data-puck-state", "playing");
-    expect(screen.getByTestId("floating-puck-toggle-btn")).toHaveAttribute("tabindex", "-1");
+    expect(dockShell).toHaveAttribute("data-docked", "true");
+    expect(dockShell).toHaveAttribute("data-side", "right");
+    expect(dockShell).not.toHaveAttribute("aria-hidden");
+    expect(toggleBtn).toHaveAttribute("data-docked", "true");
+    expect(toggleBtn).toHaveAttribute("data-side", "right");
+    expect(toggleBtn).toHaveAttribute("data-corner", "bottom-right");
+    expect(toggleBtn).toHaveAttribute("data-puck-state", "playing");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Show mini player");
+    expect(toggleBtn).not.toHaveAttribute("aria-expanded");
+    expect(toggleBtn).not.toHaveAttribute("tabindex", "-1");
+    expect(toggleBtn).toHaveClass("cursor-pointer");
+    expect(toggleBtn).not.toHaveClass("hover:scale-[1.03]");
+    expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
+      "data-spin-state",
+      "running",
+    );
+    expect(screen.queryByTestId("floating-puck-tuck-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
     expect(window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY)).toBe("1");
 
-    expect(edgeTab).toHaveAttribute("data-visible", "true");
-    expect(edgeTab).toHaveAttribute("data-side", "right");
-    expect(edgeTab).toHaveAttribute("tabindex", "0");
-    expect(edgeTab).toHaveAttribute("aria-label", "Show mini player");
-    expect(edgeTab).toHaveClass("right-0", "rounded-l-full", "border-r-0");
-    expect(screen.getByTestId("floating-puck-edge-playing-dot")).toHaveClass("animate-pulse");
+    const rightChevron = screen.getByTestId("floating-puck-peek-chevron");
+    expect(rightChevron).toHaveClass("left-[4px]");
+    expect(rightChevron.querySelector("svg")).toHaveClass("lucide-chevron-left");
 
-    // Clicking edge pull-tab restores puck still playing
-    await user.click(edgeTab);
+    // Dragging is disabled while docked
+    fireEvent.pointerDown(toggleBtn, { pointerId: 1, button: 0, clientX: 1250, clientY: 840, pointerType: "mouse" });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 100, clientY: 100 });
+    expect(puck).toHaveAttribute("data-dragging", "false");
+    expect(screen.queryByTestId("floating-puck-drop-target")).not.toBeInTheDocument();
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 100 });
+    expect(puck).toHaveAttribute("data-corner", "bottom-right");
+
+    // Clicking the peeking half-disc restores puck still playing without expanding the tray
+    await user.click(toggleBtn);
     expect(toggleCurrent).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
     expect(puck).toHaveAttribute("data-docked", "false");
+    expect(puck).toHaveAttribute("data-expanded", "false");
     expect(puck).toHaveAttribute("data-puck-state", "playing");
-    expect(edgeTab).toHaveAttribute("data-visible", "false");
+    expect(toggleBtn).toHaveAttribute("data-docked", "false");
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Expand mini player");
+    expect(screen.queryByTestId("floating-puck-peek-chevron")).not.toBeInTheDocument();
     expect(window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY)).toBe("0");
 
-    // 2. Loading state also displays pulsing dot while tucked
+    // Dragging works again once restored (and consumes the post-drag suppressed click)
+    fireEvent.pointerDown(toggleBtn, { pointerId: 2, button: 0, clientX: 1220, clientY: 840, pointerType: "mouse" });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 1200, clientY: 840 });
+    expect(puck).toHaveAttribute("data-dragging", "true");
+    expect(screen.getByTestId("floating-puck-drop-target")).toBeInTheDocument();
+    fireEvent.pointerCancel(window, { pointerId: 2, clientX: 1220, clientY: 840 });
+    expect(puck).toHaveAttribute("data-dragging", "false");
+    fireEvent.click(toggleBtn);
+    expect(puck).toHaveAttribute("data-expanded", "false");
+
+    // 2. Loading state also keeps peek chevron on the exposed half (no separate edge tab)
     rerender(
       <FloatingVinylPuck
         open
@@ -2756,10 +2795,13 @@ describe("TrackPreview", () => {
       />,
     );
     await user.click(screen.getByTestId("floating-puck-tuck-btn"));
-    expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
-    await user.click(screen.getByTestId("floating-puck-edge-tab"));
+    expect(puck).toHaveAttribute("data-docked", "true");
+    expect(screen.getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("floating-puck-toggle-btn"));
+    expect(puck).toHaveAttribute("data-docked", "false");
 
-    // 3. Expanded tray tuck button collapses tray & docks while paused WITHOUT pulsing dot
+    // 3. Expanded tray tuck button collapses tray & docks while paused with disc spin paused
     rerender(
       <FloatingVinylPuck
         open
@@ -2777,16 +2819,24 @@ describe("TrackPreview", () => {
     expect(puck).toHaveAttribute("data-expanded", "false");
     expect(puck).toHaveAttribute("data-docked", "true");
     expect(puck).toHaveAttribute("data-puck-state", "paused");
-    expect(edgeTab).toHaveAttribute("data-visible", "true");
-    expect(screen.queryByTestId("floating-puck-edge-playing-dot")).not.toBeInTheDocument();
+    expect(dockShell).toHaveAttribute("data-docked", "true");
+    expect(toggleBtn).toHaveAttribute("data-docked", "true");
+    expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
+      "data-spin-state",
+      "paused",
+    );
+    expect(screen.getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-tuck-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
 
-    // Restore from edge tab keeps paused state intact
-    await user.click(edgeTab);
+    // Restore from peeking half-disc keeps paused state intact without expanding tray
+    await user.click(toggleBtn);
     expect(toggleCurrent).not.toHaveBeenCalled();
     expect(puck).toHaveAttribute("data-docked", "false");
+    expect(puck).toHaveAttribute("data-expanded", "false");
     expect(puck).toHaveAttribute("data-puck-state", "paused");
 
-    // 4. Left-edge corners dock flush left with rounded-r-full and inward ChevronRight
+    // 4. Left-edge corners set data-side="left" and place peek chevron on right-[4px] with inward ChevronRight
     rerender(
       <FloatingVinylPuck
         open
@@ -2798,16 +2848,19 @@ describe("TrackPreview", () => {
     );
     const leftTuckBtn = screen.getByTestId("floating-puck-tuck-btn");
     expect(leftTuckBtn).toHaveClass("-left-1");
-    await user.click(leftTuckBtn);
-    const leftTab = screen.getByTestId("floating-puck-edge-tab");
-    expect(leftTab).toHaveAttribute("data-side", "left");
-    expect(leftTab).toHaveAttribute("data-corner", "top-left");
-    expect(leftTab).toHaveClass("left-0", "rounded-r-full", "border-l-0");
-    expect(leftTab.className).toContain("top-[calc(20px+env(safe-area-inset-top,0px))]");
-    expect(leftTab.querySelector("svg")).toHaveClass("lucide-chevron-right");
     expect(leftTuckBtn.querySelector("svg")).toHaveClass("lucide-chevron-left");
-    expect(puck.parentElement).toHaveAttribute("data-docked", "true");
-    expect(puck.parentElement).toHaveAttribute("data-side", "left");
+    await user.click(leftTuckBtn);
+    expect(dockShell).toHaveAttribute("data-docked", "true");
+    expect(dockShell).toHaveAttribute("data-side", "left");
+    expect(toggleBtn).toHaveAttribute("data-docked", "true");
+    expect(toggleBtn).toHaveAttribute("data-side", "left");
+    expect(toggleBtn).toHaveAttribute("data-corner", "top-left");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Show mini player");
+    const leftChevron = screen.getByTestId("floating-puck-peek-chevron");
+    expect(leftChevron).toHaveClass("right-[4px]");
+    expect(leftChevron.querySelector("svg")).toHaveClass("lucide-chevron-right");
+    expect(screen.queryByTestId("floating-puck-tuck-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
 
     // 5. Fresh mount hydrates saved docked=true when open=true, and resets to false on open true -> false
     unmount();
@@ -2821,9 +2874,11 @@ describe("TrackPreview", () => {
       />,
     );
     expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-docked", "true");
-    expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+    expect(screen.getByTestId("floating-puck-toggle-btn")).toHaveAttribute("data-docked", "true");
+    expect(screen.getByTestId("floating-puck-peek-chevron")).toHaveClass("right-[4px]");
+    expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
 
-    // Playback ending (open: true -> false) keeps puck off-screen during exit & resets storage to "0"
+    // Playback ending (open: true -> false) keeps puck half-tucked during exit & resets storage to "0"
     rerenderHydrated(
       <FloatingVinylPuck
         open={false}
@@ -2833,7 +2888,7 @@ describe("TrackPreview", () => {
       />,
     );
     expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-docked", "true");
-    expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "false");
+    expect(screen.getByTestId("floating-puck-toggle-btn")).toHaveAttribute("data-docked", "true");
     expect(readSavedPuckDocked()).toBe(false);
     await waitFor(() =>
       expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),

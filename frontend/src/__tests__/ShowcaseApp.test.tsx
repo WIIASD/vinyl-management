@@ -1031,19 +1031,24 @@ describe("ShowcaseApp", () => {
       await waitFor(() => expect(audio.paused).toBe(false));
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Pause again and click Tuck inside expanded tray -> docks cleanly without stopping audio or pulsing dot
+      // Pause again and click Tuck inside expanded tray -> half-tucks puck without stopping audio or rendering separate edge tab
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-play-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-tray-tuck-btn"));
       expect(puckOnOtherAlbum).toHaveAttribute("data-docked", "true");
       expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "false");
-      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
-      expect(screen.queryByTestId("floating-puck-edge-playing-dot")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
+      expect(within(puckOnOtherAlbum).getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
+      expect(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
+        "aria-label",
+        "Show mini player",
+      );
       expect(screen.getByTestId("back-to-top-btn")).toHaveAttribute("data-lifted", "true");
 
-      // Restore from edge pull-tab -> keeps exact paused state
-      await user.click(screen.getByTestId("floating-puck-edge-tab"));
+      // Restore from peeking half-disc -> keeps exact paused state without expanding tray
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
       expect(puckOnOtherAlbum).toHaveAttribute("data-docked", "false");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "false");
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "paused");
       expect(audio.paused).toBe(true);
     } finally {
@@ -1616,16 +1621,21 @@ describe("ShowcaseApp", () => {
         expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument(),
       );
 
-      // Tuck inside expanded pill docks while keeping audio spinning with edge pull-tab dot
+      // Tuck inside expanded pill half-tucks real spinning disc with peek chevron
       await user.click(within(puck).getByTestId("floating-puck-tray-tuck-btn"));
       expect(puck).toHaveAttribute("data-docked", "true");
       expect(puck).toHaveAttribute("data-puck-state", "playing");
-      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
-      expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+      expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
+      expect(within(puck).getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
+      expect(within(puck).getByTestId("floating-puck-toggle-btn")).toHaveAttribute(
+        "data-docked",
+        "true",
+      );
 
       // Restore keeps audio playing
-      await user.click(screen.getByTestId("floating-puck-edge-tab"));
+      await user.click(within(puck).getByTestId("floating-puck-toggle-btn"));
       expect(puck).toHaveAttribute("data-docked", "false");
+      expect(puck).toHaveAttribute("data-expanded", "false");
       expect(puck).toHaveAttribute("data-puck-state", "playing");
 
       const realErrors = consoleErrorSpy.mock.calls.filter(
@@ -2636,7 +2646,8 @@ describe("ShowcaseApp", () => {
       // Hydrated reload preserves docked=true and keeps back-to-top lifted on bottom-right
       const puck = screen.getByTestId("floating-vinyl-puck");
       expect(puck).toHaveAttribute("data-docked", "true");
-      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(within(puck).getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
+      expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
       expect(screen.getByTestId("back-to-top-btn")).toHaveAttribute("data-lifted", "true");
 
       // Play a new track manually from an album tracklist -> auto-untucks!
@@ -2653,7 +2664,8 @@ describe("ShowcaseApp", () => {
       const lumiereAudio = MockAudio.instances[MockAudio.instances.length - 1];
       await user.click(screen.getByTestId("floating-puck-tuck-btn"));
       expect(puck).toHaveAttribute("data-docked", "true");
-      expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+      expect(within(puck).getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
+      expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
 
       act(() => {
         lumiereAudio.emit("ended");
@@ -2662,9 +2674,9 @@ describe("ShowcaseApp", () => {
         timeout: 2000,
       });
       expect(puck).toHaveAttribute("data-docked", "true");
-      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(within(puck).getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
 
-      // End final track -> hides both puck and edge tab and resets vinyl_puck_docked_v1 to "0"
+      // End final track -> hides puck and resets vinyl_puck_docked_v1 to "0"
       const canvasAudio = MockAudio.instances[MockAudio.instances.length - 1];
       act(() => {
         canvasAudio.emit("ended");

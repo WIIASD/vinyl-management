@@ -57,11 +57,6 @@ const CORNER_POSITION_CLASSES: Record<PuckCorner, string> = {
     "top-[calc(20px+env(safe-area-inset-top,0px))] left-[calc(16px+env(safe-area-inset-left,0px))] sm:top-7 sm:left-7",
 };
 
-const EDGE_TAB_VERTICAL_CLASSES = {
-  bottom: "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] sm:bottom-7",
-  top: "top-[calc(20px+env(safe-area-inset-top,0px))] sm:top-7",
-} as const;
-
 const PUCK_BADGE_CLS =
   "flex h-6 w-6 items-center justify-center rounded-full bg-[#15120f]/90 ring-1 ring-[var(--puck-accent)] text-[var(--puck-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.6)]";
 
@@ -288,6 +283,8 @@ export function FloatingVinylPuck({
   expandedRef.current = expanded;
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
+  const dockedRef = useRef(effectiveDocked);
+  dockedRef.current = effectiveDocked;
   const exitingRef = useRef(exiting);
   exitingRef.current = exiting;
   const onCornerChangeRef = useRef(onCornerChange);
@@ -521,7 +518,7 @@ export function FloatingVinylPuck({
 
   const handleTogglePointerDown = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
-      if (exitingRef.current) return;
+      if (exitingRef.current || dockedRef.current) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
 
       const btn = toggleBtnRef.current;
@@ -936,8 +933,6 @@ export function FloatingVinylPuck({
   const trayTabIndex = expanded && !visualDocked ? 0 : -1;
   const showVolumePopover =
     expanded && !visualDocked && volumeSupported && volumePopoverOpen && !isDragging;
-  const showEdgeTab = open && effectiveDocked;
-  const showEdgePlayingDot = preview.isPlaying || preview.isLoading;
 
   return (
     <>
@@ -950,15 +945,15 @@ export function FloatingVinylPuck({
           className={`pointer-events-none fixed z-[31] h-[50px] w-[50px] rounded-full border border-dashed border-[var(--puck-accent)] bg-[#191512]/40 opacity-70 sm:h-[54px] sm:w-[54px] ${CORNER_POSITION_CLASSES[previewCorner]}`}
         />
       )}
+      <div className="pointer-events-none fixed inset-0 z-[32] overflow-hidden">
       <div
         ref={wrapperRef}
-        className={`pointer-events-none fixed z-[32] ${CORNER_POSITION_CLASSES[effectiveCorner]}`}
+        className={`pointer-events-none absolute ${CORNER_POSITION_CLASSES[effectiveCorner]}`}
       >
         <div
           data-docked={visualDocked ? "true" : "false"}
           data-side={isLeft ? "left" : "right"}
-          aria-hidden={visualDocked || undefined}
-          className={`floating-puck-dock-shell ${visualDocked ? "pointer-events-none" : ""}`.trim()}
+          className="floating-puck-dock-shell"
         >
         <div
           ref={puckRef}
@@ -977,7 +972,7 @@ export function FloatingVinylPuck({
             ["--puck-accent" as string]: accentColor,
             ["--puck-exit-x" as string]: isLeft ? "-76px" : "76px",
           }}
-          className={`${visualDocked ? "pointer-events-none" : "pointer-events-auto"} relative inline-flex items-center ${isLeft ? "flex-row-reverse " : ""}rounded-full bg-[#191512] shadow-[0_14px_34px_rgba(0,0,0,0.74)] ring-1 ring-[rgba(246,241,232,0.18)] ${animClass}`.trim()}
+          className={`pointer-events-auto relative inline-flex items-center ${isLeft ? "flex-row-reverse " : ""}rounded-full bg-[#191512] shadow-[0_14px_34px_rgba(0,0,0,0.74)] ring-1 ring-[rgba(246,241,232,0.18)] ${animClass}`.trim()}
         >
           <div
             data-expanded={expanded ? "true" : "false"}
@@ -1127,10 +1122,23 @@ export function FloatingVinylPuck({
           ref={toggleBtnRef}
           type="button"
           data-testid="floating-puck-toggle-btn"
-          tabIndex={visualDocked ? -1 : 0}
-          aria-expanded={expanded}
-          aria-label={expanded ? "Collapse mini player" : "Expand mini player"}
-          title={`${trackLine} — ${activeMeta.releaseTitle} · Click to ${expanded ? "collapse" : "expand"} · Drag to move`}
+          data-docked={visualDocked ? "true" : "false"}
+          data-side={isLeft ? "left" : "right"}
+          data-corner={effectiveCorner}
+          data-puck-state={preview.isPlaying ? "playing" : "paused"}
+          aria-expanded={visualDocked ? undefined : expanded}
+          aria-label={
+            visualDocked
+              ? "Show mini player"
+              : expanded
+                ? "Collapse mini player"
+                : "Expand mini player"
+          }
+          title={
+            visualDocked
+              ? `Show mini player · ${trackLine}`
+              : `${trackLine} — ${activeMeta.releaseTitle} · Click to ${expanded ? "collapse" : "expand"} · Drag to move`
+          }
           onPointerDown={handleTogglePointerDown}
           onClick={() => {
             if (suppressNextClickRef.current) {
@@ -1139,6 +1147,10 @@ export function FloatingVinylPuck({
                 window.clearTimeout(suppressClickTimerRef.current);
                 suppressClickTimerRef.current = null;
               }
+              return;
+            }
+            if (effectiveDocked) {
+              setDockedState(false);
               return;
             }
             const nextExpanded = !expanded;
@@ -1176,7 +1188,11 @@ export function FloatingVinylPuck({
             }
             hoverLiquidRef.current = null;
           }}
-          className="group relative inline-flex h-[50px] w-[50px] shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-full bg-[#191512] p-[4px] transition-transform duration-150 hover:scale-[1.03] active:scale-[0.96] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[54px]"
+          className={`group relative inline-flex h-[50px] w-[50px] shrink-0 touch-none select-none items-center justify-center rounded-full bg-[#191512] p-[4px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[54px] ${
+            visualDocked
+              ? "cursor-pointer"
+              : "cursor-grab hover:scale-[1.03] active:scale-[0.96] active:cursor-grabbing"
+          }`}
         >
           <svg
             aria-hidden="true"
@@ -1250,7 +1266,16 @@ export function FloatingVinylPuck({
             </span>
           </span>
 
-          {!isDragging && (
+          {!isDragging && visualDocked && (
+            <span
+              data-testid="floating-puck-peek-chevron"
+              aria-hidden="true"
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 flex h-4 w-4 items-center justify-center rounded-full bg-[#15120f]/80 text-[var(--puck-accent)] ring-1 ring-[rgba(246,241,232,0.2)] shadow-[0_2px_6px_rgba(0,0,0,0.6)] ${isLeft ? "right-[4px]" : "left-[4px]"}`}
+            >
+              <RestoreIcon className="h-2.5 w-2.5" />
+            </span>
+          )}
+          {!isDragging && !visualDocked && (
             <span
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 flex items-center justify-center"
@@ -1379,30 +1404,7 @@ export function FloatingVinylPuck({
       </div>
       </div>
     </div>
-      <button
-        type="button"
-        data-testid="floating-puck-edge-tab"
-        data-side={isLeft ? "left" : "right"}
-        data-corner={effectiveCorner}
-        data-visible={showEdgeTab ? "true" : "false"}
-        data-puck-state={preview.isPlaying ? "playing" : "paused"}
-        aria-hidden={!showEdgeTab || undefined}
-        tabIndex={showEdgeTab ? 0 : -1}
-        aria-label="Show mini player"
-        title={`Show mini player · ${trackLine}`}
-        style={{ ["--puck-accent" as string]: accentColor }}
-        onClick={() => setDockedState(false)}
-        className={`floating-puck-edge-tab fixed z-[32] flex h-[50px] w-[25px] flex-col items-center justify-center gap-1 border bg-[#191512] text-[var(--puck-accent)] shadow-[0_10px_24px_rgba(0,0,0,0.68)] hover:bg-[#221c17] hover:text-[#f6f1e8] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[27px] ${EDGE_TAB_VERTICAL_CLASSES[isBottom ? "bottom" : "top"]} ${isLeft ? "left-0 rounded-r-full border-l-0 pr-1" : "right-0 rounded-l-full border-r-0 pl-1"}`}
-      >
-        {showEdgePlayingDot && (
-          <span
-            data-testid="floating-puck-edge-playing-dot"
-            aria-hidden="true"
-            className="h-1.5 w-1.5 rounded-full bg-[var(--puck-accent)] animate-pulse motion-reduce:animate-none"
-          />
-        )}
-        <RestoreIcon className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
+      </div>
     </>
   );
 }
