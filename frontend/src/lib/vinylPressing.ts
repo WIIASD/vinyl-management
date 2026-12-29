@@ -351,8 +351,11 @@ export const PKG_PHYSICS: Record<VinylPackaging, PackagingPhysics> = {
   },
 };
 
+export const MAX_STAGE_DISCS = 8;
+export const MAX_PRESSING_DISCS = 64;
+
 export function computeDiscLayout(packaging: VinylPackaging, discCount: number): DiscLayoutSpec {
-  const n = Math.max(1, Math.min(8, discCount));
+  const n = Math.max(1, Math.min(MAX_STAGE_DISCS, discCount));
   if (n === 1) {
     return { offsets: [144], angles: [0], tuckBase: 8, tuckStep: 0, apex: [[238, -24]] };
   }
@@ -975,7 +978,7 @@ function withPackedMedia(shortPkg: string, packed: VinylDiscSpec[]): string {
 
 function withPackedDiscs(spec: VinylPressingSpec, formats: FormatInfo[]): VinylPressingSpec {
   if (!spec.isVinyl) return spec;
-  const packed = packedOpticalDiscs(formats, 8 - spec.discs.length);
+  const packed = packedOpticalDiscs(formats, MAX_PRESSING_DISCS - spec.discs.length);
   if (packed.length === 0) return spec;
   return {
     ...spec,
@@ -999,7 +1002,10 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
     const disc: VinylDiscSpec = media.optical
       ? { label: media.name, ...OPTICAL_DISC_COLORS, optical: true }
       : { ...CLASSIC_BLACK_DISC, label: media.name };
-    const discs = Array.from({ length: Math.min(8, Math.max(1, qty)) }, () => ({ ...disc }));
+    const discs = Array.from(
+      { length: Math.min(MAX_PRESSING_DISCS, Math.max(1, qty)) },
+      () => ({ ...disc }),
+    );
     return buildPressingSpec(inferPackaging(discs.length, isBoxSet), discs, "12in", media);
   }
 
@@ -1022,7 +1028,7 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
   }
 
   const discs =
-    expanded.length > 0 ? expanded.slice(0, 8) : [{ ...CLASSIC_BLACK_DISC }];
+    expanded.length > 0 ? expanded.slice(0, MAX_PRESSING_DISCS) : [{ ...CLASSIC_BLACK_DISC }];
   const packaging = inferPackaging(discs.length, isBoxSet);
   return withPackedDiscs(buildPressingSpec(packaging, discs, size), formats);
 }
@@ -1078,7 +1084,7 @@ function resolveOverride(
     return parseVinylPressing(formats);
   }
   const media = detectOtherMedia(formats);
-  const discs: VinylDiscSpec[] = override.discs.slice(0, 8).map((d, idx) => ({
+  const discs: VinylDiscSpec[] = override.discs.slice(0, MAX_PRESSING_DISCS).map((d, idx) => ({
     label: d.label.trim() || FINISH_DEFAULT_LABELS[d.finish] || "Colored Vinyl",
     finish: d.finish,
     base: d.base,
@@ -1116,7 +1122,55 @@ const OTHER_MEDIUM_PREFIXES = new Set([
 
 type TrackPositionKind =
   | { kind: "side"; letter: string }
+  | { kind: "disc-side"; discNum: number; sideLetter: string }
   | { kind: "medium"; medium: string };
+
+/** Bijective base-26 side label: 0->"A", 25->"Z", 26->"AA", 31->"AF", 51->"AZ", 52->"BA", 91->"CN". */
+export function sideIndexToLabel(index: number): string {
+  if (!Number.isFinite(index) || index < 0) return "A";
+  let n = Math.floor(index) + 1;
+  let label = "";
+  while (n > 0) {
+    n -= 1;
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26);
+  }
+  return label;
+}
+
+/** Converts side letter(s) to a 0-based side index (bijective base-26 or doubled-letter AA/BB/CC...). */
+export function sideLettersToIndex(letters: string, doubledMode = false): number {
+  const upper = (letters || "").trim().toUpperCase();
+  if (!/^[A-Z]+$/.test(upper)) return 0;
+  if (upper.length === 1) return upper.charCodeAt(0) - 65;
+  if (doubledMode && upper.length === 2 && upper[0] === upper[1]) {
+    return 26 + (upper.charCodeAt(0) - 65);
+  }
+  let acc = 0;
+  for (let i = 0; i < upper.length; i++) {
+    acc = acc * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return acc - 1;
+}
+
+function isValidSideToken(token: string): boolean {
+  if (OTHER_MEDIUM_PREFIXES.has(token) || VINYL_MEDIUM_PREFIXES.has(token)) return false;
+  if (token.length === 1) return /^[A-Z]$/.test(token);
+  if (token.length === 2) return /^[A-D][A-Z]$/.test(token);
+  return false;
+}
+
+function detectDoubledSideMode(twoLetterSides: Iterable<string>): boolean {
+  let sawDoubled = false;
+  let sawBeyondAA = false;
+  for (const s of twoLetterSides) {
+    if (s.length !== 2) continue;
+    if (s[0] !== s[1]) return false;
+    sawDoubled = true;
+    if (s !== "AA") sawBeyondAA = true;
+  }
+  return sawDoubled && sawBeyondAA;
+}
 
 const NUMERIC_DISC_TRACK_RE = /^(\d{1,2})\s*[-–.:]\s*\d+[A-Z]?$/i;
 const MEDIUM_DISC_TRACK_RE =
@@ -1153,9 +1207,9 @@ function parseDiscHeadingNumber(title: string | undefined): number | null {
   return Number.parseInt(token, 10);
 }
 
-// Box sets on Discogs prefix positions with their medium ("LP-A1", "CD-3",
-// "CD2-1", "DVD-1"), so a bare first-letter match would misread "CD-3" as Side C
-// or "Disc 2-1" as Side D.
+// Box sets on Discogs prefix positions with their medium ("LP-A1", "LP15-A1",
+// "CD-3", "CD2-1", "DVD-1"), so a bare first-letter match would misread "CD-3"
+// as Side C or "Disc 2-1" as Side D.
 function classifyTrackPosition(position: string | undefined): TrackPositionKind | null {
   const pos = (position || "").trim().toUpperCase();
   const prefixed = pos.match(/^(BLU-?RAY|[A-Z]+)\s*(\d*)\s*[-–.:]\s*(.+)$/);
@@ -1167,12 +1221,36 @@ function classifyTrackPosition(position: string | undefined): TrackPositionKind 
       return { kind: "medium", medium: prefixed[2] ? `${medium} ${prefixed[2]}` : medium };
     }
     if (VINYL_MEDIUM_PREFIXES.has(prefix)) {
-      const side = prefixed[3].match(/^([A-P])\d*/);
-      return side ? { kind: "side", letter: side[1] } : null;
+      const side = prefixed[3].match(/^([A-Z]{1,2})(?:\d+|$)/);
+      if (!side || !isValidSideToken(side[1])) return null;
+      if (prefixed[2]) {
+        const discNum = Number.parseInt(prefixed[2], 10);
+        if (Number.isFinite(discNum) && discNum >= 1) {
+          return { kind: "disc-side", discNum, sideLetter: side[1] };
+        }
+      }
+      return { kind: "side", letter: side[1] };
     }
   }
-  const m = pos.match(/^([A-P])\d*/);
-  return m ? { kind: "side", letter: m[1] } : null;
+  const numSepSide = pos.match(/^(\d{1,2})\s*[-–.:]\s*([A-Z]{1,2})(?:\d+|$)/);
+  if (numSepSide && isValidSideToken(numSepSide[2])) {
+    const discNum = Number.parseInt(numSepSide[1], 10);
+    if (Number.isFinite(discNum) && discNum >= 1) {
+      return { kind: "disc-side", discNum, sideLetter: numSepSide[2] };
+    }
+  }
+  const numTightSide = pos.match(/^(\d{1,2})([A-Z]{1,2})\d+$/);
+  if (numTightSide && isValidSideToken(numTightSide[2])) {
+    const discNum = Number.parseInt(numTightSide[1], 10);
+    if (Number.isFinite(discNum) && discNum >= 1) {
+      return { kind: "disc-side", discNum, sideLetter: numTightSide[2] };
+    }
+  }
+  const m = pos.match(/^([A-Z]{1,2})(?:\d+|$)/);
+  if (m && isValidSideToken(m[1])) {
+    return { kind: "side", letter: m[1] };
+  }
+  return null;
 }
 
 const TRACK_MEDIUM_UNITS: Record<string, string> = {
@@ -1213,10 +1291,22 @@ export function partitionTracksByDisc(
   );
   let matchedAny = false;
 
-  for (const t of tracklist) {
-    if (t.type === "heading") continue;
-    const parsed = classifyTrackPosition(t.position);
-    if (parsed?.kind === "medium" && firstPacked > 0) {
+  const classified = tracklist.map((t) =>
+    t.type === "heading" ? null : classifyTrackPosition(t.position),
+  );
+  const twoLetterSides: string[] = [];
+  for (const parsed of classified) {
+    if (parsed?.kind === "side" && parsed.letter.length === 2) {
+      twoLetterSides.push(parsed.letter);
+    }
+  }
+  const doubledMode = detectDoubledSideMode(twoLetterSides);
+
+  for (let i = 0; i < tracklist.length; i++) {
+    const t = tracklist[i];
+    const parsed = classified[i];
+    if (!parsed) continue;
+    if (parsed.kind === "medium" && firstPacked > 0) {
       const idx = packedDiscIndex(discs, parsed.medium);
       if (idx < 0) continue;
       const key = nameAmong(discs, idx, unit);
@@ -1225,8 +1315,17 @@ export function partitionTracksByDisc(
       map.get(key)!.push(t);
       continue;
     }
-    if (parsed?.kind !== "side") continue;
-    const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
+    if (parsed.kind === "disc-side") {
+      const discIdx = Math.min(count - 1, Math.max(0, parsed.discNum - 1));
+      const sideKey = `Side ${parsed.sideLetter}`;
+      const map = sideBuckets[discIdx];
+      if (!map.has(sideKey)) map.set(sideKey, []);
+      map.get(sideKey)!.push(t);
+      matchedAny = true;
+      continue;
+    }
+    if (parsed.kind !== "side") continue;
+    const letterIdx = sideLettersToIndex(parsed.letter, doubledMode);
     const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
     const sideKey = `Side ${parsed.letter}`;
     const map = sideBuckets[discIdx];
@@ -1310,8 +1409,8 @@ export function getDiscSideLabels(
 ): { front: string; back: string } {
   if (!isVinyl) return { ...OPTICAL_FACE_LABELS };
   const safeIdx = Math.max(0, discIdx);
-  const fallbackFront = `Side ${String.fromCharCode(65 + safeIdx * 2)}`;
-  const fallbackBack = `Side ${String.fromCharCode(66 + safeIdx * 2)}`;
+  const fallbackFront = `Side ${sideIndexToLabel(safeIdx * 2)}`;
+  const fallbackBack = `Side ${sideIndexToLabel(safeIdx * 2 + 1)}`;
   const groups = discSides[safeIdx];
   const front = groups?.[0]?.side?.trim() || fallbackFront;
   const back = groups?.[1]?.side?.trim() || fallbackBack;
@@ -1326,8 +1425,24 @@ export function resolveTrackDiscAndSide(
 ): { discIdx: number; face: DiscFace; sideLabel: string } {
   const count = Math.max(1, discCount);
   const parsed = classifyTrackPosition(track.position);
+  if (parsed?.kind === "disc-side") {
+    const discIdx = Math.min(count - 1, Math.max(0, parsed.discNum - 1));
+    const sideIdx = sideLettersToIndex(parsed.sideLetter, false);
+    const face: DiscFace = sideIdx % 2 === 0 ? "front" : "back";
+    return { discIdx, face, sideLabel: `Side ${parsed.sideLetter}` };
+  }
   if (parsed?.kind === "side") {
-    const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
+    const twoLetterSides: string[] = [];
+    if (discSides) {
+      for (const groups of discSides) {
+        for (const group of groups) {
+          const tok = group.side.replace(/^Side\s+/i, "").trim().toUpperCase();
+          if (tok.length === 2 && /^[A-D][A-Z]$/.test(tok)) twoLetterSides.push(tok);
+        }
+      }
+    }
+    const doubledMode = detectDoubledSideMode(twoLetterSides);
+    const letterIdx = sideLettersToIndex(parsed.letter, doubledMode);
     const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
     const face: DiscFace = letterIdx % 2 === 0 ? "front" : "back";
     return { discIdx, face, sideLabel: `Side ${parsed.letter}` };

@@ -1454,4 +1454,80 @@ describe("VinylStage drag pull-out", () => {
     expect(norelco.artX).toBe(norelco.artY);
     expect(norelco.caseW - norelco.art - norelco.artX * 2).toBeGreaterThan(norelco.art / 2);
   });
+
+  it("paginates mega-box sets (>8 discs) into 8-disc fans with pager controls and no pager for <=8", () => {
+    const box8 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "8", text: "180 gram", descriptions: ["LP"] },
+    ]);
+    const eightView = render(<Harness releaseId={808} pressing={box8} />);
+    expect(eightView.queryByTestId("stage-disc-pager")).toBeNull();
+    expect(eightView.container.querySelectorAll(".vinyl-disc")).toHaveLength(8);
+    eightView.unmount();
+
+    const box16 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "16", text: "180 gram", descriptions: ["LP"] },
+    ]);
+    const view16 = render(
+      <Harness
+        releaseId={1616}
+        pressing={box16}
+        initialPlayingDiscIdx={14}
+        initialIsPlayingPreview={true}
+      />,
+    );
+    expect(view16.container.querySelectorAll(".vinyl-disc")).toHaveLength(8);
+    const pager16 = view16.getByTestId("stage-disc-pager");
+    const pageButtons16 = Array.from(pager16.querySelectorAll("button"));
+    expect(pageButtons16.map((b) => b.textContent?.trim())).toEqual(["LPs 1–8", "LPs 9–16"]);
+    expect(pageButtons16[0]).toHaveAttribute("aria-pressed", "true");
+    // Inactive page pill containing playingDiscIdx=14 shows now-playing-dot
+    expect(pageButtons16[1].querySelector(".now-playing-dot")).toHaveAttribute(
+      "data-playing",
+      "true",
+    );
+    expect(
+      view16.getByText("16 LPs · Showing 1–8 · Click or drag any disc out to inspect"),
+    ).toBeInTheDocument();
+
+    // Switch to page 2 -> shows discs 8..15 (LP 9..LP 16)
+    fireEvent.click(pageButtons16[1]);
+    const indices = Array.from(view16.container.querySelectorAll(".vinyl-disc"))
+      .map((el) => Number(el.getAttribute("data-disc-idx")))
+      .sort((a, b) => a - b);
+    expect(indices).toEqual([8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(
+      view16.container.querySelector('[data-swatch-idx="14"]')?.textContent?.trim(),
+    ).toBe("LP 15");
+    expect(
+      view16.getByText("16 LPs · Showing 9–16 · Click or drag any disc out to inspect"),
+    ).toBeInTheDocument();
+    expect(pageButtons16[1].querySelector(".now-playing-dot")).toBeNull();
+    view16.unmount();
+
+    // Auto-switch to the page containing activeDiscIdx={14}
+    const autoView = render(<Harness releaseId={1617} pressing={box16} initialActive={14} />);
+    const autoPagerBtns = Array.from(autoView.getByTestId("stage-disc-pager").querySelectorAll("button"));
+    expect(autoPagerBtns[1]).toHaveAttribute("aria-pressed", "true");
+    expect(autoView.container.querySelector('[data-disc-idx="14"]')).toHaveAttribute(
+      "data-disc-layer",
+      "foreground",
+    );
+    expect(autoView.getByText(/LP 15 · Classic Black/)).toBeInTheDocument();
+    autoView.unmount();
+
+    // 46×LP uses compact range labels 1–8..41–46
+    const box46 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "46", text: "180 gram", descriptions: ["LP"] },
+    ]);
+    const view46 = render(<Harness releaseId={4646} pressing={box46} />);
+    expect(
+      Array.from(view46.getByTestId("stage-disc-pager").querySelectorAll("button")).map((b) =>
+        b.textContent?.trim(),
+      ),
+    ).toEqual(["1–8", "9–16", "17–24", "25–32", "33–40", "41–46"]);
+    expect(view46.container.querySelectorAll(".vinyl-disc")).toHaveLength(8);
+  });
 });

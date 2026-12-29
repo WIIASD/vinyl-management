@@ -60,6 +60,7 @@ import {
   discOfTotal,
   formatDiscCount,
   getDiscSideLabels,
+  MAX_STAGE_DISCS,
   partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
@@ -703,7 +704,8 @@ export function ShowcaseReleaseDetail({
       enterMode === "morph" || enterMode === "slide-next" || enterMode === "slide-prev"
         ? 0
         : 80;
-    const lastDiscDelay = Math.max(0, pressing.discs.length - 1) * phys.discStagger;
+    const lastDiscDelay =
+      Math.max(0, Math.min(MAX_STAGE_DISCS, pressing.discs.length) - 1) * phys.discStagger;
     const pullDelayMs = Math.max(
       enterDelay + lastDiscDelay + 100,
       enterDelay + Math.round(phys.discDur * 0.72),
@@ -1395,12 +1397,55 @@ export function ShowcaseReleaseDetail({
     />
   );
 
-  const renderDiscSwitcher = (mode: "inline" | "focused") => {
+  const discSwitcherRefs = useRef<Partial<Record<"inline" | "focused-mobile" | "focused-desktop", HTMLDivElement | null>>>({});
+  const prevSwitcherStateRef = useRef<{ releaseId: number; showAllTracks: boolean }>({
+    releaseId,
+    showAllTracks,
+  });
+
+  useEffect(() => {
+    const prev = prevSwitcherStateRef.current;
+    prevSwitcherStateRef.current = { releaseId, showAllTracks };
+    if (pressing.discs.length <= 1) return;
+    for (const container of Object.values(discSwitcherRefs.current)) {
+      if (!container || !container.isConnected) continue;
+      if (showAllTracks) {
+        if (prev.releaseId !== releaseId || !prev.showAllTracks) {
+          container.scrollLeft = 0;
+        }
+        continue;
+      }
+      if (prev.releaseId !== releaseId) {
+        container.scrollLeft = 0;
+        continue;
+      }
+      if (container.scrollWidth <= container.clientWidth) continue;
+      const btn = container.querySelector<HTMLElement>(`[data-tracklist-lp="${shownDiscIdx}"]`);
+      if (!btn) continue;
+      const cRect = container.getBoundingClientRect();
+      const bRect = btn.getBoundingClientRect();
+      if (cRect.width <= 0) continue;
+      if (bRect.left < cRect.left) {
+        container.scrollLeft = Math.max(0, container.scrollLeft + (bRect.left - cRect.left) - 12);
+      } else if (bRect.right > cRect.right) {
+        container.scrollLeft += bRect.right - cRect.right + 12;
+      }
+    }
+  }, [shownDiscIdx, showAllTracks, activeDiscIdx, pressing.discs.length, releaseId]);
+
+  const renderDiscSwitcher = (
+    mode: "inline" | "focused",
+    slot: "inline" | "focused-mobile" | "focused-desktop" = mode === "inline" ? "inline" : "focused-desktop",
+  ) => {
     if (pressing.discs.length <= 1) return null;
     if (mode === "inline" && discSides.length === 0) return null;
     const isFocusedSwitcher = mode === "focused";
     return (
       <div
+        key={`disc-switcher-${slot}-${releaseId}`}
+        ref={(el) => {
+          discSwitcherRefs.current[slot] = el;
+        }}
         role="group"
         aria-label={isFocusedSwitcher ? "Switch active disc" : "Filter tracklist by disc"}
         className={`flex items-center overflow-x-auto pb-0.5 ${
@@ -1876,7 +1921,7 @@ export function ShowcaseReleaseDetail({
                         {mobileCloseButton}
                       </div>
                     </div>
-                    <div className="min-w-0">{renderDiscSwitcher("focused")}</div>
+                    <div className="min-w-0">{renderDiscSwitcher("focused", "focused-mobile")}</div>
                   </>
                 )}
               </div>
@@ -1985,7 +2030,7 @@ export function ShowcaseReleaseDetail({
                   </div>
                 </div>
 
-                {renderDiscSwitcher("focused")}
+                {renderDiscSwitcher("focused", "focused-desktop")}
 
                 {(hasAnyPreview || hasListenLinks) && (
                   <div className="flex flex-wrap items-center gap-2">

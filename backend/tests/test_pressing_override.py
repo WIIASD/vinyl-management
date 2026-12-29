@@ -187,7 +187,7 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
     detail = client.get("/api/collection/9001").json()
     assert detail["pressing_override"] is None
 
-    # 422 validation checks: invalid hex, invalid finish, empty discs, >8 discs
+    # 422 validation checks: invalid hex, invalid finish, empty discs, >64 discs
     bad_hex = client.put(
         "/api/collection/9001/pressing",
         json={
@@ -242,11 +242,33 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
             "packaging": "boxset",
             "discs": [
                 {"label": f"D{i}", "finish": "solid", "base": "#111111", "secondary": "#222222"}
-                for i in range(9)
+                for i in range(65)
             ],
         },
     )
     assert too_many.status_code == 422
+
+    # 16-disc box set override persists cleanly across endpoints and reopen
+    mega_discs = [
+        {
+            "label": f"LP {i + 1}",
+            "finish": "solid",
+            "base": "#2d5f94" if i % 2 == 0 else "#8f242c",
+            "secondary": "#72a8db" if i % 2 == 0 else "#d65a62",
+        }
+        for i in range(16)
+    ]
+    mega_res = client.put(
+        "/api/collection/9001/pressing",
+        json={"packaging": "boxset", "discs": mega_discs},
+    )
+    assert mega_res.status_code == 200
+    assert mega_res.json()["override"]["packaging"] == "boxset"
+    assert len(mega_res.json()["override"]["discs"]) == 16
+    saved_mega = client.get("/api/collection/9001/pressing").json()["override"]
+    assert saved_mega["discs"][15]["label"] == "LP 16"
+    payload_mega, _ = build_showcase_payload(_store, covers_dir=tmp_path)
+    assert payload_mega["items"][0]["disc_count"] == 16
 
     # Save valid override (uppercase hex normalized to lowercase, label trimmed)
     saved_res = client.put(

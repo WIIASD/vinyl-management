@@ -88,7 +88,7 @@ class PressingDiscOverride(BaseModel):
 
 class PressingOverrideInput(BaseModel):
     packaging: VinylPackagingType | None = None
-    discs: list[PressingDiscOverride] = Field(min_length=1, max_length=8)
+    discs: list[PressingDiscOverride] = Field(min_length=1, max_length=64)
 
 
 class PressingOverrideRecord(BaseModel):

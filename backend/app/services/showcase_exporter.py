@@ -58,7 +58,7 @@ def _count_release_discs(
     if pressing_override and isinstance(pressing_override.get("discs"), list):
         override_count = len(pressing_override["discs"])
         if override_count > 0:
-            return min(override_count, 8)
+            return min(override_count, 64)
     medium = release_other_medium(formats)
     counted = (
         [fmt for fmt in formats if other_medium(fmt) == medium]

@@ -22,6 +22,7 @@ import {
   type DiscSideGroup,
   discName,
   getDiscSideLabels,
+  MAX_STAGE_DISCS,
   PKG_PHYSICS,
   type VinylDiscSpec,
   type VinylPackaging,
@@ -81,6 +82,7 @@ interface ActiveDragState {
   pointerId: number;
   pointerType: string;
   idx: number;
+  slotIdx: number;
   el: HTMLDivElement;
   hitEl: SVGCircleElement;
   captureEl: HTMLElement | null;
@@ -361,9 +363,51 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     [isCassette, pressing.discCount, pressing.isBoxSet],
   );
   const cassetteWidth = cassette?.width;
+  const totalDiscs = pressing.discs.length;
+  const totalPages = Math.max(1, Math.ceil(totalDiscs / MAX_STAGE_DISCS));
+  const [manualPageState, setManualPageState] = useState<{
+    releaseId: number;
+    page: number;
+    forActiveIdx: number;
+  }>({
+    releaseId,
+    page: 0,
+    forActiveIdx: -1,
+  });
+  const effectivePage = useMemo(() => {
+    if (totalPages <= 1) return 0;
+    const activePage = activeDiscIdx >= 0 ? Math.floor(activeDiscIdx / MAX_STAGE_DISCS) : -1;
+    const clampPage = (p: number) => Math.min(totalPages - 1, Math.max(0, p));
+    if (manualPageState.releaseId === releaseId && manualPageState.forActiveIdx === activeDiscIdx) {
+      return clampPage(manualPageState.page);
+    }
+    if (activePage >= 0) return clampPage(activePage);
+    return manualPageState.releaseId === releaseId ? clampPage(manualPageState.page) : 0;
+  }, [totalPages, activeDiscIdx, manualPageState, releaseId]);
+  const pageStart = effectivePage * MAX_STAGE_DISCS;
+  const pageEnd = Math.min(totalDiscs, pageStart + MAX_STAGE_DISCS);
+  const visibleDiscs = useMemo(
+    () => pressing.discs.slice(pageStart, pageEnd),
+    [pressing.discs, pageStart, pageEnd],
+  );
+  const localActiveIdx =
+    activeDiscIdx >= pageStart && activeDiscIdx < pageEnd ? activeDiscIdx - pageStart : -1;
+  const localPlayingIdx =
+    playingDiscIdx !== null && playingDiscIdx >= pageStart && playingDiscIdx < pageEnd
+      ? playingDiscIdx - pageStart
+      : null;
+  const pagerUnitPlural = useMemo(
+    () =>
+      pressing.discs.some((d) => d.medium)
+        ? "Discs"
+        : pressing.isVinyl
+          ? "LPs"
+          : `${pressing.unit}s`,
+    [pressing.discs, pressing.isVinyl, pressing.unit],
+  );
   const layout = useMemo(
-    () => computeDiscLayout(pressing.packaging, pressing.discs.length),
-    [pressing.packaging, pressing.discs.length],
+    () => computeDiscLayout(pressing.packaging, visibleDiscs.length),
+    [pressing.packaging, visibleDiscs.length],
   );
   const [stageScale, setStageScale] = useState<number>(() =>
     getStageScale(pressing.packaging, cassetteWidth),
@@ -411,6 +455,23 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   stageScaleRef.current = stageScale;
   const activeDiscIdxRef = useRef(activeDiscIdx);
   activeDiscIdxRef.current = activeDiscIdx;
+  const localActiveIdxRef = useRef(localActiveIdx);
+  localActiveIdxRef.current = localActiveIdx;
+  const pageStartRef = useRef(pageStart);
+  pageStartRef.current = pageStart;
+  const visibleCountRef = useRef(visibleDiscs.length);
+  visibleCountRef.current = visibleDiscs.length;
+  const prevFanContextRef = useRef<{
+    releaseId: number;
+    packaging: VinylPackaging;
+    totalDiscs: number;
+    page: number;
+  }>({
+    releaseId,
+    packaging: pressing.packaging,
+    totalDiscs,
+    page: effectivePage,
+  });
   const isClosingRef = useRef(isClosing);
   isClosingRef.current = isClosing;
   const holdForFlightRef = useRef(holdForFlight);
@@ -579,17 +640,26 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   }, [pressing.packaging, cassetteWidth]);
 
   useEffect(() => {
-    for (let i = 0; i < pressing.discs.length; i++) {
-      const el = discRefs.current[i];
+    for (let slotIdx = 0; slotIdx < visibleDiscs.length; slotIdx++) {
+      const el = discRefs.current[slotIdx];
       if (!el) continue;
-      const rate = isPlayingPreview && playingDiscIdx === i ? 9.5 : 1;
+      const globalIdx = pageStart + slotIdx;
+      const rate = isPlayingPreview && playingDiscIdx === globalIdx ? 9.5 : 1;
       applyDiscPlaybackRate(el, rate);
     }
     if (portalElRef.current && dragPortal) {
       const rate = isPlayingPreview && playingDiscIdx === dragPortal.idx ? 9.5 : 1;
       applyDiscPlaybackRate(portalElRef.current, rate);
     }
-  }, [isPlayingPreview, playingDiscIdx, releaseId, activeDiscIdx, pressing.discs.length, dragPortal]);
+  }, [
+    isPlayingPreview,
+    playingDiscIdx,
+    releaseId,
+    activeDiscIdx,
+    pageStart,
+    visibleDiscs.length,
+    dragPortal,
+  ]);
 
   const restTransform = useCallback(
     (i: number) =>
@@ -642,9 +712,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
   const clearAllFlips = useCallback(() => {
     const keys = new Set<number>([
+      ...Object.keys(flipTokensRef.current).map(Number),
       ...Object.keys(flipTimersRef.current).map(Number),
       ...Object.keys(flipAnimsRef.current).map(Number),
-      ...flipperRefs.current.map((_, idx) => idx),
     ]);
     keys.forEach((idx) => clearFlipForDisc(idx));
   }, [clearFlipForDisc]);
@@ -655,7 +725,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
     if (isClosingRef.current || holdForFlightRef.current) return;
 
-    const flipperEl = flipperRefs.current[discIdx];
+    const slotIdx = discIdx - pageStartRef.current;
+    const flipperEl =
+      slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
     const nextRate =
       isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
 
@@ -669,7 +741,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (typeof window.requestAnimationFrame === "function") {
         window.requestAnimationFrame(() => {
           if (flipTokensRef.current[discIdx] !== token) return;
-          applyRotorTime(flipperRefs.current[discIdx], savedTime, nextRate);
+          const liveSlot = discIdx - pageStartRef.current;
+          const liveFlipper =
+            liveSlot >= 0 && liveSlot < visibleCountRef.current
+              ? flipperRefs.current[liveSlot]
+              : null;
+          applyRotorTime(liveFlipper, savedTime, nextRate);
         });
       } else {
         applyRotorTime(flipperEl, savedTime, nextRate);
@@ -785,7 +862,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       return "front";
     };
 
-    for (let i = 0; i < pressing.discs.length; i++) {
+    for (let slotIdx = 0; slotIdx < visibleDiscs.length; slotIdx++) {
+      const i = pageStart + slotIdx;
       const target = getTargetFace(i);
       const shown = displayedFacesRef.current[i] ?? "front";
       const scheduled = lastScheduledFaceRef.current[i] ?? shown;
@@ -810,7 +888,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
       // Non-foreground discs swap faces silently with zero animation (never flip inside the sleeve)
       if (i !== activeDiscIdx) {
-        const flipperEl = flipperRefs.current[i];
+        const flipperEl = flipperRefs.current[slotIdx];
         const savedTime = readRotorTime(flipperEl);
         const rateNow = isPlayingPreviewRef.current && playingDiscIdxRef.current === i ? 9.5 : 1;
         flipLiquid(i, target === "back" ? 1 : -1, false);
@@ -821,7 +899,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         if (typeof window.requestAnimationFrame === "function") {
           window.requestAnimationFrame(() => {
             if (flipTokensRef.current[i] !== token) return;
-            applyRotorTime(flipperRefs.current[i], savedTime, rateNow);
+            const liveSlot = i - pageStartRef.current;
+            const liveFlipper =
+              liveSlot >= 0 && liveSlot < visibleCountRef.current
+                ? flipperRefs.current[liveSlot]
+                : null;
+            applyRotorTime(liveFlipper, savedTime, rateNow);
           });
         } else {
           applyRotorTime(flipperEl, savedTime, rateNow);
@@ -833,7 +916,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const delayMs =
         comingFromSleeveOrSwitch &&
         !prefersReducedMotion() &&
-        typeof flipperRefs.current[i]?.animate === "function"
+        typeof flipperRefs.current[slotIdx]?.animate === "function"
           ? 420
           : 0;
 
@@ -854,7 +937,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     isClosing,
     holdForFlight,
     releaseId,
-    pressing.discs.length,
+    pageStart,
+    visibleDiscs.length,
     clearAllFlips,
     clearFlipForDisc,
     flipLiquid,
@@ -924,12 +1008,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           drag.el.style.transition = "";
           drag.el.style.transform = drag.wasFront
             ? frontTransformRef.current
-            : restTransformRef.current(drag.idx);
+            : restTransformRef.current(drag.slotIdx);
           if (drag.wasFront) {
             drag.el.style.zIndex = "30";
             drag.el.classList.add("is-fanned", "is-front", "is-focused");
           } else {
-            drag.el.style.zIndex = String(14 - drag.idx);
+            drag.el.style.zIndex = String(14 - drag.slotIdx);
             drag.el.classList.add("is-fanned");
             drag.el.classList.remove("is-front", "is-focused");
           }
@@ -939,7 +1023,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         if (el) {
           const shouldBeFront =
             !wasReturning &&
-            (landingWasFrontRef.current || activeDiscIdxRef.current === landingIdx);
+            (landingWasFrontRef.current || localActiveIdxRef.current === landingIdx);
           el.classList.remove("is-dragging");
           el.style.visibility = "";
           el.style.opacity = "1";
@@ -977,7 +1061,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useLayoutEffect(() => {
     if (!dragPortal || isLandingRef.current) return;
     const portalEl = portalElRef.current;
-    const inStageEl = discRefs.current[dragPortal.idx];
+    const slotIdx = dragPortal.idx - pageStartRef.current;
+    const inStageEl =
+      slotIdx >= 0 && slotIdx < visibleCountRef.current ? discRefs.current[slotIdx] : null;
     if (portalEl) {
       if (latestPortalTransformRef.current) {
         portalEl.style.transform = latestPortalTransformRef.current;
@@ -992,16 +1078,32 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     }
   }, [dragPortal]);
 
-  // Reset & fan discs out only when release/packaging/disc count or holdForFlight changes
+  // Reset & fan discs out when release/packaging/disc count, page, or holdForFlight changes
   useLayoutEffect(() => {
     abortActiveDrag(false);
     isRetractingRef.current = false;
     prevDiscIdxRef.current = -1;
+    const prevFan = prevFanContextRef.current;
+    const isSameReleasePageSwitch =
+      prevFan.releaseId === releaseId &&
+      prevFan.packaging === pressing.packaging &&
+      prevFan.totalDiscs === totalDiscs &&
+      prevFan.page !== effectivePage;
+    prevFanContextRef.current = {
+      releaseId,
+      packaging: pressing.packaging,
+      totalDiscs,
+      page: effectivePage,
+    };
+    if (isSameReleasePageSwitch) {
+      clearAllFlips();
+      prevFlipActiveIdxRef.current = -1;
+    }
     const runSeq = ++focusSeqRef.current;
-    const els = discRefs.current.slice(0, pressing.discs.length);
+    const els = discRefs.current.slice(0, visibleDiscs.length);
     const curPhys = physRef.current;
     const curRestTransform = restTransformRef.current;
-    const delayBase = enterDelayMsRef.current ?? curPhys.discDelay;
+    const delayBase = isSameReleasePageSwitch ? 0 : (enterDelayMsRef.current ?? curPhys.discDelay);
     const shouldSkip = skipFanEnterRef.current;
     const reduced = prefersReducedMotion();
 
@@ -1105,16 +1207,19 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   }, [
     releaseId,
     pressing.packaging,
-    pressing.discs.length,
+    totalDiscs,
+    effectivePage,
+    visibleDiscs.length,
     holdForFlight,
     abortActiveDrag,
+    clearAllFlips,
     clearJustDraggedTimer,
   ]);
 
   // Zero-overlap covered-disc pull-out / put-back / direct-switch choreography
   useEffect(() => {
     const prevIdx = prevDiscIdxRef.current;
-    const nextIdx = activeDiscIdx;
+    const nextIdx = localActiveIdx;
     if (isClosing || holdForFlight) return;
     if (prevIdx === nextIdx) return;
     prevDiscIdxRef.current = nextIdx;
@@ -1134,7 +1239,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     }
 
     const seq = ++focusSeqRef.current;
-    const els = discRefs.current.slice(0, pressing.discs.length);
+    const els = discRefs.current.slice(0, visibleDiscs.length);
     const coverEl = heroCoverRef.current;
 
     const animateOne = (
@@ -1332,10 +1437,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       }
     }
   }, [
-    activeDiscIdx,
+    localActiveIdx,
+    effectivePage,
     isClosing,
     holdForFlight,
-    pressing.discs.length,
+    visibleDiscs.length,
     phys.nudge,
     heroCoverRef,
     frontTransform,
@@ -1439,7 +1545,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   );
 
   const handleDiscPointerDown = useCallback(
-    (i: number, e: ReactPointerEvent<SVGCircleElement>) => {
+    (slotIdx: number, globalIdx: number, e: ReactPointerEvent<SVGCircleElement>) => {
       if (
         isClosingRef.current ||
         holdForFlightRef.current ||
@@ -1466,7 +1572,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         abortActiveDrag(true);
       }
 
-      const el = discRefs.current[i];
+      const el = discRefs.current[slotIdx];
       if (!el || el.style.visibility === "hidden") return;
 
       const curPhys = physRef.current;
@@ -1482,9 +1588,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             : 240;
       const baseH = el.offsetHeight > 0 ? el.offsetHeight : baseW;
 
-      const fallbackX = wasFront ? curPhys.frontX : (curLayout.offsets[i] ?? 120);
+      const fallbackX = wasFront ? curPhys.frontX : (curLayout.offsets[slotIdx] ?? 120);
       const fallbackY = wasFront ? -8 : 0;
-      const fallbackRot = wasFront ? 0 : (curLayout.angles[i] ?? 0);
+      const fallbackRot = wasFront ? 0 : (curLayout.angles[slotIdx] ?? 0);
       const startPose = readLiveTranslateRotate(el, fallbackX, fallbackY, fallbackRot);
 
       const coverEl = heroCoverRef.current;
@@ -1494,7 +1600,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const drag: ActiveDragState = {
         pointerId: e.pointerId,
         pointerType: e.pointerType || "mouse",
-        idx: i,
+        idx: globalIdx,
+        slotIdx,
         el,
         hitEl: e.currentTarget,
         captureEl: null,
@@ -1729,10 +1836,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             kickX: releaseKickX,
             kickY: releaseKickY,
           });
-          const targetRest = restTransformRef.current(cur.idx);
+          const targetRest = restTransformRef.current(cur.slotIdx);
           const fromTf = liveTransform(cur.el, cur.el.style.transform || targetRest);
           const seq = focusSeqRef.current;
-          cur.el.style.zIndex = String(14 - cur.idx);
+          cur.el.style.zIndex = String(14 - cur.slotIdx);
           clearElementAnims(cur.el);
           cur.el.style.transform = fromTf;
           if (canAnimate(cur.el)) {
@@ -1764,6 +1871,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
         // Phase B release: if dragging a foreground disc to the right side, tuck back into sleeve; otherwise land in front
         const targetIdx = cur.idx;
+        const targetSlotIdx = cur.slotIdx;
         const targetEl = cur.el;
         const stageEl = stageRef.current;
         const stageRect = stageEl ? stageEl.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
@@ -1801,18 +1909,18 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
         const landSeq = ++landingSeqRef.current;
         isLandingRef.current = true;
-        landingDiscIdxRef.current = targetIdx;
+        landingDiscIdxRef.current = targetSlotIdx;
         landingWasFrontRef.current = cur.wasFront;
         landingReturningToSleeveRef.current = shouldReturnToSleeve;
 
         if (shouldReturnToSleeve) {
-          const [ax, ay] = layoutRef.current.apex[targetIdx] ?? [220, -24];
+          const [ax, ay] = layoutRef.current.apex[targetSlotIdx] ?? [220, -24];
           const apexCenterX = stageRect.left + (baseLeft + baseWNow / 2 + ax) * liveScaleNow;
           const apexCenterY =
             stageRect.top + (baseTop + baseHNow / 2 - Math.abs(ay)) * liveScaleNow;
           const apexPortalTf = formatPortalTransform(apexCenterX, apexCenterY, portalSize, 1, 10);
-          const apexStageTf = apexTransform(targetIdx, -1);
-          const restStageTf = restTransformRef.current(targetIdx);
+          const apexStageTf = apexTransform(targetSlotIdx, -1);
+          const restStageTf = restTransformRef.current(targetSlotIdx);
           const restShadowFilter = formatDropShadow(8, 6, 14, 0.58, liveScaleNow);
           const distToApex = Math.hypot(
             apexCenterX - cur.lastCenterX,
@@ -1840,9 +1948,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             }
           }
 
-          const allDiscs = discRefs.current.slice(0, discSpecsRef.current.length);
+          const allDiscs = discRefs.current.slice(0, visibleCountRef.current);
           allDiscs.forEach((other, j) => {
-            if (!other || j >= targetIdx) return;
+            if (!other || j >= targetSlotIdx) return;
             const from = liveTransform(other, restTransformRef.current(j));
             const to = tuckTransform(j);
             clearElementAnims(other);
@@ -1867,13 +1975,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           clearElementAnims(targetEl);
           targetEl.style.transition = "none";
           targetEl.style.transform = apexStageTf;
-          targetEl.style.zIndex = String(14 - targetIdx);
+          targetEl.style.zIndex = String(14 - targetSlotIdx);
           targetEl.classList.add("is-fanned");
           targetEl.classList.remove("is-front", "is-focused", "is-dragging");
           targetEl.style.opacity = "1";
 
-          if (activeDiscIdxRef.current !== -1) {
-            dragReturnIdxRef.current = targetIdx;
+          if (localActiveIdxRef.current !== -1) {
+            dragReturnIdxRef.current = targetSlotIdx;
             onSelectDiscRef.current(-1);
           }
 
@@ -1896,7 +2004,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             // Synchronous atomic swap at apex to eliminate any shadow/opacity flash
             targetEl.style.transition = "none";
             targetEl.style.transform = apexStageTf;
-            targetEl.style.zIndex = String(14 - targetIdx);
+            targetEl.style.zIndex = String(14 - targetSlotIdx);
             targetEl.classList.add("is-fanned");
             targetEl.classList.remove("is-front", "is-focused", "is-dragging");
             targetEl.style.opacity = "1";
@@ -1909,8 +2017,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               portalAnimRef.current.cancel();
               portalAnimRef.current = null;
             }
-            if (prevDiscIdxRef.current === targetIdx) {
-              prevDiscIdxRef.current = activeDiscIdxRef.current;
+            if (prevDiscIdxRef.current === targetSlotIdx) {
+              prevDiscIdxRef.current = localActiveIdxRef.current;
             }
             isLandingRef.current = false;
             landingDiscIdxRef.current = -1;
@@ -1955,7 +2063,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
             animateCoverToZero(420, EASE_RETURN_BEAT2);
             allDiscs.forEach((other, j) => {
-              if (!other || j >= targetIdx || j === activeDiscIdxRef.current) {
+              if (!other || j >= targetSlotIdx || j === localActiveIdxRef.current) {
                 return;
               }
               const from = liveTransform(other, tuckTransform(j));
@@ -2025,7 +2133,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         animateCoverToZero(380, EASE_CLICK_PULL_BEAT2);
 
         if (activeDiscIdxRef.current !== targetIdx) {
-          dragLandingIdxRef.current = targetIdx;
+          dragLandingIdxRef.current = targetSlotIdx;
           onSelectDiscRef.current(targetIdx);
         }
 
@@ -2061,7 +2169,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             portalAnimRef.current.cancel();
             portalAnimRef.current = null;
           }
-          prevDiscIdxRef.current = targetIdx;
+          prevDiscIdxRef.current = targetSlotIdx;
 
           const activeFocusSeq = focusSeqRef.current;
           if (typeof window.requestAnimationFrame === "function") {
@@ -2172,7 +2280,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       coverEl.style.transform = "";
     }
     if (cassette) return sinkCassetteShells(coverEl?.parentElement ?? null, cassette);
-    const els = discRefs.current.slice(0, pressing.discs.length).filter((e): e is HTMLDivElement => Boolean(e));
+    const els = discRefs.current.slice(0, visibleDiscs.length).filter((e): e is HTMLDivElement => Boolean(e));
     if (els.length === 0 || prefersReducedMotion()) {
       els.forEach((el, i) => {
         el.style.transition = "none";
@@ -2268,16 +2376,18 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     );
 
     return Promise.all(promises).then(() => undefined);
-  }, [abortActiveDrag, cancelTugAnim, cassette, clearAllFlips, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
+  }, [abortActiveDrag, cancelTugAnim, cassette, clearAllFlips, clearJustDraggedTimer, heroCoverRef, visibleDiscs.length, apexTransform]);
 
   useImperativeHandle(ref, () => ({ retractDiscs }), [retractDiscs]);
 
-  const isCompact = pressing.discs.length >= 4;
+  const isCompact = visibleDiscs.length >= 4 || totalPages > 1;
   const readout =
     activeDiscIdx === -1
-      ? pressing.discs.length === 1
-        ? `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
-        : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
+      ? totalPages > 1
+        ? `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd} · Click or drag any disc out to inspect`
+        : pressing.discs.length === 1
+          ? `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
+          : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
       : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
@@ -2305,14 +2415,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           }${isCassette ? " has-cassette" : ""}`}
           style={{ isolation: "isolate", ...(cassette ? cassetteStageVars(cassette) : null) }}
         >
-          {Array.from({ length: pressing.discs.length }, (_, k) => {
-            const i = pressing.discs.length - 1 - k;
-            const disc = pressing.discs[i];
+          {Array.from({ length: visibleDiscs.length }, (_, k) => {
+            const slotIdx = visibleDiscs.length - 1 - k;
+            const i = pageStart + slotIdx;
+            const disc = visibleDiscs[slotIdx];
             const faces = getDiscSideLabels(discSides, i);
             const shownFace: DiscFace = displayedFaces[i] ?? "front";
             const isFlipped = shownFace === "back";
-            const layer = i === activeDiscIdx ? "foreground" : "sleeve";
-            const spinningState = isPlayingPreview && playingDiscIdx === i ? "fast" : "idle";
+            const layer = slotIdx === localActiveIdx ? "foreground" : "sleeve";
+            const spinningState = isPlayingPreview && localPlayingIdx === slotIdx ? "fast" : "idle";
             const handleHitClick = () => {
               if (isClosing || isRetractingRef.current) return;
               dismissInteractHint(true);
@@ -2327,20 +2438,20 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               <div
                 key={`${releaseId}-disc-${i}`}
                 ref={(node) => {
-                  discRefs.current[i] = node;
+                  discRefs.current[slotIdx] = node;
                 }}
                 data-disc-idx={i}
                 data-disc-layer={layer}
                 data-disc-spinning={spinningState}
                 data-packed={disc.medium}
-                data-testid={i === 0 ? "release-hero-vinyl-peek" : undefined}
+                data-testid={slotIdx === 0 ? "release-hero-vinyl-peek" : undefined}
                 className="vinyl-disc"
-                style={{ zIndex: 14 - i }}
+                style={{ zIndex: 14 - slotIdx }}
               >
                 <div className="vinyl-disc-flip-scene">
                   <div
                     ref={(node) => {
-                      flipperRefs.current[i] = node;
+                      flipperRefs.current[slotIdx] = node;
                     }}
                     className={`vinyl-disc-flipper ${isFlipped ? "is-flipped" : ""}`}
                     data-disc-face={shownFace}
@@ -2361,7 +2472,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       isBackFace={isFlipped}
                       paused={dragPortal?.idx === i}
                       onHitClick={handleHitClick}
-                      onHitPointerDown={(e) => handleDiscPointerDown(i, e)}
+                      onHitPointerDown={(e) => handleDiscPointerDown(slotIdx, i, e)}
                       onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
                     />
                   </div>
@@ -2430,8 +2541,63 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         >
           <div className="collapse-inner">
             <div className={`flex w-full flex-col items-center gap-2 ${animateMetaClass}`}>
+              {totalPages > 1 && (
+                <div
+                  data-testid="stage-disc-pager"
+                  role="group"
+                  aria-label="Box set disc sets"
+                  className="flex flex-wrap justify-center gap-1.5"
+                >
+                  {Array.from({ length: totalPages }, (_, p) => {
+                    const pStart = p * MAX_STAGE_DISCS;
+                    const pEnd = Math.min(totalDiscs, pStart + MAX_STAGE_DISCS);
+                    const isActivePage = p === effectivePage;
+                    const hasPlayingDisc =
+                      playingDiscIdx !== null &&
+                      playingDiscIdx >= pStart &&
+                      playingDiscIdx < pEnd;
+                    const pageLabel =
+                      totalPages <= 3
+                        ? `${pagerUnitPlural} ${pStart + 1}–${pEnd}`
+                        : `${pStart + 1}–${pEnd}`;
+                    return (
+                      <button
+                        key={`${releaseId}-stage-page-${p}`}
+                        type="button"
+                        aria-pressed={isActivePage}
+                        onClick={() => {
+                          if (isClosing) return;
+                          dismissInteractHint(true);
+                          setManualPageState({
+                            releaseId,
+                            page: p,
+                            forActiveIdx: activeDiscIdx,
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                          isActivePage
+                            ? "border-[var(--detail-accent,#d6a054)] bg-[var(--detail-accent,#d6a054)]/18 text-[#f6f1e8]"
+                            : hasPlayingDisc
+                              ? "border-[var(--detail-accent,#d6a054)]/55 bg-[var(--detail-accent,#d6a054)]/10 text-[#f6f1e8]"
+                              : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                        }`}
+                      >
+                        <span>{pageLabel}</span>
+                        {hasPlayingDisc && !isActivePage && (
+                          <span
+                            className="now-playing-dot"
+                            data-playing={isPlayingPreview ? "true" : "false"}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="flex flex-wrap justify-center gap-1.5">
-                {pressing.discs.map((disc, i) => {
+                {visibleDiscs.map((disc, slotIdx) => {
+                  const i = pageStart + slotIdx;
                   const isLoadedPlaying = playingDiscIdx === i;
                   const isSpinningPlaying = isLoadedPlaying && isPlayingPreview;
                   const shownFace: DiscFace = displayedFaces[i] ?? "front";

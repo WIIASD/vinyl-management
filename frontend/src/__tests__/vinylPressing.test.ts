@@ -16,6 +16,8 @@ import {
   getDiscSideLabels,
   inferShelfSize,
   inferVinylSize,
+  MAX_PRESSING_DISCS,
+  MAX_STAGE_DISCS,
   parseVinylPressing,
   partitionOtherMediaTracks,
   partitionTracksByDisc,
@@ -24,6 +26,8 @@ import {
   PRESSING_FINISH_OPTIONS,
   resolveTrackDiscAndSide,
   resolveVinylPressing,
+  sideIndexToLabel,
+  sideLettersToIndex,
   type VinylDiscSpec,
 } from "../lib/vinylPressing";
 import type { FormatInfo } from "../types";
@@ -1386,6 +1390,179 @@ describe("vinylPressing", () => {
     const tape = resolveVinylPressing([fmt("Cassette", "1", ["Album"])], null, art);
     expect(tape.shellImages).toEqual(["/shell-a.jpg", "/shell-b.jpg"]);
     expect(resolveVinylPressing(bundle, null, null)).toEqual(parseVinylPressing(bundle));
+  });
+
+  it("supports mega-box sets up to 64 discs with bijective and doubled side labels", () => {
+    expect(MAX_STAGE_DISCS).toBe(8);
+    expect(MAX_PRESSING_DISCS).toBe(64);
+    expect([0, 25, 26, 27, 31, 51, 52, 91, -1, Number.NaN].map(sideIndexToLabel)).toEqual([
+      "A",
+      "Z",
+      "AA",
+      "AB",
+      "AF",
+      "AZ",
+      "BA",
+      "CN",
+      "A",
+      "A",
+    ]);
+    expect(sideLettersToIndex("CN", false)).toBe(91);
+    expect(sideLettersToIndex("DD", true)).toBe(29);
+    expect(computeDiscLayout("boxset", 16).offsets).toHaveLength(MAX_STAGE_DISCS);
+
+    // 16×LP bijective base-26 (A–Z, AA–AF)
+    const box16 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "16", text: "180 gram", descriptions: ["LP", "Album"] },
+    ]);
+    expect(box16.shortPkg).toBe("16LP BOX");
+    expect(box16.label).toBe("16LP Box Set");
+    expect(formatDiscCount(box16)).toBe("16 Vinyls");
+    expect(box16.discs).toHaveLength(16);
+
+    const tracks16 = Array.from({ length: 32 }, (_, s) => ({
+      position: `${sideIndexToLabel(s)}1`,
+      title: `Track ${s + 1}`,
+      duration: "3:00",
+      type: "track",
+    }));
+    tracks16.push({ position: "AF5", title: "Finale", duration: "4:12", type: "track" });
+    const sides16 = partitionTracksByDisc(tracks16, 16);
+    expect(sides16).toHaveLength(16);
+    expect(getDiscSideLabels(sides16, 14)).toEqual({ front: "Side AC", back: "Side AD" });
+    expect(sides16[15][1].side).toBe("Side AF");
+    expect(sides16[15][1].tracks).toHaveLength(2);
+    expect(resolveTrackDiscAndSide(tracks16[28], 16, true, sides16)).toEqual({
+      discIdx: 14,
+      face: "front",
+      sideLabel: "Side AC",
+    });
+    expect(resolveTrackDiscAndSide(tracks16[32], 16, true, sides16)).toEqual({
+      discIdx: 15,
+      face: "back",
+      sideLabel: "Side AF",
+    });
+
+    // Doubled-letter extra sides (AA, BB, CC, DD)
+    const doubledTracks = [
+      ...Array.from({ length: 26 }, (_, s) => ({
+        position: `${sideIndexToLabel(s)}1`,
+        title: `S${s}`,
+        duration: "",
+        type: "track",
+      })),
+      { position: "AA1", title: "Extra 1", duration: "", type: "track" },
+      { position: "BB1", title: "Extra 2", duration: "", type: "track" },
+      { position: "CC1", title: "Extra 3", duration: "", type: "track" },
+      { position: "DD1", title: "Extra 4", duration: "", type: "track" },
+    ];
+    const doubledSides = partitionTracksByDisc(doubledTracks, 15);
+    expect(doubledSides[13].map((g) => g.side)).toEqual(["Side AA", "Side BB"]);
+    expect(doubledSides[14].map((g) => g.side)).toEqual(["Side CC", "Side DD"]);
+    expect(resolveTrackDiscAndSide(doubledTracks[27], 15, true, doubledSides)).toEqual({
+      discIdx: 13,
+      face: "back",
+      sideLabel: "Side BB",
+    });
+
+    // 46×LP box set with both 1-A1..46-B3 and A1..CN2 notations
+    const box46 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "46", text: "180 gram", descriptions: ["LP"] },
+    ]);
+    expect(box46.shortPkg).toBe("46LP BOX");
+    expect(box46.discCount).toBe(46);
+
+    const mixedPositions = [
+      { position: "1-A1", title: "Disc 1 A", duration: "", type: "track" },
+      { position: "16-B4", title: "Disc 16 B", duration: "", type: "track" },
+      { position: "46-B3", title: "Disc 46 B", duration: "", type: "track" },
+      { position: "LP15-A1", title: "LP 15 A", duration: "", type: "track" },
+      { position: "LP-AA1", title: "LP AA", duration: "", type: "track" },
+      { position: "16A1", title: "Tight 16 A", duration: "", type: "track" },
+    ];
+    const mixedSides = partitionTracksByDisc(mixedPositions, 46);
+    expect(mixedSides[0][0].tracks[0].title).toBe("Disc 1 A");
+    expect(mixedSides[13][0].side).toBe("Side AA");
+    expect(mixedSides[14][0].tracks[0].title).toBe("LP 15 A");
+    expect(mixedSides[15].map((g) => g.side)).toEqual(["Side B", "Side A"]);
+    expect(mixedSides[45][0].tracks[0].title).toBe("Disc 46 B");
+    expect(resolveTrackDiscAndSide(mixedPositions[1], 46, true, mixedSides)).toEqual({
+      discIdx: 15,
+      face: "back",
+      sideLabel: "Side B",
+    });
+    expect(resolveTrackDiscAndSide(mixedPositions[3], 46, true, mixedSides)).toEqual({
+      discIdx: 14,
+      face: "front",
+      sideLabel: "Side A",
+    });
+
+    const alpha46 = [
+      { position: "A1", title: "Start", duration: "", type: "track" },
+      { position: "CN2", title: "End", duration: "", type: "track" },
+    ];
+    const alpha46Sides = partitionTracksByDisc(alpha46, 46);
+    expect(alpha46Sides[45][0]).toMatchObject({ side: "Side CN", tracks: [alpha46[1]] });
+    expect(resolveTrackDiscAndSide(alpha46[1], 46, true, alpha46Sides)).toEqual({
+      discIdx: 45,
+      face: "back",
+      sideLabel: "Side CN",
+    });
+
+    // Non-vinyl prefix guard
+    const guarded = [
+      "CD1-1",
+      "BD1-1",
+      "MC1-A1",
+      "CD1",
+      "BD1",
+      "MD1",
+      "MC1",
+      "CS1",
+      "DL1",
+      "LP1",
+      "EP2",
+      "12IN",
+    ].map((position) => ({ position, title: position, duration: "", type: "track" }));
+    expect(partitionTracksByDisc(guarded, 16, { isVinyl: true })).toEqual([]);
+
+    // 64-disc cap clamps 65 to 64 in parseVinylPressing and resolveVinylPressing
+    const box65 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "65", text: "", descriptions: ["LP"] },
+    ]);
+    expect(box65.discCount).toBe(64);
+    expect(box65.discs).toHaveLength(64);
+    const override65 = resolveVinylPressing(
+      [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }],
+      {
+        release_id: 99,
+        packaging: "boxset",
+        discs: Array.from({ length: 65 }, (_, i) => ({
+          label: `LP ${i + 1}`,
+          finish: "solid",
+          base: "#2d5f94",
+          secondary: "#72a8db",
+        })),
+        updated_at: "",
+      },
+    );
+    expect(override65.discCount).toBe(64);
+
+    // 12×CD box set
+    const cd12 = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "CD", qty: "12", text: "", descriptions: [] },
+    ]);
+    expect(cd12).toMatchObject({
+      isVinyl: false,
+      discCount: 12,
+      shortPkg: "12×CD BOX",
+      label: "12×CD Box Set",
+    });
+    expect(formatDiscCount(cd12)).toBe("12 CDs");
   });
 
 });

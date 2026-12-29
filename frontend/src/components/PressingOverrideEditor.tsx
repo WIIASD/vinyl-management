@@ -4,6 +4,8 @@ import { api } from "../lib/api";
 import {
   DEFAULT_GLOW_COLORS,
   getDiscSideLabels,
+  MAX_PRESSING_DISCS,
+  MAX_STAGE_DISCS,
   parseVinylPressing,
   PRESSING_COLOR_PRESETS,
   PRESSING_FINISH_OPTIONS,
@@ -128,6 +130,7 @@ export function PressingOverrideEditor({
   const [artSide, setArtSide] = useState(0);
   const [isDirty, setIsDirty] = useState(initial.dirty);
   const [activeSlots, setActiveSlots] = useState<Record<number, ColorSlot>>({});
+  const [discPage, setDiscPage] = useState(0);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const latestRef = useRef<{ packaging: VinylPackagingType | null; discs: PressingDiscOverride[] }>({
@@ -191,7 +194,7 @@ export function PressingOverrideEditor({
 
   const handleAddDisc = () => {
     const cur = latestRef.current;
-    if (cur.discs.length >= 8) return;
+    if (cur.discs.length >= MAX_PRESSING_DISCS) return;
     const source = cur.discs[cur.discs.length - 1] ?? {
       label: "",
       finish: "black" as VinylFinishType,
@@ -200,10 +203,12 @@ export function PressingOverrideEditor({
       tertiary: null,
       label_color: null,
     };
-    pushDraft(cur.packaging, [
+    const nextDiscs = [
       ...cur.discs,
       { ...cloneDisc(source), front_image: null, back_image: null },
-    ]);
+    ];
+    setDiscPage(Math.floor((nextDiscs.length - 1) / MAX_STAGE_DISCS));
+    pushDraft(cur.packaging, nextDiscs);
   };
 
   const handleRemoveDisc = (idx: number) => {
@@ -211,6 +216,9 @@ export function PressingOverrideEditor({
     if (cur.discs.length <= 1) return;
     const nextDiscs = cur.discs.filter((_, i) => i !== idx);
     setArtSide(0);
+    setDiscPage((prev) =>
+      Math.min(prev, Math.max(0, Math.ceil(nextDiscs.length / MAX_STAGE_DISCS) - 1)),
+    );
     pushDraft(cur.packaging, nextDiscs);
   };
 
@@ -250,7 +258,9 @@ export function PressingOverrideEditor({
     onError(null);
     try {
       const cur = latestRef.current;
-      const cleanDiscs: PressingDiscOverride[] = cur.discs.slice(0, 8).map((d) => {
+      const cleanDiscs: PressingDiscOverride[] = cur.discs
+        .slice(0, MAX_PRESSING_DISCS)
+        .map((d) => {
         const opt = FINISH_OPTION_MAP[d.finish];
         return {
           label: d.label.trim().slice(0, 120),
@@ -312,6 +322,11 @@ export function PressingOverrideEditor({
   };
 
   const busy = saving || resetting;
+  const totalDiscPages = Math.max(1, Math.ceil(discs.length / MAX_STAGE_DISCS));
+  const safeDiscPage = Math.min(totalDiscPages - 1, Math.max(0, discPage));
+  const discPageStart = safeDiscPage * MAX_STAGE_DISCS;
+  const discPageEnd = Math.min(discs.length, discPageStart + MAX_STAGE_DISCS);
+  const visibleEditorDiscs = discs.slice(discPageStart, discPageEnd);
   const artDisc = Math.floor(artSide / 2);
   const artField = artSide % 2 === 0 ? "front_image" : "back_image";
   const selectedArt = discs[artDisc]?.[artField];
@@ -397,12 +412,12 @@ export function PressingOverrideEditor({
             )}
             <button
               type="button"
-              disabled={busy || discs.length >= 8}
+              disabled={busy || discs.length >= MAX_PRESSING_DISCS}
               onClick={handleAddDisc}
               className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#d6a054] transition hover:bg-[#d6a054]/22 disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
-              Add Disc ({discs.length}/8)
+              Add Disc ({discs.length}/{MAX_PRESSING_DISCS})
             </button>
           </div>
         </div>
@@ -461,8 +476,39 @@ export function PressingOverrideEditor({
         </div>
 
         {/* Per-Disc Rows */}
+        {totalDiscPages > 1 && (
+          <div
+            data-testid="editor-disc-pager"
+            role="group"
+            aria-label="Edit disc range"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {Array.from({ length: totalDiscPages }, (_, p) => {
+              const pStart = p * MAX_STAGE_DISCS;
+              const pEnd = Math.min(discs.length, pStart + MAX_STAGE_DISCS);
+              const selected = p === safeDiscPage;
+              return (
+                <button
+                  key={`editor-page-${p}`}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={busy}
+                  onClick={() => setDiscPage(p)}
+                  className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
+                    selected
+                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                      : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
+                  }`}
+                >
+                  {pStart + 1}–{pEnd}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="space-y-3">
-          {discs.map((disc, idx) => {
+          {visibleEditorDiscs.map((disc, localIdx) => {
+            const idx = discPageStart + localIdx;
             const finishOpt = FINISH_OPTION_MAP[disc.finish];
             const activeSlot: ColorSlot = activeSlots[idx] ?? "base";
             const previewDisc = previewSpec.discs[idx] ?? {
