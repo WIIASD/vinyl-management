@@ -1580,7 +1580,7 @@ describe("ShowcaseApp", () => {
       await waitFor(() =>
         expect(within(puck).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
           "aria-label",
-          "Focus playing vinyl",
+          "Focus playing LP",
         ),
       );
 
@@ -2322,6 +2322,144 @@ describe("ShowcaseApp", () => {
       );
       expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
       expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses Releases · Discs counts for mixed media and shows vinyl-only DNA empty state", async () => {
+    const cdOnlyData: ShowcaseCollectionData = {
+      title: "Demo Optical Shelf",
+      generated_at: "2026-12-28T09:00:00Z",
+      total_records: 1,
+      total_discs: 2,
+      items: [
+        {
+          release_id: 901,
+          title: "Harbor Echoes",
+          artists: ["Alder Quartet"],
+          year: 2024,
+          genres: ["Jazz"],
+          styles: ["Modal"],
+          labels: [{ name: "Silver Pit", catno: "SP-001" }],
+          formats: [{ name: "CD", qty: "2", text: "Jewel Case", descriptions: ["Album"] }],
+          cover_image: null,
+          thumb: null,
+          cover_palette: null,
+          series: null,
+          pressing_override: null,
+          track_titles: ["Opening", "Signal"],
+          tracklist: [
+            {
+              position: "1-1",
+              title: "Opening",
+              duration: "3:12",
+              type: "track",
+              preview_url: "https://audio.example/opening.m4a",
+            },
+            { position: "2-1", title: "Signal", duration: "4:02", type: "track" },
+          ],
+          videos: [],
+          disc_count: 2,
+        },
+      ],
+      facets: {
+        genres: ["Jazz"],
+        styles: ["Modal"],
+        formats: [],
+        artists: ["Alder Quartet"],
+        series: [],
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => cdOnlyData,
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("1 Release · 2 Discs")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Collector DNA" }));
+    expect(await screen.findByText("0 Records · 0 LPs")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Collector DNA profiles vinyl pressings only/i),
+    ).toBeInTheDocument();
+  });
+
+  it("hides floating puck jump button when viewing a playing non-disc release", async () => {
+    const playSpy = vi.fn().mockResolvedValue(undefined);
+    const pauseSpy = vi.fn();
+    vi.stubGlobal(
+      "Audio",
+      class MockAudio {
+        src = "";
+        preload = "none";
+        currentTime = 0;
+        duration = 30;
+        paused = true;
+        addEventListener = vi.fn();
+        removeEventListener = vi.fn();
+        play = playSpy;
+        pause = pauseSpy;
+      },
+    );
+    const tapeData: ShowcaseCollectionData = {
+      title: "Demo Tape Shelf",
+      generated_at: "2026-12-28T09:00:00Z",
+      total_records: 1,
+      total_discs: 1,
+      items: [
+        {
+          release_id: 950,
+          title: "Desert Tape",
+          artists: ["North Loop"],
+          year: 2024,
+          genres: ["Electronic"],
+          styles: ["Ambient"],
+          labels: [{ name: "Chrome Dub", catno: "CD-95" }],
+          formats: [{ name: "Cassette", qty: "1", text: "Clear Shell", descriptions: ["Album"] }],
+          cover_image: null,
+          thumb: null,
+          cover_palette: null,
+          series: null,
+          pressing_override: null,
+          track_titles: ["Night Drive"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Night Drive",
+              duration: "3:40",
+              type: "track",
+              preview_url: "https://audio.example/night-drive.m4a",
+            },
+          ],
+          videos: [],
+          disc_count: 1,
+        },
+      ],
+      facets: {
+        genres: ["Electronic"],
+        styles: ["Ambient"],
+        formats: [],
+        artists: ["North Loop"],
+        series: [],
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => tapeData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      render(<ShowcaseApp />);
+      expect(await screen.findByText("Desert Tape")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Desert Tape" }));
+      await user.click(await screen.findByRole("button", { name: "Preview Night Drive" }));
+      const puck = await screen.findByTestId("floating-vinyl-puck");
+      await user.click(within(puck).getByTestId("floating-puck-toggle-btn"));
+      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

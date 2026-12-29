@@ -18,6 +18,7 @@ import {
   SANDBOX_STORAGE_KEY,
   saveSandboxState,
 } from "../lib/sandbox";
+import { TracklistView } from "../components/TracklistView";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import type { AppSettings, CollectionFacets, PortfolioStats, ReleaseDetail, SyncStatus } from "../types";
@@ -395,8 +396,9 @@ describe("sandbox helpers", () => {
 
     const mergedFacets = mergeSandboxFacets(BASE_FACETS, mixed);
     expect(mergedFacets.series).toContain("Analog Sessions");
-    expect(mergedFacets.formats).toContain("CD");
-    expect(mergedFacets.formats).toContain("Cassette");
+    expect(mergedFacets.formats).toContain("Limited Edition");
+    expect(mergedFacets.formats).not.toContain("CD");
+    expect(mergedFacets.formats).not.toContain("Cassette");
 
     const decodedCover = decodeURIComponent(mixed[0].cover_image ?? "");
     expect(decodedCover).toContain("&quot;");
@@ -557,6 +559,14 @@ describe("sandbox helpers", () => {
     const as4CdJewel = cloneReleaseToSandbox(FOUR_LP_BOX_DETAIL, "cd_jewel", -1020);
     expect(as4CdJewel.formats[0].qty).toBe("4");
     expect(as4CdJewel.formats[0].descriptions).toContain("Box Set");
+
+    const as1CdFromBox = cloneReleaseToSandbox(FOUR_LP_BOX_DETAIL, "cd_jewel", -1022, undefined, 1);
+    expect(as1CdFromBox.formats[0].qty).toBe("1");
+    expect(as1CdFromBox.formats[0].descriptions).not.toContain("Box Set");
+
+    const as2CdFromBox = cloneReleaseToSandbox(FOUR_LP_BOX_DETAIL, "cd_jewel", -1023, undefined, 2);
+    expect(as2CdFromBox.formats[0].qty).toBe("2");
+    expect(as2CdFromBox.formats[0].descriptions).toContain("Box Set");
     expect(as4CdJewel.sandbox_label).toBe("4×CD Jewel");
     expect(as4CdJewel.tracklist.map((t) => t.position)).toEqual([
       "1-1",
@@ -880,5 +890,125 @@ describe("sandbox UI integration", () => {
     expect(screen.getByRole("button", { name: "CD 3" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "CD 4" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Highlight CD 1:/i })).toBeInTheDocument();
+  });
+
+  it("hides individual preset items via hiddenPresetIds and keeps the pack until all are removed", () => {
+    const cdPack = buildPresetReleases("cd_only");
+    const firstId = cdPack[0].release_id;
+    const partial = getActiveSandboxReleases({
+      enabled: true,
+      mode: "append",
+      activePresets: ["cd_only"],
+      hiddenPresetIds: [firstId],
+      customItems: [],
+      nextId: -1001,
+    });
+    expect(partial).toHaveLength(cdPack.length - 1);
+    expect(partial.some((r) => r.release_id === firstId)).toBe(false);
+  });
+
+  it("shows empty sandbox shelf and hides live portfolio/DNA stats in replace mode", async () => {
+    mockAppApis();
+    saveSandboxState({
+      enabled: true,
+      mode: "replace",
+      activePresets: [],
+      customItems: [],
+      nextId: -1001,
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const emptyShelf = await screen.findByTestId("sandbox-empty-shelf");
+    expect(emptyShelf).toHaveTextContent(/sandbox shelf is empty/i);
+    expect(screen.queryByTestId("first-run-onboarding")).not.toBeInTheDocument();
+
+    await user.click(within(emptyShelf).getByRole("button", { name: /open sandbox drawer/i }));
+    const drawer = await screen.findByTestId("sandbox-drawer");
+    await user.click(within(drawer).getByRole("button", { name: /cd-only pack/i }));
+    await user.click(within(drawer).getByRole("button", { name: /close sandbox drawer/i }));
+
+    await user.click(screen.getByRole("button", { name: /^portfolio$/i }));
+    expect(await screen.findByTestId("sandbox-portfolio-hidden")).toBeInTheDocument();
+    expect(screen.queryByText(/Portfolio Value \(Fallback\)/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /collector dna/i }));
+    expect(await screen.findByTestId("dna-vinyl-only-empty")).toBeInTheDocument();
+    expect(screen.queryByText(/Rarity & Demand Insights/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Top Styles/i)).not.toBeInTheDocument();
+  });
+
+  it("removes only one preset item, resets hash from real release, and activates via hashchange", async () => {
+    mockAppApis();
+    window.history.replaceState({}, "", "/#/release/5001");
+    const user = userEvent.setup();
+    render(<App />);
+
+    // In-app hashchange to #/?dev=1 activates sandbox mode and opens drawer when empty
+    window.history.replaceState({}, "", "/#/?dev=1");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    const drawer = await screen.findByTestId("sandbox-drawer");
+    await user.click(within(drawer).getByRole("button", { name: /cd-only pack/i }));
+    expect(within(drawer).getByText("4 active")).toBeInTheDocument();
+
+    // Opening a sandbox item clears stale #/release/5001 hash back to #/
+    window.history.replaceState({}, "", "/#/release/5001");
+    const activeItems = within(drawer).getAllByRole("button", { name: /open/i });
+    await user.click(activeItems[0]);
+    expect(await screen.findByTestId("sandbox-detail-badge")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/");
+
+    // Removing a preset item hides only that single item (3 remain in pack)
+    await user.click(screen.getByRole("button", { name: /remove mock/i }));
+    await waitFor(() => expect(screen.getByTestId("sandbox-top-banner")).toHaveTextContent("· 3"));
+  });
+
+  it("keeps prefixed track positions on one line and notes unmapped multi-disc tracklists", async () => {
+    const { container } = render(
+      <TracklistView
+        mode="flat"
+        tracklist={[{ position: "LP-A1", title: "Side A Opener", duration: "3:12", type: "track" }]}
+      />,
+    );
+    const pos = screen.getByText("LP-A1");
+    expect(pos).toHaveClass("whitespace-nowrap");
+    expect(container.querySelector("li")?.className).toContain("minmax(28px,auto)");
+
+    const unmapped2Cd: ReleaseDetail = {
+      ...REAL_RELEASE_DETAIL,
+      instance_id: -2001,
+      release_id: -2001,
+      title: "Unmapped Double CD",
+      formats: [{ name: "CD", qty: "2", text: "Jewel Case", descriptions: ["Album"] }],
+      pressing_override: null,
+      track_titles: ["Track One", "Track Two"],
+      tracklist: [
+        { position: "1", title: "Track One", duration: "3:00", type: "track" },
+        { position: "2", title: "Track Two", duration: "3:30", type: "track" },
+      ],
+    };
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={unmapped2Cd.release_id}
+        initialSummary={unmapped2Cd}
+        backLabel="Collection"
+        folders={BASE_FACETS.folders}
+        fields={BASE_FACETS.fields}
+        retailers={BASE_FACETS.retailers}
+        fxRates={BASE_SETTINGS.fx_rates}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        sandboxDetail={unmapped2Cd}
+        onRemoveSandboxItem={vi.fn()}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: /^Highlight CD 1:/i }));
+    expect(
+      (await screen.findAllByText(/Full tracklist · tracks aren't split by disc/i)).length,
+    ).toBeGreaterThan(0);
   });
 });

@@ -174,8 +174,8 @@ export function TracklistView({
   }, [unavailableTipKey]);
 
   const rowGridCols = renderTrackActions
-    ? "grid-cols-[26px_28px_minmax(0,1fr)_auto_auto]"
-    : "grid-cols-[26px_28px_minmax(0,1fr)_auto]";
+    ? "grid-cols-[26px_minmax(28px,auto)_minmax(0,1fr)_auto_auto]"
+    : "grid-cols-[26px_minmax(28px,auto)_minmax(0,1fr)_auto]";
 
   const renderRow = (t: TrackItem, key: string, trackIndex: number) => {
     const hasPreview = Boolean(preview && t.preview_url);
@@ -268,7 +268,7 @@ export function TracklistView({
             </>
           ) : null}
         </div>
-        <span className="font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
+        <span className="whitespace-nowrap font-mono text-[11px] text-[rgba(246,241,232,0.5)]">
           {t.position}
         </span>
         <div className="min-w-0">

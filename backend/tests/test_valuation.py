@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.valuation import (
+    _classify_release_pressing,
     compute_portfolio_stats,
     compute_pressing_breakdown,
     compute_release_valuation,
@@ -54,6 +55,101 @@ def test_extract_format_tags():
     assert "Limited Edition" in tags
     assert "Deluxe Edition" in tags
     assert "Colored Vinyl" in tags
+
+
+def test_extract_format_tags_gates_vinyl_heuristics_and_keeps_unofficial():
+    cd_tags = extract_format_tags(
+        [
+            {
+                "name": "CD",
+                "qty": "1",
+                "text": "Clear Tray, Gold Picture Sleeve, Unofficial Release",
+                "descriptions": ["Album", "Picture Disc"],
+            }
+        ]
+    )
+    assert "Colored Vinyl" not in cd_tags
+    assert "Picture Disc" not in cd_tags
+    assert "Unofficial" in cd_tags
+
+    tape_tags = extract_format_tags(
+        [{"name": "Cassette", "qty": "1", "text": "Blue Shell, Unofficial", "descriptions": []}]
+    )
+    assert "Colored Vinyl" not in tape_tags
+    assert "Unofficial" in tape_tags
+
+    vinyl_tags = extract_format_tags(
+        [{"name": "Vinyl", "qty": "1", "text": "Picture Disc, Unofficial", "descriptions": ["LP"]}]
+    )
+    assert "Picture Disc" in vinyl_tags
+    assert "Unofficial" in vinyl_tags
+
+
+def test_non_vinyl_rarity_and_pressing_classification_never_emit_classic_black():
+    cd_single = {
+        "release_id": 201,
+        "title": "Harbor Echoes (CD)",
+        "artists": ["Demo Quartet"],
+        "year": 2024,
+        "formats": [{"name": "CD", "qty": "1", "text": "Jewel Case", "descriptions": ["Album"]}],
+        "community": {"have": 12, "want": 24},
+        "num_for_sale": 1,
+        "lowest_price": 18.0,
+    }
+    cd_double = {
+        "release_id": 202,
+        "title": "Harbor Echoes Deluxe",
+        "artists": ["Demo Quartet"],
+        "year": 2025,
+        "formats": [{"name": "CD", "qty": "2", "text": "Digipak", "descriptions": ["Album"]}],
+        "community": {"have": 8, "want": 30},
+        "num_for_sale": 0,
+        "lowest_price": None,
+    }
+    cassette = {
+        "release_id": 203,
+        "title": "Night Loop Tape",
+        "artists": ["Synth Trio"],
+        "year": 2023,
+        "formats": [
+            {"name": "Cassette", "qty": "1", "text": "Amber Shell", "descriptions": ["Album"]}
+        ],
+        "community": {"have": 5, "want": 10},
+        "num_for_sale": 0,
+        "lowest_price": None,
+    }
+    digital = {
+        "release_id": 204,
+        "title": "Studio Sketch FLAC",
+        "artists": ["Synth Trio"],
+        "year": 2025,
+        "formats": [{"name": "File", "qty": "1", "text": "24-bit FLAC", "descriptions": ["FLAC"]}],
+        "community": {"have": 20, "want": 15},
+        "num_for_sale": None,
+        "lowest_price": None,
+    }
+
+    assert _classify_release_pressing(cd_double) == ("", "2×CD", 2, [])
+    assert _classify_release_pressing(cassette) == ("", "Cassette", 1, [])
+    assert _classify_release_pressing(digital) == ("", "Digital", 1, [])
+
+    stats = compute_portfolio_stats(
+        releases=[cd_single, cd_double, cassette, digital],
+        purchases_by_rid={},
+        last_known_prices={},
+        price_snapshots=[],
+        portfolio_snapshots=[],
+        preorders=[],
+        unassigned=[],
+    )
+    labels = {r["release_id"]: r["pressing_label"] for r in stats["rarest_pressings"]}
+    assert labels == {
+        201: "CD",
+        202: "2×CD",
+        203: "Cassette",
+        204: "Digital",
+    }
+    assert all("Classic Black" not in label for label in labels.values())
 
 
 def test_compute_portfolio_stats_and_flatline_detection():

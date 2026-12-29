@@ -11,6 +11,7 @@ import {
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
+  buildPresetReleases,
   extractSandboxPalettes,
   getActiveSandboxReleases,
   hasDevUrlFlag,
@@ -280,6 +281,8 @@ export function App() {
     initialCollectionViewState,
   );
   const [sandboxState, setSandboxState] = useState<SandboxState>(() => resolveInitialSandboxState());
+  const sandboxStateRef = useRef<SandboxState>(sandboxState);
+  sandboxStateRef.current = sandboxState;
   const [sandboxDrawerOpen, setSandboxDrawerOpen] = useState<boolean>(() => {
     if (!hasDevUrlFlag()) return false;
     return getActiveSandboxReleases(resolveInitialSandboxState()).length === 0;
@@ -304,6 +307,8 @@ export function App() {
     () => getActiveSandboxReleases(sandboxState),
     [sandboxState],
   );
+  const sandboxReplaceMode = sandboxState.enabled && sandboxState.mode === "replace";
+  const handleOpenSandboxDrawer = useCallback(() => setSandboxDrawerOpen(true), []);
   const effectiveItems = useMemo(() => {
     if (!sandboxState.enabled) return items;
     if (sandboxState.mode === "replace") return sandboxReleases;
@@ -474,6 +479,16 @@ export function App() {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
 
+      if (hasDevUrlFlag()) {
+        const cur = sandboxStateRef.current;
+        if (!cur.enabled) {
+          updateSandboxState((prev) => (prev.enabled ? prev : { ...prev, enabled: true }));
+        }
+        if (getActiveSandboxReleases({ ...cur, enabled: true }).length === 0) {
+          setSandboxDrawerOpen(true);
+        }
+      }
+
       const next = parseHashRoute();
       if (next.releaseId !== null) {
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
@@ -527,7 +542,7 @@ export function App() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [purchasesSubTab, updatePeerTabDirection, cancelPageTransition]);
+  }, [purchasesSubTab, updatePeerTabDirection, cancelPageTransition, updateSandboxState]);
 
   useLayoutEffect(() => {
     if (pendingPageTransitionRef.current && pageStageRef.current && pageBodyRef.current) {
@@ -638,9 +653,14 @@ export function App() {
       const pending = pendingOriginRef.current;
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
+      const resolvedReturn =
+        fromTab ??
+        (selectedReleaseIdRef.current !== null
+          ? returnTab
+          : activeTabRef.current === "stats" || activeTabRef.current === "purchases"
+            ? activeTabRef.current
+            : "collection");
       if (selectedReleaseIdRef.current === null) {
-        const resolvedReturn =
-          fromTab ?? (activeTabRef.current === "stats" || activeTabRef.current === "purchases" ? activeTabRef.current : "collection");
         setReturnTab(resolvedReturn);
         setOverlayState("opening");
       } else {
@@ -648,10 +668,20 @@ export function App() {
       }
       if (releaseId >= 0) {
         setHashSilently(`#/release/${releaseId}`);
+      } else if (window.location.hash.toLowerCase().startsWith("#/release/")) {
+        const targetPath =
+          resolvedReturn === "stats"
+            ? statsSubTabRef.current === "dna"
+              ? "#/stats/dna"
+              : "#/stats"
+            : resolvedReturn === "purchases"
+              ? `#/purchases/${purchasesSubTab}`
+              : "#/";
+        setHashSilently(targetPath);
       }
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently],
+    [setHashSilently, returnTab, purchasesSubTab],
   );
 
   const selectedSandboxDetail = useMemo(
@@ -702,13 +732,16 @@ export function App() {
 
   const handleToggleSandboxPreset = useCallback(
     (presetId: SandboxPresetId) => {
+      const packIdSet = new Set(buildPresetReleases(presetId).map((r) => r.release_id));
       updateSandboxState((prev) => {
         const exists = prev.activePresets.includes(presetId);
+        const nextHidden = (prev.hiddenPresetIds ?? []).filter((id) => !packIdSet.has(id));
         return {
           ...prev,
           activePresets: exists
             ? prev.activePresets.filter((p) => p !== presetId)
             : [...prev.activePresets, presetId],
+          ...(nextHidden.length > 0 ? { hiddenPresetIds: nextHidden } : { hiddenPresetIds: [] }),
         };
       });
     },
@@ -736,10 +769,22 @@ export function App() {
       const target = sandboxReleases.find((r) => r.release_id === releaseId);
       if (target?.sandbox_source === "preset" && target.sandbox_preset) {
         const presetId = target.sandbox_preset;
-        updateSandboxState((prev) => ({
-          ...prev,
-          activePresets: prev.activePresets.filter((p) => p !== presetId),
-        }));
+        const packIds = buildPresetReleases(presetId).map((r) => r.release_id);
+        const packIdSet = new Set(packIds);
+        updateSandboxState((prev) => {
+          const nextHiddenSet = new Set([...(prev.hiddenPresetIds ?? []), releaseId]);
+          const allHidden = packIds.every((id) => nextHiddenSet.has(id));
+          const nextHidden = allHidden
+            ? Array.from(nextHiddenSet).filter((id) => !packIdSet.has(id))
+            : Array.from(nextHiddenSet);
+          return {
+            ...prev,
+            activePresets: allHidden
+              ? prev.activePresets.filter((p) => p !== presetId)
+              : prev.activePresets,
+            hiddenPresetIds: nextHidden,
+          };
+        });
       } else {
         updateSandboxState((prev) => ({
           ...prev,
@@ -758,6 +803,7 @@ export function App() {
       enabled: true,
       mode: "append",
       activePresets: [],
+      hiddenPresetIds: [],
       customItems: [],
       nextId: -1001,
     }));
@@ -1215,10 +1261,14 @@ export function App() {
     globalPreview.meta !== null && globalPreview.preview.playingKey !== null,
   );
   const canJumpToPlaying = Boolean(
-    globalPreview.meta !== null && !(isViewingPlayingAlbum && playingDiscFocused),
+    globalPreview.meta !== null &&
+      !(
+        isViewingPlayingAlbum &&
+        (playingDiscFocused || globalPreview.meta.hasDisc === false)
+      ),
   );
   const jumpLabel = isViewingPlayingAlbum
-    ? "Focus playing vinyl"
+    ? `Focus playing ${globalPreview.meta?.unit || "disc"}`
     : `Open ${globalPreview.meta?.releaseTitle || "playing album"}`;
   const handleJumpToPlaying = () => {
     if (!globalPreview.meta) return;
@@ -1281,41 +1331,48 @@ export function App() {
   const sandboxBanner = sandboxState.enabled ? (
     <div
       data-testid="sandbox-top-banner"
-      className="border-b border-[#d6a054]/40 bg-[#231a11] px-4 py-1.5 sm:px-9"
+      className="border-b border-[#d6a054]/40 bg-[#231a11] px-3 py-1.5 sm:px-9"
     >
-      <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.07em]">
-        <div className="flex min-w-0 items-center gap-2 text-[#f2ece1]">
-          <span className="rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#161310]">
+      <div className="mx-auto flex max-w-[1160px] flex-nowrap items-center justify-between gap-1.5 font-mono text-[10px] uppercase tracking-[0.05em] sm:gap-2 sm:tracking-[0.07em]">
+        <div className="flex min-w-0 items-center gap-1.5 text-[#f2ece1] sm:gap-2">
+          <span className="shrink-0 rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#161310]">
             Sandbox
           </span>
-          <span className="truncate text-[#e6c999]">
+          <span className="hidden truncate text-[#e6c999] sm:inline">
             {sandboxState.mode === "replace" ? "Sandbox only" : "Appended to shelf"}
           </span>
-          <span className="text-[#a39686] tabular-nums">· {sandboxReleases.length} mock</span>
+          <span className="truncate text-[#e6c999] sm:hidden">
+            {sandboxState.mode === "replace" ? "Only" : "Mix"}
+          </span>
+          <span className="shrink-0 text-[#a39686] tabular-nums">
+            · {sandboxReleases.length}
+            <span className="hidden sm:inline"> mock</span>
+          </span>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => setSandboxDrawerOpen(true)}
-            className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2 py-0.5 text-[9.5px] font-semibold text-[#d6a054] transition hover:bg-[#d6a054]/25"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#d6a054] transition hover:bg-[#d6a054]/25 sm:px-2"
           >
-            <Layers className="h-3 w-3" />
-            Sandbox Drawer
+            <Layers className="h-3 w-3 shrink-0" />
+            <span className="sm:hidden">Drawer</span>
+            <span className="hidden sm:inline">Sandbox Drawer</span>
           </button>
           <button
             type="button"
             onClick={handleResetSandbox}
-            className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:px-2"
           >
-            <RotateCcw className="h-2.5 w-2.5" />
+            <RotateCcw className="h-2.5 w-2.5 shrink-0" />
             Reset
           </button>
           <button
             type="button"
             onClick={() => handleToggleSandbox(false)}
-            className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d98276]/60 hover:text-[#f0b4ab]"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d98276]/60 hover:text-[#f0b4ab] sm:px-2"
           >
-            <X className="h-2.5 w-2.5" />
+            <X className="h-2.5 w-2.5 shrink-0" />
             Exit
           </button>
         </div>
@@ -1381,6 +1438,8 @@ export function App() {
               onPrepareTransition={handlePrepareTransition}
               onOpenInbox={handleOpenInbox}
               onRefresh={loadAll}
+              sandboxReplaceEmpty={sandboxReplaceMode && sandboxReleases.length === 0}
+              onOpenSandboxDrawer={handleOpenSandboxDrawer}
             />
           )}
 
@@ -1396,6 +1455,8 @@ export function App() {
               onSelectSubTab={navigateStatsSubTab}
               overlayOpen={overlayState === "open"}
               extraPalettes={sandboxPalettes}
+              sandboxReplaceMode={sandboxReplaceMode}
+              onOpenSandboxDrawer={handleOpenSandboxDrawer}
             />
           )}
 

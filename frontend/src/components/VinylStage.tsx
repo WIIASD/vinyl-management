@@ -2367,7 +2367,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       data-swatch-playing={
                         isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
                       }
-                      aria-label={`Highlight LP ${i + 1}: ${disc.label}`}
+                      aria-label={`Highlight ${pressing.unit} ${i + 1}: ${disc.label}`}
                       aria-pressed={activeDiscIdx === i}
                       onClick={() => {
                         if (isClosing) return;

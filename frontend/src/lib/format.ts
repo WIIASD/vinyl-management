@@ -1,5 +1,5 @@
 import type { FormatInfo } from "../types";
-import { mediumOfFormat } from "./media";
+import { isVinylFormat, mediumOfFormat } from "./media";
 
 export function formatUsd(value: number | null | undefined, showSign = false): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
@@ -53,6 +53,7 @@ export function extractFormatTags(formats: FormatInfo[]): string[] {
       const qty = parseInt(fmt.qty || "1", 10);
       if (Number.isFinite(qty) && qty >= 2) tags.add(`${qty}×LP`);
     }
+    const isVinyl = isVinylFormat(fmt);
     for (const d of descs) {
       if (
         [
@@ -71,35 +72,38 @@ export function extractFormatTags(formats: FormatInfo[]): string[] {
           '10"',
         ].includes(d)
       ) {
+        if (d === "Picture Disc" && !isVinyl) continue;
         tags.add(d);
       }
     }
     const low = text.toLowerCase();
-    if (
-      [
-        "color",
-        "colour",
-        "splatter",
-        "marble",
-        "clear",
-        "translucent",
-        "transparent",
-        "blue",
-        "red",
-        "green",
-        "pink",
-        "gold",
-        "silver",
-        "white",
-        "orange",
-        "purple",
-        "yellow",
-        "smoke",
-      ].some((w) => low.includes(w))
-    ) {
-      tags.add("Colored Vinyl");
+    if (isVinyl) {
+      if (
+        [
+          "color",
+          "colour",
+          "splatter",
+          "marble",
+          "clear",
+          "translucent",
+          "transparent",
+          "blue",
+          "red",
+          "green",
+          "pink",
+          "gold",
+          "silver",
+          "white",
+          "orange",
+          "purple",
+          "yellow",
+          "smoke",
+        ].some((w) => low.includes(w))
+      ) {
+        tags.add("Colored Vinyl");
+      }
+      if (low.includes("picture")) tags.add("Picture Disc");
     }
-    if (low.includes("picture")) tags.add("Picture Disc");
     if (low.includes("unofficial")) tags.add("Unofficial");
   }
   if (tags.size === 0) tags.add("Other");

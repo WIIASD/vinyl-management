@@ -41,6 +41,7 @@ import {
   formatEditionStamp,
   isDiscogsNumberedFormat,
 } from "./lib/format";
+import { isNonVinylRelease } from "./lib/media";
 import { mediaTypeLabel } from "./lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
 import {
@@ -372,6 +373,10 @@ export function ShowcaseApp() {
   }, []);
 
   const items = data?.items ?? [];
+  const hasNonVinyl = useMemo(
+    () => items.some((item) => isNonVinylRelease(item.formats)),
+    [items],
+  );
   const artistSortNames = useMemo(
     () => toArtistSortNames(data?.artist_sort_names),
     [data?.artist_sort_names],
@@ -993,10 +998,14 @@ export function ShowcaseApp() {
     globalPreview.meta !== null && globalPreview.preview.playingKey !== null,
   );
   const canJumpToPlaying = Boolean(
-    globalPreview.meta !== null && !(isViewingPlayingAlbum && playingDiscFocused),
+    globalPreview.meta !== null &&
+      !(
+        isViewingPlayingAlbum &&
+        (playingDiscFocused || globalPreview.meta.hasDisc === false)
+      ),
   );
   const jumpLabel = isViewingPlayingAlbum
-    ? "Focus playing vinyl"
+    ? `Focus playing ${globalPreview.meta?.unit || "disc"}`
     : `Open ${globalPreview.meta?.releaseTitle || "playing album"}`;
   const handleJumpToPlaying = () => {
     if (!globalPreview.meta) return;
@@ -1243,7 +1252,22 @@ export function ShowcaseApp() {
                       immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
                     }`}
                   >
-                    {data.total_records} Records · {data.total_discs} LPs
+                    {data.total_records}{" "}
+                    {hasNonVinyl
+                      ? data.total_records === 1
+                        ? "Release"
+                        : "Releases"
+                      : data.total_records === 1
+                        ? "Record"
+                        : "Records"}{" "}
+                    · {data.total_discs}{" "}
+                    {hasNonVinyl
+                      ? data.total_discs === 1
+                        ? "Disc"
+                        : "Discs"
+                      : data.total_discs === 1
+                        ? "LP"
+                        : "LPs"}
                   </div>
                 )}
               </div>
@@ -1377,7 +1401,6 @@ export function ShowcaseApp() {
                   <ShowcaseDnaView
                     items={items}
                     totalRecords={data?.total_records ?? items.length}
-                    totalDiscs={data?.total_discs ?? items.reduce((s, r) => s + r.disc_count, 0)}
                     overlayOpen={overlayState !== "closed"}
                     onOpenRelease={handleOpenDnaRelease}
                     formatCoverSrc={formatSmallCoverSrc}

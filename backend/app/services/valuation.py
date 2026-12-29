@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.models import ValueSource
-from app.services.media import is_non_vinyl_release
+from app.services.media import (
+    is_non_vinyl_release,
+    is_vinyl_format,
+    other_medium,
+    release_other_medium,
+)
 
 _DISCOGS_ARTIST_NUM_RE = re.compile(r"\s*\(\d+\)\s*$")
 
@@ -222,34 +227,37 @@ def extract_format_tags(formats: list[dict[str, Any]]) -> list[str]:
                 '7"',
                 '10"',
             }:
+                if desc == "Picture Disc" and not is_vinyl_format(fmt):
+                    continue
                 tags.add(desc)
         low_text = text.lower()
-        if any(
-            word in low_text
-            for word in (
-                "color",
-                "colour",
-                "splatter",
-                "marble",
-                "clear",
-                "translucent",
-                "transparent",
-                "blue",
-                "red",
-                "green",
-                "pink",
-                "gold",
-                "silver",
-                "white",
-                "orange",
-                "purple",
-                "yellow",
-                "smoke",
-            )
-        ):
-            tags.add("Colored Vinyl")
-        if "picture" in low_text:
-            tags.add("Picture Disc")
+        if is_vinyl_format(fmt):
+            if any(
+                word in low_text
+                for word in (
+                    "color",
+                    "colour",
+                    "splatter",
+                    "marble",
+                    "clear",
+                    "translucent",
+                    "transparent",
+                    "blue",
+                    "red",
+                    "green",
+                    "pink",
+                    "gold",
+                    "silver",
+                    "white",
+                    "orange",
+                    "purple",
+                    "yellow",
+                    "smoke",
+                )
+            ):
+                tags.add("Colored Vinyl")
+            if "picture" in low_text:
+                tags.add("Picture Disc")
         if "unofficial" in low_text:
             tags.add("Unofficial")
     if not tags:
@@ -310,6 +318,23 @@ def _safe_qty(raw_qty: Any) -> int:
     return max(1, qty)
 
 
+def _format_non_vinyl_label(formats: list[dict[str, Any]]) -> tuple[str, int] | None:
+    non_vinyl = release_other_medium(formats)
+    if non_vinyl is None:
+        return None
+    qty = max(
+        1,
+        sum(
+            _safe_qty(f.get("qty"))
+            for f in formats
+            if isinstance(f, dict) and other_medium(f) == non_vinyl
+        ),
+    )
+    medium_type = non_vinyl[0]
+    label = f"{qty}×{medium_type}" if qty > 1 else medium_type
+    return label, qty
+
+
 def _classify_release_pressing(
     rel: dict[str, Any],
     override: dict[str, Any] | None = None,
@@ -317,6 +342,10 @@ def _classify_release_pressing(
 ) -> tuple[str, str, int, list[str]]:
     """Return (finish, disc_config, disc_count, traits) for a single release."""
     formats = rel.get("formats") or []
+    non_vinyl_info = _format_non_vinyl_label(formats)
+    if non_vinyl_info is not None:
+        nv_label, nv_count = non_vinyl_info
+        return "", nv_label, nv_count, []
     vinyl_formats: list[dict[str, Any]] = []
     all_names: list[str] = []
     all_descs: list[str] = []
@@ -936,11 +965,16 @@ def compute_portfolio_stats(
         )
         lp_raw = rel.get("lowest_price")
         lowest_price = round(float(lp_raw), 2) if lp_raw is not None else None
-        finish, disc_config, _, _ = _classify_release_pressing(
-            rel,
-            override=p_overrides.get(rid),
-            edition=editions.get(rid),
-        )
+        non_vinyl_info = _format_non_vinyl_label(rel.get("formats") or [])
+        if non_vinyl_info is not None:
+            pressing_label = non_vinyl_info[0]
+        else:
+            finish, disc_config, _, _ = _classify_release_pressing(
+                rel,
+                override=p_overrides.get(rid),
+                edition=editions.get(rid),
+            )
+            pressing_label = f"{disc_config} · {finish}"
         rarity_candidates.append(
             {
                 "release_id": rid,
@@ -954,7 +988,7 @@ def compute_portfolio_stats(
                 "num_for_sale": num_for_sale,
                 "lowest_price": lowest_price,
                 "display_price": display_price,
-                "pressing_label": f"{disc_config} · {finish}",
+                "pressing_label": pressing_label,
                 "edition_stamp": _format_edition_stamp(editions.get(rid)),
             }
         )

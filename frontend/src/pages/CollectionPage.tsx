@@ -125,6 +125,8 @@ interface CollectionPageProps {
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onOpenInbox: () => void;
   onRefresh?: () => void;
+  sandboxReplaceEmpty?: boolean;
+  onOpenSandboxDrawer?: () => void;
 }
 
 const SORT_STORAGE_KEY = "vinyl-archive:collection-sort:v1";
@@ -210,6 +212,8 @@ export const CollectionPage = memo(function CollectionPage({
   onPrepareTransition,
   onOpenInbox,
   onRefresh,
+  sandboxReplaceEmpty = false,
+  onOpenSandboxDrawer,
 }: CollectionPageProps) {
   const [localViewState, setLocalViewState] = useState<CollectionViewState>(
     initialCollectionViewState,
@@ -1474,6 +1478,31 @@ export const CollectionPage = memo(function CollectionPage({
           </div>
         ) : filtered.length === 0 ? (
           items.length === 0 ? (
+            sandboxReplaceEmpty ? (
+              <section
+                data-testid="sandbox-empty-shelf"
+                aria-label="Empty sandbox shelf"
+                className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center"
+              >
+                <Layers className="mx-auto h-6 w-6 text-accent" />
+                <h2 className="mt-3 font-serif text-xl text-[#f2ece1]">
+                  Sandbox shelf is empty
+                </h2>
+                <p className="mx-auto mt-1 max-w-md text-xs text-[#a39686]">
+                  Hide-my-collection mode is active with no mock releases loaded yet. Add a preset pack, import a Discogs URL, or switch back to your collection.
+                </p>
+                {onOpenSandboxDrawer && (
+                  <button
+                    type="button"
+                    onClick={onOpenSandboxDrawer}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64]"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    Open Sandbox Drawer
+                  </button>
+                )}
+              </section>
+            ) : (
             <section
               data-testid="first-run-onboarding"
               aria-label="Getting started checklist"
@@ -1704,6 +1733,7 @@ export const CollectionPage = memo(function CollectionPage({
                 </li>
               </ol>
             </section>
+            )
           ) : (
             <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
               <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>

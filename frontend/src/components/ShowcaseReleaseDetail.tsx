@@ -445,6 +445,8 @@ export function ShowcaseReleaseDetail({
           title: playingTrackLoc.title,
           coverSrc: earlyCoverSrc,
           accentColor: earlyAccentColor,
+          hasDisc: pressing.hasDisc,
+          unit: pressing.unit,
         }
       : null;
 
@@ -1477,15 +1479,28 @@ export function ShowcaseReleaseDetail({
       );
     }
 
+    const showUnmappedDiscNote =
+      isDiscFocused &&
+      discSides.length === 0 &&
+      pressing.discs.length > 1 &&
+      release.tracklist.length > 0;
+
     return (
-      <TracklistView
-        mode={activeSides.length > 0 ? "sides" : "flat"}
-        keyScope={releaseId}
-        sides={activeSides}
-        tracklist={release.tracklist}
-        preview={previewAudio}
-        onTrackPlay={handleTrackPlay}
-      />
+      <>
+        {showUnmappedDiscNote && (
+          <p className="mb-2 font-mono text-[10px] tracking-[0.04em] text-[rgba(246,241,232,0.56)]">
+            Full tracklist · tracks aren&apos;t split by disc
+          </p>
+        )}
+        <TracklistView
+          mode={activeSides.length > 0 ? "sides" : "flat"}
+          keyScope={releaseId}
+          sides={activeSides}
+          tracklist={release.tracklist}
+          preview={previewAudio}
+          onTrackPlay={handleTrackPlay}
+        />
+      </>
     );
   };
 
@@ -1821,12 +1836,12 @@ export function ShowcaseReleaseDetail({
                           )}
                         </div>
                       </div>
-                      {mobileCloseButton}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {mobileFlipButton}
+                        {mobileCloseButton}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
-                      {mobileFlipButton}
-                    </div>
+                    <div className="min-w-0">{renderDiscSwitcher("focused")}</div>
                   </>
                 )}
               </div>

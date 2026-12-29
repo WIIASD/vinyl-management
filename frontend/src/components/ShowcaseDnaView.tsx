@@ -10,7 +10,6 @@ import { PressingBreakdownSection } from "./PressingBreakdownSection";
 export interface ShowcaseDnaViewProps {
   items: ShowcaseRelease[];
   totalRecords: number;
-  totalDiscs: number;
   overlayOpen: boolean;
   onOpenRelease: (el: HTMLElement | null, releaseId: number) => void;
   formatCoverSrc?: (url: string | null) => string | null;
@@ -19,7 +18,6 @@ export interface ShowcaseDnaViewProps {
 export function ShowcaseDnaView({
   items,
   totalRecords,
-  totalDiscs,
   overlayOpen,
   onOpenRelease,
   formatCoverSrc,
@@ -28,7 +26,7 @@ export function ShowcaseDnaView({
     () => items.filter((item) => !isNonVinylRelease(item.formats)),
     [items],
   );
-  const pressingRecords = totalRecords - (items.length - pressingItems.length);
+  const pressingRecords = Math.max(0, totalRecords - (items.length - pressingItems.length));
 
   const palettes = useMemo<CoverPaletteMap>(() => {
     const map: CoverPaletteMap = {};
@@ -44,6 +42,7 @@ export function ShowcaseDnaView({
     () => computePressingBreakdown(pressingItems),
     [pressingItems],
   );
+  const pressingDiscs = pressingBreakdown.total_discs;
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -57,13 +56,16 @@ export function ShowcaseDnaView({
           </p>
         </div>
         <span className="shrink-0 font-mono text-[10.5px] tracking-[0.05em] text-[#a39686] tabular-nums">
-          {pressingRecords} Records · {totalDiscs} LPs
+          {pressingRecords} {pressingRecords === 1 ? "Record" : "Records"} · {pressingDiscs}{" "}
+          {pressingDiscs === 1 ? "LP" : "LPs"}
         </span>
       </div>
 
       {pressingItems.length === 0 ? (
         <div className="py-20 text-center font-serif text-base italic text-[#a39686]">
-          No releases in this archive yet.
+          {items.length > 0
+            ? "Collector DNA profiles vinyl pressings only — add a vinyl release to explore the spectrum, wax crate, and finish profile."
+            : "No releases in this archive yet."}
         </div>
       ) : (
         <>

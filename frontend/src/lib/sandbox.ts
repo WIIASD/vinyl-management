@@ -11,7 +11,7 @@ import type {
   TrackItem,
   VinylFinishType,
 } from "../types";
-import { extractCleanArtists, extractFormatTags, extractMediaTypes } from "./format";
+import { extractCleanArtists, extractFormatTags } from "./format";
 import { resolveVinylPressing } from "./vinylPressing";
 
 export const SANDBOX_STORAGE_KEY = "vinyl-archive:dev-sandbox:v1";
@@ -65,6 +65,7 @@ export interface SandboxState {
   enabled: boolean;
   mode: SandboxShelfMode;
   activePresets: SandboxPresetId[];
+  hiddenPresetIds?: number[];
   customItems: SandboxRelease[];
   nextId: number;
 }
@@ -387,6 +388,15 @@ export function loadSandboxState(): SandboxState {
         )
       : [];
     const mode: SandboxShelfMode = parsed.mode === "replace" ? "replace" : "append";
+    const hiddenPresetIds = Array.isArray(parsed.hiddenPresetIds)
+      ? Array.from(
+          new Set(
+            parsed.hiddenPresetIds.filter(
+              (id): id is number => typeof id === "number" && Number.isInteger(id) && id < 0,
+            ),
+          ),
+        )
+      : [];
     const nextId =
       typeof parsed.nextId === "number" && Number.isFinite(parsed.nextId) && parsed.nextId <= -1001
         ? Math.trunc(parsed.nextId)
@@ -395,6 +405,7 @@ export function loadSandboxState(): SandboxState {
       enabled: Boolean(parsed.enabled),
       mode,
       activePresets: Array.from(new Set(activePresets)),
+      ...(hiddenPresetIds.length > 0 ? { hiddenPresetIds } : {}),
       customItems,
       nextId,
     };
@@ -1374,7 +1385,7 @@ function buildCloneFormats(
   const discs = Math.min(8, Math.max(1, Math.trunc(targetDiscCount || 1)));
   const qty = String(discs);
   const prefix = discs > 1 ? `${discs}×` : "";
-  const maybeBox = discs >= 4 || sourceHadBoxSet ? ["Box Set"] : [];
+  const maybeBox = discs >= 4 || (sourceHadBoxSet && discs >= 2) ? ["Box Set"] : [];
 
   switch (targetFormat) {
     case "cd_jewel":
@@ -1587,7 +1598,10 @@ export function cloneReleaseToSandboxFormats(
 
 export function getActiveSandboxReleases(state: SandboxState): SandboxRelease[] {
   if (!state.enabled) return [];
-  const presetItems = state.activePresets.flatMap((presetId) => buildPresetReleases(presetId));
+  const hidden = new Set(state.hiddenPresetIds ?? []);
+  const presetItems = state.activePresets
+    .flatMap((presetId) => buildPresetReleases(presetId))
+    .filter((item) => !hidden.has(item.release_id));
   return [...state.customItems, ...presetItems];
 }
 
@@ -1608,7 +1622,6 @@ export function mergeSandboxFacets(
     item.styles.forEach((s) => s && styles.add(s));
     if (item.purchase?.retailer) retailers.add(item.purchase.retailer);
     extractFormatTags(item.formats).forEach((t) => t && formats.add(t));
-    extractMediaTypes(item.formats).forEach((m) => m && formats.add(m));
     extractCleanArtists(item.artists).forEach((a) => a && artists.add(a));
     if (item.series?.name) series.add(item.series.name);
   }

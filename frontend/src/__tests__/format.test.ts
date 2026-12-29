@@ -43,6 +43,26 @@ describe("format utilities", () => {
     expect(tags).toContain("Limited Edition");
   });
 
+  it("gates Colored Vinyl and Picture Disc on vinyl while keeping Unofficial on all media", () => {
+    const cdTags = extractFormatTags([
+      {
+        name: "CD",
+        qty: "1",
+        text: "Clear Tray, Gold Picture Sleeve, Unofficial Release",
+        descriptions: ["Album", "Picture Disc"],
+      },
+    ]);
+    expect(cdTags).not.toContain("Colored Vinyl");
+    expect(cdTags).not.toContain("Picture Disc");
+    expect(cdTags).toContain("Unofficial");
+
+    const cassetteTags = extractFormatTags([
+      { name: "Cassette", qty: "1", text: "Blue Shell, Unofficial", descriptions: [] },
+    ]);
+    expect(cassetteTags).not.toContain("Colored Vinyl");
+    expect(cassetteTags).toContain("Unofficial");
+  });
+
   it("extracts physical media, skipping box set wrappers, and counts them vinyl first", () => {
     expect(extractMediaTypes([{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP"] }])).toEqual([
       "Vinyl",
