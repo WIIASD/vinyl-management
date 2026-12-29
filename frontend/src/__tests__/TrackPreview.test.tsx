@@ -5,7 +5,10 @@ import { makeTrackPreviewKey, TracklistView } from "../components/TracklistView"
 import {
   FloatingVinylPuck,
   PUCK_CORNER_STORAGE_KEY,
+  PUCK_DOCKED_STORAGE_KEY,
   readSavedPuckCorner,
+  readSavedPuckDocked,
+  writeSavedPuckDocked,
 } from "../components/FloatingVinylPuck";
 import * as liquidSim from "../lib/liquidSim";
 import {
@@ -626,7 +629,7 @@ describe("TrackPreview", () => {
     expect(audio.volume).toBeCloseTo(1, 3);
   });
 
-  it("renders FloatingVinylPuck collapsed by default, expands leftward with controls and metadata, resets on close, and keeps radial progress & latched dismiss", async () => {
+  it("renders FloatingVinylPuck collapsed by default, expands leftward with controls and metadata, resets on close, and keeps radial progress & latched tuck badge", async () => {
     const user = userEvent.setup();
     const toggleCurrent = vi.fn();
     const onNext = vi.fn();
@@ -688,6 +691,7 @@ describe("TrackPreview", () => {
     expect(puck).toHaveAttribute("data-puck-state", "playing");
     expect(puck).toHaveAttribute("data-state", "open");
     expect(puck).toHaveAttribute("data-expanded", "false");
+    expect(puck).toHaveAttribute("data-docked", "false");
     expect(puck.style.getPropertyValue("--puck-accent")).toBe("#9c4a6b");
     expect(puck).toHaveClass("floating-puck-pop-in");
     expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
@@ -697,7 +701,9 @@ describe("TrackPreview", () => {
     expect(screen.getByTestId("floating-puck-play-btn")).toHaveAttribute("tabindex", "-1");
     expect(screen.getByTestId("floating-puck-next-btn")).toHaveAttribute("tabindex", "-1");
     expect(screen.getByTestId("floating-puck-jump-btn")).toHaveAttribute("tabindex", "-1");
-    expect(screen.getByTestId("floating-puck-stop-btn")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByTestId("floating-puck-tray-tuck-btn")).toHaveAttribute("tabindex", "-1");
+    expect(screen.queryByTestId("floating-puck-stop-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
 
     const progressRing = container.querySelector<SVGCircleElement>("[data-puck-progress]")!;
     expect(progressRing).not.toBeNull();
@@ -707,11 +713,13 @@ describe("TrackPreview", () => {
       2,
     );
 
-    // Dismiss × badge is hidden while spinning
-    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    // Tuck badge is visible while playing AND collapsed
+    const playingTuckBadge = screen.getByTestId("floating-puck-tuck-btn");
+    expect(playingTuckBadge).toHaveAttribute("aria-label", "Tuck mini player to edge");
 
     // Clicking vinyl expands leftward without calling toggleCurrent
     const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+    expect(toggleBtn.contains(playingTuckBadge)).toBe(false);
     expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
     expect(toggleBtn).toHaveAttribute("aria-label", "Expand mini player");
     await user.click(toggleBtn);
@@ -719,6 +727,7 @@ describe("TrackPreview", () => {
     expect(puck).toHaveAttribute("data-expanded", "true");
     expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
     expect(toggleBtn).toHaveAttribute("aria-label", "Collapse mini player");
+    expect(screen.queryByTestId("floating-puck-tuck-btn")).not.toBeInTheDocument();
 
     // Expanded strip shows metadata, timestamps, linear progress bar, and focusable controls
     expect(puck).toHaveTextContent("A1 · Lumiere");
@@ -728,11 +737,11 @@ describe("TrackPreview", () => {
     const playBtn = screen.getByTestId("floating-puck-play-btn");
     const nextBtn = screen.getByTestId("floating-puck-next-btn");
     const jumpBtn = screen.getByTestId("floating-puck-jump-btn");
-    const stopBtn = screen.getByTestId("floating-puck-stop-btn");
+    const trayTuckBtn = screen.getByTestId("floating-puck-tray-tuck-btn");
     expect(playBtn).toHaveAttribute("tabindex", "0");
     expect(nextBtn).toHaveAttribute("tabindex", "0");
     expect(jumpBtn).toHaveAttribute("tabindex", "0");
-    expect(stopBtn).toHaveAttribute("tabindex", "0");
+    expect(trayTuckBtn).toHaveAttribute("tabindex", "0");
 
     await user.click(playBtn);
     expect(toggleCurrent).toHaveBeenCalledTimes(1);
@@ -757,31 +766,25 @@ describe("TrackPreview", () => {
     );
     expect(screen.getByTestId("floating-puck-next-btn")).toBeDisabled();
     expect(screen.queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
-    // Paused while expanded hides the floating corner dismiss × badge (Stop button is right in the tray)
-    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("floating-puck-tuck-btn")).not.toBeInTheDocument();
     expect(screen.getByTestId("floating-puck-play-btn")).toHaveAttribute(
       "aria-label",
       "Resume preview",
     );
     expect(screen.getByTestId("floating-puck-linear-progress").style.width).toBe("75%");
 
-    // Stop inside expanded tray invokes onDismiss
-    await user.click(screen.getByTestId("floating-puck-stop-btn"));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-
-    // Collapsing while paused reveals corner dismiss × badge
+    // Collapsing while paused reveals corner tuck badge
     await user.click(screen.getByTestId("floating-puck-toggle-btn"));
     expect(puck).toHaveAttribute("data-expanded", "false");
     expect(container.querySelector(".now-playing-mini-spin")).toHaveAttribute(
       "data-spin-state",
       "paused",
     );
-    const dismissBtn = screen.getByTestId("floating-puck-dismiss-btn");
-    expect(toggleBtn.contains(dismissBtn)).toBe(false);
-    await user.click(dismissBtn);
-    expect(onDismiss).toHaveBeenCalledTimes(2);
+    const pausedTuckBadge = screen.getByTestId("floating-puck-tuck-btn");
+    expect(toggleBtn.contains(pausedTuckBadge)).toBe(false);
+    expect(onDismiss).not.toHaveBeenCalled();
 
-    // Closing from collapsed paused latches dismiss × during slide-out and unmounts cleanly
+    // Closing from collapsed paused latches tuck badge during slide-out and unmounts cleanly
     rerender(
       <FloatingVinylPuck
         open={false}
@@ -793,7 +796,7 @@ describe("TrackPreview", () => {
     const exitingPuck = screen.getByTestId("floating-vinyl-puck");
     expect(exitingPuck).toHaveAttribute("data-state", "exiting");
     expect(exitingPuck).toHaveClass("floating-puck-slide-out");
-    expect(screen.getByTestId("floating-puck-dismiss-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("floating-puck-tuck-btn")).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
     );
@@ -822,8 +825,8 @@ describe("TrackPreview", () => {
         onDismiss={onDismiss}
       />,
     );
-    // Closing from expanded never flashes collapsed corner dismiss ×
-    expect(screen.queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+    // Closing from expanded never flashes collapsed corner tuck badge
+    expect(screen.queryByTestId("floating-puck-tuck-btn")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
     );
@@ -2658,5 +2661,182 @@ describe("TrackPreview", () => {
     expect(queue).toHaveLength(1);
     expect(queue[0].meta.hasDisc).toBe(false);
     expect(queue[0].meta.unit).toBe("Cassette");
+  });
+
+  it("tucks to edge pull-tab while playing or paused, restores exact play state, mirrors left corners, and persists vinyl_puck_docked_v1", async () => {
+    const user = userEvent.setup();
+    const toggleCurrent = vi.fn();
+    const stop = vi.fn();
+    const onDismiss = vi.fn();
+    const disc: VinylDiscSpec = {
+      label: "Cobalt Translucent",
+      base: "#244a8c",
+      secondary: "#628fd4",
+      labelColor: "#15120f",
+      finish: "translucent",
+    };
+    const meta = {
+      releaseId: 777,
+      releaseTitle: "Harbor Echoes",
+      discIdx: 0,
+      discCount: 1,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Evening Bell",
+      coverSrc: null,
+      accentColor: "#89b4c4",
+    };
+    const makePreview = (overrides: Partial<TrackPreviewState>): TrackPreviewState => ({
+      playingKey: "777:Side A:Evening Bell:0",
+      playingTitle: "Evening Bell",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.4,
+      currentTime: 12,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent,
+      stop,
+      ...overrides,
+    });
+
+    // Storage helpers round-trip safely
+    expect(readSavedPuckDocked()).toBe(false);
+    writeSavedPuckDocked(true);
+    expect(window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY)).toBe("1");
+    expect(readSavedPuckDocked()).toBe(true);
+    writeSavedPuckDocked(false);
+    expect(readSavedPuckDocked()).toBe(false);
+
+    // 1. Tucking while playing keeps audio playing and shows pulsing accent dot on right pull-tab
+    const { rerender, unmount } = render(
+      <FloatingVinylPuck open meta={meta} preview={makePreview({ isPlaying: true })} onDismiss={onDismiss} />,
+    );
+    const puck = screen.getByTestId("floating-vinyl-puck");
+    const edgeTab = screen.getByTestId("floating-puck-edge-tab");
+    expect(puck).toHaveAttribute("data-docked", "false");
+    expect(edgeTab).toHaveAttribute("data-visible", "false");
+    expect(edgeTab).toHaveAttribute("tabindex", "-1");
+
+    await user.click(screen.getByTestId("floating-puck-tuck-btn"));
+    expect(stop).not.toHaveBeenCalled();
+    expect(toggleCurrent).not.toHaveBeenCalled();
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(puck).toHaveAttribute("data-docked", "true");
+    expect(puck).toHaveAttribute("data-puck-state", "playing");
+    expect(screen.getByTestId("floating-puck-toggle-btn")).toHaveAttribute("tabindex", "-1");
+    expect(window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY)).toBe("1");
+
+    expect(edgeTab).toHaveAttribute("data-visible", "true");
+    expect(edgeTab).toHaveAttribute("data-side", "right");
+    expect(edgeTab).toHaveAttribute("tabindex", "0");
+    expect(edgeTab).toHaveAttribute("aria-label", "Show mini player");
+    expect(edgeTab).toHaveClass("right-0", "rounded-l-[10px]", "border-r-0");
+    expect(screen.getByTestId("floating-puck-edge-playing-dot")).toHaveClass("animate-pulse");
+
+    // Clicking edge pull-tab restores puck still playing
+    await user.click(edgeTab);
+    expect(toggleCurrent).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(puck).toHaveAttribute("data-docked", "false");
+    expect(puck).toHaveAttribute("data-puck-state", "playing");
+    expect(edgeTab).toHaveAttribute("data-visible", "false");
+    expect(window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY)).toBe("0");
+
+    // 2. Loading state also displays pulsing dot while tucked
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: false, isLoading: true })}
+        onDismiss={onDismiss}
+      />,
+    );
+    await user.click(screen.getByTestId("floating-puck-tuck-btn"));
+    expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+    await user.click(screen.getByTestId("floating-puck-edge-tab"));
+
+    // 3. Expanded tray tuck button collapses tray & docks while paused WITHOUT pulsing dot
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: false, isLoading: false })}
+        onDismiss={onDismiss}
+      />,
+    );
+    await user.click(screen.getByTestId("floating-puck-toggle-btn"));
+    expect(puck).toHaveAttribute("data-expanded", "true");
+    await user.click(screen.getByTestId("floating-puck-tray-tuck-btn"));
+    expect(stop).not.toHaveBeenCalled();
+    expect(toggleCurrent).not.toHaveBeenCalled();
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(puck).toHaveAttribute("data-expanded", "false");
+    expect(puck).toHaveAttribute("data-docked", "true");
+    expect(puck).toHaveAttribute("data-puck-state", "paused");
+    expect(edgeTab).toHaveAttribute("data-visible", "true");
+    expect(screen.queryByTestId("floating-puck-edge-playing-dot")).not.toBeInTheDocument();
+
+    // Restore from edge tab keeps paused state intact
+    await user.click(edgeTab);
+    expect(toggleCurrent).not.toHaveBeenCalled();
+    expect(puck).toHaveAttribute("data-docked", "false");
+    expect(puck).toHaveAttribute("data-puck-state", "paused");
+
+    // 4. Left-edge corners dock flush left with rounded-r-[10px] and inward ChevronRight
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: false })}
+        corner="top-left"
+        onDismiss={onDismiss}
+      />,
+    );
+    const leftTuckBtn = screen.getByTestId("floating-puck-tuck-btn");
+    expect(leftTuckBtn).toHaveClass("-left-1");
+    await user.click(leftTuckBtn);
+    const leftTab = screen.getByTestId("floating-puck-edge-tab");
+    expect(leftTab).toHaveAttribute("data-side", "left");
+    expect(leftTab).toHaveAttribute("data-corner", "top-left");
+    expect(leftTab).toHaveClass("left-0", "rounded-r-[10px]", "border-l-0");
+    expect(leftTab.className).toContain("top-[calc(22px+env(safe-area-inset-top,0px))]");
+    expect(leftTab.querySelector("svg")).toHaveClass("lucide-chevron-right");
+    expect(leftTuckBtn.querySelector("svg")).toHaveClass("lucide-chevron-left");
+    expect(puck.parentElement).toHaveAttribute("data-docked", "true");
+    expect(puck.parentElement).toHaveAttribute("data-side", "left");
+
+    // 5. Fresh mount hydrates saved docked=true when open=true, and resets to false on open true -> false
+    unmount();
+    expect(readSavedPuckDocked()).toBe(true);
+    const { rerender: rerenderHydrated } = render(
+      <FloatingVinylPuck
+        open
+        meta={meta}
+        preview={makePreview({ isPlaying: false })}
+        corner="bottom-left"
+      />,
+    );
+    expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-docked", "true");
+    expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+
+    // Playback ending (open: true -> false) keeps puck off-screen during exit & resets storage to "0"
+    rerenderHydrated(
+      <FloatingVinylPuck
+        open={false}
+        meta={null}
+        preview={makePreview({ isPlaying: false, playingKey: null })}
+        corner="bottom-left"
+      />,
+    );
+    expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-docked", "true");
+    expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "false");
+    expect(readSavedPuckDocked()).toBe(false);
+    await waitFor(() =>
+      expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+    );
   });
 });

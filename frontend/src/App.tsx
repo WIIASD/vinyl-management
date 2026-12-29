@@ -7,6 +7,8 @@ import {
   FloatingVinylPuck,
   type PuckCorner,
   readSavedPuckCorner,
+  readSavedPuckDocked,
+  writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
@@ -332,8 +334,36 @@ export function App() {
   const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
   const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
   const [puckCorner, setPuckCorner] = useState<PuckCorner>(() => readSavedPuckCorner());
+  const [puckDocked, setPuckDocked] = useState<boolean>(() => readSavedPuckDocked());
+  const handlePuckDockedChange = useCallback((nextDocked: boolean) => {
+    setPuckDocked(nextDocked);
+    writeSavedPuckDocked(nextDocked);
+  }, []);
   const globalPreview = useGlobalTrackPreview();
   const clearGlobalPreview = globalPreview.clear;
+  const previewPlayingKey = globalPreview.preview.playingKey;
+  const previewAutoAdvanceSeq = globalPreview.lastAutoAdvance?.seq ?? 0;
+  const prevPlayingKeyRef = useRef<string | null>(previewPlayingKey);
+  const prevAutoAdvanceSeqRef = useRef<number>(previewAutoAdvanceSeq);
+
+  useEffect(() => {
+    const prevKey = prevPlayingKeyRef.current;
+    const prevSeq = prevAutoAdvanceSeqRef.current;
+    prevPlayingKeyRef.current = previewPlayingKey;
+    prevAutoAdvanceSeqRef.current = previewAutoAdvanceSeq;
+
+    if (previewPlayingKey === null) {
+      setPuckDocked((cur) => {
+        if (cur) writeSavedPuckDocked(false);
+        return false;
+      });
+      return;
+    }
+
+    if (previewPlayingKey !== prevKey && previewAutoAdvanceSeq === prevSeq) {
+      handlePuckDockedChange(false);
+    }
+  }, [previewPlayingKey, previewAutoAdvanceSeq, handlePuckDockedChange]);
   const overlayStateRef = useRef(overlayState);
   overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
@@ -1532,10 +1562,11 @@ export function App() {
       canJump={canJumpToPlaying}
       jumpLabel={jumpLabel}
       onJump={handleJumpToPlaying}
-      onDismiss={globalPreview.clear}
       isViewingPlayingAlbum={isViewingPlayingAlbum}
       corner={puckCorner}
       onCornerChange={setPuckCorner}
+      docked={puckDocked}
+      onDockedChange={handlePuckDockedChange}
     />
     {restockToasts.length > 0 && (
       <div

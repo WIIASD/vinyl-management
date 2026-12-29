@@ -1420,6 +1420,56 @@ body.is-vinyl-dragging * {
   animation: floatingPuckSlideOut 240ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
   pointer-events: none;
 }
+.floating-puck-dock-shell {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  transition:
+    transform 280ms var(--ease-fluid),
+    opacity 220ms ease;
+  will-change: transform, opacity;
+}
+.floating-puck-dock-shell[data-docked="true"][data-side="right"] {
+  transform: translate3d(calc(100% + 36px), 0, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+.floating-puck-dock-shell[data-docked="true"][data-side="left"] {
+  transform: translate3d(calc(-100% - 36px), 0, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+.floating-puck-edge-tab {
+  border-color: rgba(214, 160, 84, 0.45);
+  border-color: color-mix(in srgb, var(--puck-accent) 48%, rgba(246, 241, 232, 0.16));
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  transition:
+    transform 280ms var(--ease-fluid),
+    opacity 220ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease;
+  will-change: transform, opacity;
+}
+.floating-puck-edge-tab[data-side="right"] {
+  border-right-width: 0;
+}
+.floating-puck-edge-tab[data-side="left"] {
+  border-left-width: 0;
+}
+.floating-puck-edge-tab:hover {
+  border-color: var(--puck-accent);
+}
+.floating-puck-edge-tab[data-visible="false"][data-side="right"] {
+  transform: translate3d(100%, 0, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+.floating-puck-edge-tab[data-visible="false"][data-side="left"] {
+  transform: translate3d(-100%, 0, 0);
+  opacity: 0;
+  pointer-events: none;
+}
 
 @keyframes vinylHintEnter {
   0% {
@@ -1968,6 +2018,8 @@ body.is-vinyl-dragging * {
   .back-to-top-btn,
   .puck-expand-tray,
   .puck-volume-popover-shell,
+  .floating-puck-dock-shell,
+  .floating-puck-edge-tab,
   .layout-header-collapse,
   .layout-header-collapse > .collapse-inner,
   .focus-chrome-collapse,

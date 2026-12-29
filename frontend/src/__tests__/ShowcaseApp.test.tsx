@@ -99,8 +99,11 @@ describe("ShowcaseApp", () => {
   afterEach(() => {
     window.location.hash = "";
     vi.restoreAllMocks();
+    window.sessionStorage.clear();
     window.localStorage.removeItem("vinyl-archive:showcase-sort:v1");
     window.localStorage.removeItem("vinyl-archive:showcase-artist-sort:v1");
+    window.localStorage.removeItem("vinyl_puck_corner_v1");
+    window.localStorage.removeItem("vinyl_puck_docked_v1");
   });
 
   it("refreshes empty and provisional exports, then stops once details arrive", async () => {
@@ -983,7 +986,7 @@ describe("ShowcaseApp", () => {
       expect(initialPuck).toHaveAttribute("data-playing-release", "301");
       expect(initialPuck).toHaveAttribute("data-playing-disc", "0");
 
-      // Close back to main screen -> audio keeps playing, same puck remains mounted without dismiss ×
+      // Close back to main screen -> audio keeps playing, same puck remains mounted with tuck badge (no dismiss ×)
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
       await waitFor(() =>
         expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
@@ -994,6 +997,7 @@ describe("ShowcaseApp", () => {
       expect(puck).toHaveAttribute("data-playing-disc", "0");
       expect(puck).toHaveAttribute("data-puck-state", "playing");
       expect(within(puck).queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+      expect(within(puck).getByTestId("floating-puck-tuck-btn")).toBeInTheDocument();
 
       // Open Album B -> Album B has NO NowPlayingBar, disc stays idle, and puck stays visible
       await user.click(screen.getByRole("button", { name: "Nier Automata" }));
@@ -1008,7 +1012,7 @@ describe("ShowcaseApp", () => {
       const puckOnOtherAlbum = screen.getByTestId("floating-vinyl-puck");
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Expand puck -> play button pauses audio, resume button resumes audio, collapse & pause shows corner dismiss ×
+      // Expand puck -> play button pauses audio, resume button resumes audio
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
       expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "true");
       expect(within(puckOnOtherAlbum).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
@@ -1027,16 +1031,21 @@ describe("ShowcaseApp", () => {
       await waitFor(() => expect(audio.paused).toBe(false));
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Pause again and click Stop inside expanded tray -> stops audio and slides puck out cleanly
+      // Pause again and click Tuck inside expanded tray -> docks cleanly without stopping audio or pulsing dot
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-play-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
-      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-stop-btn"));
-      const exitingPuck = screen.getByTestId("floating-vinyl-puck");
-      expect(exitingPuck).toHaveAttribute("data-state", "exiting");
-      expect(exitingPuck).toHaveClass("floating-puck-slide-out");
-      await waitFor(() =>
-        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-      );
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-tray-tuck-btn"));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-docked", "true");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "false");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(screen.queryByTestId("floating-puck-edge-playing-dot")).not.toBeInTheDocument();
+      expect(screen.getByTestId("back-to-top-btn")).toHaveAttribute("data-lifted", "true");
+
+      // Restore from edge pull-tab -> keeps exact paused state
+      await user.click(screen.getByTestId("floating-puck-edge-tab"));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-docked", "false");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "paused");
+      expect(audio.paused).toBe(true);
     } finally {
       vi.unstubAllGlobals();
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
@@ -1607,11 +1616,17 @@ describe("ShowcaseApp", () => {
         expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument(),
       );
 
-      // Stop inside expanded pill dismisses cleanly
-      await user.click(within(puck).getByTestId("floating-puck-stop-btn"));
-      await waitFor(() =>
-        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-      );
+      // Tuck inside expanded pill docks while keeping audio spinning with edge pull-tab dot
+      await user.click(within(puck).getByTestId("floating-puck-tray-tuck-btn"));
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(puck).toHaveAttribute("data-puck-state", "playing");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+
+      // Restore keeps audio playing
+      await user.click(screen.getByTestId("floating-puck-edge-tab"));
+      expect(puck).toHaveAttribute("data-docked", "false");
+      expect(puck).toHaveAttribute("data-puck-state", "playing");
 
       const realErrors = consoleErrorSpy.mock.calls.filter(
         (args) => !String(args[0] ?? "").includes("HTMLCanvasElement.prototype.getContext"),
@@ -2471,6 +2486,194 @@ describe("ShowcaseApp", () => {
       const puck = await screen.findByTestId("floating-vinyl-puck");
       await user.click(within(puck).getByTestId("floating-puck-toggle-btn"));
       expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves tucked state on reload, stays tucked on auto-advance, auto-untucks on manual track play, and resets when playback ends", async () => {
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        MockAudio.instances.push(this);
+      }
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      removeEventListener(evt: string, cb: () => void) {
+        const list = this.listeners[evt];
+        if (!list) return;
+        this.listeners[evt] = list.filter((fn) => fn !== cb);
+      }
+      emit(evt: string) {
+        if (evt === "ended") this.paused = true;
+        for (const cb of [...(this.listeners[evt] ?? [])]) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const twoTrackData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          track_titles: ["Lumiere", "Canvas"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Lumiere",
+              duration: "3:45",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+            },
+            {
+              position: "C1",
+              title: "Canvas",
+              duration: "4:12",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/canvas.m4a",
+            },
+          ],
+        },
+        {
+          ...MOCK_DATA.items[1],
+          track_titles: ["Weight of the World"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Weight of the World",
+              duration: "5:45",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/weight.m4a",
+            },
+          ],
+        },
+      ],
+    };
+
+    const hydratedMeta = {
+      releaseId: 301,
+      releaseTitle: "Clair Obscur OST",
+      discIdx: 0,
+      discCount: 2,
+      disc: {
+        label: "Pink Galaxy",
+        base: "#a64c72",
+        secondary: "#431f30",
+        labelColor: "#15120f",
+        finish: "solid",
+      },
+      face: "front",
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Lumiere",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+
+    window.sessionStorage.setItem(
+      "vinyl_preview_playback_v1",
+      JSON.stringify({
+        version: 1,
+        key: "301:side:A1:Lumiere:0",
+        url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+        title: "Lumiere",
+        meta: hydratedMeta,
+        queue: [
+          {
+            key: "301:side:A1:Lumiere:0",
+            url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+            title: "Lumiere",
+            meta: hydratedMeta,
+          },
+          {
+            key: "301:side:C1:Canvas:0",
+            url: "https://audio-ssl.itunes.apple.com/itunes-assets/canvas.m4a",
+            title: "Canvas",
+            meta: { ...hydratedMeta, discIdx: 1, sideLabel: "Side C", position: "C1", title: "Canvas" },
+          },
+        ],
+        currentTime: 8,
+        duration: 30,
+        wasPlaying: false,
+        savedAt: Date.now(),
+      }),
+    );
+    window.localStorage.setItem("vinyl_puck_docked_v1", "1");
+
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => twoTrackData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      // Hydrated reload preserves docked=true and keeps back-to-top lifted on bottom-right
+      const puck = screen.getByTestId("floating-vinyl-puck");
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(screen.getByTestId("back-to-top-btn")).toHaveAttribute("data-lifted", "true");
+
+      // Play a new track manually from an album tracklist -> auto-untucks!
+      await user.click(screen.getByRole("button", { name: "Nier Automata" }));
+      expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Weight of the World" }));
+      await waitFor(() => expect(puck).toHaveAttribute("data-docked", "false"));
+      expect(window.localStorage.getItem("vinyl_puck_docked_v1")).toBe("0");
+
+      // Switch to Clair Obscur OST (A1 Lumiere), tuck while playing, then auto-advance to C1 Canvas -> stays tucked!
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await user.click(await screen.findByRole("button", { name: "Clair Obscur OST" }));
+      await user.click(await screen.findByRole("button", { name: "Preview Lumiere" }));
+      const lumiereAudio = MockAudio.instances[MockAudio.instances.length - 1];
+      await user.click(screen.getByTestId("floating-puck-tuck-btn"));
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+
+      act(() => {
+        lumiereAudio.emit("ended");
+      });
+      await waitFor(() => expect(puck).toHaveAttribute("data-playing-disc", "1"), {
+        timeout: 2000,
+      });
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+
+      // End final track -> hides both puck and edge tab and resets vinyl_puck_docked_v1 to "0"
+      const canvasAudio = MockAudio.instances[MockAudio.instances.length - 1];
+      act(() => {
+        canvasAudio.emit("ended");
+      });
+      await waitFor(() =>
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
+      expect(window.localStorage.getItem("vinyl_puck_docked_v1")).toBe("0");
     } finally {
       vi.unstubAllGlobals();
     }
