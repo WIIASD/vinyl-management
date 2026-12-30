@@ -16,7 +16,9 @@ import type {
   InboxItem,
   JobType,
   ManualTriageMatchInput,
+  MediaArtAIScanResponse,
   MediaArtStateResponse,
+  MediaArtStatusResponse,
   OrderType,
   PortfolioStats,
   PreorderRecord,
@@ -223,6 +225,27 @@ export const api = {
     request<MediaArtStateResponse>(`/api/covers/${releaseId}/media-art`, {
       method: "PUT",
       body: JSON.stringify({ hidden }),
+    }),
+  getMediaArtStatus: (model?: string) =>
+    request<MediaArtStatusResponse>(
+      `/api/covers/media-art/status${model ? `?model=${encodeURIComponent(model)}` : ""}`,
+    ),
+  startMediaArtAiAssist: (payload: { scope?: "missing" | "all"; model?: string } = {}) =>
+    request<MediaArtStatusResponse>("/api/covers/media-art/ai-assist", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: payload.scope ?? "missing",
+        ...(payload.model ? { model: payload.model } : {}),
+      }),
+    }),
+  cancelMediaArtAiAssist: () =>
+    request<MediaArtStatusResponse>("/api/covers/media-art/ai-assist/cancel", {
+      method: "POST",
+    }),
+  aiScanReleaseMediaArt: (releaseId: number, model?: string) =>
+    request<MediaArtAIScanResponse>(`/api/covers/${releaseId}/media-art/ai-scan`, {
+      method: "POST",
+      body: JSON.stringify(model ? { model } : {}),
     }),
   setBackCover: (releaseId: number, imageUrl: string | null) =>
     request<{ release_id: number; back_cover_image: string | null }>(

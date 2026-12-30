@@ -820,3 +820,586 @@ def test_media_art_switches_off_per_release_and_in_settings(tmp_path: Path):
 
     client.patch("/api/settings", json={"media_art_enabled": True})
     assert len(client.get("/api/collection/9001").json()["media_art"]["labels"]) == 1
+
+
+# ── PR 2: Opt-in Vision LLM Gallery Assist Tests ──────────────────────────────
+
+
+class _FakeLLM:
+    def __init__(
+        self,
+        responses: list[dict | Exception] | None = None,
+        *,
+        api_key: str | None = "test-key",
+        default_model: str = "google/gemini-2.5-flash-lite",
+    ) -> None:
+        self.api_key = api_key
+        self.default_model = default_model
+        self._responses = list(responses or [])
+        self.calls: list[dict] = []
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.api_key)
+
+    async def chat_json(
+        self,
+        messages: list[dict],
+        *,
+        max_tokens: int = 1200,
+        temperature: float = 0.0,
+        model: str | None = None,
+        json_schema: dict | None = None,
+        plugins: list[dict] | None = None,
+    ) -> tuple[dict, dict]:
+        self.calls.append(
+            {
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "model": model or self.default_model,
+            }
+        )
+        if not self._responses:
+            raise AssertionError("Unexpected LLM call")
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item, {"model": model or self.default_model, "total_tokens": 100}
+
+
+def test_media_art_llm_models_and_format_description():
+    from app.services.media_art_llm import (
+        MEDIA_ART_AI_BUDGET_MODEL,
+        MEDIA_ART_AI_DEFAULT_MODEL,
+        available_media_art_ai_models,
+        describe_release_discs,
+        resolve_media_art_ai_model,
+        side_letter,
+    )
+
+    presets = available_media_art_ai_models(MEDIA_ART_AI_BUDGET_MODEL)
+    assert [m["id"] for m in presets] == [MEDIA_ART_AI_DEFAULT_MODEL, MEDIA_ART_AI_BUDGET_MODEL]
+
+    with_custom = available_media_art_ai_models("qwen2.5vl:7b")
+    assert len(with_custom) == 3
+    assert with_custom[2]["id"] == "qwen2.5vl:7b"
+    assert with_custom[2]["tier"] == "custom"
+
+    assert (
+        resolve_media_art_ai_model(
+            None, saved_model=None, server_default_model=MEDIA_ART_AI_BUDGET_MODEL
+        )
+        == MEDIA_ART_AI_DEFAULT_MODEL
+    )
+    assert (
+        resolve_media_art_ai_model(
+            MEDIA_ART_AI_BUDGET_MODEL,
+            saved_model=MEDIA_ART_AI_DEFAULT_MODEL,
+            server_default_model="qwen2.5vl:7b",
+        )
+        == MEDIA_ART_AI_BUDGET_MODEL
+    )
+    assert (
+        resolve_media_art_ai_model(
+            None, saved_model="qwen2.5vl:7b", server_default_model="qwen2.5vl:7b"
+        )
+        == "qwen2.5vl:7b"
+    )
+    try:
+        resolve_media_art_ai_model(
+            "unknown/model", saved_model=None, server_default_model=MEDIA_ART_AI_BUDGET_MODEL
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unsupported model must raise ValueError")
+
+    # Bijective base-26 side letters
+    assert side_letter(0) == "A"
+    assert side_letter(25) == "Z"
+    assert side_letter(26) == "AA"
+    assert side_letter(27) == "AB"
+
+    # Compound vinyl 2LP + 7" + Picture Disc + 64-disc cap
+    compound = describe_release_discs(
+        [
+            {"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP", "Album"]},
+            {"name": "Vinyl", "qty": "1", "text": "", "descriptions": ['7"', "Picture Disc"]},
+        ],
+        "vinyl",
+    )
+    assert len(compound) == 3
+    assert compound[0]["sides"] == ["A", "B"] and compound[0]["is_picture_disc"] is False
+    assert compound[2]["sides"] == ["E", "F"] and compound[2]["is_picture_disc"] is True
+
+    mega = describe_release_discs(
+        [{"name": "Vinyl", "qty": "80", "text": "", "descriptions": ["LP"]}], "vinyl"
+    )
+    assert len(mega) == 64
+
+    optical = describe_release_discs(
+        [{"name": "SACD", "qty": "2", "text": "", "descriptions": []}], "optical"
+    )
+    assert len(optical) == 2 and optical[0]["medium"] == "optical"
+
+    cassettes = describe_release_discs(
+        [{"name": "Cassette", "qty": "2", "text": "Chrome", "descriptions": []}], "cassette"
+    )
+    assert len(cassettes) == 2 and cassettes[1]["sides"] == ["C", "D"]
+
+
+def test_build_contact_sheets_and_prompt_guardrails():
+    from types import SimpleNamespace
+
+    from app.services.media_art_llm import (
+        BG_COLOR,
+        CELL_IMG,
+        GUTTER,
+        HEADER_H,
+        build_contact_sheets,
+        build_media_art_prompt,
+    )
+
+    small_thumb = _jpeg(Image.new("RGB", (90, 90), "#aa2222"))
+    large_thumb = _jpeg(Image.new("RGB", (240, 160), "#2255aa"))
+    photos = [
+        SimpleNamespace(
+            url=f"https://i.discogs.com/h:600/w:600/p{i}.jpg",
+            thumbnail=f"https://i.discogs.com/t{i}.jpg",
+            aspect=None if i == 1 else (2.2 if i == 2 else (0.75 if i == 3 else 1.0)),
+        )
+        for i in range(1, 27)  # 26 provided -> capped at 24 -> 2 sheets
+    ]
+    thumbs = [small_thumb if i == 0 else large_thumb for i in range(26)]
+    sheets, meta = build_contact_sheets(photos, thumbs)
+    assert len(sheets) == 2
+    assert len(meta) == 24
+    assert meta[0]["aspect_source"] == "url" and "square" in meta[0]["aspect_desc"]
+    assert meta[1]["aspect_source"] == "metadata" and "very wide" in meta[1]["aspect_desc"]
+    assert meta[2]["aspect_source"] == "metadata" and "tall" in meta[2]["aspect_desc"]
+
+    # Check canvas dimensions, #6b7280 background, white 22px header bar, and 1:1 native paste
+    with Image.open(io.BytesIO(sheets[0])) as sheet:
+        exp_w = GUTTER + 4 * (CELL_IMG + GUTTER)
+        exp_h = GUTTER + 3 * (HEADER_H + CELL_IMG + GUTTER)
+        assert sheet.size == (exp_w, exp_h)
+        assert all(abs(a - b) <= 6 for a, b in zip(sheet.getpixel((2, 2)), BG_COLOR))
+        # White top header bar pixel inside cell 1
+        hp = sheet.getpixel((GUTTER + 5, GUTTER + 5))
+        assert min(hp) > 235
+        # Small 90x90 thumb is centered without upscaling: margin at GUTTER+5 should stay grey
+        mp = sheet.getpixel((GUTTER + 5, GUTTER + HEADER_H + 5))
+        assert all(abs(a - b) <= 10 for a, b in zip(mp, BG_COLOR))
+
+    prompt = build_media_art_prompt(
+        title="Nocturne Echoes",
+        artists=["Synthetic Quartet"],
+        discs=[{"label": "Disc 1: Vinyl (Sides A/B)"}],
+        tiles_meta=meta[:3],
+        num_sheets=1,
+    )
+    for cat in (
+        "round_vinyl_disc",
+        "round_label_closeup",
+        "picture_disc",
+        "optical_disc",
+        "cassette_shell",
+        "outer_back_cover",
+        "inner_sleeve_or_insert",
+        "sticker_or_obi",
+        "other",
+    ):
+        assert cat in prompt
+    assert "Do NOT assume tile #1 is the back cover" in prompt
+
+
+def test_validate_llm_assignments_guards():
+    from app.services.media_art_llm import validate_llm_assignments
+
+    discs = [
+        {"disc": 1, "medium": "vinyl", "sides": ["A", "B"], "is_picture_disc": False},
+        {"disc": 2, "medium": "vinyl", "sides": ["C", "D"], "is_picture_disc": True},
+    ]
+    tiles_meta = [
+        {"tile": 1, "aspect": 1.0},  # back cover
+        {"tile": 2, "aspect": 1.0},  # sleeve trap
+        {"tile": 3, "aspect": 1.0},  # real round vinyl
+        {"tile": 4, "aspect": 1.0},  # real round vinyl on picture disc format
+        {"tile": 5, "aspect": 1.9},  # wide aspect fail for round vinyl
+        {"tile": 6, "aspect": 0.75},  # tall closeup ok (0.68..1.45)
+        {"tile": 7, "aspect": 1.8},  # wide back cover fail
+    ]
+    parsed = {
+        "tiles": [
+            {"tile": 1, "category": "outer_back_cover"},
+            {"tile": 2, "category": "inner_sleeve_or_insert"},
+            {"tile": 3, "category": "round_vinyl_disc"},
+            {"tile": 4, "category": "round_vinyl_disc"},
+            {"tile": 5, "category": "round_vinyl_disc"},
+            {"tile": 6, "category": "round_label_closeup"},
+            {"tile": 7, "category": "outer_back_cover"},
+        ],
+        "assignments": {
+            "discs": [
+                {"disc": 1, "front": 3, "back": {"tile": None, "kind": None}},
+                {"disc": 2, "front": 4, "back": 3},  # dup of d1.front
+                {"disc": 3, "front": 6, "back": None},  # disc out of range
+            ],
+            "back_cover": 1,
+        },
+    }
+    res = validate_llm_assignments(parsed, kind="vinyl", discs=discs, tiles_meta=tiles_meta)
+    assert res["back_cover"] == 1
+    assert res["discs"][0] == {
+        "disc": 1,
+        "front": {"tile": 3, "kind": "round_vinyl_disc"},
+        "back": None,
+    }
+    assert res["discs"][1] == {
+        "disc": 2,
+        "front": {"tile": 4, "kind": "picture_disc"},
+        "back": None,
+    }
+    assert any(d["reason"].startswith("duplicate_of_") for d in res["dropped"])
+    assert any(d["reason"] == "disc_out_of_range" for d in res["dropped"])
+    assert any(o["to"] == "picture_disc" for o in res["overridden"])
+
+    # Reject sleeve trap & bad aspect gates & bad back_cover
+    parsed2 = {
+        "tiles": parsed["tiles"],
+        "assignments": {
+            "discs": [
+                {"disc": 1, "front": 2, "back": 5},
+                {"disc": 2, "front": 6, "back": None},
+            ],
+            "back_cover": 7,
+        },
+    }
+    res2 = validate_llm_assignments(parsed2, kind="vinyl", discs=discs, tiles_meta=tiles_meta)
+    assert res2["discs"][0]["front"] is None and res2["discs"][0]["back"] is None
+    assert res2["discs"][1]["front"] == {"tile": 6, "kind": "round_label_closeup"}
+    assert res2["back_cover"] is None
+
+    # Optical normalizes round_vinyl_disc -> optical_disc; cassette enforces 1.20..1.95
+    opt_res = validate_llm_assignments(
+        {
+            "tiles": [{"tile": 1, "category": "round_vinyl_disc"}],
+            "assignments": {"discs": [{"disc": 1, "front": 1, "back": None}], "back_cover": None},
+        },
+        kind="optical",
+        discs=[{"disc": 1, "medium": "optical", "sides": ["face"], "is_picture_disc": False}],
+        tiles_meta=[{"tile": 1, "aspect": 1.0}],
+    )
+    assert opt_res["discs"][0]["front"] == {"tile": 1, "kind": "optical_disc"}
+
+    cass_res = validate_llm_assignments(
+        {
+            "tiles": [
+                {"tile": 1, "category": "cassette_shell"},
+                {"tile": 2, "category": "cassette_shell"},
+            ],
+            "assignments": {
+                "discs": [{"disc": 1, "front": 1, "back": 2}],
+                "back_cover": None,
+            },
+        },
+        kind="cassette",
+        discs=[{"disc": 1, "medium": "cassette", "sides": ["A", "B"], "is_picture_disc": False}],
+        tiles_meta=[{"tile": 1, "aspect": 1.56}, {"tile": 2, "aspect": 0.95}],
+    )
+    assert cass_res["discs"][0]["front"] == {"tile": 1, "kind": "cassette_shell"}
+    assert cass_res["discs"][0]["back"] is None
+
+
+def test_crop_llm_media_image_all_four_polishes():
+    from app.services.media_art_llm import crop_llm_media_image_debug
+
+    # Polish 1: concentric decorative inner ring + outer paper label -> picks outermost strong ring
+    size = 400
+    c = size // 2
+    im = Image.new("RGB", (size, size), "#d8d5ce")
+    d = ImageDraw.Draw(im)
+    r_out = int(size * 0.47)
+    d.ellipse((c - r_out, c - r_out, c + r_out, c + r_out), fill="#121316")
+    r_lbl_outer = int(size * 0.19)  # ~0.40 * r_out
+    r_lbl_inner = int(size * 0.145)  # decorative inner ring inside label
+    d.ellipse((c - r_lbl_outer, c - r_lbl_outer, c + r_lbl_outer, c + r_lbl_outer), fill="#e8dcc4")
+    d.ellipse((c - r_lbl_inner, c - r_lbl_inner, c + r_lbl_inner, c + r_lbl_inner), fill="#8c2323")
+    _jpeg_bytes, box, method = crop_llm_media_image_debug(_jpeg(im), "round_vinyl_disc")
+    assert "->ir(" in method
+    cropped_half = (box[2] - box[0]) / 2.0
+    assert cropped_half >= size * 0.175
+
+    # Polish 2: off-center outer disc with flat interior -> fb175_outer centered on outer disc
+    im2 = Image.new("RGB", (size, size), "#e6e3dc")
+    d2 = ImageDraw.Draw(im2)
+    ocx, ocy, r_off = int(size * 0.56), int(size * 0.47), int(size * 0.41)
+    d2.ellipse((ocx - r_off, ocy - r_off, ocx + r_off, ocy + r_off), fill="#141518")
+    _jpeg_bytes2, box2, method2 = crop_llm_media_image_debug(_jpeg(im2), "round_vinyl_disc")
+    assert "fb175_outer(" in method2
+    box2_cx = (box2[0] + box2[2]) / 2.0
+    assert box2_cx > size * 0.53  # follows shifted outer disc center
+
+    # Polish 3: gradient-only inner label stays within +/-2px det drift of outer center
+    im3 = Image.new("RGB", (size, size), "#e6e3dc")
+    d3 = ImageDraw.Draw(im3)
+    d3.ellipse((c - r_out, c - r_out, c + r_out, c + r_out), fill="#141518")
+    # Paint a 135-deg bright crescent so ring coverage stays < 0.55 while mean gradient >= 28
+    r_hc = int(size * 0.17)
+    d3.pieslice((c - r_hc, c - r_hc, c + r_hc, c + r_hc), 0, 135, fill="#f2d7b6")
+    _jpeg_bytes3, box3, method3 = crop_llm_media_image_debug(_jpeg(im3), "round_vinyl_disc")
+    assert "->hc(" in method3
+    assert abs(((box3[0] + box3[2]) / 2.0) - c) <= size * 0.025
+
+    # Polish 4: dark picture disc with weak small inner circle falls through to fb_r48
+    im4 = Image.new("RGB", (size, size), "#16171b")
+    d4 = ImageDraw.Draw(im4)
+    # Draw subtle outer disc nearly matching background, plus a broken smaller ring at r=0.37*size
+    ro4 = int(size * 0.48)
+    d4.ellipse((c - ro4, c - ro4, c + ro4, c + ro4), fill="#191a1f")
+    r_small = int(size * 0.37)
+    d4.arc((c - r_small, c - r_small, c + r_small, c + r_small), 10, 205, fill="#b0b4be", width=6)
+    _jpeg_bytes4, box4, method4 = crop_llm_media_image_debug(_jpeg(im4), "picture_disc")
+    assert method4.startswith("fb_r48(")
+    assert (box4[2] - box4[0]) >= int(size * 0.94)
+
+
+def test_parse_source_key_and_sparse_slots_roundtrip(tmp_path: Path):
+    from app.services.media_art import media_art_files, media_art_urls, parse_source_key
+
+    h = "a" * 64
+    assert parse_source_key(f"4:{h}") == ("4", None, h)
+    assert parse_source_key(f"4:llm:google/gemini-3.5-flash-lite:{h}") == (
+        "4",
+        "google/gemini-3.5-flash-lite",
+        h,
+    )
+    assert parse_source_key(f"4:llm:qwen2.5vl:7b:{h}") == ("4", "qwen2.5vl:7b", h)
+    assert parse_source_key("0123456789abcdef") == (None, None, None)
+    assert parse_source_key("") == (None, None, None)
+
+    store = _store_with(tmp_path, {9001: "Vinyl"})
+    media_dir = tmp_path / "covers" / "media"
+    media_dir.mkdir(parents=True)
+    l2 = "rel_9001_label_2_0123abcd.jpg"
+    p0 = "rel_9001_face_0_0123abcd.jpg"
+    (media_dir / l2).write_bytes(_record(label=False))
+    (media_dir / p0).write_bytes(_record(label=False))
+    store.upsert_media_art(
+        9001,
+        source_key=f"4:llm:google/gemini-3.5-flash-lite:{h}",
+        art={"labels": ["", "", l2, ""], "discs": [p0, ""], "shells": ["", ""]},
+    )
+    row = store.get_media_art(9001)
+    files = media_art_files(9001, row, media_dir=media_dir)
+    assert files == {"labels": ["", "", l2, ""], "discs": [p0, ""], "shells": []}
+    urls = media_art_urls(9001, row, "/api/covers/9001/media-art/", media_dir=media_dir)
+    assert urls["labels"][0] == "" and urls["labels"][1] == "" and l2 in urls["labels"][2]
+    assert p0 in urls["discs"][0] and urls["discs"][1] == ""
+    assert urls["shells"] == []
+
+    # Showcase exporter skips "" entries cleanly while preserving sparse URL list
+    payload, covers = build_showcase_payload(store, covers_dir=tmp_path / "covers")
+    assert f"media/{l2}" in covers and f"media/{p0}" in covers
+    assert "media/" not in covers
+    assert payload["items"][0]["media_art"]["labels"][0] == ""
+    assert l2 in payload["items"][0]["media_art"]["labels"][2]
+
+
+async def test_media_art_llm_cache_protection_and_auto_fallback(tmp_path: Path):
+    from app.services.llm_client import LLMError
+    from app.services.media_art import parse_source_key
+
+    store = _store_with(tmp_path, {1: "Vinyl"})
+    gallery = _Gallery({1: [_photo("back"), _photo("side-a")]})
+    files = {"back": _cover(), "side-a": _record(label=True)}
+    llm = _FakeLLM(
+        [
+            # First call fails when fallback is ON -> graceful CV result preserved
+            LLMError("boom"),
+            # Second call succeeds on explicit ai_scan_release
+            {
+                "tiles": [
+                    {"tile": 1, "category": "outer_back_cover"},
+                    {"tile": 2, "category": "round_vinyl_disc"},
+                ],
+                "assignments": {
+                    "discs": [{"disc": 1, "front": 2, "back": None}],
+                    "back_cover": 1,
+                },
+            },
+        ]
+    )
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    media = tmp_path / "media"
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=media, llm_client=llm, http_client=client, sleep_fn=no_sleep
+        )
+        # Default fallback is OFF -> LLM is not called even though CV finds < 2 sides
+        assert store.get_settings()["media_art_ai_fallback"] is False
+        await service.refresh(store.get_release_by_id(1))
+        assert len(llm.calls) == 0
+
+        # Turn auto-fallback ON and force rescan -> LLMError is caught gracefully, CV key saved
+        store.update_settings({"media_art_ai_fallback": True})
+        with store.connect() as conn:
+            conn.execute("UPDATE media_art SET source_key = '3:old' WHERE release_id = 1")
+        await service.refresh(store.get_release_by_id(1))
+        assert len(llm.calls) == 1
+        assert store.get_media_art(1)["source_key"].startswith("4:")
+        assert ":llm:" not in store.get_media_art(1)["source_key"]
+
+        # Explicit AI scan succeeds and saves 4:llm:<model>:<hash>
+        res = await service.ai_scan_release(
+            store.get_release_by_id(1), model="google/gemini-3.5-flash-lite"
+        )
+        assert res["matched_sides"] == 1 and res["back_cover_found"] is True
+        assert res["model_used"] == "google/gemini-3.5-flash-lite"
+        assert res["media_art"]["labels"][0] != "" and res["media_art"]["labels"][1] == ""
+        row = store.get_media_art(1)
+        assert parse_source_key(row["source_key"])[1] == "google/gemini-3.5-flash-lite"
+
+        # Routine CV refresh preserves LLM row for the same gallery hash
+        calls_before = len(llm.calls)
+        assert await service.refresh(store.get_release_by_id(1)) is False
+        assert store.get_media_art(1)["source_key"] == row["source_key"]
+        assert len(llm.calls) == calls_before
+
+
+def test_media_art_ai_api_endpoints_and_settings_validation(tmp_path: Path):
+    from app.services.llm_client import LLMError
+
+    store = _store_with(tmp_path, {101: "Vinyl", 102: "File"})
+    # Make release 102 digital-only
+    with store.connect() as conn:
+        conn.execute(
+            "UPDATE releases SET formats_json = ? WHERE release_id = 102",
+            ('[{"name":"File","qty":"1","descriptions":["MP3"]}]',),
+        )
+    gallery = _Gallery({101: [_photo("p1"), _photo("p2")]})
+    files = {"p1": _cover(), "p2": _record(label=True)}
+    llm = _FakeLLM(
+        [
+            {
+                "tiles": [
+                    {"tile": 1, "category": "outer_back_cover"},
+                    {"tile": 2, "category": "round_vinyl_disc"},
+                ],
+                "assignments": {
+                    "discs": [{"disc": 1, "front": 2, "back": None}],
+                    "back_cover": 1,
+                },
+            },
+            LLMError("upstream down"),
+        ]
+    )
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="tok",
+        discogs_username="demo",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store, discogs_client=gallery, llm_client=llm)
+    app.state.media_art_service._http_client = httpx.AsyncClient(transport=_transport(files, []))
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    app.state.media_art_service._sleep = no_sleep
+    client = TestClient(app)
+
+    # Status + settings defaults & validation
+    st = client.get("/api/covers/media-art/status").json()
+    assert st["llm_configured"] is True
+    assert st["ai_fallback_enabled"] is False
+    assert st["ai_model"] == "google/gemini-3.5-flash-lite"
+    assert st["missing_or_incomplete"] == 1
+    assert client.get("/api/covers/media-art/status?model=bogus/model").status_code == 400
+
+    assert (
+        client.patch("/api/settings", json={"media_art_ai_model": "bad/model"}).status_code == 422
+    )
+    r_reset = client.patch("/api/settings", json={"media_art_ai_model": ""})
+    assert r_reset.status_code == 200
+    assert r_reset.json()["media_art_ai_model"] == "google/gemini-3.5-flash-lite"
+    r_budget = client.patch(
+        "/api/settings",
+        json={"media_art_ai_model": "google/gemini-2.5-flash-lite", "media_art_ai_fallback": True},
+    )
+    assert r_budget.status_code == 200
+    assert r_budget.json()["media_art_ai_fallback"] is True
+
+    # CSRF check on mutating route
+    csrf_resp = client.post(
+        "/api/covers/101/media-art/ai-scan",
+        json={"model": "google/gemini-3.5-flash-lite"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert csrf_resp.status_code == 403
+
+    # 404 / 400 validation
+    assert client.post("/api/covers/99999/media-art/ai-scan", json={}).status_code == 404
+    assert client.post("/api/covers/102/media-art/ai-scan", json={}).status_code == 400
+    assert (
+        client.post("/api/covers/101/media-art/ai-scan", json={"model": "bad/x"}).status_code == 400
+    )
+
+    # Successful scan with model override
+    ok = client.post(
+        "/api/covers/101/media-art/ai-scan", json={"model": "google/gemini-3.5-flash-lite"}
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["model_used"] == "google/gemini-3.5-flash-lite"
+    assert body["matched_sides"] == 1
+    assert body["back_cover_found"] is True
+    assert body["back_cover_automatic"] is True
+    cached_row = store.get_media_art(101)
+    cached_files = sorted(p.name for p in (tmp_path / "covers" / "media").iterdir())
+
+    # LLM failure returns 502 and leaves existing cache untouched
+    fail = client.post(
+        "/api/covers/101/media-art/ai-scan", json={"model": "google/gemini-2.5-flash-lite"}
+    )
+    assert fail.status_code == 502
+    assert store.get_media_art(101) == cached_row
+    assert sorted(p.name for p in (tmp_path / "covers" / "media").iterdir()) == cached_files
+
+    # Missing count is 0 for 3.5 Flash-Lite (already scanned by 3.5), 1 for 2.5 Flash-Lite
+    st_35 = client.get(
+        "/api/covers/media-art/status?model=google/gemini-3.5-flash-lite"
+    ).json()
+    st_25 = client.get(
+        "/api/covers/media-art/status?model=google/gemini-2.5-flash-lite"
+    ).json()
+    assert st_35["missing_or_incomplete"] == 0
+    assert st_25["missing_or_incomplete"] == 1
+
+    # Batch ai-assist when LLM unconfigured returns 400
+    unconf_app = create_app(
+        settings=settings, store=store, discogs_client=gallery, llm_client=_FakeLLM(api_key=None)
+    )
+    unconf_client = TestClient(unconf_app)
+    assert (
+        unconf_client.post("/api/covers/media-art/ai-assist", json={"scope": "missing"}).status_code
+        == 400
+    )
+    assert unconf_client.post("/api/covers/101/media-art/ai-scan", json={}).status_code == 400
+
+    # Batch ai-assist accepted (202) and cancel returns 200
+    assist_res = client.post(
+        "/api/covers/media-art/ai-assist",
+        json={"scope": "missing", "model": "google/gemini-3.5-flash-lite"},
+    )
+    assert assist_res.status_code == 202
+    assert assist_res.json()["ai_total"] == 0
+    assert client.post("/api/covers/media-art/ai-assist/cancel").status_code == 200

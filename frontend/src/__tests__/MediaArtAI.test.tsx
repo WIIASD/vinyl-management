@@ -1,0 +1,188 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/api";
+import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
+import type { MediaArtStatusResponse, ReleaseDetail } from "../types";
+
+const BASE_DETAIL: ReleaseDetail = {
+  instance_id: 1,
+  release_id: 500,
+  folder_id: 1,
+  date_added: "2026-10-01T00:00:00Z",
+  rating: 4,
+  title: "Nocturne Echoes",
+  artists: ["Synthetic Quartet"],
+  year: 2026,
+  genres: ["Electronic"],
+  styles: ["Ambient"],
+  labels: [{ name: "Paper Moon", catno: "PM-1" }],
+  formats: [{ name: "Vinyl", qty: "2", text: "Black", descriptions: ["LP"] }],
+  cover_image: "https://example.com/cover.jpg",
+  thumb: "https://example.com/cover.jpg",
+  master_id: null,
+  media_condition: null,
+  sleeve_condition: null,
+  notes_text: null,
+  lowest_price: null,
+  num_for_sale: null,
+  price_updated_at: null,
+  track_titles: ["Midnight Drift"],
+  purchase: null,
+  valuation: {
+    fallback_value: 0,
+    value_source: "raw",
+    traded_market_value: null,
+    last_known_price: null,
+    gain_usd: null,
+    gain_pct: null,
+  },
+  tracklist: [{ position: "A1", title: "Midnight Drift", duration: "4:12", type: "track" }],
+  identifiers: [],
+  community: { have: 10, want: 5, rating: 4.5 },
+  videos: [],
+  details_fetched_at: "2026-10-01T00:00:00Z",
+  synced_at: "2026-10-01T00:00:00Z",
+  price_history: [],
+  cover_palette: null,
+};
+
+const READY_STATUS: MediaArtStatusResponse = {
+  enabled: true,
+  llm_configured: true,
+  ai_fallback_enabled: false,
+  ai_model: "google/gemini-3.5-flash-lite",
+  available_models: [
+    {
+      id: "google/gemini-3.5-flash-lite",
+      label: "Gemini 3.5 Flash-Lite",
+      short_label: "3.5 Flash-Lite",
+      tier: "recommended",
+      hint: "Best accuracy (~$0.0016/release)",
+    },
+    {
+      id: "google/gemini-2.5-flash-lite",
+      label: "Gemini 2.5 Flash-Lite",
+      short_label: "2.5 Flash-Lite",
+      tier: "budget",
+      hint: "Lower cost (~$0.00025/release)",
+    },
+  ],
+  total_releases: 4,
+  with_art: 2,
+  ai_scanned: 1,
+  missing_or_incomplete: 2,
+  ai_running: false,
+  ai_current: 0,
+  ai_total: 0,
+  ai_updated: 0,
+  ai_skipped: 0,
+  ai_current_title: null,
+  ai_model_used: null,
+  ai_last_error: null,
+  ai_message: "",
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("ReleaseDetailPage AI photo scan split control", () => {
+  it("runs per-release AI Scan with selected model and updates detail state", async () => {
+    vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    const scanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+      release_id: 500,
+      media_art: {
+        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg", "", "", ""],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+      back_cover_image: "https://i.discogs.com/back.jpg",
+      back_cover_automatic: true,
+      model_used: "google/gemini-2.5-flash-lite",
+      matched_sides: 1,
+      back_cover_found: true,
+    });
+    const onChanged = vi.fn();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    const control = await screen.findByTestId("stage-ai-scan-control");
+    expect(control).toBeInTheDocument();
+
+    const modelSelect = screen.getByLabelText("AI scan model");
+    expect(modelSelect).toHaveValue("google/gemini-3.5-flash-lite");
+    await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
+
+    await userEvent.click(screen.getByRole("button", { name: "AI Scan" }));
+    await waitFor(() =>
+      expect(scanSpy).toHaveBeenCalledWith(500, "google/gemini-2.5-flash-lite"),
+    );
+    expect(
+      await screen.findByText(/AI scan found 1 side \+ back cover \(2\.5 Flash-Lite\)/i),
+    ).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides AI Scan control when LLM is unconfigured or release is digital-only", async () => {
+    vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({ ...READY_STATUS, llm_configured: false });
+
+    const { unmount } = render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
+    expect(screen.queryByTestId("stage-ai-scan-control")).not.toBeInTheDocument();
+    unmount();
+
+    vi.spyOn(api, "getRelease").mockResolvedValue({
+      ...BASE_DETAIL,
+      formats: [{ name: "File", qty: "1", text: "", descriptions: ["MP3"] }],
+    });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
+    expect(screen.queryByTestId("stage-ai-scan-control")).not.toBeInTheDocument();
+  });
+});

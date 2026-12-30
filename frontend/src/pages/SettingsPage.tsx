@@ -18,6 +18,7 @@ import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
   AppSettings,
   JobType,
+  MediaArtStatusResponse,
   PreviewStatusResponse,
   PriceRefreshMode,
   SettingsSubTab,
@@ -51,6 +52,8 @@ function normalizeSettings(s: AppSettings): AppSettings {
     archive_title: s.archive_title ?? "",
     show_non_vinyl: s.show_non_vinyl ?? false,
     media_art_enabled: s.media_art_enabled ?? true,
+    media_art_ai_fallback: s.media_art_ai_fallback ?? false,
+    media_art_ai_model: s.media_art_ai_model ?? "google/gemini-3.5-flash-lite",
     wantlist_restock_only_alerts: s.wantlist_restock_only_alerts ?? true,
     wantlist_grail_tracked_low_alerts: s.wantlist_grail_tracked_low_alerts ?? true,
     telegram_enabled: s.telegram_enabled ?? true,
@@ -122,6 +125,9 @@ export function SettingsPage({
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
+  const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
+  const [startingMediaArtAi, setStartingMediaArtAi] = useState(false);
+  const [mediaArtAiError, setMediaArtAiError] = useState<string | null>(null);
   const [showAllRuns, setShowAllRuns] = useState(false);
   const previewNoticeTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -251,6 +257,109 @@ export function SettingsPage({
     };
   }, [previewStatus?.progress.running, showPreviewNotice]);
 
+  const selectedMediaArtModel = form?.media_art_ai_model ?? "google/gemini-3.5-flash-lite";
+  const mediaArtModelRef = useRef(selectedMediaArtModel);
+  mediaArtModelRef.current = selectedMediaArtModel;
+
+  const refreshMediaArtStatus = useCallback((model?: string) => {
+    const fn = api.getMediaArtStatus;
+    if (typeof fn !== "function") return;
+    Promise.resolve(fn(model))
+      .then((res) => {
+        if (res) setMediaArtStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const fn = api.getMediaArtStatus;
+    if (typeof fn !== "function") return undefined;
+    Promise.resolve(fn(selectedMediaArtModel))
+      .then((res) => {
+        if (active && res) setMediaArtStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedMediaArtModel]);
+
+  useEffect(() => {
+    if (!mediaArtStatus?.ai_running) return;
+    let active = true;
+    let inFlight = false;
+    let timer = 0;
+    const poll = () => {
+      if (!active || inFlight || document.hidden) return;
+      const fn = api.getMediaArtStatus;
+      if (typeof fn !== "function") return;
+      inFlight = true;
+      Promise.resolve(fn(mediaArtModelRef.current))
+        .then((res) => {
+          if (!active || !res) return;
+          setMediaArtStatus(res);
+          if (!res.ai_running) {
+            active = false;
+            window.clearInterval(timer);
+            showToast(res.ai_message || "AI photo scan finished");
+          }
+        })
+        .catch(() => {
+          // Keep polling silently
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    timer = window.setInterval(poll, 2000);
+    const onVisibility = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [mediaArtStatus?.ai_running, showToast]);
+
+  const handleStartMediaArtAi = async (scope: "missing" | "all") => {
+    setStartingMediaArtAi(true);
+    setMediaArtAiError(null);
+    try {
+      const next = await api.startMediaArtAiAssist({
+        scope,
+        model: selectedMediaArtModel,
+      });
+      setMediaArtStatus(next);
+      if (next.ai_running) {
+        showToast(`AI photo scan started (${next.ai_total})`);
+      } else if (next.ai_message) {
+        showToast(next.ai_message);
+      }
+    } catch (err) {
+      setMediaArtAiError(err instanceof Error ? err.message : "Failed to start AI photo scan");
+    } finally {
+      setStartingMediaArtAi(false);
+    }
+  };
+
+  const handleCancelMediaArtAi = async () => {
+    setMediaArtAiError(null);
+    try {
+      const next = await api.cancelMediaArtAiAssist();
+      setMediaArtStatus(next);
+      refreshMediaArtStatus(selectedMediaArtModel);
+    } catch (err) {
+      setMediaArtAiError(err instanceof Error ? err.message : "Failed to cancel AI photo scan");
+    }
+  };
+
   const handleScanPreviews = async (force = false) => {
     setStartingPreviewScan(true);
     setError(null);
@@ -296,7 +405,10 @@ export function SettingsPage({
     const general =
       (form.archive_title ?? "") !== (savedForm.archive_title ?? "") ||
       Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl) ||
-      (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true);
+      (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true) ||
+      (form.media_art_ai_fallback ?? false) !== (savedForm.media_art_ai_fallback ?? false) ||
+      (form.media_art_ai_model ?? "google/gemini-3.5-flash-lite") !==
+        (savedForm.media_art_ai_model ?? "google/gemini-3.5-flash-lite");
     const sync =
       form.scheduler_enabled !== savedForm.scheduler_enabled ||
       form.daily_sync_hour !== savedForm.daily_sync_hour ||
@@ -711,6 +823,174 @@ export function SettingsPage({
                       labels, discs, and cassettes everywhere. A single release can also be
                       switched back from its detail page.
                     </p>
+
+                    <div
+                      data-testid="media-art-ai-panel"
+                      className="mt-4 rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Sparkles className="h-3.5 w-3.5 text-accent" />
+                          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink">
+                            AI Photo Assist (Optional)
+                          </span>
+                        </div>
+                        {mediaArtStatus?.llm_configured ? (
+                          <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
+                            Ready
+                          </span>
+                        ) : (
+                          <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-muted">
+                            Key Required
+                          </span>
+                        )}
+                      </div>
+
+                      {!mediaArtStatus?.llm_configured ? (
+                        <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                          Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
+                          to unlock optional vision-assisted disc, label, and back-cover detection
+                          for tricky Discogs galleries.
+                        </p>
+                      ) : (
+                        <div className="mt-3 space-y-3">
+                          <label className="block">
+                            <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                              Vision Model
+                            </span>
+                            <select
+                              aria-label="AI Photo Assist Model"
+                              value={selectedMediaArtModel}
+                              onChange={(e) => {
+                                const nextModel = e.target.value;
+                                setForm({ ...form, media_art_ai_model: nextModel });
+                              }}
+                              className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+                            >
+                              {mediaArtStatus.available_models.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label} — {opt.hint}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <div>
+                            <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                              <input
+                                type="checkbox"
+                                checked={form.media_art_ai_fallback ?? false}
+                                onChange={(e) =>
+                                  setForm({ ...form, media_art_ai_fallback: e.target.checked })
+                                }
+                                className="accent-[#d6a054]"
+                              />
+                              Auto-run AI fallback when keyless scan is incomplete
+                            </label>
+                            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                              Off by default. When enabled, new or updated galleries that come back
+                              incomplete retry with{" "}
+                              <span className="text-ink/90">
+                                {mediaArtStatus.available_models.find(
+                                  (m) => m.id === selectedMediaArtModel,
+                                )?.label ?? selectedMediaArtModel}
+                              </span>
+                              .
+                            </p>
+                          </div>
+
+                          <div className="border-t border-ink/[0.08] pt-3">
+                            <p className="font-mono text-[11px] text-muted tabular-nums">
+                              <span className="text-ink">{mediaArtStatus.with_art}</span> /{" "}
+                              {mediaArtStatus.total_releases} with photos ·{" "}
+                              <span className="text-accent">
+                                {mediaArtStatus.missing_or_incomplete}
+                              </span>{" "}
+                              missing or incomplete
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={
+                                  startingMediaArtAi ||
+                                  mediaArtStatus.ai_running ||
+                                  !syncStatus?.discogs_configured ||
+                                  mediaArtStatus.missing_or_incomplete === 0
+                                }
+                                onClick={() => void handleStartMediaArtAi("missing")}
+                                className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                AI Scan Missing ({mediaArtStatus.missing_or_incomplete})
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  startingMediaArtAi ||
+                                  mediaArtStatus.ai_running ||
+                                  !syncStatus?.discogs_configured ||
+                                  mediaArtStatus.total_releases === 0
+                                }
+                                onClick={() => void handleStartMediaArtAi("all")}
+                                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                Rescan All with AI
+                              </button>
+                              {mediaArtStatus.ai_running && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCancelMediaArtAi()}
+                                  className="inline-flex items-center gap-1 rounded-[2px] border border-loss/40 px-2.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-loss transition hover:bg-loss/10"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
+
+                            {mediaArtStatus.ai_running && (
+                              <div className="mt-3">
+                                <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-ink">
+                                  <span className="truncate">
+                                    {mediaArtStatus.ai_current_title || "Scanning releases..."}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-accent tabular-nums">
+                                    {mediaArtStatus.ai_current}/{mediaArtStatus.ai_total}
+                                  </span>
+                                </div>
+                                <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
+                                  <div
+                                    className="h-full bg-accent transition-all duration-300"
+                                    style={{
+                                      width: `${
+                                        mediaArtStatus.ai_total > 0
+                                          ? Math.round(
+                                              (mediaArtStatus.ai_current /
+                                                mediaArtStatus.ai_total) *
+                                                100,
+                                            )
+                                          : 0
+                                      }%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {mediaArtStatus.ai_message && !mediaArtStatus.ai_running && (
+                              <p className="mt-2 font-mono text-[10.5px] text-muted">
+                                {mediaArtStatus.ai_message}
+                              </p>
+                            )}
+                            {(mediaArtAiError || mediaArtStatus.ai_last_error) && (
+                              <p className="mt-1 text-[11px] text-loss">
+                                {mediaArtAiError || mediaArtStatus.ai_last_error}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1766,7 +2046,7 @@ export function SettingsPage({
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted">
                   {triageStatus?.llm_configured
-                    ? "OCR, tagging & preview assist"
+                    ? "OCR, tagging, preview & photo assist"
                     : "Optional via LLM_API_KEY"}
                 </p>
               </div>
@@ -1922,6 +2202,10 @@ export function SettingsPage({
                     <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
                     <span>Zero-API static showcase export</span>
                   </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                    <span>Keyless Discogs photo scanning (labels, discs, shells &amp; back covers)</span>
+                  </li>
                 </ul>
               </div>
               <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3.5">
@@ -1940,6 +2224,10 @@ export function SettingsPage({
                   <li className="flex items-start gap-2">
                     <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
                     <span>AI Preview Fallback</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                    <span>AI Discogs Photo Assist (Labels, Discs &amp; Back Covers)</span>
                   </li>
                 </ul>
                 <p className="mt-3 border-t border-ink/[0.08] pt-2.5 font-mono text-[10px] leading-relaxed text-dim">

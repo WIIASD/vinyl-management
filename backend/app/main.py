@@ -91,6 +91,7 @@ def create_app(
         resolved_store,
         resolved_client,
         media_dir=resolved_settings.data_dir / "covers" / "media",
+        llm_client=resolved_llm,
         user_agent=resolved_settings.discogs_user_agent,
         on_art_changed=resolved_showcase.schedule_export,
     )

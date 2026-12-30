@@ -34,6 +34,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "wantlist_alert_cooldown_hours": 24,
     "show_non_vinyl": False,
     "media_art_enabled": True,
+    "media_art_ai_fallback": False,
+    "media_art_ai_model": "google/gemini-3.5-flash-lite",
     "telegram_enabled": True,
     "telegram_chat_id": "",
     "telegram_thread_id": None,

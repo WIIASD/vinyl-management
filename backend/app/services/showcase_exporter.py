@@ -630,7 +630,8 @@ def build_showcase_payload(
         media_art = media_art_urls(rid, media_row, "./covers/media/", media_dir=media_dir)
         for names in (media_art_files(rid, media_row, media_dir=media_dir) or {}).values():
             for name in names:
-                covers_to_sync[f"media/{name}"] = media_dir / name
+                if name:
+                    covers_to_sync[f"media/{name}"] = media_dir / name
 
         # Strict allowlist: purchase_date (YYYY-MM-DD) is included strictly for chronological
         # sort; financial, pricing, retailer, rating, date_added, condition, note, receipt,

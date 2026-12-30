@@ -71,6 +71,46 @@ export interface MediaArtStateResponse {
   media_art_hidden: boolean;
 }
 
+export interface MediaArtAIModelOption {
+  id: string;
+  label: string;
+  short_label: string;
+  tier: string;
+  hint: string;
+}
+
+export interface MediaArtStatusResponse {
+  enabled: boolean;
+  llm_configured: boolean;
+  ai_fallback_enabled: boolean;
+  ai_model: string;
+  available_models: MediaArtAIModelOption[];
+  total_releases: number;
+  with_art: number;
+  ai_scanned: number;
+  missing_or_incomplete: number;
+  ai_running: boolean;
+  ai_current: number;
+  ai_total: number;
+  ai_updated: number;
+  ai_skipped: number;
+  ai_current_title: string | null;
+  ai_model_used: string | null;
+  ai_last_error: string | null;
+  ai_message: string;
+}
+
+export interface MediaArtAIScanResponse {
+  release_id: number;
+  media_art: MediaArt | null;
+  media_art_hidden: boolean;
+  back_cover_image: string | null;
+  back_cover_automatic: boolean;
+  model_used: string;
+  matched_sides: number;
+  back_cover_found: boolean;
+}
+
 export interface PressingOverrideResponse {
   release_id: number;
   override: PressingOverrideRecord | null;
@@ -823,6 +863,8 @@ export interface AppSettings {
   wantlist_alert_cooldown_hours: number;
   show_non_vinyl?: boolean;
   media_art_enabled?: boolean;
+  media_art_ai_fallback?: boolean;
+  media_art_ai_model?: string;
   telegram_enabled?: boolean;
   telegram_chat_id?: string;
   telegram_thread_id?: number | null;

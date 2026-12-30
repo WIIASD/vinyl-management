@@ -14,9 +14,13 @@ from app.models import (
     CoverPaletteResponse,
     CoverUploadInput,
     GatefoldResponse,
+    MediaArtAIAssistRequest,
+    MediaArtAIScanRequest,
+    MediaArtAIScanResponse,
     MediaArtInfo,
     MediaArtStateInput,
     MediaArtStateResponse,
+    MediaArtStatusResponse,
     SleevePhotoInput,
     discogs_image_url,
 )
@@ -28,9 +32,90 @@ from app.services.cover_service import (
     effective_cover_url,
 )
 from app.services.discogs_client import DiscogsError
-from app.services.media_art import release_media_art_state
+from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.media_art import MediaArtFetchError, release_media_art_state
 
 router = APIRouter(prefix="/covers", tags=["covers"])
+
+
+@router.get("/media-art/status", response_model=MediaArtStatusResponse)
+async def get_media_art_status(
+    request: Request,
+    model: str | None = Query(default=None, max_length=200),
+) -> MediaArtStatusResponse:
+    try:
+        status = request.app.state.media_art_service.get_status(model=model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MediaArtStatusResponse(**status)
+
+
+@router.post("/media-art/ai-assist", response_model=MediaArtStatusResponse, status_code=202)
+async def start_media_art_ai_assist(
+    payload: MediaArtAIAssistRequest,
+    request: Request,
+) -> MediaArtStatusResponse:
+    service = request.app.state.media_art_service
+    if not service.llm_configured:
+        raise HTTPException(
+            status_code=400,
+            detail="LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY.",
+        )
+    if not request.app.state.discogs_client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs is not configured")
+    try:
+        started = service.start_ai_assist(scope=payload.scope, model=payload.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not started:
+        raise HTTPException(status_code=409, detail="An AI photo scan is already running")
+    return MediaArtStatusResponse(**service.get_status(model=payload.model))
+
+
+@router.post("/media-art/ai-assist/cancel", response_model=MediaArtStatusResponse)
+async def cancel_media_art_ai_assist(request: Request) -> MediaArtStatusResponse:
+    service = request.app.state.media_art_service
+    service.cancel_ai_assist()
+    return MediaArtStatusResponse(**service.get_status())
+
+
+@router.post("/{release_id}/media-art/ai-scan", response_model=MediaArtAIScanResponse)
+async def ai_scan_release_media_art(
+    release_id: int,
+    payload: MediaArtAIScanRequest,
+    request: Request,
+) -> MediaArtAIScanResponse:
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    if not service.llm_configured:
+        raise HTTPException(
+            status_code=400,
+            detail="LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY.",
+        )
+    if not request.app.state.discogs_client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs is not configured")
+    try:
+        result = await service.ai_scan_release(rel, model=payload.model)
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LLMError, DiscogsError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtAIScanResponse(
+        release_id=result["release_id"],
+        media_art=MediaArtInfo(**result["media_art"]) if result["media_art"] else None,
+        media_art_hidden=result["media_art_hidden"],
+        back_cover_image=result["back_cover_image"],
+        back_cover_automatic=result["back_cover_automatic"],
+        model_used=result["model_used"],
+        matched_sides=result["matched_sides"],
+        back_cover_found=result["back_cover_found"],
+    )
 
 
 @router.get("/{release_id}/release-images")

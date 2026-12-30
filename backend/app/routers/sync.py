@@ -17,6 +17,10 @@ from app.models import (
     SyncTriggerRequest,
 )
 from app.services.importer import export_backup_json, export_purchases_csv
+from app.services.media_art_llm import (
+    MEDIA_ART_AI_DEFAULT_MODEL,
+    available_media_art_ai_models,
+)
 
 router = APIRouter(tags=["sync"])
 
@@ -109,6 +113,20 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
                 detail="discord_thread_id must be a numeric Discord thread ID",
             )
         updates["discord_thread_id"] = raw_discord_thread_id
+    if "media_art_ai_model" in updates:
+        raw_model = str(updates["media_art_ai_model"] or "").strip()
+        if not raw_model:
+            updates["media_art_ai_model"] = MEDIA_ART_AI_DEFAULT_MODEL
+        else:
+            allowed_models = {
+                m["id"] for m in available_media_art_ai_models(request.app.state.settings.llm_model)
+            }
+            if raw_model not in allowed_models:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unsupported media_art_ai_model: {raw_model}",
+                )
+            updates["media_art_ai_model"] = raw_model
     store.update_settings(updates)
     after_title = resolve_archive_title(store, env_default)
     after_settings = store.get_settings()

@@ -1,0 +1,949 @@
+"""Opt-in Vision LLM helpers for classifying and cropping Discogs gallery photos.
+
+Builds 4x3 mid-grey contact sheets with numbered white headers, constructs the v2
+classify-each-tile-first prompt, enforces category/aspect/uniqueness guards, and crops
+full-resolution photos using the polished v2 circle/label detectors.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import re
+from collections.abc import Sequence
+from typing import Any
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from app.services.media import is_vinyl_format, other_medium
+
+MEDIA_ART_AI_DEFAULT_MODEL = "google/gemini-3.5-flash-lite"
+MEDIA_ART_AI_BUDGET_MODEL = "google/gemini-2.5-flash-lite"
+
+MEDIA_ART_AI_MODEL_PRESETS: tuple[dict[str, str], ...] = (
+    {
+        "id": MEDIA_ART_AI_DEFAULT_MODEL,
+        "label": "Gemini 3.5 Flash-Lite",
+        "short_label": "3.5 Flash-Lite",
+        "tier": "recommended",
+        "hint": "Best accuracy (~$0.0016/release)",
+    },
+    {
+        "id": MEDIA_ART_AI_BUDGET_MODEL,
+        "label": "Gemini 2.5 Flash-Lite",
+        "short_label": "2.5 Flash-Lite",
+        "tier": "budget",
+        "hint": "Lower cost (~$0.00025/release)",
+    },
+)
+
+ALL_CATEGORIES = (
+    "round_vinyl_disc",
+    "round_label_closeup",
+    "picture_disc",
+    "optical_disc",
+    "cassette_shell",
+    "outer_back_cover",
+    "inner_sleeve_or_insert",
+    "sticker_or_obi",
+    "other",
+)
+VINYL_MEDIA_CATEGORIES = frozenset({"round_vinyl_disc", "round_label_closeup", "picture_disc"})
+OPTICAL_COMPATIBLE_CATEGORIES = frozenset(
+    {"optical_disc", "round_vinyl_disc", "round_label_closeup", "picture_disc"}
+)
+CASSETTE_MEDIA_CATEGORIES = frozenset({"cassette_shell"})
+
+GRID_COLS = 4
+GRID_ROWS = 3
+TILES_PER_SHEET = GRID_COLS * GRID_ROWS
+MAX_TILES = 24
+CELL_IMG = 150
+HEADER_H = 22
+GUTTER = 12
+BG_COLOR = (107, 114, 128)  # #6b7280
+BORDER_COLOR = (31, 41, 55)  # #1f2937
+SAVED_MAX_PX = 640
+FONT_MONO_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+MAX_DISCS = 64
+
+_DISCOGS_DIM_RE = re.compile(r"/h:(\d+)/w:(\d+)/")
+_OPTICAL_MEDIA = frozenset({"CD", "SACD", "DVD", "Blu-ray", "MiniDisc"})
+
+_ANGLES = 64
+_COS = [math.cos(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
+_SIN = [math.sin(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
+
+
+def available_media_art_ai_models(server_default_model: str | None) -> list[dict[str, str]]:
+    """Return selectable model presets plus any distinct configured LLM_MODEL."""
+    models = [dict(preset) for preset in MEDIA_ART_AI_MODEL_PRESETS]
+    preset_ids = {m["id"] for m in models}
+    cleaned = (server_default_model or "").strip()
+    if cleaned and cleaned not in preset_ids:
+        models.append(
+            {
+                "id": cleaned,
+                "label": f"Server default ({cleaned})",
+                "short_label": "Server default",
+                "tier": "custom",
+                "hint": "Configured via LLM_MODEL",
+            }
+        )
+    return models
+
+
+def resolve_media_art_ai_model(
+    requested: str | None,
+    *,
+    saved_model: str | None,
+    server_default_model: str | None,
+) -> str:
+    """Resolve and validate the target Vision LLM model identifier."""
+    allowed = {m["id"] for m in available_media_art_ai_models(server_default_model)}
+    if requested is not None:
+        cleaned_req = requested.strip()
+        if cleaned_req:
+            if cleaned_req not in allowed:
+                raise ValueError(f"Unsupported AI photo assist model: {cleaned_req}")
+            return cleaned_req
+    cleaned_saved = (saved_model or "").strip()
+    if cleaned_saved and cleaned_saved in allowed:
+        return cleaned_saved
+    return MEDIA_ART_AI_DEFAULT_MODEL
+
+
+def side_letter(idx: int) -> str:
+    """Bijective base-26 side label: 0->A, 25->Z, 26->AA, 27->AB, ..."""
+    out = ""
+    n = max(0, idx)
+    while True:
+        out = chr(ord("A") + (n % 26)) + out
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return out
+
+
+def _format_qty(fmt: dict[str, Any]) -> int:
+    try:
+        return max(1, int(str(fmt.get("qty") or 1).strip()))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _format_desc(fmt: dict[str, Any]) -> str:
+    parts: list[str] = []
+    text = str(fmt.get("text") or "").strip()
+    if text:
+        parts.append(text)
+    for item in fmt.get("descriptions") or []:
+        cleaned = str(item or "").strip()
+        if cleaned:
+            parts.append(cleaned)
+    return ", ".join(parts)
+
+
+def describe_release_discs(
+    formats: list[dict[str, Any]] | None,
+    kind: str,
+) -> list[dict[str, Any]]:
+    """Enumerate expected physical discs (up to 64) for the prompt and validator."""
+    valid = [fmt for fmt in (formats or []) if isinstance(fmt, dict)]
+    discs: list[dict[str, Any]] = []
+    side_idx = 0
+    disc_num = 1
+
+    for fmt in valid:
+        if len(discs) >= MAX_DISCS:
+            break
+        name = str(fmt.get("name") or "").strip()
+        desc = _format_desc(fmt)
+        qty = _format_qty(fmt)
+
+        if kind == "vinyl":
+            if not is_vinyl_format(fmt):
+                continue
+            is_pic = "picture disc" in desc.lower()
+            for _ in range(qty):
+                if len(discs) >= MAX_DISCS:
+                    break
+                s1, s2 = side_letter(side_idx), side_letter(side_idx + 1)
+                side_idx += 2
+                label = (
+                    f"Disc {disc_num}: Vinyl ({desc}) (Sides {s1}/{s2})"
+                    if desc
+                    else f"Disc {disc_num}: Vinyl (Sides {s1}/{s2})"
+                )
+                discs.append(
+                    {
+                        "disc": disc_num,
+                        "medium": "vinyl",
+                        "sides": [s1, s2],
+                        "label": label,
+                        "desc": desc,
+                        "is_picture_disc": is_pic,
+                    }
+                )
+                disc_num += 1
+        elif kind == "optical":
+            medium = other_medium(fmt)
+            if medium is None or medium[0] not in _OPTICAL_MEDIA:
+                continue
+            med_name = name or medium[0]
+            for _ in range(qty):
+                if len(discs) >= MAX_DISCS:
+                    break
+                label = (
+                    f"Disc {disc_num}: {med_name} ({desc}) (single printed face)"
+                    if desc
+                    else f"Disc {disc_num}: {med_name} (single printed face)"
+                )
+                discs.append(
+                    {
+                        "disc": disc_num,
+                        "medium": "optical",
+                        "sides": ["face"],
+                        "label": label,
+                        "desc": desc,
+                        "is_picture_disc": False,
+                    }
+                )
+                disc_num += 1
+        elif kind == "cassette":
+            medium = other_medium(fmt)
+            if medium is None or medium[0] != "Cassette":
+                continue
+            for _ in range(qty):
+                if len(discs) >= MAX_DISCS:
+                    break
+                s1, s2 = side_letter(side_idx), side_letter(side_idx + 1)
+                side_idx += 2
+                label = (
+                    f"Disc {disc_num}: Cassette ({desc}) (Sides {s1}/{s2} shell)"
+                    if desc
+                    else f"Disc {disc_num}: Cassette (Sides {s1}/{s2} shell)"
+                )
+                discs.append(
+                    {
+                        "disc": disc_num,
+                        "medium": "cassette",
+                        "sides": [s1, s2],
+                        "label": label,
+                        "desc": desc,
+                        "is_picture_disc": False,
+                    }
+                )
+                disc_num += 1
+
+    return discs
+
+
+def _load_header_font(size: int = 15) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    try:
+        return ImageFont.truetype(FONT_MONO_BOLD, size)
+    except OSError:
+        return ImageFont.load_default(size=size)
+
+
+def _parse_url_aspect(url: str) -> float | None:
+    match = _DISCOGS_DIM_RE.search(url or "")
+    if not match:
+        return None
+    h, w = int(match.group(1)), int(match.group(2))
+    if h > 0 and w > 0:
+        return w / h
+    return None
+
+
+def _aspect_label(ar: float) -> str:
+    if ar >= 2.0:
+        return f"{ar:.2f} very wide"
+    if ar > 1.18:
+        return f"{ar:.2f} wide"
+    if ar <= 0.5:
+        return f"{ar:.2f} very tall"
+    if ar < 0.85:
+        return f"{ar:.2f} tall"
+    return f"{ar:.2f} square"
+
+
+def _photo_attr(photo: Any, key: str, default: Any = None) -> Any:
+    if isinstance(photo, dict):
+        return photo.get(key, default)
+    return getattr(photo, key, default)
+
+
+def build_contact_sheets(
+    photos: Sequence[Any],
+    thumb_bytes_list: Sequence[bytes],
+) -> tuple[list[bytes], list[dict[str, Any]]]:
+    """Pack up to 24 thumbnails into 4x3 mid-grey contact sheets with white numbered headers."""
+    count = min(len(photos), len(thumb_bytes_list), MAX_TILES)
+    if count == 0:
+        return [], []
+
+    font_num = _load_header_font(15)
+    tiles_meta: list[dict[str, Any]] = []
+    sheets_jpeg: list[bytes] = []
+
+    for i in range(count):
+        photo = photos[i]
+        raw = thumb_bytes_list[i]
+        with Image.open(io.BytesIO(raw)) as im:
+            tw, th = im.size
+        meta_ar = _photo_attr(photo, "aspect")
+        url = str(_photo_attr(photo, "url", "") or "")
+        thumb_url = str(_photo_attr(photo, "thumbnail", "") or "")
+        if isinstance(meta_ar, (int, float)) and meta_ar > 0:
+            ar = float(meta_ar)
+            ar_source = "metadata"
+        else:
+            url_ar = _parse_url_aspect(url)
+            if url_ar is not None:
+                ar = url_ar
+                ar_source = "url"
+            else:
+                ar = tw / th if th > 0 else 1.0
+                ar_source = "thumb"
+        tiles_meta.append(
+            {
+                "tile": i + 1,
+                "url": url,
+                "thumbnail": thumb_url,
+                "thumb_w": tw,
+                "thumb_h": th,
+                "aspect": round(ar, 3),
+                "aspect_desc": _aspect_label(ar),
+                "aspect_source": ar_source,
+            }
+        )
+
+    cell_h = HEADER_H + CELL_IMG
+    for s_idx in range(0, count, TILES_PER_SHEET):
+        chunk = list(range(s_idx, min(s_idx + TILES_PER_SHEET, count)))
+        rows_needed = math.ceil(len(chunk) / GRID_COLS)
+        canvas_w = GUTTER + GRID_COLS * (CELL_IMG + GUTTER)
+        canvas_h = GUTTER + rows_needed * (cell_h + GUTTER)
+        canvas = Image.new("RGB", (canvas_w, canvas_h), BG_COLOR)
+        draw = ImageDraw.Draw(canvas)
+
+        for local_idx, global_idx in enumerate(chunk):
+            r, c = divmod(local_idx, GRID_COLS)
+            x = GUTTER + c * (CELL_IMG + GUTTER)
+            y = GUTTER + r * (cell_h + GUTTER)
+            tile_num = global_idx + 1
+
+            draw.rectangle(
+                [x - 1, y - 1, x + CELL_IMG, y + cell_h],
+                outline=BORDER_COLOR,
+                fill=BG_COLOR,
+            )
+            draw.rectangle([x, y, x + CELL_IMG - 1, y + HEADER_H - 1], fill=(255, 255, 255))
+            draw.line(
+                [x, y + HEADER_H - 1, x + CELL_IMG - 1, y + HEADER_H - 1],
+                fill=BORDER_COLOR,
+            )
+
+            txt = str(tile_num)
+            bb = draw.textbbox((0, 0), txt, font=font_num)
+            tx = x + (CELL_IMG - (bb[2] - bb[0])) // 2 - bb[0]
+            ty = y + (HEADER_H - (bb[3] - bb[1])) // 2 - bb[1]
+            draw.text((tx, ty), txt, fill=(0, 0, 0), font=font_num)
+
+            with Image.open(io.BytesIO(thumb_bytes_list[global_idx])) as raw_im:
+                im = raw_im.convert("RGB")
+                if im.width > CELL_IMG or im.height > CELL_IMG:
+                    im.thumbnail((CELL_IMG, CELL_IMG), Image.Resampling.LANCZOS)
+                px = x + (CELL_IMG - im.width) // 2
+                py = y + HEADER_H + (CELL_IMG - im.height) // 2
+                canvas.paste(im, (px, py))
+
+        buf = io.BytesIO()
+        canvas.save(buf, "JPEG", quality=90)
+        sheets_jpeg.append(buf.getvalue())
+
+    return sheets_jpeg, tiles_meta
+
+
+def build_media_art_prompt(
+    *,
+    title: str,
+    artists: Sequence[str],
+    discs: Sequence[dict[str, Any]],
+    tiles_meta: Sequence[dict[str, Any]],
+    num_sheets: int,
+) -> str:
+    """Build the two-step classify-each-tile-first Vision LLM prompt (v2)."""
+    discs_lines = "\n".join(f"- {d['label']}" for d in discs)
+    aspect_lines = "\n".join(f"#{t['tile']}: {t['aspect_desc']}" for t in tiles_meta)
+    artist_str = ", ".join(str(a) for a in artists if a) or "Unknown"
+    n = len(tiles_meta)
+    sheet_note = (
+        "You are given 1 contact sheet image containing numbered gallery photos from Discogs "
+        "(excluding the primary front cover)."
+        if num_sheets == 1
+        else f"You are given {num_sheets} contact sheet images containing numbered gallery "
+        "photos from Discogs (excluding the primary front cover). Tile numbers run continuously "
+        "across sheets."
+    )
+    return (
+        f"{sheet_note}\n"
+        f"Read each tile's white header number (1 to {n}) carefully.\n\n"
+        f"Release: {title} — {artist_str}\n"
+        "Expected physical discs:\n"
+        f"{discs_lines}\n\n"
+        "Aspect ratios (width/height from Discogs image dimensions):\n"
+        f"{aspect_lines}\n\n"
+        "Perform a TWO-STEP classification and return a single strict JSON object "
+        "(no markdown fences):\n\n"
+        'STEP 1 — Classify EVERY tile independently in `"tiles"` '
+        f"(one entry for every tile 1..{n}):\n"
+        'Use ONLY these exact `"category"` values:\n'
+        '- `"round_vinyl_disc"`: full circular vinyl record visible from outer edge to center '
+        "label (label spans ~25–45% of the disc).\n"
+        '- `"round_label_closeup"`: zoomed-in photo where the **circular center paper label '
+        "itself fills >55% of the frame width** (with or without a narrow vinyl rim).\n"
+        '- `"picture_disc"`: full circular vinyl record with artwork printed across the grooved '
+        "surface up to the rim (or release format specifies Picture Disc).\n"
+        '- `"optical_disc"`: printed face of a CD/SACD/DVD/Blu-ray/MiniDisc.\n'
+        '- `"cassette_shell"`: photo of the cassette tape shell itself (not the J-card/case).\n'
+        '- `"outer_back_cover"`: full roughly-square outer back jacket/slipcase clearly showing '
+        "tracklist, credits, or barcode across the full outer jacket (NOT zoomed barcode crops, "
+        "spines, obi strips, promo cards, download cards, or plain front/inner art).\n"
+        '- `"inner_sleeve_or_insert"`: ANY square/rectangular paper jacket, inner sleeve, '
+        'booklet, lyric sheet, or gatefold — **even if it has "SIDE A" / "SIDE B" / "DISC 1" '
+        "printed on it!**\n"
+        '- `"sticker_or_obi"`: hype/barcode/promo stickers, obi strips, download cards, or '
+        "cropped barcode strips.\n"
+        '- `"other"`: felt slipmats, front-cover duplicates, spines, boxes, loose packaging, '
+        "or ambiguous non-disc photos.\n\n"
+        'STEP 2 — Build `"assignments"` using **ONLY** tiles you classified in Step 1 as '
+        "physical media (`round_vinyl_disc`, `round_label_closeup`, `picture_disc`, "
+        "`optical_disc`, `cassette_shell`):\n"
+        "- Map each disc's `front` (first side: A, C, E, ...) and `back` (second side: B, D, "
+        "F, ...) to an integer tile number or literal `null`.\n"
+        "- Literal `null` for missing sides — NEVER invent a tile or pick a "
+        "sleeve/insert/slipmat!\n"
+        "- Never assign the same tile number twice, and never assign an "
+        "`inner_sleeve_or_insert`, `sticker_or_obi`, `outer_back_cover`, or `other` tile to a "
+        "disc side.\n"
+        "- **Duplicate-side rule:** Never assign both a `round_vinyl_disc` and a "
+        "`round_label_closeup` of the **same side** (e.g., both Side A) as `front` and `back` "
+        "— prefer `round_label_closeup` when both exist for the same side!\n"
+        '- Set `"back_cover"` to an integer tile number classified as `"outer_back_cover"`, '
+        "or literal `null` if none exists. Do NOT assume tile #1 is the back cover; return "
+        "`null` unless a tile clearly shows tracklist, credits, or barcode across a full outer "
+        "jacket.\n"
+        f'- Return `"tiles"` covering ALL {n} tiles (1..{n}) and `"assignments"` strictly '
+        "matching this schema:\n\n"
+        "{\n"
+        '  "tiles": [\n'
+        '    {"tile": 1, "category": "outer_back_cover"},\n'
+        '    {"tile": 2, "category": "round_vinyl_disc"}\n'
+        "  ],\n"
+        '  "assignments": {\n'
+        '    "discs": [\n'
+        '      {"disc": 1, "front": 2, "back": null}\n'
+        "    ],\n"
+        '    "back_cover": 1\n'
+        "  }\n"
+        "}"
+    )
+
+
+def _normalize_tile_slot(val: Any) -> int | None:
+    if val is None:
+        return None
+    if isinstance(val, dict):
+        t = val.get("tile")
+        if t is None:
+            return None
+        if isinstance(t, int) and not isinstance(t, bool):
+            return t
+        return -999
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    return -999
+
+
+def validate_llm_assignments(
+    parsed: dict[str, Any],
+    *,
+    kind: str,
+    discs: Sequence[dict[str, Any]],
+    tiles_meta: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Enforce Step-1 category, uniqueness, aspect-ratio, and format-override guards."""
+    num_tiles = len(tiles_meta)
+    expected_discs = len(discs)
+    disc_by_num = {int(d["disc"]): d for d in discs}
+    tmap = {int(t["tile"]): t for t in tiles_meta}
+
+    tile_cats: dict[int, str] = {}
+    raw_tiles = parsed.get("tiles")
+    if isinstance(raw_tiles, list):
+        for entry in raw_tiles:
+            if not isinstance(entry, dict):
+                continue
+            t = entry.get("tile")
+            cat = entry.get("category")
+            if (
+                isinstance(t, int)
+                and not isinstance(t, bool)
+                and 1 <= t <= num_tiles
+                and isinstance(cat, str)
+                and cat in ALL_CATEGORIES
+            ):
+                tile_cats[t] = cat
+
+    assign = parsed.get("assignments")
+    if not isinstance(assign, dict):
+        assign = {}
+
+    dropped: list[dict[str, Any]] = []
+    overridden: list[dict[str, Any]] = []
+    used: dict[int, str] = {}
+    out_discs: list[dict[str, Any]] = []
+
+    raw_discs = assign.get("discs")
+    if isinstance(raw_discs, list):
+        for entry in raw_discs:
+            if not isinstance(entry, dict):
+                continue
+            dnum = entry.get("disc")
+            if (
+                not isinstance(dnum, int)
+                or isinstance(dnum, bool)
+                or not (1 <= dnum <= expected_discs)
+            ):
+                dropped.append({"where": f"disc={dnum}", "reason": "disc_out_of_range"})
+                continue
+            row: dict[str, Any] = {"disc": dnum, "front": None, "back": None}
+            disc_meta = disc_by_num[dnum]
+            for side in ("front", "back"):
+                val = _normalize_tile_slot(entry.get(side))
+                if val is None:
+                    continue
+                if val < 1 or val > num_tiles:
+                    dropped.append(
+                        {"where": f"d{dnum}.{side}", "tile": val, "reason": "tile_out_of_range"}
+                    )
+                    continue
+                if val in used:
+                    dropped.append(
+                        {
+                            "where": f"d{dnum}.{side}",
+                            "tile": val,
+                            "reason": f"duplicate_of_{used[val]}",
+                        }
+                    )
+                    continue
+                cat = tile_cats.get(val)
+                if kind == "vinyl":
+                    if cat not in VINYL_MEDIA_CATEGORIES:
+                        dropped.append(
+                            {
+                                "where": f"d{dnum}.{side}",
+                                "tile": val,
+                                "reason": f"incompatible_category:{cat}",
+                            }
+                        )
+                        continue
+                elif kind == "optical":
+                    if cat not in OPTICAL_COMPATIBLE_CATEGORIES:
+                        dropped.append(
+                            {
+                                "where": f"d{dnum}.{side}",
+                                "tile": val,
+                                "reason": f"incompatible_category:{cat}",
+                            }
+                        )
+                        continue
+                    cat = "optical_disc"
+                elif kind == "cassette":
+                    if cat not in CASSETTE_MEDIA_CATEGORIES:
+                        dropped.append(
+                            {
+                                "where": f"d{dnum}.{side}",
+                                "tile": val,
+                                "reason": f"incompatible_category:{cat}",
+                            }
+                        )
+                        continue
+                else:
+                    continue
+
+                ar = float(tmap[val]["aspect"])
+                if cat == "round_label_closeup":
+                    lo, hi = 0.68, 1.45
+                elif cat in ("round_vinyl_disc", "picture_disc", "optical_disc"):
+                    lo, hi = 0.72, 1.35
+                elif cat == "cassette_shell":
+                    lo, hi = 1.20, 1.95
+                else:
+                    lo, hi = 0.0, 99.0
+                if not (lo <= ar <= hi):
+                    dropped.append(
+                        {
+                            "where": f"d{dnum}.{side}",
+                            "tile": val,
+                            "reason": f"aspect_gate({cat},ar={ar:.2f})",
+                        }
+                    )
+                    continue
+
+                if (
+                    kind == "vinyl"
+                    and cat == "round_vinyl_disc"
+                    and disc_meta.get("is_picture_disc")
+                ):
+                    cat = "picture_disc"
+                    overridden.append(
+                        {
+                            "where": f"d{dnum}.{side}",
+                            "tile": val,
+                            "from": "round_vinyl_disc",
+                            "to": "picture_disc",
+                        }
+                    )
+
+                used[val] = f"d{dnum}.{side}"
+                row[side] = {"tile": val, "kind": cat}
+            out_discs.append(row)
+
+    bc_val = _normalize_tile_slot(assign.get("back_cover"))
+    out_bc: int | None = None
+    if bc_val is not None:
+        if bc_val < 1 or bc_val > num_tiles:
+            dropped.append({"where": "back_cover", "tile": bc_val, "reason": "tile_out_of_range"})
+        elif bc_val in used:
+            dropped.append(
+                {
+                    "where": "back_cover",
+                    "tile": bc_val,
+                    "reason": f"duplicate_of_{used[bc_val]}",
+                }
+            )
+        else:
+            bc_cat = tile_cats.get(bc_val)
+            ar = float(tmap[bc_val]["aspect"])
+            if bc_cat != "outer_back_cover":
+                dropped.append(
+                    {"where": "back_cover", "tile": bc_val, "reason": f"bc_cat:{bc_cat}"}
+                )
+            elif not (0.70 <= ar <= 1.40):
+                dropped.append(
+                    {
+                        "where": "back_cover",
+                        "tile": bc_val,
+                        "reason": f"aspect_gate(bc,ar={ar:.2f})",
+                    }
+                )
+            else:
+                out_bc = bc_val
+
+    return {
+        "tile_cats": tile_cats,
+        "discs": out_discs,
+        "back_cover": out_bc,
+        "dropped": dropped,
+        "overridden": overridden,
+    }
+
+
+def _det_im(data: bytes) -> Image.Image:
+    with Image.open(io.BytesIO(data)) as raw:
+        im = raw.convert("RGB")
+    im.thumbnail((128, 128), Image.Resampling.BILINEAR)
+    return im.filter(ImageFilter.BoxBlur(1))
+
+
+def _ring_cov(
+    px: Any,
+    size: tuple[int, int],
+    cx: float,
+    cy: float,
+    r: int,
+    edge_dist2: int = 36 * 36,
+) -> float:
+    w, h = size
+    hits = valid = 0
+    for c, s in zip(_COS, _SIN, strict=True):
+        xi, yi = cx + (r - 2) * c, cy + (r - 2) * s
+        xo, yo = cx + (r + 2) * c, cy + (r + 2) * s
+        if not (0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h):
+            continue
+        valid += 1
+        a = px[int(xi), int(yi)]
+        b = px[int(xo), int(yo)]
+        if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > edge_dist2:
+            hits += 1
+    return hits / _ANGLES if valid >= _ANGLES * 0.80 else 0.0
+
+
+def _ring_mean_grad(px: Any, size: tuple[int, int], cx: float, cy: float, r: int) -> float:
+    w, h = size
+    total = valid = 0.0
+    for c, s in zip(_COS, _SIN, strict=True):
+        xi, yi = cx + (r - 2) * c, cy + (r - 2) * s
+        xo, yo = cx + (r + 2) * c, cy + (r + 2) * s
+        if not (0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h):
+            continue
+        a = px[int(xi), int(yi)]
+        b = px[int(xo), int(yo)]
+        total += math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+        valid += 1
+    return total / valid if valid >= _ANGLES * 0.80 else 0.0
+
+
+def _best_ring(
+    im: Image.Image,
+    center: tuple[float, float],
+    radii: tuple[float, float],
+    span: int,
+    step: int,
+    edge_dist2: int = 36 * 36,
+) -> tuple[float, int, float, float]:
+    px = im.load()
+    best = (0.0, 0, center[0], center[1])
+    for dy in range(-span, span + 1, step):
+        for dx in range(-span, span + 1, step):
+            cx, cy = center[0] + dx, center[1] + dy
+            for r in range(max(2, int(radii[0])), int(radii[1]) + 1):
+                cov = _ring_cov(px, im.size, cx, cy, r, edge_dist2=edge_dist2)
+                if (cov, r) > best[:2]:
+                    best = (cov, r, cx, cy)
+    return best
+
+
+def _best_outermost_ring(
+    im: Image.Image,
+    center: tuple[float, float],
+    radii: tuple[float, float],
+    span: int,
+    step: int,
+    *,
+    min_cov: float = 0.55,
+    strong_floor: float = 0.65,
+    edge_dist2: int = 32 * 32,
+) -> tuple[float, int, float, float] | None:
+    """Among inner-label rings meeting coverage thresholds, prefer the outermost strong edge."""
+    px = im.load()
+    candidates: list[tuple[float, int, float, float]] = []
+    for dy in range(-span, span + 1, step):
+        for dx in range(-span, span + 1, step):
+            cx, cy = center[0] + dx, center[1] + dy
+            for r in range(max(2, int(radii[0])), int(radii[1]) + 1):
+                cov = _ring_cov(px, im.size, cx, cy, r, edge_dist2=edge_dist2)
+                if cov >= min_cov:
+                    candidates.append((cov, r, cx, cy))
+    if not candidates:
+        return None
+    best_cov = max(c[0] for c in candidates)
+    if best_cov >= strong_floor:
+        cutoff = max(strong_floor, best_cov - 0.10)
+        strong = [c for c in candidates if c[0] >= cutoff]
+        return max(strong, key=lambda c: (c[1], c[0]))
+    return max(candidates, key=lambda c: (c[0], c[1]))
+
+
+def _plain_bg_disc(im: Image.Image, diff_tol: int = 10) -> tuple[float, float, float] | None:
+    w, h = im.size
+    m = min(w, h)
+    px = im.load()
+    corners = [px[x, y] for x, y in ((1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2))]
+    bg = tuple(sorted(c[i] for c in corners)[1] for i in range(3))
+    if any(max(abs(c[i] - bg[i]) for i in range(3)) > 24 for c in corners):
+        return None
+    cx, cy = w / 2, h / 2
+    radii: list[float] = []
+    for c, s in zip(_COS, _SIN, strict=True):
+        r = m * 0.50
+        while r > m * 0.28:
+            x, y = cx + r * c, cy + r * s
+            if 0 <= x < w and 0 <= y < h:
+                p = px[int(x), int(y)]
+                if max(abs(p[i] - bg[i]) for i in range(3)) > diff_tol:
+                    break
+            r -= 0.5
+        else:
+            return None
+        radii.append(r)
+    core = sorted(radii)[8:-8]
+    mean = sum(core) / len(core)
+    if mean < m * 0.36 or (core[-1] - core[0]) / mean > 0.14:
+        return None
+    return (cx / w, cy / h, mean / min(w, h))
+
+
+def _encode_jpeg(im: Image.Image) -> bytes:
+    out_im = im.copy()
+    out_im.thumbnail((SAVED_MAX_PX, SAVED_MAX_PX), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    out_im.save(buf, "JPEG", quality=88, optimize=True)
+    return buf.getvalue()
+
+
+def crop_llm_media_image_debug(
+    data: bytes, kind: str
+) -> tuple[bytes, tuple[int, int, int, int], str]:
+    """Crop a Vision-LLM-classified media photo; returns (jpeg_bytes, full_res_box, method)."""
+    with Image.open(io.BytesIO(data)) as raw:
+        full = raw.convert("RGB")
+    fw, fh = full.size
+    fm = min(fw, fh)
+
+    if kind in ("cassette_shell", "outer_back_cover", "back_cover"):
+        return _encode_jpeg(full), (0, 0, fw, fh), "full"
+
+    det = _det_im(data)
+    dw, dh = det.size
+    dm = min(dw, dh)
+    min_lbl_r = max(2, math.ceil(dm * 0.145))
+
+    def circle_to_box(cx_n: float, cy_n: float, r_n_min: float) -> tuple[int, int, int, int]:
+        cx = cx_n * fw
+        cy = cy_n * fh
+        r = r_n_min * fm
+        x1 = max(0, round(cx - r))
+        y1 = max(0, round(cy - r))
+        x2 = min(fw, round(cx + r))
+        y2 = min(fh, round(cy + r))
+        return (x1, y1, x2, y2)
+
+    if kind == "round_label_closeup":
+        cov, r, cx, cy = _best_ring(
+            det,
+            (dw / 2, dh / 2),
+            (dm * 0.33, dm * 0.50),
+            max(3, int(dm * 0.10)),
+            2,
+            edge_dist2=30 * 30,
+        )
+        if cov >= 0.45:
+            box = circle_to_box(cx / dw, cy / dh, r / dm)
+            return _encode_jpeg(full.crop(box)), box, f"lbl_ring({cov:.2f},r={r / dm:.2f})"
+        side = fm
+        x1 = (fw - side) // 2
+        y1 = (fh - side) // 2
+        box = (x1, y1, x1 + side, y1 + side)
+        return _encode_jpeg(full.crop(box)), box, f"lbl_sq({cov:.2f})"
+
+    if kind in ("picture_disc", "optical_disc"):
+        cov, r, cx, cy = _best_ring(
+            det,
+            (dw / 2, dh / 2),
+            (dm * 0.35, dm * 0.50),
+            max(3, int(dm * 0.10)),
+            2,
+            edge_dist2=28 * 28,
+        )
+        # Polish 4: raise outer r floor when coverage is weak on dark picture discs.
+        if cov >= 0.65 or (cov >= 0.45 and r >= dm * 0.42):
+            box = circle_to_box(cx / dw, cy / dh, r / dm)
+            return _encode_jpeg(full.crop(box)), box, f"outer_ring({cov:.2f},r={r / dm:.2f})"
+        plain = _plain_bg_disc(det, diff_tol=10)
+        if plain is not None:
+            box = circle_to_box(*plain)
+            return _encode_jpeg(full.crop(box)), box, f"plain_bg(r={plain[2]:.2f})"
+        box = circle_to_box(0.5, 0.5, 0.48)
+        return _encode_jpeg(full.crop(box)), box, f"fb_r48({cov:.2f})"
+
+    # round_vinyl_disc:
+    cov, r, cx, cy = _best_ring(
+        det,
+        (dw / 2, dh / 2),
+        (dm * 0.38, dm * 0.50),
+        max(3, int(dm * 0.10)),
+        2,
+        edge_dist2=28 * 28,
+    )
+    outer_ok = cov >= 0.42
+    outer_src = f"or{cov:.2f}"
+    if not outer_ok:
+        plain = _plain_bg_disc(det, diff_tol=10)
+        if plain is not None:
+            cx, cy, r = plain[0] * dw, plain[1] * dh, plain[2] * dm
+            outer_ok = True
+            outer_src = "obg"
+
+    if outer_ok:
+        lo_r = max(min_lbl_r, int(r * 0.27))
+        hi_r = max(lo_r + 1, int(r * 0.45))
+        # Polish 1: prefer the outermost strong label edge so decorative rings don't clip labels.
+        inner = _best_outermost_ring(
+            det,
+            (cx, cy),
+            (lo_r, hi_r),
+            max(2, int(dm * 0.04)),
+            1,
+            min_cov=0.55,
+            strong_floor=0.65,
+            edge_dist2=32 * 32,
+        )
+        if inner is not None:
+            lcov, lr, lcx, lcy = inner
+            box = circle_to_box(lcx / dw, lcy / dh, lr / dm)
+            return (
+                _encode_jpeg(full.crop(box)),
+                box,
+                f"{outer_src}->ir({lcov:.2f},r={lr / dm:.2f})",
+            )
+        # Polish 3: tighten high-contrast inner-label center drift to +/-2px around outer center.
+        px = det.load()
+        best = (0.0, 0, cx, cy)
+        for dy in range(-2, 3, 1):
+            for dx in range(-2, 3, 1):
+                x0, y0 = cx + dx, cy + dy
+                for rr in range(lo_r, hi_r + 1):
+                    g = _ring_mean_grad(px, det.size, x0, y0, rr)
+                    if g > best[0]:
+                        best = (g, rr, x0, y0)
+        if best[0] >= 28.0:
+            box = circle_to_box(best[2] / dw, best[3] / dh, best[1] / dm)
+            return (
+                _encode_jpeg(full.crop(box)),
+                box,
+                f"{outer_src}->hc({best[0]:.0f},r={best[1] / dm:.2f})",
+            )
+
+    # Direct centered inner-label search with min_lbl_r floor (avoids spindle glare).
+    dcov, dr, dcx, dcy = _best_ring(
+        det,
+        (dw / 2, dh / 2),
+        (min_lbl_r, dm * 0.30),
+        max(3, int(dm * 0.06)),
+        1,
+        edge_dist2=32 * 32,
+    )
+    if dcov >= 0.55:
+        box = circle_to_box(dcx / dw, dcy / dh, dr / dm)
+        return _encode_jpeg(full.crop(box)), box, f"dir_ir({dcov:.2f},r={dr / dm:.2f})"
+
+    # If no outer rim exists and a huge circle fills the frame, treat as a label closeup.
+    if not outer_ok:
+        hcov, hr, hcx, hcy = _best_ring(
+            det,
+            (dw / 2, dh / 2),
+            (dm * 0.35, dm * 0.50),
+            max(3, int(dm * 0.10)),
+            2,
+            edge_dist2=30 * 30,
+        )
+        if hcov >= 0.45:
+            box = circle_to_box(hcx / dw, hcy / dh, hr / dm)
+            return _encode_jpeg(full.crop(box)), box, f"auto_lbl({hcov:.2f},r={hr / dm:.2f})"
+
+    # Polish 2: center fallback crop on detected outer disc (cx, cy) when outer_ok is True.
+    if outer_ok:
+        box = circle_to_box(cx / dw, cy / dh, 0.175 * (r / (0.48 * dm)))
+        return _encode_jpeg(full.crop(box)), box, f"fb175_outer({outer_src})"
+    box = circle_to_box(0.5, 0.5, 0.175)
+    return _encode_jpeg(full.crop(box)), box, f"fb175({outer_src})"
+
+
+def crop_llm_media_image(data: bytes, kind: str) -> bytes:
+    """Crop a Vision-LLM-classified media photo and return JPEG bytes (max 640px, q=88)."""
+    jpeg, _box, _method = crop_llm_media_image_debug(data, kind)
+    return jpeg

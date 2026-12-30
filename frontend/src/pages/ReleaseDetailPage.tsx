@@ -14,6 +14,7 @@ import {
   RotateCw,
   Save,
   Shuffle,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -103,6 +104,7 @@ import type {
   CoverPaletteInfo,
   FieldInfo,
   FolderInfo,
+  MediaArtStatusResponse,
   PressingOverrideRecord,
   ReleaseDetail,
   ReleaseSummary,
@@ -554,6 +556,9 @@ export function ReleaseDetailPage({
   const [seriesDraftMedia, setSeriesDraftMedia] = useState<SeriesMediaType>("other");
   const [savingSeries, setSavingSeries] = useState(false);
   const [savingMediaArt, setSavingMediaArt] = useState(false);
+  const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
+  const [selectedAiModel, setSelectedAiModel] = useState("");
+  const [scanningMediaArt, setScanningMediaArt] = useState(false);
 
   // Numbered edition local editor
   const [editionNumberDraft, setEditionNumberDraft] = useState("");
@@ -1065,6 +1070,25 @@ export function ReleaseDetailPage({
       stopPolling();
     };
   }, [releaseId, syncRunning, isSandbox, needsDetailRefresh, hasDetailTracks, summaryHasNewTracks]);
+
+  useEffect(() => {
+    if (isSandbox) return undefined;
+    const fn = api.getMediaArtStatus;
+    if (typeof fn !== "function") return undefined;
+    let active = true;
+    Promise.resolve(fn())
+      .then((res) => {
+        if (!active || !res) return;
+        setMediaArtStatus(res);
+        setSelectedAiModel((cur) => cur || res.ai_model);
+      })
+      .catch(() => {
+        // Ignore when unavailable in test stubs
+      });
+    return () => {
+      active = false;
+    };
+  }, [isSandbox]);
 
   useEffect(() => {
     if (isClosing) {
@@ -1953,6 +1977,39 @@ export function ReleaseDetailPage({
     }
   };
 
+  const handleAiScanMediaArt = async () => {
+    if (!activeDetail || scanningMediaArt || savingMediaArt) return;
+    const releaseId = activeDetail.release_id;
+    const targetModel = selectedAiModel || mediaArtStatus?.ai_model || undefined;
+    setScanningMediaArt(true);
+    setError(null);
+    try {
+      const res = await api.aiScanReleaseMediaArt(releaseId, targetModel);
+      setDetail((cur) =>
+        cur && cur.release_id === releaseId
+          ? {
+              ...cur,
+              media_art: res.media_art,
+              media_art_hidden: res.media_art_hidden,
+              back_cover_image: res.back_cover_image,
+              back_cover_automatic: res.back_cover_automatic,
+            }
+          : cur,
+      );
+      const shortModel =
+        mediaArtStatus?.available_models.find((m) => m.id === res.model_used)?.short_label ??
+        res.model_used;
+      const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
+      const bcText = res.back_cover_found ? " + back cover" : "";
+      showToast(`AI scan found ${sideText}${bcText} (${shortModel})`);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to run AI photo scan");
+    } finally {
+      setScanningMediaArt(false);
+    }
+  };
+
   const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
     if (!activeDetail) return;
     setSavingSeries(true);
@@ -2695,7 +2752,7 @@ export function ReleaseDetailPage({
                   {!isSandbox && (
                     <div
                       aria-hidden={hideOverviewForFocus || undefined}
-                      className={`flex items-center gap-2 ${metaAnimClass}`}
+                      className={`flex flex-wrap items-center gap-2 ${metaAnimClass}`}
                     >
                       <button
                         type="button"
@@ -2722,6 +2779,47 @@ export function ReleaseDetailPage({
                           {activeDetail.media_art_hidden ? "Use Discogs Photos" : "Use Drawn Art"}
                         </button>
                       )}
+                      {activeDetail &&
+                        discogsConfigured &&
+                        mediaArtStatus?.llm_configured &&
+                        mediaArtStatus?.enabled &&
+                        (pressing.hasDisc || pressing.unit === "Cassette") && (
+                          <div
+                            data-testid="stage-ai-scan-control"
+                            className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] transition hover:border-[var(--detail-accent)]"
+                          >
+                            <button
+                              type="button"
+                              disabled={scanningMediaArt || savingMediaArt}
+                              onClick={() => void handleAiScanMediaArt()}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              {scanningMediaArt ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3 w-3" />
+                              )}
+                              {scanningMediaArt ? "Scanning…" : "AI Scan"}
+                            </button>
+                            <select
+                              aria-label="AI scan model"
+                              disabled={scanningMediaArt || savingMediaArt}
+                              value={selectedAiModel || mediaArtStatus.ai_model}
+                              onChange={(e) => setSelectedAiModel(e.target.value)}
+                              className="border-l border-[rgba(246,241,232,0.16)] bg-transparent py-1.5 pl-2 pr-1.5 font-mono text-[10px] tracking-[0.03em] text-[rgba(246,241,232,0.84)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              {mediaArtStatus.available_models.map((opt) => (
+                                <option
+                                  key={opt.id}
+                                  value={opt.id}
+                                  className="bg-[#171310] text-[#f6f1e8]"
+                                >
+                                  {opt.short_label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                       {heroItem.cover_audit?.status === "flagged" && (
                         <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
                           Flag

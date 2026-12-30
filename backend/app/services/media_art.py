@@ -10,11 +10,13 @@ other sleeve-shaped photo that shows a retail barcode is remembered as the back 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import io
 import logging
 import math
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -28,7 +30,17 @@ from app.db import VinylStore
 from app.models import discogs_image_url
 from app.services.barcode import find_barcode
 from app.services.discogs_client import DiscogsClient, DiscogsError
+from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.media import is_vinyl_format, release_other_medium
+from app.services.media_art_llm import (
+    available_media_art_ai_models,
+    build_contact_sheets,
+    build_media_art_prompt,
+    crop_llm_media_image,
+    describe_release_discs,
+    resolve_media_art_ai_model,
+    validate_llm_assignments,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -432,14 +444,91 @@ def _release_photos(details: dict[str, Any]) -> list[_Photo]:
     return photos
 
 
-def _source_key(kind: str, photos: list[_Photo]) -> str:
+def _gallery_hash(kind: str, photos: list[_Photo]) -> str:
     raw = "\n".join([kind, *(p.url for p in photos)])
-    return f"{DETECTOR_VERSION}:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _source_key(kind: str, photos: list[_Photo]) -> str:
+    return f"{DETECTOR_VERSION}:{_gallery_hash(kind, photos)}"
+
+
+def _llm_source_key(model_id: str, gallery_hash: str) -> str:
+    return f"{DETECTOR_VERSION}:llm:{model_id}:{gallery_hash}"
+
+
+def parse_source_key(source_key: str) -> tuple[str | None, str | None, str | None]:
+    """Parse CV or LLM source keys losslessly into (version, llm_model, gallery_hash).
+
+    Handles colons inside model IDs (e.g. "4:llm:qwen2.5vl:7b:<hash>").
+    """
+    if not source_key or ":" not in source_key:
+        return (None, None, None)
+    version, rest = source_key.split(":", 1)
+    if not rest.startswith("llm:"):
+        return (version, None, rest) if version and rest else (None, None, None)
+    body = rest[len("llm:") :]
+    if ":" not in body:
+        return (None, None, None)
+    model_id, gallery_hash = body.rsplit(":", 1)
+    if not version or not model_id or not gallery_hash:
+        return (None, None, None)
+    return (version, model_id, gallery_hash)
 
 
 def _from_older_detector(source_key: str) -> bool:
     # Empty keys mark releases with nothing to scan; they're not tied to a detector version.
     return bool(source_key) and not source_key.startswith(f"{DETECTOR_VERSION}:")
+
+
+def _file_present(release_id: int, name: Any, media_dir: Path | None) -> bool:
+    if not isinstance(name, str) or not name:
+        return False
+    match = MEDIA_ART_FILENAME_RE.match(name)
+    if not match or int(match.group(1)) != release_id:
+        return False
+    return True if media_dir is None else (media_dir / name).is_file()
+
+
+def is_media_art_incomplete(
+    release: dict[str, Any],
+    art: dict[str, list[str]] | None,
+    *,
+    media_dir: Path | None = None,
+) -> bool:
+    """True when a physical release is missing expected label, disc, or shell photos."""
+    kind = release_media_kind(release.get("formats"))
+    if kind is None:
+        return False
+    if not art:
+        return True
+    release_id = int(release["release_id"])
+    discs = describe_release_discs(release.get("formats"), kind)
+    if not discs:
+        return False
+    labels = art.get("labels") or []
+    disc_files = art.get("discs") or []
+    shells = art.get("shells") or []
+
+    if kind == "vinyl":
+        expected = 2 * len(discs)
+        has_sparse = "" in labels or "" in disc_files
+        if has_sparse:
+            covered = sum(
+                1
+                for i in range(expected)
+                if (i < len(labels) and _file_present(release_id, labels[i], media_dir))
+                or (i < len(disc_files) and _file_present(release_id, disc_files[i], media_dir))
+            )
+            return covered < expected
+        valid_labels = sum(1 for n in labels if _file_present(release_id, n, media_dir))
+        valid_discs = sum(1 for n in disc_files if _file_present(release_id, n, media_dir))
+        return max(valid_labels, valid_discs) < expected
+    if kind == "optical":
+        valid_discs = sum(1 for n in disc_files if _file_present(release_id, n, media_dir))
+        return valid_discs < len(discs)
+    valid_shells = sum(1 for n in shells if _file_present(release_id, n, media_dir))
+    return valid_shells < len(discs)
 
 
 def empty_media_art() -> dict[str, list[str]]:
@@ -465,6 +554,7 @@ class MediaArtService:
         discogs_client: DiscogsClient,
         *,
         media_dir: Path,
+        llm_client: LLMClient | None = None,
         user_agent: str = "VinylManagement/1.0",
         on_art_changed: Callable[[], None] | None = None,
         http_client: httpx.AsyncClient | None = None,
@@ -475,6 +565,7 @@ class MediaArtService:
         self.store = store
         self.discogs_client = discogs_client
         self.media_dir = media_dir
+        self.llm_client = llm_client
         self._user_agent = user_agent
         self._on_art_changed = on_art_changed
         self._http_client = http_client
@@ -484,6 +575,16 @@ class MediaArtService:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._rerun = False
+        self._ai_task: asyncio.Task[None] | None = None
+        self._ai_cancel = asyncio.Event()
+        self._ai_current = 0
+        self._ai_total = 0
+        self._ai_updated = 0
+        self._ai_skipped = 0
+        self._ai_current_title: str | None = None
+        self._ai_model_used: str | None = None
+        self._ai_last_error: str | None = None
+        self._ai_message = ""
 
     def file_path(self, release_id: int, filename: str) -> Path | None:
         match = MEDIA_ART_FILENAME_RE.match(filename)
@@ -631,6 +732,212 @@ class MediaArtService:
             found["record_labels"].append(self._save(release_id, "label", n, label, tag))
         return True
 
+    @property
+    def llm_configured(self) -> bool:
+        return bool(self.llm_client is not None and self.llm_client.is_configured)
+
+    def _server_default_model(self) -> str | None:
+        return self.llm_client.default_model if self.llm_client is not None else None
+
+    def _saved_ai_model(self) -> str | None:
+        raw = self.store.get_settings().get("media_art_ai_model")
+        return str(raw).strip() if raw else None
+
+    def _resolve_model(self, requested: str | None) -> str:
+        return resolve_media_art_ai_model(
+            requested,
+            saved_model=self._saved_ai_model(),
+            server_default_model=self._server_default_model(),
+        )
+
+    async def _detect_with_llm(
+        self,
+        release: dict[str, Any],
+        kind: str,
+        photos: list[_Photo],
+        *,
+        gallery_hash: str,
+        model: str,
+        previous_back: str | None,
+    ) -> tuple[dict[str, list[str]], str | None, int, bool]:
+        if self.llm_client is None or not self.llm_client.is_configured:
+            raise LLMNotConfiguredError(
+                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
+            )
+        release_id = int(release["release_id"])
+        gallery_urls = {p.url for p in photos}
+        preserved_back = previous_back if previous_back in gallery_urls else None
+        discs = describe_release_discs(release.get("formats"), kind)
+        if not photos or not discs:
+            return empty_media_art(), preserved_back, 0, False
+
+        client = self._http_client or httpx.AsyncClient(
+            timeout=15.0, headers={"User-Agent": self._user_agent}
+        )
+        try:
+            photos_valid: list[_Photo] = []
+            thumbs_valid: list[bytes] = []
+            for photo in photos[:MAX_PHOTOS]:
+                thumb = await self._fetch(client, photo.thumbnail)
+                if not thumb:
+                    continue
+                try:
+                    def _verify(raw: bytes) -> None:
+                        with Image.open(io.BytesIO(raw)) as im:
+                            im.load()
+
+                    await asyncio.to_thread(_verify, thumb)
+                except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                    logger.info(
+                        "Skipping unreadable Discogs thumbnail %s: %s", photo.thumbnail, exc
+                    )
+                    continue
+                photos_valid.append(photo)
+                thumbs_valid.append(thumb)
+
+            if not photos_valid:
+                return empty_media_art(), preserved_back, 0, False
+
+            sheets_jpeg, tiles_meta = await asyncio.to_thread(
+                build_contact_sheets, photos_valid, thumbs_valid
+            )
+            prompt = build_media_art_prompt(
+                title=str(release.get("title") or f"Release {release_id}"),
+                artists=[str(a) for a in (release.get("artists") or []) if a],
+                discs=discs,
+                tiles_meta=tiles_meta,
+                num_sheets=len(sheets_jpeg),
+            )
+            content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for sheet_bytes in sheets_jpeg:
+                b64 = base64.b64encode(sheet_bytes).decode("ascii")
+                content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                    }
+                )
+            parsed, _usage = await self.llm_client.chat_json(
+                [{"role": "user", "content": content}],
+                model=model,
+                max_tokens=2048,
+                temperature=0.0,
+            )
+            validated = validate_llm_assignments(
+                parsed,
+                kind=kind,
+                discs=discs,
+                tiles_meta=tiles_meta,
+            )
+            tag = hashlib.sha256(
+                f"{gallery_hash}:{model}:{time.time_ns()}".encode("utf-8")
+            ).hexdigest()[:8]
+            disc_by_num = {int(d["disc"]): d for d in discs}
+            full_cache: dict[int, bytes | None] = {}
+
+            async def _fetch_tile(tile_num: int) -> bytes | None:
+                if tile_num not in full_cache:
+                    full_cache[tile_num] = await self._fetch(client, photos_valid[tile_num - 1].url)
+                return full_cache[tile_num]
+
+            matched_sides = 0
+            if kind == "vinyl":
+                labels = [""] * (2 * len(discs))
+                discs_out = [""] * (2 * len(discs))
+                for entry in validated["discs"]:
+                    disc_num = int(entry["disc"])
+                    disc_meta = disc_by_num[disc_num]
+                    for side_offset, side_key in ((0, "front"), (1, "back")):
+                        sel = entry.get(side_key)
+                        if not sel:
+                            continue
+                        raw = await _fetch_tile(int(sel["tile"]))
+                        if not raw:
+                            continue
+                        cat = str(sel["kind"])
+                        try:
+                            cropped = await asyncio.to_thread(crop_llm_media_image, raw, cat)
+                        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                            logger.info(
+                                "Skipping unreadable full Discogs photo %s: %s",
+                                photos_valid[int(sel["tile"]) - 1].url,
+                                exc,
+                            )
+                            continue
+                        slot = (disc_num - 1) * 2 + side_offset
+                        if cat in ("round_vinyl_disc", "round_label_closeup"):
+                            labels[slot] = self._save(release_id, "label", slot, cropped, tag)
+                            matched_sides += 1
+                        elif cat == "picture_disc":
+                            face_name = self._save(release_id, "face", slot, cropped, tag)
+                            discs_out[slot] = face_name
+                            if not disc_meta.get("is_picture_disc"):
+                                labels[slot] = face_name
+                            matched_sides += 1
+                if not any(labels):
+                    labels = []
+                if not any(discs_out):
+                    discs_out = []
+                art = {"labels": labels, "discs": discs_out, "shells": []}
+            elif kind == "optical":
+                discs_out = [""] * len(discs)
+                for entry in validated["discs"]:
+                    disc_num = int(entry["disc"])
+                    sel = entry.get("front") or entry.get("back")
+                    if not sel:
+                        continue
+                    raw = await _fetch_tile(int(sel["tile"]))
+                    if not raw:
+                        continue
+                    try:
+                        cropped = await asyncio.to_thread(crop_llm_media_image, raw, "optical_disc")
+                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                        logger.info(
+                            "Skipping unreadable full Discogs photo %s: %s",
+                            photos_valid[int(sel["tile"]) - 1].url,
+                            exc,
+                        )
+                        continue
+                    discs_out[disc_num - 1] = self._save(
+                        release_id, "face", disc_num - 1, cropped, tag
+                    )
+                    matched_sides += 1
+                if not any(discs_out):
+                    discs_out = []
+                art = {"labels": [], "discs": discs_out, "shells": []}
+            else:
+                shells: list[str] = []
+                for entry in validated["discs"]:
+                    for side_key in ("front", "back"):
+                        sel = entry.get(side_key)
+                        if not sel:
+                            continue
+                        raw = await _fetch_tile(int(sel["tile"]))
+                        if not raw:
+                            continue
+                        try:
+                            cropped = await asyncio.to_thread(
+                                crop_llm_media_image, raw, "cassette_shell"
+                            )
+                        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                            logger.info(
+                                "Skipping unreadable full Discogs photo %s: %s",
+                                photos_valid[int(sel["tile"]) - 1].url,
+                                exc,
+                            )
+                            continue
+                        shells.append(self._save(release_id, "shell", len(shells), cropped, tag))
+                        matched_sides += 1
+                art = {"labels": [], "discs": [], "shells": shells}
+
+            bc_tile = validated["back_cover"]
+            back_cover_found = bc_tile is not None
+            back_cover = photos_valid[bc_tile - 1].url if bc_tile is not None else preserved_back
+            return art, back_cover, matched_sides, back_cover_found
+        finally:
+            if self._http_client is None:
+                await client.aclose()
+
     async def refresh(self, release: dict[str, Any]) -> bool:
         """Re-reads one release's Discogs photos; True when its cached art changed.
 
@@ -645,27 +952,130 @@ class MediaArtService:
         async with self._lock:
             details = await self.discogs_client.get_release(release_id)
             photos = _release_photos(details)
-            source_key = _source_key(kind, photos)
+            gallery_hash = _gallery_hash(kind, photos)
+            source_key = f"{DETECTOR_VERSION}:{gallery_hash}"
             row = self.store.get_media_art(release_id)
             previous = row["art"] if row else empty_media_art()
             previous_back = row["back_cover"] if row else None
-            previous_names = frozenset(n for names in previous.values() for n in names)
-            if row and row["source_key"] == source_key:
-                if all(self.file_path(release_id, name) for name in previous_names):
+            previous_names = frozenset(n for names in previous.values() for n in names if n)
+            all_present = all(self.file_path(release_id, name) for name in previous_names)
+            if row and all_present:
+                row_ver, row_llm_model, row_hash = parse_source_key(row["source_key"])
+                if (
+                    row_llm_model is not None
+                    and row_ver == DETECTOR_VERSION
+                    and row_hash == gallery_hash
+                ):
+                    self.store.upsert_media_art(
+                        release_id,
+                        source_key=row["source_key"],
+                        art=previous,
+                        back_cover=previous_back,
+                    )
+                    return False
+                if row["source_key"] == source_key:
                     self.store.upsert_media_art(
                         release_id, source_key=source_key, art=previous, back_cover=previous_back
                     )
                     return False
+            final_key = source_key
             try:
-                art, back_cover = await self._detect(release_id, kind, photos, source_key[-8:])
+                art, back_cover = await self._detect(release_id, kind, photos, gallery_hash[-8:])
+                fallback_enabled = bool(
+                    self.store.get_settings().get("media_art_ai_fallback", False)
+                )
+                if (
+                    fallback_enabled
+                    and self.llm_configured
+                    and photos
+                    and is_media_art_incomplete(release, art, media_dir=self.media_dir)
+                ):
+                    target_model = self._resolve_model(None)
+                    try:
+                        llm_art, llm_back, _matched, _bc_found = await self._detect_with_llm(
+                            release,
+                            kind,
+                            photos,
+                            gallery_hash=gallery_hash,
+                            model=target_model,
+                            previous_back=back_cover or previous_back,
+                        )
+                        art, back_cover = llm_art, llm_back
+                        final_key = _llm_source_key(target_model, gallery_hash)
+                    except (LLMError, LLMNotConfiguredError, ValueError) as exc:
+                        logger.warning(
+                            "AI media art fallback failed for release %s (%s); keeping CV result",
+                            release_id,
+                            exc,
+                        )
+            except BaseException:
+                self._remove_files(release_id, keep=previous_names)
+                raise
+            self.store.upsert_media_art(
+                release_id, source_key=final_key, art=art, back_cover=back_cover
+            )
+            self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v if n))
+            return (
+                art != previous
+                or any(n for v in art.values() for n in v)
+                or back_cover != previous_back
+            )
+
+    async def ai_scan_release(
+        self, release: dict[str, Any], *, model: str | None = None
+    ) -> dict[str, Any]:
+        """Run an explicit Vision LLM photo scan for one release, preserving cache on failure."""
+        if not self.llm_configured:
+            raise LLMNotConfiguredError(
+                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
+            )
+        release_id = int(release["release_id"])
+        kind = release_media_kind(release.get("formats"))
+        if kind is None:
+            raise ValueError("Release has no supported physical media formats")
+        target_model = self._resolve_model(model)
+        async with self._lock:
+            details = await self.discogs_client.get_release(release_id)
+            photos = _release_photos(details)
+            gallery_hash = _gallery_hash(kind, photos)
+            source_key = _llm_source_key(target_model, gallery_hash)
+            row = self.store.get_media_art(release_id)
+            previous = row["art"] if row else empty_media_art()
+            previous_back = row["back_cover"] if row else None
+            previous_names = frozenset(n for names in previous.values() for n in names if n)
+            try:
+                art, back_cover, matched_sides, back_cover_found = await self._detect_with_llm(
+                    release,
+                    kind,
+                    photos,
+                    gallery_hash=gallery_hash,
+                    model=target_model,
+                    previous_back=previous_back,
+                )
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
             self.store.upsert_media_art(
                 release_id, source_key=source_key, art=art, back_cover=back_cover
             )
-            self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v))
-            return art != previous or any(art.values()) or back_cover != previous_back
+            self.store.set_media_art_hidden(release_id, False)
+            self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v if n))
+        self._notify()
+        urls, hidden = release_media_art_state(self.store, release_id, media_dir=self.media_dir)
+        effective_bc, bc_auto = effective_back_cover(
+            self.store.get_back_cover(release_id),
+            self.store.get_media_art(release_id),
+        )
+        return {
+            "release_id": release_id,
+            "media_art": urls,
+            "media_art_hidden": hidden,
+            "back_cover_image": effective_bc,
+            "back_cover_automatic": bc_auto,
+            "model_used": target_model,
+            "matched_sides": matched_sides,
+            "back_cover_found": back_cover_found,
+        }
 
     def _notify(self) -> None:
         if self._on_art_changed is not None:
@@ -748,6 +1158,174 @@ class MediaArtService:
         self._task = loop.create_task(self._run_backfill())
         return True
 
+    @property
+    def ai_running(self) -> bool:
+        return self._ai_task is not None and not self._ai_task.done()
+
+    def _physical_releases(self) -> list[dict[str, Any]]:
+        seen: set[int] = set()
+        out: list[dict[str, Any]] = []
+        for rel in self.store.list_releases():
+            rid = int(rel["release_id"])
+            if rid in seen or release_media_kind(rel.get("formats")) is None:
+                continue
+            seen.add(rid)
+            out.append(rel)
+        return out
+
+    def _select_ai_targets(self, scope: str, model: str) -> list[dict[str, Any]]:
+        cached = self.store.list_media_art()
+        targets: list[dict[str, Any]] = []
+        for rel in self._physical_releases():
+            rid = int(rel["release_id"])
+            row = cached.get(rid)
+            if row and row.get("hidden"):
+                continue
+            if scope == "all":
+                targets.append(rel)
+                continue
+            if not is_media_art_incomplete(
+                rel, row["art"] if row else None, media_dir=self.media_dir
+            ):
+                continue
+            if row:
+                ver, llm_model, _gh = parse_source_key(row["source_key"])
+                if ver == DETECTOR_VERSION and llm_model == model:
+                    continue
+            targets.append(rel)
+        return targets
+
+    def get_status(self, model: str | None = None) -> dict[str, Any]:
+        active_model = self._resolve_model(model)
+        settings = self.store.get_settings()
+        cached = self.store.list_media_art()
+        physical = self._physical_releases()
+        with_art = 0
+        ai_scanned = 0
+        missing_or_incomplete = 0
+        for rel in physical:
+            rid = int(rel["release_id"])
+            row = cached.get(rid)
+            if media_art_files(rid, row, media_dir=self.media_dir) is not None:
+                with_art += 1
+            if row:
+                ver, llm_model, _gh = parse_source_key(row["source_key"])
+                if llm_model is not None:
+                    ai_scanned += 1
+                if row.get("hidden"):
+                    continue
+            if is_media_art_incomplete(rel, row["art"] if row else None, media_dir=self.media_dir):
+                if row:
+                    ver, llm_model, _gh = parse_source_key(row["source_key"])
+                    if ver == DETECTOR_VERSION and llm_model == active_model:
+                        continue
+                missing_or_incomplete += 1
+        return {
+            "enabled": bool(settings.get("media_art_enabled", True)),
+            "llm_configured": self.llm_configured,
+            "ai_fallback_enabled": bool(settings.get("media_art_ai_fallback", False)),
+            "ai_model": active_model,
+            "available_models": available_media_art_ai_models(self._server_default_model()),
+            "total_releases": len(physical),
+            "with_art": with_art,
+            "ai_scanned": ai_scanned,
+            "missing_or_incomplete": missing_or_incomplete,
+            "ai_running": self.ai_running,
+            "ai_current": self._ai_current,
+            "ai_total": self._ai_total,
+            "ai_updated": self._ai_updated,
+            "ai_skipped": self._ai_skipped,
+            "ai_current_title": self._ai_current_title,
+            "ai_model_used": self._ai_model_used,
+            "ai_last_error": self._ai_last_error,
+            "ai_message": self._ai_message,
+        }
+
+    async def _run_ai_assist(self, targets: list[dict[str, Any]], model: str) -> None:
+        pending_notify = 0
+        try:
+            for rel in targets:
+                if self._ai_cancel.is_set():
+                    self._ai_message = (
+                        f"Cancelled after {self._ai_current}/{self._ai_total} "
+                        f"({self._ai_updated} updated, {self._ai_skipped} skipped)"
+                    )
+                    break
+                title = str(rel.get("title") or f"Release {rel['release_id']}")
+                self._ai_current_title = title
+                self._ai_current += 1
+                try:
+                    await self.ai_scan_release(rel, model=model)
+                    self._ai_updated += 1
+                    pending_notify += 1
+                except asyncio.CancelledError:
+                    self._ai_message = (
+                        f"Cancelled after {self._ai_current - 1}/{self._ai_total} "
+                        f"({self._ai_updated} updated, {self._ai_skipped} skipped)"
+                    )
+                    raise
+                except (LLMError, MediaArtFetchError, DiscogsError, ValueError) as exc:
+                    self._ai_skipped += 1
+                    self._ai_last_error = f"{title}: {exc}"
+                    logger.warning(
+                        "AI media art assist skipped release %s (%s): %s",
+                        rel.get("release_id"),
+                        model,
+                        exc,
+                    )
+                if pending_notify >= 10:
+                    self._notify()
+                    pending_notify = 0
+                if self._ai_current < self._ai_total and not self._ai_cancel.is_set():
+                    await self._sleep(self._release_pause)
+            else:
+                self._ai_message = (
+                    f"Finished {self._ai_total} releases with {model}: "
+                    f"{self._ai_updated} updated, {self._ai_skipped} skipped"
+                )
+            if pending_notify:
+                self._notify()
+        except asyncio.CancelledError:
+            if pending_notify:
+                self._notify()
+            raise
+        except Exception as exc:
+            self._ai_last_error = str(exc)
+            self._ai_message = f"AI scan failed: {exc}"
+            logger.exception("AI media art assist failed")
+        finally:
+            self._ai_current_title = None
+
+    def start_ai_assist(self, *, scope: str = "missing", model: str | None = None) -> bool:
+        if not self.llm_configured:
+            raise LLMNotConfiguredError(
+                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
+            )
+        target_model = self._resolve_model(model)
+        if self.ai_running:
+            return False
+        targets = self._select_ai_targets(scope, target_model)
+        self._ai_cancel = asyncio.Event()
+        self._ai_current = 0
+        self._ai_total = len(targets)
+        self._ai_updated = 0
+        self._ai_skipped = 0
+        self._ai_current_title = None
+        self._ai_model_used = target_model
+        self._ai_last_error = None
+        if not targets:
+            self._ai_message = "No matching releases need an AI photo scan."
+            return True
+        self._ai_message = f"Scanning {len(targets)} releases with {target_model}..."
+        loop = asyncio.get_running_loop()
+        self._ai_task = loop.create_task(self._run_ai_assist(targets, target_model))
+        return True
+
+    def cancel_ai_assist(self) -> None:
+        self._ai_cancel.set()
+        if self.ai_running and self._ai_task is not None:
+            self._ai_message = "Cancelling AI photo scan..."
+
     async def stop(self) -> None:
         if self.running and self._task is not None:
             self._task.cancel()
@@ -756,6 +1334,14 @@ class MediaArtService:
             except asyncio.CancelledError:
                 pass
         self._task = None
+        self._ai_cancel.set()
+        if self.ai_running and self._ai_task is not None:
+            self._ai_task.cancel()
+            try:
+                await self._ai_task
+            except asyncio.CancelledError:
+                pass
+        self._ai_task = None
 
 
 def media_art_files(
@@ -763,6 +1349,7 @@ def media_art_files(
 ) -> dict[str, list[str]] | None:
     """One release's cached art files that exist on disk, or None when there are none.
 
+    Preserves sparse "" slots so LLM disc/side indices stay aligned with withMediaArt.
     A release the owner switched back to drawn art has none.
     """
     if not row or row.get("hidden"):
@@ -770,14 +1357,19 @@ def media_art_files(
     art = row.get("art") or {}
     out: dict[str, list[str]] = {}
     for key in MEDIA_ART_KEYS:
-        out[key] = [
-            name
-            for name in art.get(key) or []
-            if isinstance(name, str)
-            and (match := MEDIA_ART_FILENAME_RE.match(name))
-            and int(match.group(1)) == release_id
-            and (media_dir / name).is_file()
-        ]
+        cleaned: list[str] = []
+        has_real = False
+        for name in art.get(key) or []:
+            if not isinstance(name, str):
+                continue
+            if name == "":
+                cleaned.append("")
+                continue
+            match = MEDIA_ART_FILENAME_RE.match(name)
+            if match and int(match.group(1)) == release_id and (media_dir / name).is_file():
+                cleaned.append(name)
+                has_real = True
+        out[key] = cleaned if has_real else []
     return out if any(out.values()) else None
 
 
@@ -798,7 +1390,10 @@ def media_art_urls(
         if source_key
         else re.sub(r"[^0-9A-Za-z]", "", str(row.get("updated_at") or "")) or "1"
     )
-    return {key: [f"{prefix}{name}?v={version}" for name in names] for key, names in files.items()}
+    return {
+        key: [f"{prefix}{name}?v={version}" if name else "" for name in names]
+        for key, names in files.items()
+    }
 
 
 def release_media_art_state(

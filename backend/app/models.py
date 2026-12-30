@@ -390,6 +390,55 @@ class MediaArtStateResponse(BaseModel):
     media_art_hidden: bool = False
 
 
+class MediaArtAIModelOption(BaseModel):
+    id: str
+    label: str
+    short_label: str
+    tier: str
+    hint: str
+
+
+class MediaArtStatusResponse(BaseModel):
+    enabled: bool
+    llm_configured: bool
+    ai_fallback_enabled: bool
+    ai_model: str
+    available_models: list[MediaArtAIModelOption] = Field(default_factory=list)
+    total_releases: int = 0
+    with_art: int = 0
+    ai_scanned: int = 0
+    missing_or_incomplete: int = 0
+    ai_running: bool = False
+    ai_current: int = 0
+    ai_total: int = 0
+    ai_updated: int = 0
+    ai_skipped: int = 0
+    ai_current_title: str | None = None
+    ai_model_used: str | None = None
+    ai_last_error: str | None = None
+    ai_message: str = ""
+
+
+class MediaArtAIScanRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+
+
+class MediaArtAIScanResponse(BaseModel):
+    release_id: int
+    media_art: MediaArtInfo | None = None
+    media_art_hidden: bool = False
+    back_cover_image: str | None = None
+    back_cover_automatic: bool = False
+    model_used: str
+    matched_sides: int = 0
+    back_cover_found: bool = False
+
+
+class MediaArtAIAssistRequest(BaseModel):
+    scope: Literal["missing", "all"] = "missing"
+    model: str | None = Field(default=None, max_length=200)
+
+
 class SleevePhotoInput(BaseModel):
     """A Discogs photo of the sleeve, or None to forget it."""
 
@@ -907,6 +956,8 @@ class AppSettings(BaseModel):
     wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
     show_non_vinyl: bool = False
     media_art_enabled: bool = True
+    media_art_ai_fallback: bool = False
+    media_art_ai_model: str = "google/gemini-3.5-flash-lite"
     telegram_enabled: bool = True
     telegram_chat_id: str = ""
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
@@ -933,6 +984,8 @@ class SettingsUpdate(BaseModel):
     wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
     show_non_vinyl: bool | None = None
     media_art_enabled: bool | None = None
+    media_art_ai_fallback: bool | None = None
+    media_art_ai_model: str | None = Field(default=None, max_length=200)
     telegram_enabled: bool | None = None
     telegram_chat_id: str | None = None
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)

@@ -118,3 +118,21 @@ it("draws a CD as a printed label face over a clear hub and a rainbow play side"
   expect(container.querySelector('[data-optical-data="true"]')).toBeInTheDocument();
   expect(container.querySelector(".optical-disc-rainbow")).toBeInTheDocument();
 });
+
+it("aligns sparse media_art slots with empty-string placeholders", async () => {
+  const { resolveVinylPressing } = await import("../lib/vinylPressing");
+  const formats = [
+    { name: "Vinyl", qty: "1", text: "", descriptions: ["LP", "Picture Disc"] },
+    { name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP"] },
+  ];
+  const spec = resolveVinylPressing(formats, null, {
+    labels: ["", "", "/l2.jpg", ""],
+    discs: ["/p0.jpg", ""],
+    shells: ["", "/s1.jpg"],
+  });
+  expect(spec.discs[0].frontImage).toBe("/p0.jpg");
+  expect(spec.discs[0].backImage).toBeUndefined();
+  expect(spec.discs[1].frontImage).toBe("/l2.jpg");
+  expect(spec.discs[1].backImage).toBeUndefined();
+  expect(spec.shellImages).toEqual(["/s1.jpg"]);
+});

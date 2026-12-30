@@ -1141,6 +1141,8 @@ function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPres
   const totalVinylDiscs = spec.discs.filter((disc) => !disc.medium && !disc.optical).length;
   const fullDiscs = art.discs.length >= 2 * totalVinylDiscs;
   const fullLabels = art.labels.length >= 2 * totalVinylDiscs;
+  const indexedDiscs = fullDiscs || art.discs.includes("");
+  const indexedLabels = fullLabels || art.labels.includes("");
   let vinylIdx = 0;
   let nonPicIdx = 0;
   let picIdx = 0;
@@ -1150,15 +1152,15 @@ function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPres
     let front: string | undefined;
     let back: string | undefined;
     if (disc.optical) {
-      front = art.discs[opticalIdx++];
+      front = art.discs[opticalIdx++] || undefined;
     } else if (disc.finish === "picture") {
-      const i = fullDiscs ? vinylIdx : picIdx;
+      const i = indexedDiscs ? vinylIdx : picIdx;
       front = art.discs[2 * i] || undefined;
       back = art.discs[2 * i + 1] || undefined;
       picIdx += 1;
       vinylIdx += 1;
     } else {
-      const i = fullLabels ? vinylIdx : nonPicIdx;
+      const i = indexedLabels ? vinylIdx : nonPicIdx;
       front = art.labels[2 * i] || undefined;
       back = art.labels[2 * i + 1] || undefined;
       nonPicIdx += 1;
@@ -1170,10 +1172,11 @@ function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPres
       backImage: disc.backImage || back || undefined,
     };
   });
+  const shellImages = art.shells.filter(Boolean);
   return {
     ...spec,
     discs,
-    ...(art.shells.length > 0 ? { shellImages: art.shells } : {}),
+    ...(shellImages.length > 0 ? { shellImages } : {}),
   };
 }
 

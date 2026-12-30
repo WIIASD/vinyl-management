@@ -82,6 +82,41 @@ function stubAuxApis() {
     llm_configured: false,
     llm_model: "",
   });
+  vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+    enabled: true,
+    llm_configured: false,
+    ai_fallback_enabled: false,
+    ai_model: "google/gemini-3.5-flash-lite",
+    available_models: [
+      {
+        id: "google/gemini-3.5-flash-lite",
+        label: "Gemini 3.5 Flash-Lite",
+        short_label: "3.5 Flash-Lite",
+        tier: "recommended",
+        hint: "Best accuracy (~$0.0016/release)",
+      },
+      {
+        id: "google/gemini-2.5-flash-lite",
+        label: "Gemini 2.5 Flash-Lite",
+        short_label: "2.5 Flash-Lite",
+        tier: "budget",
+        hint: "Lower cost (~$0.00025/release)",
+      },
+    ],
+    total_releases: 10,
+    with_art: 6,
+    ai_scanned: 1,
+    missing_or_incomplete: 4,
+    ai_running: false,
+    ai_current: 0,
+    ai_total: 0,
+    ai_updated: 0,
+    ai_skipped: 0,
+    ai_current_title: null,
+    ai_model_used: null,
+    ai_last_error: null,
+    ai_message: "",
+  });
   vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
     bot_configured: false,
     chat_configured: false,
@@ -451,5 +486,129 @@ describe("SettingsPage navigation and sticky save bar", () => {
     const showFewerBtn = screen.getByRole("button", { name: "Show fewer" });
     await userEvent.click(showFewerBtn);
     expect(screen.getAllByRole("row")).toHaveLength(11);
+  });
+
+  it("shows concise LLM note when unconfigured and full AI Photo Assist controls when configured", async () => {
+    stubAuxApis();
+    const { unmount } = render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+      />,
+    );
+    const panel = await screen.findByTestId("media-art-ai-panel");
+    expect(panel).toHaveTextContent(/LLM_API_KEY/i);
+    expect(screen.queryByRole("button", { name: /AI Scan Missing/i })).not.toBeInTheDocument();
+    unmount();
+
+    const aiStatusSpy = vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      enabled: true,
+      llm_configured: true,
+      ai_fallback_enabled: false,
+      ai_model: "google/gemini-3.5-flash-lite",
+      available_models: [
+        {
+          id: "google/gemini-3.5-flash-lite",
+          label: "Gemini 3.5 Flash-Lite",
+          short_label: "3.5 Flash-Lite",
+          tier: "recommended",
+          hint: "Best accuracy (~$0.0016/release)",
+        },
+        {
+          id: "google/gemini-2.5-flash-lite",
+          label: "Gemini 2.5 Flash-Lite",
+          short_label: "2.5 Flash-Lite",
+          tier: "budget",
+          hint: "Lower cost (~$0.00025/release)",
+        },
+      ],
+      total_releases: 12,
+      with_art: 8,
+      ai_scanned: 2,
+      missing_or_incomplete: 4,
+      ai_running: false,
+      ai_current: 0,
+      ai_total: 0,
+      ai_updated: 0,
+      ai_skipped: 0,
+      ai_current_title: null,
+      ai_model_used: null,
+      ai_last_error: null,
+      ai_message: "",
+    });
+    const startSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
+      enabled: true,
+      llm_configured: true,
+      ai_fallback_enabled: false,
+      ai_model: "google/gemini-2.5-flash-lite",
+      available_models: [],
+      total_releases: 12,
+      with_art: 8,
+      ai_scanned: 2,
+      missing_or_incomplete: 4,
+      ai_running: true,
+      ai_current: 0,
+      ai_total: 4,
+      ai_updated: 0,
+      ai_skipped: 0,
+      ai_current_title: "Nocturne Echoes",
+      ai_model_used: "google/gemini-2.5-flash-lite",
+      ai_last_error: null,
+      ai_message: "Scanning 4 releases...",
+    });
+    const cancelSpy = vi.spyOn(api, "cancelMediaArtAiAssist").mockResolvedValue({
+      enabled: true,
+      llm_configured: true,
+      ai_fallback_enabled: false,
+      ai_model: "google/gemini-2.5-flash-lite",
+      available_models: [],
+      total_releases: 12,
+      with_art: 8,
+      ai_scanned: 2,
+      missing_or_incomplete: 4,
+      ai_running: false,
+      ai_current: 0,
+      ai_total: 4,
+      ai_updated: 0,
+      ai_skipped: 0,
+      ai_current_title: null,
+      ai_model_used: "google/gemini-2.5-flash-lite",
+      ai_last_error: null,
+      ai_message: "Cancelled",
+    });
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+      />,
+    );
+
+    const modelSelect = await screen.findByLabelText("AI Photo Assist Model");
+    expect(modelSelect).toHaveValue("google/gemini-3.5-flash-lite");
+    const fallbackBox = screen.getByRole("checkbox", {
+      name: /Auto-run AI fallback when keyless scan is incomplete/i,
+    });
+    expect(fallbackBox).not.toBeChecked();
+
+    await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
+    await waitFor(() => expect(aiStatusSpy).toHaveBeenCalledWith("google/gemini-2.5-flash-lite"));
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
+
+    await userEvent.click(screen.getByRole("button", { name: /AI Scan Missing \(4\)/i }));
+    await waitFor(() =>
+      expect(startSpy).toHaveBeenCalledWith({
+        scope: "missing",
+        model: "google/gemini-2.5-flash-lite",
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
 });
