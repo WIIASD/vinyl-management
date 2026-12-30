@@ -5,6 +5,7 @@ import type {
   TrackItem,
   VinylFinishType,
   VinylPackagingType,
+  VinylSideArtMode,
 } from "../types";
 import { isVinylFormat, mediumOfFormat, type Medium } from "./media";
 
@@ -214,6 +215,12 @@ export interface VinylDiscSpec {
   labelColor: string;
   frontImage?: string;
   backImage?: string;
+  /** True when the owner marked this LP as single-sided (grooveless / unplayable back). */
+  singleSided?: boolean;
+  /** Explicit display mode for the front face ("label", "full", or "blank"). */
+  frontArtMode?: VinylSideArtMode;
+  /** Explicit display mode for the back face ("label", "full", or "blank"). */
+  backArtMode?: VinylSideArtMode;
   /** CDs, DVDs and Blu-rays: drawn as a grooveless optical disc instead of vinyl. */
   optical?: boolean;
   /** A CD, DVD or Blu-ray packed with the vinyl ("CD", "DVD"), named by medium instead of "LP n". */
@@ -1166,10 +1173,17 @@ function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPres
       nonPicIdx += 1;
       vinylIdx += 1;
     }
+    const frontSuppressed = disc.frontArtMode === "blank";
+    const backSuppressed = disc.backArtMode === "blank" || Boolean(disc.singleSided);
     return {
       ...disc,
-      frontImage: disc.frontImage || front || undefined,
-      backImage: disc.backImage || back || undefined,
+      frontImage: frontSuppressed ? undefined : disc.frontImage || front || undefined,
+      backImage:
+        disc.backArtMode === "blank"
+          ? undefined
+          : backSuppressed
+            ? disc.backImage || undefined
+            : disc.backImage || back || undefined,
     };
   });
   const shellImages = art.shells.filter(Boolean);
@@ -1200,6 +1214,9 @@ function resolveOverride(
     labelColor: d.label_color || LABEL_COLORS[idx % LABEL_COLORS.length],
     frontImage: d.front_image || undefined,
     backImage: d.back_image || undefined,
+    singleSided: Boolean(d.single_sided) || undefined,
+    frontArtMode: d.front_art_mode || undefined,
+    backArtMode: d.back_art_mode || undefined,
     ...(media?.optical
       ? { optical: true }
       : !media
@@ -1415,6 +1432,26 @@ export function partitionTracksByDisc(
     }
   }
   const doubledMode = detectDoubledSideMode(twoLetterSides);
+  const allSingleSided =
+    isVinyl &&
+    count > 1 &&
+    discs.length >= count &&
+    discs.slice(0, count).every((d) => Boolean(d.singleSided));
+  let oneSidePerDisc = false;
+  if (allSingleSided) {
+    const distinctIndices = new Set<number>();
+    for (const parsed of classified) {
+      if (parsed?.kind === "side") {
+        distinctIndices.add(sideLettersToIndex(parsed.letter, doubledMode));
+      }
+    }
+    const k = distinctIndices.size;
+    if (k >= 2 && k <= count) {
+      oneSidePerDisc = Array.from({ length: k }, (_, idx) => idx).every((idx) =>
+        distinctIndices.has(idx),
+      );
+    }
+  }
 
   for (let i = 0; i < tracklist.length; i++) {
     const t = tracklist[i];
@@ -1440,7 +1477,9 @@ export function partitionTracksByDisc(
     }
     if (parsed.kind !== "side") continue;
     const letterIdx = sideLettersToIndex(parsed.letter, doubledMode);
-    const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
+    const discIdx = oneSidePerDisc
+      ? Math.min(count - 1, letterIdx)
+      : Math.min(count - 1, Math.floor(letterIdx / 2));
     const sideKey = `Side ${parsed.letter}`;
     const map = sideBuckets[discIdx];
     if (!map.has(sideKey)) map.set(sideKey, []);
@@ -1520,6 +1559,7 @@ export function getDiscSideLabels(
   discSides: DiscSideGroup[][],
   discIdx: number,
   isVinyl = true,
+  disc?: VinylDiscSpec,
 ): { front: string; back: string } {
   if (!isVinyl) return { ...OPTICAL_FACE_LABELS };
   const safeIdx = Math.max(0, discIdx);
@@ -1527,6 +1567,12 @@ export function getDiscSideLabels(
   const fallbackBack = `Side ${sideIndexToLabel(safeIdx * 2 + 1)}`;
   const groups = discSides[safeIdx];
   const front = groups?.[0]?.side?.trim() || fallbackFront;
+  if (disc?.singleSided) {
+    return {
+      front,
+      back: disc.backImage && disc.backArtMode !== "blank" ? "Back Art" : "Blank Side",
+    };
+  }
   const back = groups?.[1]?.side?.trim() || fallbackBack;
   return { front, back };
 }
@@ -1546,6 +1592,7 @@ export function resolveTrackDiscAndSide(
     return { discIdx, face, sideLabel: `Side ${parsed.sideLetter}` };
   }
   if (parsed?.kind === "side") {
+    const sideLabel = `Side ${parsed.letter}`;
     const twoLetterSides: string[] = [];
     if (discSides) {
       for (const groups of discSides) {
@@ -1557,9 +1604,17 @@ export function resolveTrackDiscAndSide(
     }
     const doubledMode = detectDoubledSideMode(twoLetterSides);
     const letterIdx = sideLettersToIndex(parsed.letter, doubledMode);
-    const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
+    const defaultDiscIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
+    if (discSides) {
+      const soloIdx = discSides.findIndex(
+        (groups) => groups.length === 1 && groups[0].side === sideLabel,
+      );
+      if (soloIdx >= 0 && soloIdx !== defaultDiscIdx) {
+        return { discIdx: Math.min(count - 1, soloIdx), face: "front", sideLabel };
+      }
+    }
     const face: DiscFace = letterIdx % 2 === 0 ? "front" : "back";
-    return { discIdx, face, sideLabel: `Side ${parsed.letter}` };
+    return { discIdx: defaultDiscIdx, face, sideLabel };
   }
   if (parsed?.kind === "medium") {
     if (isVinyl && discSides) {

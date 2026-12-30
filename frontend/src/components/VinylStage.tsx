@@ -1539,7 +1539,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const discSpec = discSpecsRef.current[drag.idx];
       if (!discSpec) return;
       const isBackFace = (displayedFacesRef.current[drag.idx] ?? "front") === "back";
-      const faces = getDiscSideLabels(discSidesRef.current, drag.idx);
+      const faces = getDiscSideLabels(
+        discSidesRef.current,
+        drag.idx,
+        isVinylRef.current && !discSpec.medium,
+        discSpec,
+      );
       const sideLabel =
         isVinylRef.current && !discSpec.medium ? (isBackFace ? faces.back : faces.front) : "";
 
@@ -2441,7 +2446,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             const slotIdx = visibleDiscs.length - 1 - k;
             const i = pageStart + slotIdx;
             const disc = visibleDiscs[slotIdx];
-            const faces = getDiscSideLabels(discSides, i);
+            const faces = getDiscSideLabels(
+              discSides,
+              i,
+              pressing.isVinyl && !disc.medium,
+              disc,
+            );
             const shownFace: DiscFace = displayedFaces[i] ?? "front";
             const isFlipped = shownFace === "back";
             const layer = slotIdx === localActiveIdx ? "foreground" : "sleeve";

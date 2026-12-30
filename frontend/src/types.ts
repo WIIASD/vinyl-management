@@ -19,6 +19,7 @@ export type StatsSubTab = "portfolio" | "dna" | "year";
 export type SettingsSubTab = "general" | "sync" | "alerts" | "previews" | "integrations";
 
 export type VinylPackagingType = "1lp" | "2lp" | "3lp" | "boxset";
+export type VinylSideArtMode = "label" | "full" | "blank";
 export type VinylFinishType =
   | "black"
   | "solid"
@@ -43,6 +44,9 @@ export interface PressingDiscOverride {
   label_color?: string | null;
   front_image?: string | null;
   back_image?: string | null;
+  single_sided?: boolean;
+  front_art_mode?: VinylSideArtMode | null;
+  back_art_mode?: VinylSideArtMode | null;
 }
 
 export interface PressingOverrideInput {

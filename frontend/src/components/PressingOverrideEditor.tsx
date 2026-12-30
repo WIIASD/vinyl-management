@@ -19,6 +19,7 @@ import type {
   PressingOverrideRecord,
   VinylFinishType,
   VinylPackagingType,
+  VinylSideArtMode,
 } from "../types";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 import { VinylDiscSvg } from "./VinylDiscSvg";
@@ -73,6 +74,9 @@ function cloneDisc(d: PressingDiscOverride): PressingDiscOverride {
     label_color: d.label_color ?? null,
     front_image: d.front_image ?? null,
     back_image: d.back_image ?? null,
+    single_sided: Boolean(d.single_sided),
+    front_art_mode: d.front_art_mode ?? null,
+    back_art_mode: d.back_art_mode ?? null,
   };
 }
 
@@ -214,7 +218,13 @@ export function PressingOverrideEditor({
     };
     const nextDiscs = [
       ...cur.discs,
-      { ...cloneDisc(source), front_image: null, back_image: null },
+      {
+        ...cloneDisc(source),
+        front_image: null,
+        back_image: null,
+        front_art_mode: null,
+        back_art_mode: null,
+      },
     ];
     setDiscPage(Math.floor((nextDiscs.length - 1) / MAX_STAGE_DISCS));
     pushDraft(cur.packaging, nextDiscs);
@@ -241,6 +251,8 @@ export function PressingOverrideEditor({
         ...cloneDisc(first),
         front_image: d.front_image,
         back_image: d.back_image,
+        front_art_mode: d.front_art_mode ?? null,
+        back_art_mode: d.back_art_mode ?? null,
       })),
     );
   };
@@ -280,6 +292,9 @@ export function PressingOverrideEditor({
           label_color: d.label_color ? normalizeHex(d.label_color, "#c89648") : null,
           front_image: d.front_image ?? null,
           back_image: d.back_image ?? null,
+          single_sided: Boolean(d.single_sided),
+          front_art_mode: d.front_art_mode ?? null,
+          back_art_mode: d.back_art_mode ?? null,
         };
       });
       const res = await api.upsertPressingOverride(releaseId, {
@@ -337,8 +352,33 @@ export function PressingOverrideEditor({
   const discPageEnd = Math.min(discs.length, discPageStart + MAX_STAGE_DISCS);
   const visibleEditorDiscs = discs.slice(discPageStart, discPageEnd);
   const artDisc = Math.floor(artSide / 2);
-  const artField = artSide % 2 === 0 ? "front_image" : "back_image";
-  const selectedArt = discs[artDisc]?.[artField];
+  const artDiscObj = discs[artDisc];
+  const isBackArtField = artSide % 2 === 1;
+  const artField = isBackArtField ? "back_image" : "front_image";
+  const artModeField = isBackArtField ? "back_art_mode" : "front_art_mode";
+  const currentArtMode = artDiscObj?.[artModeField] ?? null;
+  const selectedArt = artDiscObj?.[artField];
+  const effectiveArtMode: VinylSideArtMode =
+    currentArtMode === "blank" ||
+    (isBackArtField &&
+      Boolean(artDiscObj?.single_sided) &&
+      !selectedArt &&
+      currentArtMode == null)
+      ? "blank"
+      : currentArtMode === "full" || artDiscObj?.finish === "picture"
+        ? "full"
+        : "label";
+  const artModeOptions: Array<{ value: VinylSideArtMode; label: string }> =
+    artDiscObj?.finish === "picture"
+      ? [
+          { value: "full", label: "Full disc" },
+          { value: "blank", label: "Blank" },
+        ]
+      : [
+          { value: "label", label: "Center label" },
+          { value: "full", label: "Full disc" },
+          { value: "blank", label: "Blank" },
+        ];
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f] px-2.5 py-1.5 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
 
@@ -441,7 +481,7 @@ export function PressingOverrideEditor({
               onChange={(event) => setArtSide(Number(event.target.value))}
             >
               {discs.flatMap((disc, idx) => {
-                const labels = getDiscSideLabels([], idx);
+                const labels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
                 const label = discLabelFor(idx);
                 return [
                   <option key={idx * 2} value={idx * 2}>
@@ -454,9 +494,47 @@ export function PressingOverrideEditor({
               })}
             </select>
           </label>
+          <div
+            role="group"
+            aria-label="Side artwork display mode"
+            className="flex flex-wrap items-center gap-1"
+          >
+            {artModeOptions.map((opt) => {
+              const selected = effectiveArtMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={busy}
+                  onClick={() => {
+                    if (opt.value === "blank") {
+                      updateDisc(artDisc, { [artModeField]: "blank", [artField]: null });
+                    } else if (opt.value === "full") {
+                      updateDisc(artDisc, {
+                        [artModeField]: artDiscObj?.finish === "picture" ? null : "full",
+                      });
+                    } else {
+                      updateDisc(artDisc, { [artModeField]: "label" });
+                    }
+                  }}
+                  className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
+                    selected
+                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                      : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
           <p className="text-dim">
-            Choose a {discs[artDisc]?.finish === "picture" ? "full-disc photo" : "center label"}
-            {" "}for this side. Saved artwork is visible in the public showcase.
+            {effectiveArtMode === "blank"
+              ? "Shows a blank, unlabelled surface with no auto-detected artwork."
+              : effectiveArtMode === "full"
+                ? "Choose a full-disc photo for this side (ideal for etched backs or picture discs). Saved artwork is visible in the public showcase."
+                : "Choose a center label photo for this side. Saved artwork is visible in the public showcase."}
           </p>
           {selectedArt && (
             <div className="flex items-center gap-2">
@@ -469,7 +547,12 @@ export function PressingOverrideEditor({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => updateDisc(artDisc, { [artField]: null })}
+                onClick={() =>
+                  updateDisc(artDisc, {
+                    [artField]: null,
+                    ...(currentArtMode === "full" ? { [artModeField]: null } : {}),
+                  })
+                }
                 className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
               >
                 Remove side artwork
@@ -481,7 +564,19 @@ export function PressingOverrideEditor({
             releaseId={releaseId}
             disabled={busy}
             selected={selectedArt}
-            onSelect={(url) => updateDisc(artDisc, { [artField]: url })}
+            onSelect={(url) => {
+              if (
+                isBackArtField &&
+                artDiscObj?.single_sided &&
+                (!currentArtMode || currentArtMode === "blank")
+              ) {
+                updateDisc(artDisc, { back_image: url, back_art_mode: "full" });
+              } else if (currentArtMode === "blank") {
+                updateDisc(artDisc, { [artField]: url, [artModeField]: null });
+              } else {
+                updateDisc(artDisc, { [artField]: url });
+              }
+            }}
           />
         </div>
 
@@ -528,6 +623,9 @@ export function PressingOverrideEditor({
               secondary: disc.secondary,
               tertiary: disc.tertiary || undefined,
               labelColor: disc.label_color || "#c89648",
+              singleSided: Boolean(disc.single_sided) || undefined,
+              frontArtMode: disc.front_art_mode || undefined,
+              backArtMode: disc.back_art_mode || undefined,
               size: discogsVinylDiscs[idx]?.size,
               rpm: discogsVinylDiscs[idx]?.rpm,
             };
@@ -628,7 +726,36 @@ export function PressingOverrideEditor({
                       </button>
                     </div>
 
-                    <p className="text-[11px] text-[#796d5e]">{finishOpt.hint}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-[#796d5e]">{finishOpt.hint}</p>
+                      <button
+                        type="button"
+                        aria-label={`LP ${idx + 1} single-sided`}
+                        aria-pressed={Boolean(disc.single_sided)}
+                        disabled={busy}
+                        onClick={() => {
+                          const nextSingleSided = !disc.single_sided;
+                          const patch: Partial<PressingDiscOverride> = {
+                            single_sided: nextSingleSided,
+                          };
+                          if (
+                            nextSingleSided &&
+                            disc.back_image &&
+                            disc.back_art_mode == null
+                          ) {
+                            patch.back_art_mode = "full";
+                          }
+                          updateDisc(idx, patch);
+                        }}
+                        className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
+                          disc.single_sided
+                            ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                            : "border-[rgba(242,236,225,0.16)] bg-[#1d1915] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
+                        }`}
+                      >
+                        Single-sided (blank / etched back)
+                      </button>
+                    </div>
 
                     {/* Active color slot pickers */}
                     <div className="flex flex-wrap items-center gap-2">

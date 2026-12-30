@@ -12,6 +12,7 @@ export interface TextureWorkerRequest {
   disc?: VinylDiscSpec;
   seed?: string;
   mini?: boolean;
+  grooveless?: boolean;
   isDark?: boolean;
 }
 
@@ -65,6 +66,7 @@ workerSelf.onmessage = async (ev: MessageEvent<TextureWorkerRequest>) => {
         seed: req.seed ?? "",
         size: req.size,
         mini: Boolean(req.mini),
+        grooveless: Boolean(req.grooveless),
       });
     } else if (req.kind === "grooves") {
       pixels = renderGroovesOverlayPixels(req.size);

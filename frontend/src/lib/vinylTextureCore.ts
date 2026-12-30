@@ -5,6 +5,7 @@ export interface VinylDiscPixelOptions {
   seed: string;
   size: number;
   mini: boolean;
+  grooveless?: boolean;
 }
 
 export const DEFAULT_FULL_SIZE = 384;
@@ -749,7 +750,7 @@ export function renderDiscPixels(opts: VinylDiscPixelOptions): Uint8ClampedArray
 
       let rgb: RGB = clearTint;
       let alpha = 1;
-      let applyGrooves = true;
+      let applyGrooves = !opts.grooveless;
       let grooveStrength = 1;
 
       if (finish === "translucent") {

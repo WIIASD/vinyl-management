@@ -14,6 +14,7 @@ export interface VinylTextureOptions {
   seed: string;
   size?: number;
   mini?: boolean;
+  grooveless?: boolean;
   cache?: boolean;
 }
 
@@ -38,6 +39,7 @@ interface PendingJob {
   disc?: VinylDiscSpec;
   seed?: string;
   mini?: boolean;
+  grooveless?: boolean;
   isDark?: boolean;
   priority: TexturePriority;
   cache: boolean;
@@ -208,7 +210,7 @@ export function buildDiscTextureKey(opts: VinylTextureOptions): {
   const mini = Boolean(opts.mini);
   const size = normalizeTextureSize(opts.size, mini ? DEFAULT_MINI_SIZE : DEFAULT_FULL_SIZE);
   const { disc, seed } = opts;
-  const key = [
+  const baseKey = [
     disc.finish,
     disc.base.toLowerCase(),
     disc.secondary.toLowerCase(),
@@ -217,6 +219,7 @@ export function buildDiscTextureKey(opts: VinylTextureOptions): {
     size,
     mini ? 1 : 0,
   ].join("|");
+  const key = opts.grooveless ? `${baseKey}|gl` : baseKey;
   return { key, size, mini };
 }
 
@@ -265,7 +268,13 @@ export function getVinylDiscTextureUrl(opts: VinylTextureOptions): string | null
 
   let url: string | null = null;
   try {
-    const pixels = renderDiscPixels({ disc: opts.disc, seed: opts.seed, size, mini });
+    const pixels = renderDiscPixels({
+      disc: opts.disc,
+      seed: opts.seed,
+      size,
+      mini,
+      grooveless: Boolean(opts.grooveless),
+    });
     const img = built.ctx.createImageData(size, size);
     img.data.set(pixels);
     built.ctx.putImageData(img, 0, 0);
@@ -420,6 +429,7 @@ function scheduleMainThreadFallback(job: PendingJob): void {
           seed: job.seed ?? "",
           size: job.size,
           mini: job.mini,
+          grooveless: Boolean(job.grooveless),
           cache: job.cache,
         });
       } else if (job.target === "grooves") {
@@ -453,6 +463,7 @@ function pumpQueues(): void {
       disc: nextJob.disc,
       seed: nextJob.seed,
       mini: nextJob.mini,
+      grooveless: Boolean(nextJob.grooveless),
       isDark: nextJob.isDark,
     });
   }
@@ -538,6 +549,7 @@ export function requestVinylDiscTextureUrl(
     disc: opts.disc,
     seed: opts.seed,
     mini,
+    grooveless: Boolean(opts.grooveless),
     priority,
     cache: opts.cache !== false,
   });

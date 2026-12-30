@@ -24,6 +24,7 @@ CoverSource = Literal[
     "custom_upload",
 ]
 VinylPackagingType = Literal["1lp", "2lp", "3lp", "boxset"]
+VinylSideArtMode = Literal["label", "full", "blank"]
 VinylFinishType = Literal[
     "black",
     "solid",
@@ -57,6 +58,9 @@ class PressingDiscOverride(BaseModel):
     label_color: str | None = None
     front_image: str | None = Field(default=None, max_length=2048)
     back_image: str | None = Field(default=None, max_length=2048)
+    single_sided: bool = False
+    front_art_mode: VinylSideArtMode | None = None
+    back_art_mode: VinylSideArtMode | None = None
 
     @field_validator("front_image", "back_image")
     @classmethod

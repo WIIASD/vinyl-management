@@ -425,3 +425,121 @@ def test_pressing_override_api_lifecycle_and_validation(tmp_path: Path):
     assert client.delete("/api/collection/9001/pressing").status_code == 200
     assert client.get("/api/collection").json()["items"][0]["pressing_override"] is None
     assert client.get("/api/collection/9001").json()["pressing_override"] is None
+
+
+def test_single_sided_and_side_art_mode_round_trip_and_sanitization(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    back = "https://i.discogs.com/cover/etched-back.jpg"
+    path = "/api/collection/9001/pressing"
+
+    # Round-trip with back_art_mode="full"
+    res_full = client.put(
+        path,
+        json={
+            "packaging": "1lp",
+            "discs": [
+                {
+                    "label": "Clear",
+                    "finish": "translucent",
+                    "base": "#c4c9cf",
+                    "secondary": "#f0f2f5",
+                    "back_image": back,
+                    "single_sided": True,
+                    "front_art_mode": "label",
+                    "back_art_mode": "full",
+                }
+            ],
+        },
+    )
+    assert res_full.status_code == 200
+    saved_full = client.get(path).json()["override"]["discs"][0]
+    assert saved_full["single_sided"] is True
+    assert saved_full["front_art_mode"] == "label"
+    assert saved_full["back_art_mode"] == "full"
+    assert saved_full["back_image"] == back
+
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    exported_full = payload["items"][0]["pressing_override"]["discs"][0]
+    assert exported_full["single_sided"] is True
+    assert exported_full["front_art_mode"] == "label"
+    assert exported_full["back_art_mode"] == "full"
+
+    # Round-trip with back_art_mode="blank"
+    res_blank = client.put(
+        path,
+        json={
+            "packaging": "1lp",
+            "discs": [
+                {
+                    "label": "Clear",
+                    "finish": "translucent",
+                    "base": "#c4c9cf",
+                    "secondary": "#f0f2f5",
+                    "single_sided": True,
+                    "front_art_mode": "label",
+                    "back_art_mode": "blank",
+                }
+            ],
+        },
+    )
+    assert res_blank.status_code == 200
+    saved_blank = client.get(path).json()["override"]["discs"][0]
+    assert saved_blank["single_sided"] is True
+    assert saved_blank["front_art_mode"] == "label"
+    assert saved_blank["back_art_mode"] == "blank"
+
+    # Invalid art mode values rejected with 422
+    for field in ("front_art_mode", "back_art_mode"):
+        bad = client.put(
+            path,
+            json={
+                "discs": [
+                    {
+                        "base": "#111111",
+                        "secondary": "#aaaaaa",
+                        field: "etched",
+                    }
+                ]
+            },
+        )
+        assert bad.status_code == 422
+
+    # Invalid DB values are sanitized to None in showcase export
+    store.upsert_pressing_override(
+        9001,
+        "1lp",
+        [
+            {
+                "label": "Tampered",
+                "finish": "solid",
+                "base": "#111111",
+                "secondary": "#aaaaaa",
+                "single_sided": 1,
+                "front_art_mode": "etched",
+                "back_art_mode": "bogus",
+            }
+        ],
+    )
+    payload_sanitized, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    exported_san = payload_sanitized["items"][0]["pressing_override"]["discs"][0]
+    assert exported_san["single_sided"] is True
+    assert exported_san["front_art_mode"] is None
+    assert exported_san["back_art_mode"] is None
+
+    # Legacy DB rows without the 3 new keys deserialize cleanly with defaults
+    store.upsert_pressing_override(
+        9001,
+        "1lp",
+        [
+            {
+                "label": "Legacy",
+                "finish": "black",
+                "base": "#151619",
+                "secondary": "#2a2d33",
+            }
+        ],
+    )
+    legacy = client.get(path).json()["override"]["discs"][0]
+    assert legacy["single_sided"] is False
+    assert legacy["front_art_mode"] is None
+    assert legacy["back_art_mode"] is None

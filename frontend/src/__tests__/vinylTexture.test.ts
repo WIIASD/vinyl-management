@@ -7,6 +7,7 @@ import vinylTextureWorkerSource from "../lib/vinylTexture.worker.ts?raw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_GLOW_COLORS, type VinylDiscSpec } from "../lib/vinylPressing";
 import {
+  buildDiscTextureKey,
   clearVinylTextureCache,
   getVinylDiscTextureUrl,
   getVinylGroovesOverlayUrl,
@@ -14,6 +15,7 @@ import {
   peekVinylDiscTextureUrl,
   requestVinylDiscTextureUrl,
 } from "../lib/vinylTexture";
+import { renderDiscPixels } from "../lib/vinylTextureCore";
 
 interface MockCanvasRecord {
   width: number;
@@ -348,5 +350,24 @@ describe("vinylTexture", () => {
       expect(src, label).not.toMatch(/192\.168\.|\.secrets|\/home\//i);
     }
     expect(String(vinylTextureCoreSource)).not.toMatch(/\bdocument\b|\bwindow\b|HTMLCanvasElement/);
+  });
+
+  it("distinguishes grooveless cache keys and renders smooth ungrooved pixels cleanly", () => {
+    const disc = ALL_FINISHES[1];
+    const normal = buildDiscTextureKey({ disc, seed: "gl-test", size: 96 });
+    const grooveless = buildDiscTextureKey({ disc, seed: "gl-test", size: 96, grooveless: true });
+    expect(normal.key.endsWith("|gl")).toBe(false);
+    expect(grooveless.key).toBe(`${normal.key}|gl`);
+
+    const pxNormal = renderDiscPixels({ disc, seed: "gl-test", size: 96, mini: false });
+    const pxGrooveless = renderDiscPixels({
+      disc,
+      seed: "gl-test",
+      size: 96,
+      mini: false,
+      grooveless: true,
+    });
+    expect(pxGrooveless.length).toBe(96 * 96 * 4);
+    expect(hashBytes(pxGrooveless)).not.toBe(hashBytes(pxNormal));
   });
 });

@@ -715,15 +715,26 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const labelR =
     disc.size === "7in" ? (mini ? 54 : 56) : disc.size === "10in" ? 49 : mini ? 46 : 44;
   const isPicture = disc.finish === "picture";
+  const isSingleSidedBack = Boolean(isBackFace && disc.singleSided);
+  const activeArtMode = isBackFace ? disc.backArtMode : disc.frontArtMode;
+  const isBlankFace = activeArtMode === "blank";
   const [failedArt, setFailedArt] = useState<string | null>(null);
-  const selectedArt = isBackFace ? disc.backImage : disc.frontImage;
+  const selectedArt = isBlankFace ? undefined : isBackFace ? disc.backImage : disc.frontImage;
   const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
-  const pictureSrc = sideArt || coverSrc;
-  const usePictureCover = isPicture && Boolean(pictureSrc);
+  const isFullDiscFaceArt = !isPicture && activeArtMode === "full" && Boolean(sideArt);
+  const pictureSrc = isBlankFace
+    ? undefined
+    : isPicture
+      ? sideArt || coverSrc
+      : isFullDiscFaceArt
+        ? sideArt
+        : undefined;
+  const usePictureCover = Boolean(pictureSrc);
+  const isGrooveless = isSingleSidedBack && !isPicture;
   const isGlow = disc.finish === "glow";
   const showHalo = isGlow && !mini;
   const isLiquid = disc.finish === "liquid";
-  const isLiveLiquid = isLiquid && (liveLiquid ?? !mini);
+  const isLiveLiquid = isLiquid && !isFullDiscFaceArt && (liveLiquid ?? !mini);
   const canvasSize = mini ? 144 : 384;
   const isClearShell = isLiquid && disc.base.toLowerCase() === "#c4c9cf";
   const isDarkOil = isLiquid && hexLuminance(disc.secondary) < 0.14;
@@ -748,14 +759,14 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   // Non-blocking cache-first async Web Worker textures (canvasSupported is false in jsdom -> SVG fallback stays intact)
   const canvasSupported = canRenderCanvasTextures();
   const needsDiscTexture = canvasSupported && !isLiveLiquid && !usePictureCover;
-  const needsGroovesOverlay = canvasSupported && (isLiveLiquid || usePictureCover);
+  const needsGroovesOverlay = canvasSupported && (isLiveLiquid || (usePictureCover && !isGrooveless));
   const groovesSize = mini ? DEFAULT_MINI_SIZE : undefined;
   const sheenIsDark = isLiveLiquid ? false : mini;
   const sheenSize = mini ? DEFAULT_MINI_SIZE : undefined;
 
   const discTexKey = useMemo(
-    () => (needsDiscTexture ? buildDiscTextureKey({ disc, seed, mini }).key : ""),
-    [needsDiscTexture, disc.finish, disc.base, disc.secondary, disc.tertiary, seed, mini],
+    () => (needsDiscTexture ? buildDiscTextureKey({ disc, seed, mini, grooveless: isGrooveless }).key : ""),
+    [needsDiscTexture, disc.finish, disc.base, disc.secondary, disc.tertiary, seed, mini, isGrooveless],
   );
   const groovesTexKey = useMemo(
     () => (needsGroovesOverlay ? buildGroovesOverlayKey(groovesSize).key : ""),
@@ -770,7 +781,9 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const [asyncGroovesTex, setAsyncGroovesTex] = useState<{ key: string; url: string } | null>(null);
   const [asyncSheenTex, setAsyncSheenTex] = useState<{ key: string; url: string } | null>(null);
 
-  const cachedTextureUrl = needsDiscTexture ? peekVinylDiscTextureUrl({ disc, seed, mini }) : null;
+  const cachedTextureUrl = needsDiscTexture
+    ? peekVinylDiscTextureUrl({ disc, seed, mini, grooveless: isGrooveless })
+    : null;
   const textureUrl = needsDiscTexture
     ? cachedTextureUrl ?? (asyncDiscTex?.key === discTexKey ? asyncDiscTex.url : null)
     : null;
@@ -788,7 +801,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   useEffect(() => {
     if (!needsDiscTexture || textureUrl !== null) return;
     let cancelled = false;
-    void requestVinylDiscTextureUrl({ disc, seed, mini }, "high").then((url) => {
+    void requestVinylDiscTextureUrl({ disc, seed, mini, grooveless: isGrooveless }, "high").then((url) => {
       if (!cancelled && url !== null) {
         setAsyncDiscTex({ key: discTexKey, url });
       }
@@ -796,7 +809,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     return () => {
       cancelled = true;
     };
-  }, [needsDiscTexture, textureUrl, discTexKey, disc.finish, disc.base, disc.secondary, disc.tertiary, seed, mini]);
+  }, [needsDiscTexture, textureUrl, discTexKey, disc.finish, disc.base, disc.secondary, disc.tertiary, seed, mini, isGrooveless]);
 
   useEffect(() => {
     if (!needsGroovesOverlay || groovesOverlayUrl !== null) return;
@@ -1610,7 +1623,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
           ))}
         </>
       )}
-      {!isLiquid && grooveLines}
+      {!isLiquid && !isGrooveless && grooveLines}
       {showCatchArcs && (
         <>
           <circle
@@ -1782,6 +1795,82 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     </>
   );
 
+  const blankBackCenterFill = shiftHexLuminance(
+    disc.base,
+    hexLuminance(disc.base) < 0.2 ? 0.08 : -0.14,
+  );
+  const blankBackInkLight = hexLuminance(blankBackCenterFill) < 0.42;
+  const blankBackInk = (alpha: number) =>
+    blankBackInkLight
+      ? `rgba(246,240,228,${alpha})`
+      : `rgba(22,18,14,${alpha})`;
+
+  const blankBackLabel = (
+    <g data-blank-back="true">
+      <circle cx={c} cy={c} r={labelR} fill={blankBackCenterFill} />
+      <circle
+        cx={c}
+        cy={c}
+        r={labelR}
+        fill="none"
+        stroke="rgba(255,255,255,0.10)"
+        strokeWidth={mini ? 1.4 : 0.75}
+      />
+      {!mini && (
+        <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+          <circle
+            cx={c}
+            cy={c}
+            r={labelR - 1}
+            fill="none"
+            stroke="rgba(0,0,0,0.22)"
+            strokeWidth={0.65}
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={16.4}
+            fill="none"
+            stroke={blankBackInk(0.14)}
+            strokeWidth={0.75}
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={15.6}
+            fill="none"
+            stroke="rgba(255,255,255,0.10)"
+            strokeWidth={0.55}
+          />
+          <text
+            x={c}
+            y={112}
+            textAnchor="middle"
+            fontSize={6.2}
+            fontWeight={600}
+            letterSpacing="0.11em"
+            fill={blankBackInk(0.46)}
+            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+          >
+            SINGLE-SIDED
+          </text>
+          <text
+            x={c}
+            y={154}
+            textAnchor="middle"
+            fontSize={5.8}
+            fontWeight={600}
+            letterSpacing="0.12em"
+            fill={blankBackInk(0.38)}
+            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+          >
+            BLANK BACK
+          </text>
+        </g>
+      )}
+    </g>
+  );
+
   return (
     <div className="vinyl-disc-surface" style={showHalo ? { overflow: "visible" } : undefined}>
       {isLiveLiquid && (
@@ -1798,6 +1887,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         xmlns="http://www.w3.org/2000/svg"
         data-finish={disc.finish}
         data-disc-size={disc.size ?? "12in"}
+        data-single-sided-back={isSingleSidedBack ? "true" : undefined}
+        data-full-disc-art={isFullDiscFaceArt ? "true" : undefined}
         overflow={showHalo ? "visible" : undefined}
       >
         <defs>
@@ -2074,19 +2165,20 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                     preserveAspectRatio="xMidYMid slice"
                     data-picture-art="true"
                   />
-                  {groovesOverlayUrl !== null ? (
-                    <image
-                      href={groovesOverlayUrl}
-                      x={3}
-                      y={3}
-                      width={258}
-                      height={258}
-                      opacity={0.28}
-                      preserveAspectRatio="xMidYMid meet"
-                    />
-                  ) : (
-                    grooveLines
-                  )}
+                  {!isGrooveless &&
+                    (groovesOverlayUrl !== null ? (
+                      <image
+                        href={groovesOverlayUrl}
+                        x={3}
+                        y={3}
+                        width={258}
+                        height={258}
+                        opacity={0.28}
+                        preserveAspectRatio="xMidYMid meet"
+                      />
+                    ) : (
+                      grooveLines
+                    ))}
                 </>
               ) : (
                 <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
@@ -2101,19 +2193,20 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                     preserveAspectRatio="xMidYMid slice"
                     data-picture-art="true"
                   />
-                  {groovesOverlayUrl !== null ? (
-                    <image
-                      href={groovesOverlayUrl}
-                      x={3}
-                      y={3}
-                      width={258}
-                      height={258}
-                      opacity={0.62}
-                      preserveAspectRatio="xMidYMid meet"
-                    />
-                  ) : (
-                    grooveLines
-                  )}
+                  {!isGrooveless &&
+                    (groovesOverlayUrl !== null ? (
+                      <image
+                        href={groovesOverlayUrl}
+                        x={3}
+                        y={3}
+                        width={258}
+                        height={258}
+                        opacity={0.62}
+                        preserveAspectRatio="xMidYMid meet"
+                      />
+                    ) : (
+                      grooveLines
+                    ))}
                 </g>
               )}
               <circle
@@ -2418,6 +2511,17 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               {body}
             </g>
           )}
+          {/* Subtle decorative ring on smooth ungrooved single-sided backs */}
+          {isSingleSidedBack && !sideArt && !usePictureCover && !mini && (
+            <circle
+              cx={c}
+              cy={c}
+              r={78}
+              fill="none"
+              stroke="rgba(255,255,255,0.06)"
+              strokeWidth={0.75}
+            />
+          )}
           {/* Stationary room-light double-bowtie reflection (stays anchored while disc spins) */}
           {sheenOverlayUrl !== null ? (
             <image
@@ -2441,8 +2545,19 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
           stroke={isLiquid ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.18)"}
           strokeWidth={mini ? 2 : 0.9}
         />
-        {/* Archival center paper label (omitted on full-bleed picture discs) */}
-        {sideArt && !isPicture ? (
+        {/* Archival center paper label (omitted on full-bleed picture discs and full-disc face art) */}
+        {isFullDiscFaceArt ? (
+          !mini && (
+            <circle
+              cx={c}
+              cy={c}
+              r={16.4}
+              fill="none"
+              stroke="rgba(255,255,255,0.16)"
+              strokeWidth={0.75}
+            />
+          )
+        ) : sideArt && !isPicture ? (
           <>
             {/* The drawn side label stays underneath until the photo arrives and covers it. */}
             {drawnLabel}
@@ -2462,6 +2577,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               />
             </g>
           </>
+        ) : isSingleSidedBack && !sideArt && !usePictureCover ? (
+          blankBackLabel
         ) : isPicture ? (
           !mini && (
             <>

@@ -1864,4 +1864,115 @@ describe("vinylPressing", () => {
     ).toContain('7" · Side E');
   });
 
+  it("handles single-sided LP media_art suppression, side labels, and A/C + A/B partitioning", () => {
+    const twoLp = [{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP"] }];
+    const art = {
+      labels: ["/f0.jpg", "/b0.jpg", "/f1.jpg", "/b1.jpg"],
+      discs: [],
+      shells: [],
+    };
+
+    const resolved = resolveVinylPressing(
+      twoLp,
+      {
+        release_id: 7,
+        packaging: "2lp",
+        discs: [
+          {
+            label: "A",
+            finish: "solid",
+            base: "#111111",
+            secondary: "#222222",
+            single_sided: true,
+            front_art_mode: "blank",
+          },
+          {
+            label: "B",
+            finish: "solid",
+            base: "#333333",
+            secondary: "#444444",
+            single_sided: true,
+            back_image: "https://i.discogs.com/etched.jpg",
+            back_art_mode: "full",
+          },
+        ],
+        updated_at: "",
+      },
+      art,
+    );
+    expect(resolved.discs[0].frontImage).toBeUndefined();
+    expect(resolved.discs[0].backImage).toBeUndefined();
+    expect(resolved.discs[1].frontImage).toBe("/f1.jpg");
+    expect(resolved.discs[1].backImage).toBe("https://i.discogs.com/etched.jpg");
+
+    // backArtMode: "blank" clears even an explicit backImage
+    const blankExplicit = resolveVinylPressing(
+      [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }],
+      {
+        release_id: 8,
+        packaging: "1lp",
+        discs: [
+          {
+            label: "A",
+            finish: "solid",
+            base: "#111111",
+            secondary: "#222222",
+            back_image: "https://i.discogs.com/etched.jpg",
+            back_art_mode: "blank",
+          },
+        ],
+        updated_at: "",
+      },
+      art,
+    );
+    expect(blankExplicit.discs[0].frontImage).toBe("/f0.jpg");
+    expect(blankExplicit.discs[0].backImage).toBeUndefined();
+
+    // Side labels for single-sided discs
+    expect(getDiscSideLabels([], 0, true, resolved.discs[0])).toEqual({
+      front: "Side A",
+      back: "Blank Side",
+    });
+    expect(getDiscSideLabels([], 1, true, resolved.discs[1])).toEqual({
+      front: "Side C",
+      back: "Back Art",
+    });
+
+    // A/C tracklist on 2x single-sided LPs keeps LP 1 = Side A, LP 2 = Side C
+    const acTracks = [
+      { position: "A1", title: "One", duration: "2:00", type: "track" },
+      { position: "C1", title: "Two", duration: "2:00", type: "track" },
+    ];
+    const acSides = partitionTracksByDisc(acTracks, 2, { isVinyl: true, discs: resolved.discs });
+    expect(acSides.map((g) => g.map((s) => s.side))).toEqual([["Side A"], ["Side C"]]);
+    expect(resolveTrackDiscAndSide(acTracks[0], 2, true, acSides)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "Side A",
+    });
+    expect(resolveTrackDiscAndSide(acTracks[1], 2, true, acSides)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "Side C",
+    });
+
+    // A/B tracklist on 2x single-sided LPs maps one side per disc: LP 1 = Side A, LP 2 = Side B
+    const abTracks = [
+      { position: "A1", title: "One", duration: "2:00", type: "track" },
+      { position: "B1", title: "Two", duration: "2:00", type: "track" },
+    ];
+    const abSides = partitionTracksByDisc(abTracks, 2, { isVinyl: true, discs: resolved.discs });
+    expect(abSides.map((g) => g.map((s) => s.side))).toEqual([["Side A"], ["Side B"]]);
+    expect(resolveTrackDiscAndSide(abTracks[0], 2, true, abSides)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "Side A",
+    });
+    expect(resolveTrackDiscAndSide(abTracks[1], 2, true, abSides)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "Side B",
+    });
+  });
+
 });

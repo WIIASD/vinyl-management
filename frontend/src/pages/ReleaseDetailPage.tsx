@@ -1280,6 +1280,7 @@ export function ReleaseDetailPage({
     discSides,
     shownDiscIdx,
     pressing.isVinyl && !pressing.discs[shownDiscIdx]?.medium,
+    shownDisc,
   );
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
@@ -2891,11 +2892,16 @@ export function ReleaseDetailPage({
                             mini
                           />
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--detail-accent)]">
+                        <div className="min-w-0 flex-1 overflow-hidden">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[9.5px] leading-tight uppercase tracking-[0.06em] text-[var(--detail-accent)]">
                             <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                             {shownSidesLabel && (
                               <span className="shrink-0">· Side {shownSidesLabel}</span>
+                            )}
+                            {shownDisc?.singleSided && (
+                              <span className="shrink-0 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(246,241,232,0.06)] px-1 py-px text-[8px] leading-none text-[rgba(246,241,232,0.72)]">
+                                Single-sided
+                              </span>
                             )}
                           </div>
                           <div className="truncate font-serif text-[14.5px] leading-tight text-[#f6f1e8]">
@@ -2938,10 +2944,15 @@ export function ReleaseDetailPage({
                               </>
                             ) : (
                               <>
-                                <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[9.5px] leading-tight uppercase tracking-[0.07em] text-[var(--detail-accent)]">
                                   <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                                   {shownSidesLabel && (
                                     <span className="shrink-0">· Side {shownSidesLabel}</span>
+                                  )}
+                                  {shownDisc?.singleSided && (
+                                    <span className="shrink-0 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(246,241,232,0.06)] px-1 py-px text-[8px] leading-none text-[rgba(246,241,232,0.72)]">
+                                      Single-sided
+                                    </span>
                                   )}
                                   <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
                                     · {heroItem?.title ?? activeDetail.title}
@@ -3057,6 +3068,11 @@ export function ReleaseDetailPage({
                             {shownSidesLabel && (
                               <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
                                 Side {shownSidesLabel}
+                              </span>
+                            )}
+                            {shownDisc?.singleSided && (
+                              <span className="rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(246,241,232,0.06)] px-1.5 py-px text-[9px] text-[rgba(246,241,232,0.72)]">
+                                Single-sided
                               </span>
                             )}
                           </div>

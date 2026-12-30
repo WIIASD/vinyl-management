@@ -197,6 +197,9 @@ def _sanitize_videos(raw_videos: Any) -> list[dict[str, str]]:
     return out
 
 
+_VALID_SIDE_ART_MODES = frozenset({"label", "full", "blank"})
+
+
 def _sanitize_pressing_override(
     release_id: int,
     raw_override: dict[str, Any] | None,
@@ -217,6 +220,17 @@ def _sanitize_pressing_override(
                 "label_color": str(d["label_color"]).strip() if d.get("label_color") else None,
                 "front_image": discogs_image_url(d.get("front_image")),
                 "back_image": discogs_image_url(d.get("back_image")),
+                "single_sided": bool(d.get("single_sided", False)),
+                "front_art_mode": (
+                    d.get("front_art_mode")
+                    if d.get("front_art_mode") in _VALID_SIDE_ART_MODES
+                    else None
+                ),
+                "back_art_mode": (
+                    d.get("back_art_mode")
+                    if d.get("back_art_mode") in _VALID_SIDE_ART_MODES
+                    else None
+                ),
             }
         )
     if not discs:
