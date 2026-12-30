@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { DiscogsArtworkPicker } from "../components/DiscogsArtworkPicker";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { api } from "../lib/api";
@@ -246,4 +247,45 @@ it("renders full-disc back art on a single-sided LP and falls back to blank back
   expect(svg).not.toHaveAttribute("data-full-disc-art");
   expect(container.textContent).toContain("SINGLE-SIDED");
   expect(container.textContent).toContain("BLANK BACK");
+});
+
+it("keeps the Discogs photo grid inside a separate scroll wrapper with square image frames", async () => {
+  const photos = Array.from({ length: 15 }, (_, i) => {
+    const url = `https://i.discogs.com/photo-${i + 1}.jpg`;
+    return { url, thumbnail: url };
+  });
+  vi.spyOn(api, "getReleaseImages").mockResolvedValue(photos);
+  const user = userEvent.setup();
+  render(
+    <DiscogsArtworkPicker
+      releaseId={99}
+      disabled={false}
+      selected={photos[5].url}
+      onSelect={vi.fn()}
+    />,
+  );
+
+  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  const scroll = await screen.findByTestId("discogs-artwork-scroll");
+  const grid = screen.getByTestId("discogs-artwork-grid");
+
+  expect(scroll).toHaveClass("overflow-y-auto", "max-h-72");
+  expect(scroll).not.toHaveClass("grid");
+  expect(scroll.className).toMatch(/\bmax-h-\S+/);
+
+  expect(scroll).toContainElement(grid);
+  expect(grid).toHaveClass("grid");
+  expect(grid).not.toHaveClass("overflow-y-auto");
+  expect(grid.className).not.toMatch(/\bmax-h-\S+/);
+
+  for (let i = 1; i <= 15; i += 1) {
+    const img = screen.getByRole("img", { name: `Discogs photo ${i}` });
+    const btn = img.closest("button");
+    expect(btn).not.toBeNull();
+    const frame = img.parentElement;
+    expect(frame).not.toBeNull();
+    expect(frame?.tagName).toBe("SPAN");
+    expect(frame).toHaveClass("aspect-square", "w-full");
+    expect(img).toHaveClass("absolute", "inset-0", "h-full", "w-full", "object-contain");
+  }
 });

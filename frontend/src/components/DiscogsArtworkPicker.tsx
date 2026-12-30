@@ -49,25 +49,35 @@ export function DiscogsArtworkPicker({
         photos.length === 0 ? (
           <p className="text-xs text-muted">No photos available for this pressing.</p>
         ) : (
-          <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4">
-            {photos.map(({ url, thumbnail }, index) => (
-              <button
-                type="button"
-                key={url}
-                disabled={disabled}
-                aria-pressed={selected === url}
-                onClick={() => onSelect(url)}
-                className="aspect-square overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep transition hover:border-accent/55 aria-pressed:ring-2 aria-pressed:ring-accent"
-              >
-                <img
-                  className="h-full w-full object-contain"
-                  src={thumbnail}
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  alt={`Discogs photo ${index + 1}`}
-                />
-              </button>
-            ))}
+          <div
+            data-testid="discogs-artwork-scroll"
+            className="max-h-72 overflow-y-auto overscroll-contain p-1"
+          >
+            <div
+              data-testid="discogs-artwork-grid"
+              className="grid grid-cols-3 gap-2 sm:grid-cols-4"
+            >
+              {photos.map(({ url, thumbnail }, index) => (
+                <button
+                  type="button"
+                  key={url}
+                  disabled={disabled}
+                  aria-pressed={selected === url}
+                  onClick={() => onSelect(url)}
+                  className="block w-full overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0 transition hover:border-accent/55 aria-pressed:ring-2 aria-pressed:ring-accent"
+                >
+                  <span className="relative block aspect-square w-full">
+                    <img
+                      className="absolute inset-0 h-full w-full object-contain"
+                      src={thumbnail}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      alt={`Discogs photo ${index + 1}`}
+                    />
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         )
       )}
