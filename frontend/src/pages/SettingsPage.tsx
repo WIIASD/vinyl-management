@@ -66,6 +66,7 @@ function normalizeSettings(s: AppSettings): AppSettings {
     telegram_chat_id: s.telegram_chat_id ?? "",
     telegram_thread_id: s.telegram_thread_id ?? null,
     discord_enabled: s.discord_enabled ?? true,
+    discord_channel_id: s.discord_channel_id ?? "",
     discord_thread_id: s.discord_thread_id ?? "",
   };
 }
@@ -278,6 +279,7 @@ export function SettingsPage({
       (form.telegram_chat_id ?? "").trim() !== (savedForm.telegram_chat_id ?? "").trim() ||
       (form.telegram_thread_id ?? null) !== (savedForm.telegram_thread_id ?? null) ||
       Boolean(form.discord_enabled) !== Boolean(savedForm.discord_enabled) ||
+      (form.discord_channel_id ?? "").trim() !== (savedForm.discord_channel_id ?? "").trim() ||
       (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim();
     return { general, sync, alerts, media };
   }, [form, savedForm]);
@@ -365,11 +367,22 @@ export function SettingsPage({
   );
 
   const discordStatus = notifStatus?.discord ?? null;
+  const discordMode: "bot" | "webhook" | "none" =
+    discordStatus?.delivery_mode ??
+    (discordStatus?.bot_configured && discordStatus?.channel_configured
+      ? "bot"
+      : discordStatus?.webhook_configured
+        ? "webhook"
+        : "none");
   const discordTargetDirty = Boolean(
     form &&
       savedForm &&
-      (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim(),
+      ((form.discord_channel_id ?? "").trim() !== (savedForm.discord_channel_id ?? "").trim() ||
+        (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim()),
   );
+  const discordCanSendTest =
+    (Boolean(discordStatus?.bot_configured) && Boolean(discordStatus?.channel_configured)) ||
+    Boolean(discordStatus?.webhook_configured);
 
   const telegramStatusBadge = !notifStatus?.bot_configured
     ? {
@@ -391,20 +404,41 @@ export function SettingsPage({
             cls: "border-gain/35 bg-gain/10 text-gain",
           };
 
-  const discordStatusBadge = !discordStatus?.webhook_configured
-    ? {
-        label: "Webhook Needed",
-        cls: "border-ink/[0.16] bg-canvas-deep text-muted",
-      }
-    : !discordStatus.enabled
+  const discordStatusBadge =
+    discordMode === "none"
+      ? discordStatus?.bot_configured && !discordStatus?.channel_configured
+        ? {
+            label: "Channel ID Needed",
+            cls: "border-accent/40 bg-accent/10 text-accent",
+          }
+        : {
+            label: "Not Configured",
+            cls: "border-ink/[0.16] bg-canvas-deep text-muted",
+          }
+      : !discordStatus?.enabled
+        ? {
+            label: "Paused",
+            cls: "border-accent/35 bg-accent/10 text-accent",
+          }
+        : {
+            label: "Ready",
+            cls: "border-gain/35 bg-gain/10 text-gain",
+          };
+
+  const discordModeBadge =
+    discordMode === "bot"
       ? {
-          label: "Paused",
-          cls: "border-accent/35 bg-accent/10 text-accent",
+          label: "Bot · 1-Tap Dismiss",
+          cls: discordStatus?.interactive_dismiss_ready
+            ? "border-gain/35 bg-gain/10 text-gain"
+            : "border-accent/35 bg-accent/10 text-accent",
         }
-      : {
-          label: "Ready",
-          cls: "border-gain/35 bg-gain/10 text-gain",
-        };
+      : discordMode === "webhook"
+        ? {
+            label: "Webhook",
+            cls: "border-ink/[0.16] bg-canvas-deep text-muted",
+          }
+        : null;
 
   const discogsMissing = syncStatus !== null && !syncStatus.discogs_configured;
 
@@ -1260,6 +1294,19 @@ export function SettingsPage({
                       >
                         {telegramStatusBadge.label}
                       </span>
+                      {notifStatus?.ready && (
+                        <span
+                          className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] ${
+                            notifStatus.interactive_dismiss_ready
+                              ? "border-gain/35 bg-gain/10 text-gain"
+                              : "border-ink/[0.16] bg-canvas-deep text-muted"
+                          }`}
+                        >
+                          {notifStatus.interactive_dismiss_ready
+                            ? "1-Tap Dismiss"
+                            : "Poller waiting"}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-[11px] text-muted">
                       Send cover-art wantlist deal alerts (with automatic text fallback) to a
@@ -1432,25 +1479,31 @@ export function SettingsPage({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                        Discord Webhook Alerts
+                        Discord Alerts
                       </h2>
                       <span
                         className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] ${discordStatusBadge.cls}`}
                       >
                         {discordStatusBadge.label}
                       </span>
+                      {discordModeBadge && (
+                        <span
+                          className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] ${discordModeBadge.cls}`}
+                        >
+                          {discordModeBadge.label}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-[11px] text-muted">
                       Send rich embed wantlist deal alerts with album cover thumbnails to a Discord
-                      channel or forum thread.
+                      channel or forum thread. Bot mode adds 1-tap Dismiss buttons via outbound
+                      Gateway.
                     </p>
                   </div>
                   <div className="flex flex-col items-start gap-1 sm:items-end">
                     <button
                       type="button"
-                      disabled={
-                        !discordStatus?.webhook_configured || testingDiscord || discordTargetDirty
-                      }
+                      disabled={!discordCanSendTest || testingDiscord || discordTargetDirty}
                       onClick={handleTestDiscord}
                       className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
                     >
@@ -1477,20 +1530,58 @@ export function SettingsPage({
                     />
                     Enable Discord wantlist alerts
                   </label>
-                  {discordStatus?.webhook_configured && discordStatus.webhook_id_masked && (
-                    <span className="font-mono text-[10px] text-dim">
-                      Webhook ID: {discordStatus.webhook_id_masked}
+                  {discordStatus?.bot_configured && discordStatus.enabled && (
+                    <span
+                      className={`font-mono text-[10px] ${
+                        discordStatus.gateway_connected ? "text-gain" : "text-dim"
+                      }`}
+                    >
+                      {discordStatus.gateway_connected ? "Gateway connected" : "Gateway waiting"}
                     </span>
                   )}
+                  {discordStatus?.channel_id_source === "env" &&
+                    discordStatus.effective_channel_id && (
+                      <span className="font-mono text-[10px] text-dim">
+                        Env Channel ID: {discordStatus.effective_channel_id}
+                      </span>
+                    )}
                   {discordStatus?.thread_id_source === "env" &&
                     discordStatus.effective_thread_id && (
                       <span className="font-mono text-[10px] text-dim">
                         Env Thread ID: {discordStatus.effective_thread_id}
                       </span>
                     )}
+                  {discordStatus?.webhook_configured && discordStatus.webhook_id_masked && (
+                    <span className="font-mono text-[10px] text-dim">
+                      Webhook ID: {discordStatus.webhook_id_masked}
+                    </span>
+                  )}
                 </div>
 
-                <div className="max-w-md">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                      Channel ID
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder={
+                        discordStatus?.channel_id_source === "env" &&
+                        discordStatus.effective_channel_id
+                          ? `Using env (${discordStatus.effective_channel_id})`
+                          : "1234567890123456789"
+                      }
+                      value={form.discord_channel_id ?? ""}
+                      onChange={(e) =>
+                        setForm({ ...form, discord_channel_id: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                    />
+                    <span className="mt-1 block text-[10px] text-dim">
+                      Required for Bot mode; overrides DISCORD_CHANNEL_ID when set.
+                    </span>
+                  </label>
                   <label className="block">
                     <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
                       Forum / Thread ID (optional)
@@ -1516,15 +1607,23 @@ export function SettingsPage({
                   </label>
                 </div>
 
-                {!discordStatus?.webhook_configured && (
+                {!discordStatus?.bot_configured && !discordStatus?.webhook_configured && (
                   <div className="mt-4 rounded-[2px] border border-ink/[0.12] bg-surface/45 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted">
-                    Webhook URL is env-only and never stored in SQLite. Set{" "}
+                    Tokens and webhook URLs are env-only and never stored in SQLite. Set{" "}
                     <code className="font-mono text-[10px] text-ink">DISCORD_ENV_FILE</code> or{" "}
-                    <code className="font-mono text-[10px] text-ink">DISCORD_WEBHOOK_URL</code>{" "}
-                    (plus optional{" "}
-                    <code className="font-mono text-[10px] text-ink">DISCORD_THREAD_ID</code> and{" "}
-                    <code className="font-mono text-[10px] text-ink">APP_PUBLIC_URL</code>) and
-                    restart the container.
+                    <code className="font-mono text-[10px] text-ink">DISCORD_BOT_TOKEN</code> +{" "}
+                    <code className="font-mono text-[10px] text-ink">DISCORD_CHANNEL_ID</code> for
+                    1-tap Dismiss buttons via outbound Gateway (or{" "}
+                    <code className="font-mono text-[10px] text-ink">DISCORD_WEBHOOK_URL</code> as
+                    a webhook-only fallback), then restart the container.
+                  </div>
+                )}
+
+                {discordStatus?.bot_configured && !discordStatus?.channel_configured && (
+                  <div className="mt-4 rounded-[2px] border border-accent/35 bg-accent/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-accent">
+                    Bot token detected. Enter a target Channel ID (or Forum / Thread ID) above and
+                    save, or set{" "}
+                    <code className="font-mono text-[10px] text-ink">DISCORD_CHANNEL_ID</code>.
                   </div>
                 )}
 
@@ -1778,9 +1877,11 @@ export function SettingsPage({
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted">
                   {notifStatus?.ready
-                    ? notifStatus.effective_thread_id !== null
-                      ? `Topic #${notifStatus.effective_thread_id}`
-                      : "Push alerts ready"
+                    ? notifStatus.interactive_dismiss_ready
+                      ? "Push alerts + 1-tap dismiss"
+                      : notifStatus.effective_thread_id !== null
+                        ? `Topic #${notifStatus.effective_thread_id}`
+                        : "Push alerts ready"
                     : "Env-only via TELEGRAM_ENV_FILE"}
                 </p>
               </div>
@@ -1788,7 +1889,7 @@ export function SettingsPage({
               <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
-                    Discord Webhook
+                    Discord Alerts
                   </span>
                   <span
                     className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] ${discordStatusBadge.cls}`}
@@ -1797,18 +1898,30 @@ export function SettingsPage({
                   </span>
                 </div>
                 <p className="mt-2 truncate font-mono text-[11px] text-ink/90">
-                  {discordStatus?.webhook_configured
-                    ? discordStatus.webhook_id_masked
-                      ? `Webhook ${discordStatus.webhook_id_masked}`
-                      : "Webhook set"
-                    : "Not configured"}
+                  {discordMode === "bot"
+                    ? discordStatus?.effective_thread_id
+                      ? `Thread #${discordStatus.effective_thread_id}`
+                      : discordStatus?.effective_channel_id
+                        ? `Channel #${discordStatus.effective_channel_id}`
+                        : "Bot mode active"
+                    : discordStatus?.webhook_configured
+                      ? discordStatus.webhook_id_masked
+                        ? `Webhook ${discordStatus.webhook_id_masked}`
+                        : "Webhook set"
+                      : discordStatus?.bot_configured
+                        ? "Bot token set"
+                        : "Not configured"}
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted">
-                  {discordStatus?.ready
-                    ? discordStatus.effective_thread_id
-                      ? `Thread #${discordStatus.effective_thread_id}`
-                      : "Embed alerts ready"
-                    : "Env-only via DISCORD_ENV_FILE"}
+                  {discordMode === "bot"
+                    ? discordStatus?.gateway_connected
+                      ? "Bot · 1-Tap Dismiss"
+                      : "Bot · Gateway waiting"
+                    : discordMode === "webhook"
+                      ? discordStatus?.effective_thread_id
+                        ? `Webhook · Thread #${discordStatus.effective_thread_id}`
+                        : "Webhook fallback"
+                      : "Env-only via DISCORD_ENV_FILE"}
                 </p>
               </div>
 

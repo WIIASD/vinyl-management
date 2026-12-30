@@ -1357,7 +1357,7 @@ export function App() {
   useEffect(() => {
     if (!authChecked || authRequired) return;
     let inFlight = false;
-    const checkWantlist = async () => {
+    const checkWantlist = async (force = false) => {
       if (inFlight || document.visibilityState !== "visible" || seenAlertIdsRef.current === null) {
         return;
       }
@@ -1367,6 +1367,7 @@ export function App() {
         setWantlistStatus(nextStatus);
         const localUnack = wantlistAlertsRef.current.filter((a) => !a.acknowledged).length;
         const statusChanged =
+          force ||
           nextStatus.unacknowledged_alerts !== localUnack ||
           nextStatus.total_count !== wantlistCountRef.current ||
           (nextStatus.unacknowledged_alerts > 0 &&
@@ -1389,10 +1390,12 @@ export function App() {
         inFlight = false;
       }
     };
-    const timer = window.setInterval(checkWantlist, 60_000);
+    const timer = window.setInterval(() => {
+      void checkWantlist();
+    }, 60_000);
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
-        void checkWantlist();
+        void checkWantlist(true);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);

@@ -987,6 +987,13 @@ class DiscordNotificationStatus(BaseModel):
     webhook_id_masked: str | None = None
     thread_id_source: Literal["env", "settings", "none"]
     effective_thread_id: str | None = None
+    bot_configured: bool = False
+    channel_configured: bool = False
+    channel_id_source: Literal["env", "settings", "none"] = "none"
+    effective_channel_id: str | None = None
+    delivery_mode: Literal["bot", "webhook", "none"] = "none"
+    interactive_dismiss_ready: bool = False
+    gateway_connected: bool = False
     last_sent_at: str | None = None
     last_status: str | None = None
     last_error: str | None = None
@@ -1001,6 +1008,8 @@ class TelegramNotificationStatus(BaseModel):
     chat_id_masked: str | None = None
     thread_id_source: Literal["env", "settings", "none"]
     effective_thread_id: int | None = None
+    interactive_dismiss_ready: bool = False
+    poller_active: bool = False
     last_sent_at: str | None = None
     last_status: str | None = None
     last_error: str | None = None
@@ -1103,6 +1112,7 @@ class AppSettings(BaseModel):
     telegram_chat_id: str = ""
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
     discord_enabled: bool = True
+    discord_channel_id: str = ""
     discord_thread_id: str = ""
 
 
@@ -1131,6 +1141,7 @@ class SettingsUpdate(BaseModel):
     telegram_chat_id: str | None = None
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
     discord_enabled: bool | None = None
+    discord_channel_id: str | None = None
     discord_thread_id: str | None = None
 
 

@@ -874,6 +874,13 @@ export interface DiscordNotificationStatus {
   webhook_id_masked: string | null;
   thread_id_source: "env" | "settings" | "none";
   effective_thread_id: string | null;
+  bot_configured?: boolean;
+  channel_configured?: boolean;
+  channel_id_source?: "env" | "settings" | "none";
+  effective_channel_id?: string | null;
+  delivery_mode?: "bot" | "webhook" | "none";
+  interactive_dismiss_ready?: boolean;
+  gateway_connected?: boolean;
   last_sent_at: string | null;
   last_status: string | null;
   last_error: string | null;
@@ -888,6 +895,8 @@ export interface TelegramNotificationStatus {
   chat_id_masked: string | null;
   thread_id_source: "env" | "settings" | "none";
   effective_thread_id: number | null;
+  interactive_dismiss_ready?: boolean;
+  poller_active?: boolean;
   last_sent_at: string | null;
   last_status: string | null;
   last_error: string | null;
@@ -985,6 +994,7 @@ export interface AppSettings {
   telegram_chat_id?: string;
   telegram_thread_id?: number | null;
   discord_enabled?: boolean;
+  discord_channel_id?: string;
   discord_thread_id?: string;
 }
 

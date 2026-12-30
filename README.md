@@ -269,9 +269,11 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `TELEGRAM_CHAT_ID` | Optional default Telegram chat/group ID (overridable in Settings UI) | — |
 | `TELEGRAM_THREAD_ID` | Optional default Telegram forum topic / thread ID (overridable in Settings UI) | — |
 | `DISCORD_ENV_FILE` | Optional read-only `.env` file supplying `DISCORD_*` / `APP_PUBLIC_URL` values | — |
-| `DISCORD_WEBHOOK_URL` | Optional Discord webhook URL for wantlist deal alert embeds (env-only) | — |
+| `DISCORD_BOT_TOKEN` | Optional Discord Bot token for rich embeds with 1-tap **Dismiss** buttons (env-only) | — |
+| `DISCORD_CHANNEL_ID` | Optional default Discord channel ID for Bot mode (overridable in Settings UI) | — |
+| `DISCORD_WEBHOOK_URL` | Optional Discord webhook URL fallback when not using Bot mode (env-only) | — |
 | `DISCORD_THREAD_ID` | Optional default Discord forum/thread ID (overridable in Settings UI) | — |
-| `DISCORD_TIMEOUT_SECONDS` | Request timeout in seconds for Discord webhook calls | `10` |
+| `DISCORD_TIMEOUT_SECONDS` | Request timeout in seconds for Discord API and webhook calls | `10` |
 | `APP_PUBLIC_URL` | Optional dashboard URL added as a link in Telegram and Discord alerts | — |
 
 ---
@@ -310,13 +312,20 @@ Get rich cover-art photo cards (with automatic text fallback) and a direct **Buy
    - **Private group / topic:** Copy a message link from that topic (`https://t.me/c/<GROUP_DIGITS>/<TOPIC_ID>/<MSG_ID>`) — use `-100<GROUP_DIGITS>` as **Chat ID** and `<TOPIC_ID>` as **Topic / Thread ID**.
 4. Open **Settings → Wantlist & Alerts → Telegram Push Alerts**, enter your **Chat ID** (if not set via env), click **Save Settings**, and click **Send Test Alert**.
 
+Every alert includes a 1-tap **✓ Dismiss** button powered by outbound `getUpdates` long-polling — no public ports or webhook URL required.
+
 ### Optional: Discord Wantlist Deal Alerts
 
-Get compact rich embeds with a right-aligned album cover thumbnail (automatic JSON fallback if image upload fails), color-coded alert accents, inline `Price` / `Target` / `Available` fields, and direct **Buy on Discogs** links:
+Get compact rich embeds with a right-aligned album cover thumbnail (automatic JSON fallback if image upload fails), color-coded alert accents, inline `Price` / `Target` / `Available` fields, direct **Buy on Discogs** buttons/links, and an optional 1-tap **✓ Dismiss** button:
 
-1. In Discord, open **Channel Settings → Integrations → Webhooks → New Webhook** (or pick an existing channel webhook) and copy the webhook URL.
-2. Set `DISCORD_WEBHOOK_URL` in `.env` (or mount a read-only env file via `DISCORD_ENV_FILE`) and restart the container. Optionally set `DISCORD_THREAD_ID` (for forum posts or threads) and `APP_PUBLIC_URL` (adds an **Open Dashboard** link).
-3. Open **Settings → Wantlist & Alerts → Discord Webhook Alerts**, optionally set a **Forum / Thread ID**, click **Save Settings**, and click **Send Test Embed**.
+**Bot mode (recommended — adds 1-tap Dismiss button via outbound Gateway, zero public ports, `intents: 0`):**
+1. Create an application and bot in the Discord Developer Portal, copy the bot token, and invite the bot to your server with `Send Messages` and `Attach Files` (plus `Send Messages in Threads` if using threads).
+2. Set `DISCORD_BOT_TOKEN` and `DISCORD_CHANNEL_ID` in `.env` (or mount a read-only env file via `DISCORD_ENV_FILE`) and restart the container. Optionally set `DISCORD_THREAD_ID` and `APP_PUBLIC_URL` (adds an **Open Dashboard** button).
+3. Open **Settings → Wantlist & Alerts → Discord Alerts**, adjust **Channel ID** or **Forum / Thread ID** if needed, click **Save Settings**, and click **Send Test Embed**.
+
+**Webhook-only fallback (still supported — no Dismiss button):**
+1. In Discord, open **Channel Settings → Integrations → Webhooks → New Webhook** and copy the webhook URL.
+2. Set `DISCORD_WEBHOOK_URL` in `.env` (or `DISCORD_ENV_FILE`) without `DISCORD_BOT_TOKEN`, optionally set `DISCORD_THREAD_ID` and `APP_PUBLIC_URL`, and restart the container.
 
 Both Telegram and Discord can be enabled simultaneously; alerts fan out independently to each configured and enabled provider.
 
@@ -370,7 +379,7 @@ backend/.venv/bin/python -m app.services.importer \
 
 ## Security Notes
 
-- `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DISCORD_WEBHOOK_URL`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
+- `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `DISCORD_WEBHOOK_URL`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
 - The optional Plex sign-in token is stored in SQLite (outside the settings table), is left out of JSON/CSV backups and the static showcase, and is never returned in API responses.
 - Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
 - Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.

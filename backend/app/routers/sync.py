@@ -105,6 +105,14 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
                 detail="telegram_chat_id must be a numeric Telegram chat ID (e.g. -1001234567890)",
             )
         updates["telegram_chat_id"] = raw_chat_id
+    if "discord_channel_id" in updates:
+        raw_discord_channel_id = str(updates["discord_channel_id"] or "").strip()
+        if raw_discord_channel_id and not _DISCORD_THREAD_ID_RE.match(raw_discord_channel_id):
+            raise HTTPException(
+                status_code=422,
+                detail="discord_channel_id must be a numeric Discord channel ID",
+            )
+        updates["discord_channel_id"] = raw_discord_channel_id
     if "discord_thread_id" in updates:
         raw_discord_thread_id = str(updates["discord_thread_id"] or "").strip()
         if raw_discord_thread_id and not _DISCORD_THREAD_ID_RE.match(raw_discord_thread_id):

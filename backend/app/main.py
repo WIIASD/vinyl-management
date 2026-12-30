@@ -164,6 +164,7 @@ def create_app(
                 logger.exception("Initial static showcase export failed")
         if resolved_settings.enable_scheduler:
             resolved_media_art.start_backfill()
+            resolved_notifier.start()
         try:
             yield
         finally:

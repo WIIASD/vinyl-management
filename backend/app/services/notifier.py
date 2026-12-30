@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import ipaddress
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
+import websockets
 
 from app.config import Settings
 from app.db import VinylStore, utc_now_iso
@@ -64,7 +67,10 @@ _GENERIC_DISCORD_WEBHOOK_URL_RE = re.compile(
     r"https?://[^/\s]+/api(?:/v\d+)?/webhooks/\d+/[A-Za-z0-9._-]+"
 )
 _GENERIC_DISCORD_WEBHOOK_PATH_RE = re.compile(r"/webhooks/(\d+)/[A-Za-z0-9._-]+")
+_GENERIC_DISCORD_BOT_AUTH_RE = re.compile(r"Bot\s+[A-Za-z0-9._-]{20,}")
 _DISCORD_WEBHOOK_ID_RE = re.compile(r"/webhooks/(\d+)/")
+_DISCORD_INTERACTION_URL_RE = re.compile(r"/interactions/(\d+)/[A-Za-z0-9._-]+")
+_DEFAULT_DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json"
 
 
 class NotifierConfigError(RuntimeError):
@@ -110,15 +116,31 @@ def redact_discord_secret(text: str, webhook_url: str | None = None) -> str:
     return _redact_discord_raw(text, webhook_url)[:400]
 
 
+def _redact_discord_bot_raw(text: str, bot_token: str | None = None) -> str:
+    cleaned = str(text or "")
+    if bot_token:
+        cleaned = cleaned.replace(f"Bot {bot_token}", "Bot [REDACTED]")
+        cleaned = cleaned.replace(bot_token, "[REDACTED]")
+    cleaned = _GENERIC_DISCORD_BOT_AUTH_RE.sub("Bot [REDACTED]", cleaned)
+    return _DISCORD_INTERACTION_URL_RE.sub(r"/interactions/\1/[REDACTED]", cleaned)
+
+
+def redact_discord_bot_token(text: str, bot_token: str | None = None) -> str:
+    """Ensure Discord bot tokens and interaction tokens never leak into logs or DB rows."""
+    return _redact_discord_bot_raw(text, bot_token)[:400]
+
+
 def redact_notification_secrets(
     text: str,
     *,
     bot_token: str | None = None,
     webhook_url: str | None = None,
+    discord_bot_token: str | None = None,
 ) -> str:
-    """Redact both Telegram and Discord secrets before logging or persisting errors."""
+    """Redact Telegram and Discord secrets before logging or persisting errors."""
     cleaned = _redact_telegram_raw(text, bot_token)
     cleaned = _redact_discord_raw(cleaned, webhook_url)
+    cleaned = _redact_discord_bot_raw(cleaned, discord_bot_token)
     return cleaned[:400]
 
 
@@ -176,21 +198,170 @@ def _format_usd(value: float | int | None) -> str | None:
     return f"${num:.2f}"
 
 
-def _build_reply_markup(release_id: int, app_public_url: str | None) -> dict[str, Any]:
-    buttons: list[dict[str, str]] = [
+def _dismiss_alert_by_id(
+    store: VinylStore,
+    raw_id: str,
+) -> Literal["dismissed", "already_dismissed", "not_found"]:
+    if not raw_id.isdigit():
+        return "not_found"
+    alert_id = int(raw_id)
+    existing = store.get_wantlist_alert(alert_id)
+    if existing is None:
+        return "not_found"
+    if existing.get("acknowledged"):
+        return "already_dismissed"
+    return "dismissed" if store.acknowledge_wantlist_alert(alert_id) else "not_found"
+
+
+def _build_reply_markup(
+    release_id: int,
+    app_public_url: str | None,
+    *,
+    alert_id: int | None = None,
+    is_test: bool = False,
+    dismissed: bool = False,
+) -> dict[str, Any]:
+    row1: list[dict[str, str]] = [
         {
             "text": "Buy on Discogs",
             "url": f"https://www.discogs.com/sell/release/{release_id}?sort=price%2Casc&ev=rb",
         }
     ]
     if app_public_url:
-        buttons.append(
+        row1.append(
             {
                 "text": "Open Dashboard",
                 "url": f"{app_public_url.rstrip('/')}/#/wantlist",
             }
         )
-    return {"inline_keyboard": [buttons]}
+    keyboard: list[list[dict[str, str]]] = [row1]
+    if dismissed:
+        keyboard.append([{"text": "✓ Dismissed", "callback_data": "ack_done"}])
+    elif alert_id is not None:
+        keyboard.append([{"text": "✓ Dismiss", "callback_data": f"ack_alert:{alert_id}"}])
+    elif is_test:
+        keyboard.append([{"text": "✓ Dismiss", "callback_data": "ack_alert:test"}])
+    return {"inline_keyboard": keyboard}
+
+
+def _mark_telegram_markup_dismissed(
+    existing_markup: Any,
+    *,
+    release_id: int | None = None,
+    app_public_url: str | None = None,
+) -> dict[str, Any]:
+    rows: list[list[dict[str, Any]]] = []
+    if isinstance(existing_markup, dict) and isinstance(
+        existing_markup.get("inline_keyboard"), list
+    ):
+        for raw_row in existing_markup["inline_keyboard"]:
+            if not isinstance(raw_row, list):
+                continue
+            kept = [
+                btn
+                for btn in raw_row
+                if isinstance(btn, dict)
+                and not (
+                    str(btn.get("callback_data") or "").startswith("ack_alert:")
+                    or str(btn.get("callback_data") or "") == "ack_done"
+                )
+            ]
+            if kept:
+                rows.append(kept)
+    if not rows and release_id is not None and release_id > 0:
+        return _build_reply_markup(release_id, app_public_url, dismissed=True)
+    rows.append([{"text": "✓ Dismissed", "callback_data": "ack_done"}])
+    return {"inline_keyboard": rows}
+
+
+def _build_discord_components(
+    release_id: int,
+    app_public_url: str | None,
+    *,
+    alert_id: int | None = None,
+    is_test: bool = False,
+    dismissed: bool = False,
+) -> list[dict[str, Any]]:
+    buttons: list[dict[str, Any]] = [
+        {
+            "type": 2,
+            "style": 5,
+            "label": "Buy on Discogs",
+            "url": f"https://www.discogs.com/sell/release/{release_id}?sort=price%2Casc&ev=rb",
+        }
+    ]
+    if app_public_url:
+        buttons.append(
+            {
+                "type": 2,
+                "style": 5,
+                "label": "Open Dashboard",
+                "url": f"{app_public_url.rstrip('/')}/#/wantlist",
+            }
+        )
+    if dismissed:
+        buttons.append(
+            {
+                "type": 2,
+                "style": 3,
+                "label": "✓ Dismissed",
+                "custom_id": "ack_done",
+                "disabled": True,
+            }
+        )
+    elif alert_id is not None:
+        buttons.append(
+            {
+                "type": 2,
+                "style": 2,
+                "label": "✓ Dismiss",
+                "custom_id": f"ack_alert:{alert_id}",
+            }
+        )
+    elif is_test:
+        buttons.append(
+            {
+                "type": 2,
+                "style": 2,
+                "label": "✓ Dismiss",
+                "custom_id": "ack_alert:test",
+            }
+        )
+    return [{"type": 1, "components": buttons}]
+
+
+def _mark_discord_components_dismissed(existing_components: Any) -> list[dict[str, Any]]:
+    dismissed_btn: dict[str, Any] = {
+        "type": 2,
+        "style": 3,
+        "label": "✓ Dismissed",
+        "custom_id": "ack_done",
+        "disabled": True,
+    }
+    rows: list[dict[str, Any]] = []
+    replaced = False
+    if isinstance(existing_components, list):
+        for raw_row in existing_components:
+            if not isinstance(raw_row, dict) or not isinstance(raw_row.get("components"), list):
+                continue
+            new_buttons: list[dict[str, Any]] = []
+            for raw_btn in raw_row["components"]:
+                if not isinstance(raw_btn, dict):
+                    continue
+                cid = str(raw_btn.get("custom_id") or "")
+                if cid.startswith("ack_alert:") or cid == "ack_done":
+                    new_buttons.append(dict(dismissed_btn))
+                    replaced = True
+                else:
+                    new_buttons.append(dict(raw_btn))
+            if new_buttons:
+                rows.append({"type": 1, "components": new_buttons})
+    if not replaced:
+        if rows:
+            rows[0]["components"].append(dict(dismissed_btn))
+        else:
+            rows.append({"type": 1, "components": [dict(dismissed_btn)]})
+    return rows
 
 
 def _format_alert_html(
@@ -437,6 +608,28 @@ def _check_discord_response(response: httpx.Response, webhook_url: str) -> None:
         raise NotifierDeliveryError(_extract_discord_error(response, webhook_url))
 
 
+def _extract_discord_bot_error(response: httpx.Response, bot_token: str) -> str:
+    detail = f"HTTP {response.status_code}"
+    try:
+        payload = response.json()
+        if isinstance(payload, dict) and payload.get("message"):
+            code = payload.get("code")
+            if code is not None:
+                detail = f"HTTP {response.status_code}: {payload['message']} (code {code})"
+            else:
+                detail = f"HTTP {response.status_code}: {payload['message']}"
+    except ValueError:
+        body = response.text.strip()
+        if body:
+            detail = f"HTTP {response.status_code}: {body[:200]}"
+    return redact_discord_bot_token(detail, bot_token)
+
+
+def _check_discord_bot_response(response: httpx.Response, bot_token: str) -> None:
+    if response.status_code < 200 or response.status_code >= 300:
+        raise NotifierDeliveryError(_extract_discord_bot_error(response, bot_token))
+
+
 def _build_discord_embed(
     alert_record: dict[str, Any],
     item: dict[str, Any],
@@ -622,7 +815,19 @@ class TelegramNotifier:
         item: dict[str, Any],
     ) -> DeliveryResult:
         release_id = int(alert_record.get("release_id") or item.get("release_id") or 0)
-        reply_markup = _build_reply_markup(release_id, self.app_public_url)
+        raw_alert_id = alert_record.get("id")
+        alert_id = (
+            int(raw_alert_id)
+            if raw_alert_id is not None and str(raw_alert_id).isdigit()
+            else None
+        )
+        is_test = str(alert_record.get("alert_type") or "") == "test"
+        reply_markup = _build_reply_markup(
+            release_id,
+            self.app_public_url,
+            alert_id=alert_id,
+            is_test=is_test,
+        )
         cover = await _resolve_cover_asset(
             self._get_client(),
             self.covers_dir,
@@ -761,6 +966,752 @@ class DiscordNotifier:
             )
 
 
+class DiscordBotNotifier:
+    """Delivers wantlist alerts via Discord Bot API with embeds, covers, and Dismiss buttons."""
+
+    def __init__(
+        self,
+        *,
+        bot_token: str,
+        channel_id: str,
+        thread_id: str | None = None,
+        api_base: str = "https://discord.com/api/v10",
+        timeout_seconds: float = 10.0,
+        app_public_url: str | None = None,
+        covers_dir: Path | None = None,
+        user_agent: str = "VinylManagement/1.0",
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.bot_token = bot_token
+        self.channel_id = channel_id.strip()
+        self.thread_id = thread_id.strip() if thread_id else None
+        self.api_base = api_base.rstrip("/")
+        self.timeout_seconds = timeout_seconds
+        self.app_public_url = app_public_url.rstrip("/") if app_public_url else None
+        self.covers_dir = covers_dir
+        self.user_agent = user_agent
+        self._client = http_client
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            raise RuntimeError("DiscordBotNotifier requires an initialized httpx.AsyncClient")
+        return self._client
+
+    def _build_post_url(self) -> str:
+        target_id = self.thread_id or self.channel_id
+        return f"{self.api_base}/channels/{target_id}/messages"
+
+    async def send(
+        self,
+        alert_record: dict[str, Any],
+        item: dict[str, Any],
+    ) -> DeliveryResult:
+        release_id = int(alert_record.get("release_id") or item.get("release_id") or 0)
+        raw_alert_id = alert_record.get("id")
+        alert_id = (
+            int(raw_alert_id)
+            if raw_alert_id is not None and str(raw_alert_id).isdigit()
+            else None
+        )
+        is_test = str(alert_record.get("alert_type") or "") == "test"
+        components = _build_discord_components(
+            release_id,
+            self.app_public_url,
+            alert_id=alert_id,
+            is_test=is_test,
+        )
+        post_url = self._build_post_url()
+        headers = {"Authorization": f"Bot {self.bot_token}"}
+        cover = await _resolve_cover_asset(
+            self._get_client(),
+            self.covers_dir,
+            self.user_agent,
+            release_id,
+            item,
+        )
+
+        if cover is not None:
+            filename, payload, mime = cover
+            embed = _build_discord_embed(
+                alert_record,
+                item,
+                app_public_url=self.app_public_url,
+                thumbnail_filename=filename,
+            )
+            try:
+                response = await self._get_client().post(
+                    post_url,
+                    headers=headers,
+                    data={
+                        "payload_json": json.dumps(
+                            {"embeds": [embed], "components": components}
+                        )
+                    },
+                    files={"files[0]": (filename, payload, mime)},
+                    timeout=self.timeout_seconds,
+                )
+                _check_discord_bot_response(response, self.bot_token)
+                return DeliveryResult(status="sent", used_photo=True, notified_at=utc_now_iso())
+            except Exception as exc:
+                logger.warning(
+                    "Discord bot multipart embed failed for release %s, falling back to JSON: %s",
+                    release_id,
+                    redact_discord_bot_token(str(exc), self.bot_token),
+                )
+
+        embed_no_thumb = _build_discord_embed(
+            alert_record,
+            item,
+            app_public_url=self.app_public_url,
+            thumbnail_filename=None,
+        )
+        try:
+            response = await self._get_client().post(
+                post_url,
+                headers=headers,
+                json={"embeds": [embed_no_thumb], "components": components},
+                timeout=self.timeout_seconds,
+            )
+            _check_discord_bot_response(response, self.bot_token)
+            return DeliveryResult(status="sent", used_photo=False, notified_at=utc_now_iso())
+        except Exception as exc:
+            redacted = redact_discord_bot_token(str(exc), self.bot_token)
+            return DeliveryResult(
+                status="failed",
+                used_photo=False,
+                error=redacted,
+                notified_at=utc_now_iso(),
+            )
+
+
+class TelegramCallbackPoller:
+    """Long-polls Telegram getUpdates for 1-tap Dismiss button callbacks."""
+
+    def __init__(
+        self,
+        *,
+        store: VinylStore,
+        resolve_config: Callable[
+            [],
+            tuple[
+                str | None,
+                bool,
+                str | None,
+                Literal["env", "settings", "none"],
+                int | None,
+                Literal["env", "settings", "none"],
+            ],
+        ],
+        is_read_only: Callable[[], bool],
+        api_base: str = "https://api.telegram.org",
+        app_public_url: str | None = None,
+        poll_timeout: int = 25,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._store = store
+        self._resolve_config = resolve_config
+        self._is_read_only = is_read_only
+        self._api_base = api_base.rstrip("/")
+        self._app_public_url = app_public_url.rstrip("/") if app_public_url else None
+        self._poll_timeout = poll_timeout
+        self._injected_client = http_client
+        self._owned_client: httpx.AsyncClient | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._offset = 0
+        self._active = False
+
+    @property
+    def poller_active(self) -> bool:
+        return self._active
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._injected_client is not None:
+            return self._injected_client
+        if self._owned_client is None:
+            self._owned_client = httpx.AsyncClient(timeout=35.0)
+        return self._owned_client
+
+    async def _answer_callback(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        bot_token: str,
+        callback_query_id: str,
+        text: str,
+    ) -> None:
+        if not callback_query_id:
+            return
+        try:
+            resp = await client.post(
+                f"{self._api_base}/bot{bot_token}/answerCallbackQuery",
+                json={"callback_query_id": callback_query_id, "text": text},
+                timeout=10.0,
+            )
+            _check_telegram_response(resp, bot_token)
+        except Exception as exc:
+            logger.warning(
+                "Telegram answerCallbackQuery failed: %s",
+                redact_telegram_secret(str(exc), bot_token),
+            )
+
+    async def _edit_reply_markup(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        bot_token: str,
+        chat_id: str,
+        message_id: Any,
+        reply_markup: dict[str, Any],
+    ) -> None:
+        try:
+            resp = await client.post(
+                f"{self._api_base}/bot{bot_token}/editMessageReplyMarkup",
+                json={
+                    "chat_id": chat_id,
+                    "message_id": message_id,
+                    "reply_markup": reply_markup,
+                },
+                timeout=10.0,
+            )
+            _check_telegram_response(resp, bot_token)
+        except Exception as exc:
+            logger.warning(
+                "Telegram editMessageReplyMarkup failed: %s",
+                redact_telegram_secret(str(exc), bot_token),
+            )
+
+    async def handle_callback_query(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        bot_token: str,
+        configured_chat_id: str,
+        callback_query: dict[str, Any],
+    ) -> None:
+        cq_id = str(callback_query.get("id") or "")
+        data = str(callback_query.get("data") or "")
+        message = callback_query.get("message") or {}
+        chat = message.get("chat") or {}
+        chat_id = str(chat.get("id") or "").strip()
+        message_id = message.get("message_id")
+
+        if not chat_id or chat_id != str(configured_chat_id).strip():
+            await self._answer_callback(
+                client,
+                bot_token=bot_token,
+                callback_query_id=cq_id,
+                text="Unauthorized chat",
+            )
+            return
+
+        if data != "ack_done" and not data.startswith("ack_alert:"):
+            return
+
+        if data == "ack_done":
+            await self._answer_callback(
+                client,
+                bot_token=bot_token,
+                callback_query_id=cq_id,
+                text="Already dismissed",
+            )
+            return
+
+        if self._is_read_only():
+            await self._answer_callback(
+                client,
+                bot_token=bot_token,
+                callback_query_id=cq_id,
+                text="Dashboard is in read-only mode",
+            )
+            return
+
+        target = data.split(":", 1)[1].strip()
+        release_id: int | None = None
+        should_edit = False
+        if target == "test":
+            answer_text = "Test alert dismissed"
+            should_edit = True
+        else:
+            existing = self._store.get_wantlist_alert(int(target)) if target.isdigit() else None
+            if existing is not None:
+                release_id = int(existing.get("release_id") or 0) or None
+            outcome = _dismiss_alert_by_id(self._store, target)
+            if outcome == "dismissed":
+                answer_text = "Dismissed in dashboard"
+                should_edit = True
+            elif outcome == "already_dismissed":
+                answer_text = "Already dismissed"
+                should_edit = True
+            else:
+                answer_text = "Not found"
+                should_edit = False
+
+        await self._answer_callback(
+            client,
+            bot_token=bot_token,
+            callback_query_id=cq_id,
+            text=answer_text,
+        )
+        if should_edit and message_id is not None:
+            updated_markup = _mark_telegram_markup_dismissed(
+                message.get("reply_markup"),
+                release_id=release_id,
+                app_public_url=self._app_public_url,
+            )
+            await self._edit_reply_markup(
+                client,
+                bot_token=bot_token,
+                chat_id=configured_chat_id,
+                message_id=message_id,
+                reply_markup=updated_markup,
+            )
+
+    async def poll_once(
+        self,
+        client: httpx.AsyncClient | None = None,
+    ) -> Literal["ok", "paused", "conflict", "error"]:
+        bot_token, enabled, chat_id, _, _, _ = self._resolve_config()
+        if not bot_token or not chat_id or not enabled:
+            self._active = False
+            return "paused"
+        active_client = client or self._get_client()
+        self._active = True
+        try:
+            response = await active_client.post(
+                f"{self._api_base}/bot{bot_token}/getUpdates",
+                json={
+                    "offset": self._offset,
+                    "timeout": self._poll_timeout,
+                    "allowed_updates": ["callback_query"],
+                },
+                timeout=float(self._poll_timeout) + 10.0,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._active = False
+            logger.warning(
+                "Telegram getUpdates failed: %s",
+                redact_telegram_secret(str(exc), bot_token),
+            )
+            return "error"
+
+        if response.status_code == 409:
+            self._active = False
+            logger.warning("Telegram getUpdates conflict (409); backing off")
+            return "conflict"
+        if response.status_code < 200 or response.status_code >= 300:
+            self._active = False
+            logger.warning(
+                "Telegram getUpdates returned %s",
+                _extract_telegram_error(response, bot_token),
+            )
+            return "error"
+        try:
+            payload = response.json()
+        except ValueError:
+            self._active = False
+            logger.warning("Telegram getUpdates returned invalid JSON")
+            return "error"
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            self._active = False
+            desc = payload.get("description") if isinstance(payload, dict) else "ok=false"
+            logger.warning(
+                "Telegram getUpdates error: %s",
+                redact_telegram_secret(str(desc), bot_token),
+            )
+            return "error"
+
+        for update in payload.get("result") or []:
+            if not isinstance(update, dict):
+                continue
+            update_id = update.get("update_id")
+            if isinstance(update_id, int) and update_id + 1 > self._offset:
+                self._offset = update_id + 1
+            cq = update.get("callback_query")
+            if isinstance(cq, dict):
+                await self.handle_callback_query(
+                    active_client,
+                    bot_token=bot_token,
+                    configured_chat_id=chat_id,
+                    callback_query=cq,
+                )
+        return "ok"
+
+    async def _run_loop(self) -> None:
+        backoff = 0.0
+        while True:
+            try:
+                status = await self.poll_once()
+                if status == "ok":
+                    backoff = 0.0
+                    continue
+                if status == "paused":
+                    backoff = 0.0
+                    await asyncio.sleep(5.0)
+                    continue
+                if status == "conflict":
+                    backoff = 15.0 if backoff <= 0 else min(30.0, backoff * 1.5)
+                else:
+                    backoff = 2.0 if backoff <= 0 else min(30.0, backoff * 2.0)
+                await asyncio.sleep(backoff)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                self._active = False
+                logger.exception("Telegram callback poller loop error")
+                await asyncio.sleep(5.0)
+        self._active = False
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run_loop())
+
+    async def stop(self) -> None:
+        self._active = False
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        self._task = None
+        if self._owned_client is not None:
+            await self._owned_client.aclose()
+            self._owned_client = None
+
+
+class DiscordGatewayListener:
+    """Maintains an outbound Discord Gateway v10 WebSocket for 1-tap Dismiss buttons."""
+
+    def __init__(
+        self,
+        *,
+        store: VinylStore,
+        resolve_config: Callable[
+            [],
+            tuple[
+                str | None,
+                str | None,
+                bool,
+                str | None,
+                Literal["env", "settings", "none"],
+                str | None,
+                Literal["env", "settings", "none"],
+                Literal["bot", "webhook", "none"],
+            ],
+        ],
+        is_read_only: Callable[[], bool],
+        api_base: str = "https://discord.com/api/v10",
+        gateway_url: str | None = None,
+        timeout_seconds: float = 10.0,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._store = store
+        self._resolve_config = resolve_config
+        self._is_read_only = is_read_only
+        self._api_base = api_base.rstrip("/")
+        self._gateway_url = gateway_url
+        self._timeout_seconds = timeout_seconds
+        self._injected_client = http_client
+        self._owned_client: httpx.AsyncClient | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._seq: int | None = None
+        self.gateway_connected = False
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._injected_client is not None:
+            return self._injected_client
+        if self._owned_client is None:
+            self._owned_client = httpx.AsyncClient(timeout=self._timeout_seconds)
+        return self._owned_client
+
+    async def _resolve_gateway_url(self, client: httpx.AsyncClient, bot_token: str) -> str:
+        if self._gateway_url:
+            return self._gateway_url
+        try:
+            resp = await client.get(
+                f"{self._api_base}/gateway/bot",
+                headers={"Authorization": f"Bot {bot_token}"},
+                timeout=self._timeout_seconds,
+            )
+            if 200 <= resp.status_code < 300:
+                payload = resp.json()
+                raw_url = payload.get("url") if isinstance(payload, dict) else None
+                if isinstance(raw_url, str) and raw_url.startswith(("wss://", "ws://")):
+                    if "v=" in raw_url:
+                        return raw_url
+                    sep = "&" if "?" in raw_url else "?"
+                    return f"{raw_url.rstrip('/')}{sep}v=10&encoding=json"
+        except Exception as exc:
+            logger.warning(
+                "Discord gateway discovery failed, using default URL: %s",
+                redact_discord_bot_token(str(exc), bot_token),
+            )
+        return _DEFAULT_DISCORD_GATEWAY_URL
+
+    async def _send_interaction_callback(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        bot_token: str,
+        interaction_id: str,
+        interaction_token: str,
+        payload: dict[str, Any],
+    ) -> None:
+        try:
+            resp = await client.post(
+                f"{self._api_base}/interactions/{interaction_id}/{interaction_token}/callback",
+                headers={"Authorization": f"Bot {bot_token}"},
+                json=payload,
+                timeout=self._timeout_seconds,
+            )
+            if resp.status_code < 200 or resp.status_code >= 300:
+                logger.warning(
+                    "Discord interaction callback returned %s",
+                    _extract_discord_bot_error(resp, bot_token),
+                )
+        except Exception as exc:
+            logger.warning(
+                "Discord interaction callback failed: %s",
+                redact_discord_bot_token(str(exc), bot_token),
+            )
+
+    async def handle_interaction(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        bot_token: str,
+        effective_channel_id: str | None,
+        effective_thread_id: str | None,
+        interaction: dict[str, Any],
+    ) -> None:
+        if int(interaction.get("type") or 0) != 3:
+            return
+        data = interaction.get("data") or {}
+        if not isinstance(data, dict):
+            return
+        custom_id = str(data.get("custom_id") or "")
+        if custom_id != "ack_done" and not custom_id.startswith("ack_alert:"):
+            return
+
+        interaction_id = str(interaction.get("id") or "").strip()
+        interaction_token = str(interaction.get("token") or "").strip()
+        if not interaction_id or not interaction_token:
+            return
+
+        allowed_ids = {
+            str(x).strip()
+            for x in (effective_channel_id, effective_thread_id)
+            if x and str(x).strip()
+        }
+        inter_channel_id = str(interaction.get("channel_id") or "").strip()
+        channel_obj = interaction.get("channel") or {}
+        parent_id = (
+            str(channel_obj.get("parent_id") or "").strip()
+            if isinstance(channel_obj, dict)
+            else ""
+        )
+        authorized = bool(allowed_ids) and (
+            inter_channel_id in allowed_ids or (parent_id != "" and parent_id in allowed_ids)
+        )
+        if not authorized:
+            await self._send_interaction_callback(
+                client,
+                bot_token=bot_token,
+                interaction_id=interaction_id,
+                interaction_token=interaction_token,
+                payload={"type": 4, "data": {"content": "Unauthorized channel", "flags": 64}},
+            )
+            return
+
+        if custom_id == "ack_done":
+            await self._send_interaction_callback(
+                client,
+                bot_token=bot_token,
+                interaction_id=interaction_id,
+                interaction_token=interaction_token,
+                payload={"type": 4, "data": {"content": "Already dismissed", "flags": 64}},
+            )
+            return
+
+        if self._is_read_only():
+            await self._send_interaction_callback(
+                client,
+                bot_token=bot_token,
+                interaction_id=interaction_id,
+                interaction_token=interaction_token,
+                payload={
+                    "type": 4,
+                    "data": {"content": "Dashboard is in read-only mode", "flags": 64},
+                },
+            )
+            return
+
+        target = custom_id.split(":", 1)[1].strip()
+        if target != "test":
+            outcome = _dismiss_alert_by_id(self._store, target)
+            if outcome == "not_found":
+                await self._send_interaction_callback(
+                    client,
+                    bot_token=bot_token,
+                    interaction_id=interaction_id,
+                    interaction_token=interaction_token,
+                    payload={"type": 4, "data": {"content": "Alert not found", "flags": 64}},
+                )
+                return
+
+        message = interaction.get("message") or {}
+        existing_components = message.get("components") if isinstance(message, dict) else None
+        updated_components = _mark_discord_components_dismissed(existing_components)
+        await self._send_interaction_callback(
+            client,
+            bot_token=bot_token,
+            interaction_id=interaction_id,
+            interaction_token=interaction_token,
+            payload={"type": 7, "data": {"components": updated_components}},
+        )
+
+    async def run_session(
+        self,
+        ws: Any,
+        client: httpx.AsyncClient,
+        *,
+        bot_token: str,
+    ) -> None:
+        heartbeat_task: asyncio.Task[None] | None = None
+        awaiting_ack = False
+
+        async def _heartbeat(interval_s: float) -> None:
+            nonlocal awaiting_ack
+            while True:
+                await asyncio.sleep(interval_s)
+                if awaiting_ack:
+                    logger.warning("Discord gateway heartbeat ACK missed; reconnecting")
+                    await ws.close()
+                    return
+                awaiting_ack = True
+                await ws.send(json.dumps({"op": 1, "d": self._seq}))
+
+        try:
+            async for raw_msg in ws:
+                try:
+                    packet = json.loads(raw_msg)
+                except ValueError:
+                    continue
+                if not isinstance(packet, dict):
+                    continue
+                op = packet.get("op")
+                seq = packet.get("s")
+                if seq is not None:
+                    self._seq = seq
+                t = packet.get("t")
+                d = packet.get("d")
+
+                if op == 10 and isinstance(d, dict):
+                    interval_ms = float(d.get("heartbeat_interval") or 41250)
+                    interval_s = max(0.05, interval_ms / 1000.0)
+                    if heartbeat_task is not None and not heartbeat_task.done():
+                        heartbeat_task.cancel()
+                    awaiting_ack = False
+                    heartbeat_task = asyncio.create_task(_heartbeat(interval_s))
+                    await ws.send(
+                        json.dumps(
+                            {
+                                "op": 2,
+                                "d": {
+                                    "token": bot_token,
+                                    "intents": 0,
+                                    "properties": {
+                                        "os": "linux",
+                                        "browser": "vinyl-management",
+                                        "device": "vinyl-management",
+                                    },
+                                },
+                            }
+                        )
+                    )
+                elif op == 1:
+                    await ws.send(json.dumps({"op": 1, "d": self._seq}))
+                elif op == 11:
+                    awaiting_ack = False
+                elif op == 7:
+                    logger.info("Discord gateway requested reconnect (op 7)")
+                    return
+                elif op == 9:
+                    logger.warning("Discord gateway invalid session (op 9); reconnecting")
+                    self._seq = None
+                    if not d:
+                        await asyncio.sleep(1.0)
+                    return
+                elif op == 0 and t == "READY":
+                    self.gateway_connected = True
+                elif op == 0 and t == "INTERACTION_CREATE" and isinstance(d, dict):
+                    _, cur_bot_token, _, cur_channel_id, _, cur_thread_id, _, _ = (
+                        self._resolve_config()
+                    )
+                    await self.handle_interaction(
+                        client,
+                        bot_token=cur_bot_token or bot_token,
+                        effective_channel_id=cur_channel_id,
+                        effective_thread_id=cur_thread_id,
+                        interaction=d,
+                    )
+        finally:
+            self.gateway_connected = False
+            if heartbeat_task is not None and not heartbeat_task.done():
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
+
+    async def _run_loop(self) -> None:
+        backoff = 0.0
+        while True:
+            bot_token: str | None = None
+            try:
+                _, bot_token, enabled, _, _, _, _, _ = self._resolve_config()
+                if not bot_token or not enabled:
+                    self.gateway_connected = False
+                    backoff = 0.0
+                    await asyncio.sleep(5.0)
+                    continue
+                client = self._get_client()
+                url = await self._resolve_gateway_url(client, bot_token)
+                async with websockets.connect(url) as ws:
+                    await self.run_session(ws, client, bot_token=bot_token)
+                backoff = 1.0
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                self.gateway_connected = False
+                backoff = 2.0 if backoff <= 0 else min(30.0, backoff * 2.0)
+                logger.warning(
+                    "Discord gateway connection error: %s",
+                    redact_discord_bot_token(str(exc), bot_token),
+                )
+            await asyncio.sleep(backoff)
+        self.gateway_connected = False
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run_loop())
+
+    async def stop(self) -> None:
+        self.gateway_connected = False
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        self._task = None
+        if self._owned_client is not None:
+            await self._owned_client.aclose()
+            self._owned_client = None
+
+
 class NotifierService:
     """Coordinates configured notification providers for wantlist alerts."""
 
@@ -777,6 +1728,23 @@ class NotifierService:
         self.covers_dir = covers_dir or (settings.data_dir / "covers")
         self._injected_client = http_client
         self._owned_client: httpx.AsyncClient | None = None
+        self._telegram_poller = TelegramCallbackPoller(
+            store=store,
+            resolve_config=self._resolve_telegram_config,
+            is_read_only=lambda: bool(self.settings.read_only),
+            api_base=settings.telegram_api_base,
+            app_public_url=settings.app_public_url,
+            http_client=http_client,
+        )
+        self._discord_gateway = DiscordGatewayListener(
+            store=store,
+            resolve_config=self._resolve_discord_config,
+            is_read_only=lambda: bool(self.settings.read_only),
+            api_base=settings.discord_api_base,
+            gateway_url=settings.discord_gateway_url,
+            timeout_seconds=settings.discord_timeout_seconds,
+            http_client=http_client,
+        )
 
     @property
     def bot_token(self) -> str | None:
@@ -786,6 +1754,10 @@ class NotifierService:
     def webhook_url(self) -> str | None:
         return self.settings.discord_webhook_url
 
+    @property
+    def discord_bot_token(self) -> str | None:
+        return self.settings.discord_bot_token
+
     def _get_client(self) -> httpx.AsyncClient:
         if self._injected_client is not None:
             return self._injected_client
@@ -793,7 +1765,13 @@ class NotifierService:
             self._owned_client = httpx.AsyncClient(timeout=self.settings.telegram_timeout_seconds)
         return self._owned_client
 
+    def start(self) -> None:
+        self._telegram_poller.start()
+        self._discord_gateway.start()
+
     async def stop(self) -> None:
+        await self._telegram_poller.stop()
+        await self._discord_gateway.stop()
         if self._owned_client is not None:
             await self._owned_client.aclose()
             self._owned_client = None
@@ -840,13 +1818,29 @@ class NotifierService:
         self,
     ) -> tuple[
         str | None,
+        str | None,
         bool,
         str | None,
         Literal["env", "settings", "none"],
+        str | None,
+        Literal["env", "settings", "none"],
+        Literal["bot", "webhook", "none"],
     ]:
         app_settings = self.store.get_settings()
         webhook_url = self.settings.discord_webhook_url
+        bot_token = self.settings.discord_bot_token
         enabled = bool(app_settings.get("discord_enabled", True))
+
+        settings_channel_id = str(app_settings.get("discord_channel_id") or "").strip()
+        if settings_channel_id:
+            channel_id: str | None = settings_channel_id
+            channel_source: Literal["env", "settings", "none"] = "settings"
+        elif self.settings.discord_channel_id:
+            channel_id = self.settings.discord_channel_id
+            channel_source = "env"
+        else:
+            channel_id = None
+            channel_source = "none"
 
         settings_thread_id = str(app_settings.get("discord_thread_id") or "").strip()
         if settings_thread_id:
@@ -859,24 +1853,63 @@ class NotifierService:
             thread_id = None
             thread_source = "none"
 
-        return webhook_url, enabled, thread_id, thread_source
+        if bot_token and (thread_id or channel_id):
+            delivery_mode: Literal["bot", "webhook", "none"] = "bot"
+        elif webhook_url:
+            delivery_mode = "webhook"
+        else:
+            delivery_mode = "none"
+
+        return (
+            webhook_url,
+            bot_token,
+            enabled,
+            channel_id,
+            channel_source,
+            thread_id,
+            thread_source,
+            delivery_mode,
+        )
 
     def get_discord_status(self) -> DiscordNotificationStatus:
-        webhook_url, enabled, thread_id, thread_source = self._resolve_discord_config()
+        (
+            webhook_url,
+            bot_token,
+            enabled,
+            channel_id,
+            channel_source,
+            thread_id,
+            thread_source,
+            delivery_mode,
+        ) = self._resolve_discord_config()
         last = self.store.get_last_wantlist_alert_delivery("discord")
         last_error = (
-            redact_discord_secret(str(last["notify_error"]), webhook_url)
+            redact_notification_secrets(
+                str(last["notify_error"]),
+                webhook_url=webhook_url,
+                discord_bot_token=bot_token,
+            )
             if last and last.get("notify_error")
             else None
         )
         webhook_configured = bool(webhook_url)
+        bot_configured = bool(bot_token)
+        channel_configured = bool(thread_id or channel_id)
+        gateway_connected = bool(self._discord_gateway.gateway_connected)
         return DiscordNotificationStatus(
             webhook_configured=webhook_configured,
-            ready=webhook_configured and enabled,
+            ready=delivery_mode != "none" and enabled,
             enabled=enabled,
             webhook_id_masked=_mask_discord_webhook(webhook_url),
             thread_id_source=thread_source,
             effective_thread_id=thread_id,
+            bot_configured=bot_configured,
+            channel_configured=channel_configured,
+            channel_id_source=channel_source,
+            effective_channel_id=channel_id,
+            delivery_mode=delivery_mode,
+            interactive_dismiss_ready=delivery_mode == "bot" and enabled and gateway_connected,
+            gateway_connected=gateway_connected,
             last_sent_at=(last.get("notified_at") or last.get("created_at")) if last else None,
             last_status=last.get("notify_status") if last else None,
             last_error=last_error,
@@ -899,6 +1932,7 @@ class NotifierService:
         )
         bot_configured = bool(bot_token)
         chat_configured = bool(chat_id)
+        poller_active = bool(self._telegram_poller.poller_active)
         return TelegramNotificationStatus(
             bot_configured=bot_configured,
             chat_configured=chat_configured,
@@ -908,6 +1942,10 @@ class NotifierService:
             chat_id_masked=_mask_chat_id(chat_id),
             thread_id_source=thread_source,
             effective_thread_id=thread_id,
+            interactive_dismiss_ready=(
+                bot_configured and chat_configured and enabled and poller_active
+            ),
+            poller_active=poller_active,
             last_sent_at=(last.get("notified_at") or last.get("created_at")) if last else None,
             last_status=last.get("notify_status") if last else None,
             last_error=last_error,
@@ -949,16 +1987,44 @@ class NotifierService:
             http_client=self._get_client(),
         )
 
+    def _build_discord_bot_provider(
+        self,
+        *,
+        bot_token: str,
+        channel_id: str,
+        thread_id: str | None,
+    ) -> DiscordBotNotifier:
+        return DiscordBotNotifier(
+            bot_token=bot_token,
+            channel_id=channel_id,
+            thread_id=thread_id,
+            api_base=self.settings.discord_api_base,
+            timeout_seconds=self.settings.discord_timeout_seconds,
+            app_public_url=self.settings.app_public_url,
+            covers_dir=self.covers_dir,
+            user_agent=self.settings.discogs_user_agent,
+            http_client=self._get_client(),
+        )
+
     async def notify_wantlist_alert(
         self,
         alert_record: dict[str, Any],
         item: dict[str, Any],
     ) -> DeliveryResult:
         bot_token, tg_enabled, chat_id, _, tg_thread_id, _ = self._resolve_telegram_config()
-        webhook_url, dc_enabled, dc_thread_id, _ = self._resolve_discord_config()
+        (
+            webhook_url,
+            dc_bot_token,
+            dc_enabled,
+            dc_channel_id,
+            _,
+            dc_thread_id,
+            _,
+            dc_mode,
+        ) = self._resolve_discord_config()
 
         tg_configured = bool(bot_token and chat_id)
-        dc_configured = bool(webhook_url)
+        dc_configured = dc_mode != "none"
         if not tg_configured and not dc_configured:
             return DeliveryResult(
                 status="unconfigured",
@@ -1006,15 +2072,30 @@ class NotifierService:
                     "used_photo": False,
                 }
 
-        if dc_ready and webhook_url:
+        if dc_ready:
             try:
-                dc_provider = self._build_discord_provider(
-                    webhook_url=webhook_url,
-                    thread_id=dc_thread_id,
-                )
+                if dc_mode == "bot" and dc_bot_token:
+                    dc_provider: NotificationProvider = self._build_discord_bot_provider(
+                        bot_token=dc_bot_token,
+                        channel_id=dc_channel_id or "",
+                        thread_id=dc_thread_id,
+                    )
+                elif webhook_url:
+                    dc_provider = self._build_discord_provider(
+                        webhook_url=webhook_url,
+                        thread_id=dc_thread_id,
+                    )
+                else:
+                    raise NotifierConfigError("Discord notification target is not configured")
                 dc_res = await dc_provider.send(alert_record, item)
                 dc_err = (
-                    redact_discord_secret(dc_res.error, webhook_url) if dc_res.error else None
+                    redact_notification_secrets(
+                        dc_res.error,
+                        webhook_url=webhook_url,
+                        discord_bot_token=dc_bot_token,
+                    )
+                    if dc_res.error
+                    else None
                 )
                 provider_results["discord"] = {
                     "status": dc_res.status,
@@ -1023,7 +2104,11 @@ class NotifierService:
                     "used_photo": dc_res.used_photo,
                 }
             except Exception as exc:
-                safe_err = redact_discord_secret(str(exc), webhook_url)
+                safe_err = redact_notification_secrets(
+                    str(exc),
+                    webhook_url=webhook_url,
+                    discord_bot_token=dc_bot_token,
+                )
                 logger.warning("Discord dispatch raised unexpectedly: %s", safe_err)
                 provider_results["discord"] = {
                     "status": "failed",
@@ -1147,19 +2232,42 @@ class NotifierService:
         )
 
     async def send_discord_test_alert(self) -> TelegramTestResponse:
-        webhook_url, _, thread_id, _ = self._resolve_discord_config()
-        if not webhook_url:
+        (
+            webhook_url,
+            bot_token,
+            _,
+            channel_id,
+            _,
+            thread_id,
+            _,
+            delivery_mode,
+        ) = self._resolve_discord_config()
+        if delivery_mode == "none":
+            if bot_token:
+                raise NotifierConfigError(
+                    "Discord channel ID is not configured "
+                    "(set it below or via DISCORD_CHANNEL_ID)."
+                )
             raise NotifierConfigError(
-                "Discord webhook URL is not configured "
-                "(set DISCORD_WEBHOOK_URL or DISCORD_ENV_FILE)."
+                "Discord is not configured "
+                "(set DISCORD_BOT_TOKEN + DISCORD_CHANNEL_ID, or DISCORD_WEBHOOK_URL)."
             )
 
         item = self._pick_test_item()
         alert_record = self._build_test_alert_record(item)
-        provider = self._build_discord_provider(
-            webhook_url=webhook_url,
-            thread_id=thread_id,
-        )
+        if delivery_mode == "bot" and bot_token:
+            provider: NotificationProvider = self._build_discord_bot_provider(
+                bot_token=bot_token,
+                channel_id=channel_id or "",
+                thread_id=thread_id,
+            )
+        elif webhook_url:
+            provider = self._build_discord_provider(
+                webhook_url=webhook_url,
+                thread_id=thread_id,
+            )
+        else:
+            raise NotifierConfigError("Discord notification target is not configured.")
         result = await provider.send(alert_record, item)
         if result.status != "sent":
             raise NotifierDeliveryError(result.error or "Failed to deliver test Discord embed")

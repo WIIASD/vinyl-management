@@ -174,7 +174,11 @@ class Settings:
     telegram_timeout_seconds: float = 10.0
     discord_env_file: Path | None = None
     discord_webhook_url: str | None = None
+    discord_bot_token: str | None = None
+    discord_channel_id: str | None = None
     discord_thread_id: str | None = None
+    discord_api_base: str = "https://discord.com/api/v10"
+    discord_gateway_url: str | None = None
     discord_timeout_seconds: float = 10.0
     app_public_url: str | None = None
 
@@ -185,6 +189,10 @@ class Settings:
     @property
     def discord_webhook_configured(self) -> bool:
         return bool(self.discord_webhook_url)
+
+    @property
+    def discord_bot_configured(self) -> bool:
+        return bool(self.discord_bot_token)
 
     @property
     def llm_configured(self) -> bool:
@@ -331,8 +339,26 @@ def load_settings() -> Settings:
     discord_webhook_url = _sanitize_http_url(
         _clean_secret(_first_val("DISCORD_WEBHOOK_URL", discord_file_values))
     )
+    discord_bot_token = _clean_secret(_first_val("DISCORD_BOT_TOKEN", discord_file_values))
+    discord_channel_id = _parse_optional_discord_thread_id(
+        _first_val("DISCORD_CHANNEL_ID", discord_file_values)
+    )
     discord_thread_id = _parse_optional_discord_thread_id(
         _first_val("DISCORD_THREAD_ID", discord_file_values)
+    )
+    raw_discord_api_base = _sanitize_http_url(
+        _first_val("DISCORD_API_BASE", discord_file_values)
+    )
+    discord_api_base = (
+        raw_discord_api_base.rstrip("/")
+        if raw_discord_api_base
+        else "https://discord.com/api/v10"
+    )
+    raw_discord_gateway_url = _first_val("DISCORD_GATEWAY_URL", discord_file_values)
+    discord_gateway_url = (
+        raw_discord_gateway_url.strip()
+        if raw_discord_gateway_url and raw_discord_gateway_url.strip().startswith(("wss://", "ws://"))
+        else None
     )
     discord_timeout_seconds = _parse_positive_float(
         _first_val("DISCORD_TIMEOUT_SECONDS", discord_file_values),
@@ -386,7 +412,11 @@ def load_settings() -> Settings:
         telegram_timeout_seconds=telegram_timeout_seconds,
         discord_env_file=discord_env_file,
         discord_webhook_url=discord_webhook_url,
+        discord_bot_token=discord_bot_token,
+        discord_channel_id=discord_channel_id,
         discord_thread_id=discord_thread_id,
+        discord_api_base=discord_api_base,
+        discord_gateway_url=discord_gateway_url,
         discord_timeout_seconds=discord_timeout_seconds,
         app_public_url=app_public_url,
     )

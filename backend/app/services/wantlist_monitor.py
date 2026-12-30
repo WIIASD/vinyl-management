@@ -379,10 +379,12 @@ class WantlistMonitorService:
                 except Exception as exc:
                     bot_token = getattr(self.notifier_service, "bot_token", None)
                     webhook_url = getattr(self.notifier_service, "webhook_url", None)
+                    discord_bot_token = getattr(self.notifier_service, "discord_bot_token", None)
                     safe_err = redact_notification_secrets(
                         str(exc),
                         bot_token=bot_token,
                         webhook_url=webhook_url,
+                        discord_bot_token=discord_bot_token,
                     )
                     logger.warning(
                         "Wantlist notification dispatch failed for release %s: %s",

@@ -40,6 +40,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "telegram_chat_id": "",
     "telegram_thread_id": None,
     "discord_enabled": True,
+    "discord_channel_id": "",
     "discord_thread_id": "",
 }
 
@@ -2035,6 +2036,17 @@ class VinylStore:
             item["acknowledged"] = bool(item["acknowledged"])
             result.append(item)
         return result
+
+    def get_wantlist_alert(self, alert_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM wantlist_alerts WHERE id = ?", (alert_id,)
+            ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["acknowledged"] = bool(item["acknowledged"])
+        return item
 
     def acknowledge_wantlist_alert(self, alert_id: int) -> bool:
         with self.connect() as conn:

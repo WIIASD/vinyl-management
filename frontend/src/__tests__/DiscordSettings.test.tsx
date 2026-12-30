@@ -31,6 +31,7 @@ const BASE_SETTINGS: AppSettings = {
   telegram_chat_id: "",
   telegram_thread_id: null,
   discord_enabled: true,
+  discord_channel_id: "",
   discord_thread_id: "",
 };
 
@@ -108,8 +109,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Discord Webhook Alerts in SettingsPage", () => {
-  it("shows unconfigured env hint and disables Send Test Embed when webhook is missing", async () => {
+describe("Discord Alerts in SettingsPage", () => {
+  it("shows unconfigured env hint and disables Send Test Embed when unconfigured", async () => {
     stubAuxApis({
       webhook_configured: false,
       ready: false,
@@ -117,6 +118,13 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
       webhook_id_masked: null,
       thread_id_source: "none",
       effective_thread_id: null,
+      bot_configured: false,
+      channel_configured: false,
+      channel_id_source: "none",
+      effective_channel_id: null,
+      delivery_mode: "none",
+      interactive_dismiss_ready: false,
+      gateway_connected: false,
       last_sent_at: null,
       last_status: null,
       last_error: null,
@@ -133,9 +141,58 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
       />,
     );
 
-    expect(await screen.findByText("Webhook Needed")).toBeInTheDocument();
-    expect(screen.getByText(/DISCORD_ENV_FILE/)).toBeInTheDocument();
+    expect(await screen.findByText("Discord Alerts")).toBeInTheDocument();
+    expect(screen.getByText("Not Configured")).toBeInTheDocument();
+    expect(screen.getByText(/DISCORD_BOT_TOKEN/)).toBeInTheDocument();
+    expect(screen.getByText(/DISCORD_WEBHOOK_URL/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /send test embed/i })).toBeDisabled();
+  });
+
+  it("shows Bot · 1-Tap Dismiss mode, Gateway status, and enables Send Test Embed in bot mode", async () => {
+    stubAuxApis({
+      webhook_configured: false,
+      ready: true,
+      enabled: true,
+      webhook_id_masked: null,
+      thread_id_source: "none",
+      effective_thread_id: null,
+      bot_configured: true,
+      channel_configured: true,
+      channel_id_source: "env",
+      effective_channel_id: "111222333444555666",
+      delivery_mode: "bot",
+      interactive_dismiss_ready: true,
+      gateway_connected: true,
+      last_sent_at: "2026-12-30T10:00:00+00:00",
+      last_status: "sent",
+      last_error: null,
+    });
+    const testSpy = vi.spyOn(api, "sendTestDiscordAlert").mockResolvedValueOnce({
+      ok: true,
+      used_photo: true,
+      detail: "Test embed sent with cover thumbnail.",
+      sent_at: "2026-12-30T10:05:00+00:00",
+    });
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        activeSubTab="alerts"
+      />,
+    );
+
+    expect(await screen.findByText("Bot · 1-Tap Dismiss")).toBeInTheDocument();
+    expect(screen.getByText("Gateway connected")).toBeInTheDocument();
+    expect(screen.getByText(/Env Channel ID: 111222333444555666/)).toBeInTheDocument();
+    const btn = screen.getByRole("button", { name: /send test embed/i });
+    expect(btn).toBeEnabled();
+    await userEvent.click(btn);
+    expect(await screen.findByText(/Test embed sent with cover thumbnail\./)).toBeInTheDocument();
+    expect(testSpy).toHaveBeenCalledTimes(1);
   });
 
   it("sends test embed when ready and displays success and error banners", async () => {
@@ -187,7 +244,8 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
     expect(testSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("preserves 19-digit snowflake thread IDs as strings, disables test when dirty, and saves", async () => {
+  it("preserves 19-digit snowflake channel and thread IDs, disables test when dirty, and saves", async () => {
+    const channelId = "1112223334445556667";
     const snowflake = "9876543210987654321";
     const statusSpy = stubAuxApis({
       webhook_configured: true,
@@ -196,6 +254,7 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
       webhook_id_masked: "…4321",
       thread_id_source: "none",
       effective_thread_id: null,
+      delivery_mode: "webhook",
       last_sent_at: null,
       last_status: null,
       last_error: null,
@@ -203,6 +262,7 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
     const updated: AppSettings = {
       ...BASE_SETTINGS,
       discord_enabled: false,
+      discord_channel_id: channelId,
       discord_thread_id: snowflake,
     };
     const updateSpy = vi.spyOn(api, "updateSettings").mockResolvedValue(updated);
@@ -220,11 +280,15 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
     );
 
     await screen.findByText("Ready");
+    expect(screen.getByText("Webhook")).toBeInTheDocument();
     const enabledBox = screen.getByLabelText(/enable discord wantlist alerts/i);
+    const channelInput = screen.getByLabelText(/^channel id/i) as HTMLInputElement;
     const threadInput = screen.getByLabelText(/forum \/ thread id/i) as HTMLInputElement;
+    expect(channelInput.type).toBe("text");
     expect(threadInput.type).toBe("text");
 
     await userEvent.click(enabledBox);
+    await userEvent.type(channelInput, channelId);
     await userEvent.type(threadInput, snowflake);
 
     expect(screen.getByText("Save settings first to test changes")).toBeInTheDocument();
@@ -236,6 +300,7 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
       expect(updateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           discord_enabled: false,
+          discord_channel_id: channelId,
           discord_thread_id: snowflake,
         }),
       ),
@@ -244,7 +309,7 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
     await waitFor(() => expect(statusSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
-  it("displays Discord Webhook status card on the Integrations tab", async () => {
+  it("displays Discord Alerts status card on the Integrations tab", async () => {
     stubAuxApis({
       webhook_configured: true,
       ready: true,
@@ -252,6 +317,7 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
       webhook_id_masked: "…4321",
       thread_id_source: "settings",
       effective_thread_id: "1234567890123456789",
+      delivery_mode: "webhook",
       last_sent_at: null,
       last_status: null,
       last_error: null,
@@ -268,8 +334,8 @@ describe("Discord Webhook Alerts in SettingsPage", () => {
       />,
     );
 
-    expect(await screen.findByText("Discord Webhook")).toBeInTheDocument();
+    expect(await screen.findByText("Discord Alerts")).toBeInTheDocument();
     expect(screen.getByText("Webhook …4321")).toBeInTheDocument();
-    expect(screen.getByText("Thread #1234567890123456789")).toBeInTheDocument();
+    expect(screen.getByText("Webhook · Thread #1234567890123456789")).toBeInTheDocument();
   });
 });

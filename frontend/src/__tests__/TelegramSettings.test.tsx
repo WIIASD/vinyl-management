@@ -237,4 +237,65 @@ describe("Telegram Push Alerts in SettingsPage", () => {
     await waitFor(() => expect(onSettingsSaved).toHaveBeenCalledWith(updated));
     await waitFor(() => expect(statusSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
+
+  it("shows 1-Tap Dismiss pill when poller is active and Poller waiting otherwise", async () => {
+    stubAuxApis({
+      bot_configured: true,
+      chat_configured: true,
+      ready: true,
+      enabled: true,
+      chat_id_source: "env",
+      chat_id_masked: "…7890",
+      thread_id_source: "none",
+      effective_thread_id: null,
+      interactive_dismiss_ready: true,
+      poller_active: true,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+
+    const { unmount } = render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        activeSubTab="alerts"
+      />,
+    );
+
+    expect(await screen.findByText("1-Tap Dismiss")).toBeInTheDocument();
+    unmount();
+
+    stubAuxApis({
+      bot_configured: true,
+      chat_configured: true,
+      ready: true,
+      enabled: true,
+      chat_id_source: "env",
+      chat_id_masked: "…7890",
+      thread_id_source: "none",
+      effective_thread_id: null,
+      interactive_dismiss_ready: false,
+      poller_active: false,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        activeSubTab="alerts"
+      />,
+    );
+
+    expect(await screen.findByText("Poller waiting")).toBeInTheDocument();
+  });
 });
