@@ -1686,6 +1686,203 @@ class MediaArtService:
             "note": note,
         }
 
+    async def ai_autofit_release(
+        self,
+        release: dict[str, Any],
+        *,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Recalibrate all circular media art slots for a release in one bounded-parallel pass."""
+        if not self.llm_configured or self.llm_client is None:
+            raise LLMNotConfiguredError(
+                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
+            )
+        target_model = self._resolve_model(model)
+        short_label = format_media_art_model_short_label(target_model)
+        release_id = int(release["release_id"])
+        release_kind = release_media_kind(release.get("formats"))
+
+        def _circular_targets(state: dict[str, Any]) -> list[dict[str, Any]]:
+            return [
+                s
+                for s in state["slots"]
+                if s["category"] in ("labels", "discs")
+                and isinstance(s.get("source_url"), str)
+                and s["source_url"]
+            ]
+
+        slots_state = self.get_media_art_slots(release)
+        targets = _circular_targets(slots_state)
+        if not targets:
+            # Legacy provenance recovery: run one scan to populate sources before recalibrating.
+            row = self.store.get_media_art(release_id)
+            if row and parse_source_key(row["source_key"])[1] is not None:
+                if getattr(self.discogs_client, "is_configured", False):
+                    await self.ai_scan_release(release, model=target_model)
+            elif getattr(self.discogs_client, "is_configured", False) and release_kind is not None:
+                await self.rescan_release(release)
+            slots_state = self.get_media_art_slots(release)
+            targets = _circular_targets(slots_state)
+            if not targets:
+                return {
+                    **slots_state,
+                    "recalibrated": 0,
+                    "skipped": 0,
+                    "model_used": target_model,
+                    "model_short_label": short_label,
+                }
+
+        client = self._http_client or httpx.AsyncClient(
+            timeout=15.0,
+            headers={"User-Agent": self._user_agent},
+            follow_redirects=False,
+        )
+        raw_tasks: dict[str, asyncio.Task[bytes | None]] = {}
+        fetch_lock = asyncio.Lock()
+        sem = asyncio.Semaphore(4)
+
+        async def _get_raw(url: str) -> bytes | None:
+            async with fetch_lock:
+                task = raw_tasks.get(url)
+                if task is None:
+                    task = asyncio.create_task(self._fetch(client, url))
+                    raw_tasks[url] = task
+            return await task
+
+        async def _process_slot(
+            slot_info: dict[str, Any],
+        ) -> tuple[int, str, str, float, float, float, str, bytes] | None:
+            slot_idx = int(slot_info["slot"])
+            category = str(slot_info["category"])
+            clean_url = discogs_image_url(slot_info.get("source_url"))
+            if not clean_url:
+                return None
+            target = "disc" if category == "discs" else "label"
+            async with sem:
+                try:
+                    raw = await _get_raw(clean_url)
+                    if not raw:
+                        raise MediaArtFetchError(f"Could not download {clean_url}")
+                    thumb_jpeg, fw, fh = await asyncio.to_thread(
+                        encode_autofit_jpeg, raw, 512, 85
+                    )
+                    prompt = build_circle_autofit_prompt(target)
+                    b64 = base64.b64encode(thumb_jpeg).decode("ascii")
+                    parsed, _usage = await self.llm_client.chat_json(
+                        [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt},
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                                    },
+                                ],
+                            }
+                        ],
+                        model=target_model,
+                        max_tokens=300,
+                        temperature=0.0,
+                    )
+                    raw_cx, raw_cy, raw_r, _conf, _note = parse_circle_autofit_box(parsed, fw, fh)
+                    snap = await asyncio.to_thread(
+                        snap_circle_to_edge, raw, raw_cx, raw_cy, raw_r, min_cov=0.55
+                    )
+                    if snap["snapped"]:
+                        cx_f, cy_f, r_f = snap["cx"], snap["cy"], snap["r"]
+                    else:
+                        cx_f, cy_f, r_f = raw_cx, raw_cy, raw_r
+                    cropped = await asyncio.to_thread(crop_manual_circle, raw, cx_f, cy_f, r_f)
+                    kind_str = (
+                        "round_label_closeup"
+                        if category == "labels"
+                        else ("picture_disc" if release_kind == "vinyl" else "optical_disc")
+                    )
+                    return (slot_idx, category, clean_url, cx_f, cy_f, r_f, kind_str, cropped)
+                except (
+                    ValueError,
+                    LLMError,
+                    MediaArtFetchError,
+                    OSError,
+                    Image.DecompressionBombError,
+                ) as exc:
+                    logger.warning(
+                        "AI auto-crop skipped release %s %s slot %s: %s",
+                        release_id,
+                        category,
+                        slot_idx,
+                        exc,
+                    )
+                    return None
+
+        try:
+            results = await asyncio.gather(*(_process_slot(s) for s in targets))
+        finally:
+            if self._http_client is None:
+                await client.aclose()
+
+        succeeded = [r for r in results if r is not None]
+        skipped = len(targets) - len(succeeded)
+        if not succeeded:
+            return {
+                **self.get_media_art_slots(release),
+                "recalibrated": 0,
+                "skipped": skipped,
+                "model_used": target_model,
+                "model_short_label": short_label,
+            }
+
+        batch_tag = hashlib.sha256(
+            f"{release_id}:autofit-all:{target_model}:{time.time_ns()}".encode("utf-8")
+        ).hexdigest()[:8]
+        async with self._lock:
+            row = self.store.get_media_art(release_id)
+            previous_back = row["back_cover"] if row else None
+            art: dict[str, list[str]] = {
+                k: list((row["art"].get(k) if row else None) or []) for k in MEDIA_ART_KEYS
+            }
+            new_sources_map: dict[str, dict[str, Any]] = {}
+            for slot_idx, category, clean_url, cx_f, cy_f, r_f, kind_str, cropped in succeeded:
+                slot_tag = hashlib.sha256(
+                    f"{batch_tag}:{category}:{slot_idx}".encode("utf-8")
+                ).hexdigest()[:8]
+                fname = self._save(
+                    release_id, _CATEGORY_PREFIX[category], slot_idx, cropped, slot_tag
+                )
+                if len(art[category]) <= slot_idx:
+                    art[category].extend([""] * (slot_idx + 1 - len(art[category])))
+                art[category][slot_idx] = fname
+                new_sources_map[fname] = _circle_source_entry(
+                    clean_url, (cx_f, cy_f, r_f), kind_str
+                )
+
+            keep = frozenset(n for names in art.values() for n in names if n)
+            old_sources = (row.get("sources") or {}) if row else {}
+            sources: dict[str, dict[str, Any]] = {
+                k: v for k, v in old_sources.items() if k in keep
+            }
+            sources.update(new_sources_map)
+            new_source_key = self._bumped_manual_source_key(row, batch_tag)
+            self.store.upsert_media_art(
+                release_id,
+                source_key=new_source_key,
+                art=art,
+                back_cover=previous_back,
+                sources=sources,
+                manual=True,
+            )
+            self._remove_files(release_id, keep=keep)
+
+        self._notify()
+        return {
+            **self.get_media_art_slots(release),
+            "recalibrated": len(succeeded),
+            "skipped": skipped,
+            "model_used": target_model,
+            "model_short_label": short_label,
+        }
+
     def _notify(self) -> None:
         if self._on_art_changed is not None:
             self._on_art_changed()

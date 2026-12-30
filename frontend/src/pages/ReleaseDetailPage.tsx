@@ -560,6 +560,8 @@ export function ReleaseDetailPage({
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
   const [selectedAiModel, setSelectedAiModel] = useState("");
   const [scanningMediaArt, setScanningMediaArt] = useState(false);
+  const [autoCroppingMediaArt, setAutoCroppingMediaArt] = useState(false);
+  const [slotsRefreshSeq, setSlotsRefreshSeq] = useState(0);
 
   // Numbered edition local editor
   const [editionNumberDraft, setEditionNumberDraft] = useState("");
@@ -1990,7 +1992,7 @@ export function ReleaseDetailPage({
   };
 
   const handleAiScanMediaArt = async () => {
-    if (!activeDetail || scanningMediaArt || savingMediaArt) return;
+    if (!activeDetail || scanningMediaArt || savingMediaArt || autoCroppingMediaArt) return;
     const releaseId = activeDetail.release_id;
     const targetModel = selectedAiModel || mediaArtStatus?.ai_model || undefined;
     setScanningMediaArt(true);
@@ -2009,6 +2011,7 @@ export function ReleaseDetailPage({
             }
           : cur,
       );
+      setSlotsRefreshSeq((n) => n + 1);
       const shortModel = formatShortModelLabel(res.model_used, mediaArtStatus?.available_models);
       const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
       const bcText = res.back_cover_found ? " + back cover" : "";
@@ -2018,6 +2021,46 @@ export function ReleaseDetailPage({
       setError(err instanceof Error ? err.message : "Failed to run AI photo scan");
     } finally {
       setScanningMediaArt(false);
+    }
+  };
+
+  const handleAiAutoCropMediaArt = async () => {
+    if (!activeDetail || autoCroppingMediaArt || scanningMediaArt || savingMediaArt) return;
+    const releaseId = activeDetail.release_id;
+    const targetModel = selectedAiModel || mediaArtStatus?.ai_model || undefined;
+    setAutoCroppingMediaArt(true);
+    setError(null);
+    try {
+      const res = await api.aiAutofitAllMediaArt(
+        releaseId,
+        targetModel ? { model: targetModel } : {},
+      );
+      setDetail((cur) =>
+        cur && cur.release_id === releaseId
+          ? {
+              ...cur,
+              media_art: res.media_art,
+              media_art_hidden: res.media_art_hidden,
+            }
+          : cur,
+      );
+      setSlotsRefreshSeq((n) => n + 1);
+      if (res.recalibrated === 0 && res.skipped === 0) {
+        showToast("No label photos to auto-crop");
+      } else if (res.skipped > 0) {
+        showToast(
+          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.skipped} skipped)`,
+        );
+      } else {
+        showToast(
+          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.model_short_label})`,
+        );
+      }
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to run AI Auto-Crop");
+    } finally {
+      setAutoCroppingMediaArt(false);
     }
   };
 
@@ -2831,6 +2874,27 @@ export function ReleaseDetailPage({
                               ))}
                             </select>
                           </div>
+                        )}
+                      {activeDetail &&
+                        !isSandbox &&
+                        mediaArtStatus?.llm_configured &&
+                        Boolean(activeDetail.media_art) &&
+                        !activeDetail.media_art_hidden && (
+                          <button
+                            type="button"
+                            data-testid="stage-ai-autocrop-button"
+                            disabled={autoCroppingMediaArt || scanningMediaArt || savingMediaArt}
+                            onClick={() => void handleAiAutoCropMediaArt()}
+                            title="Recalibrate all circular label and disc crops for this release with AI Auto-Crop"
+                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/50 bg-[#1b150f]/80 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {autoCroppingMediaArt ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            {autoCroppingMediaArt ? "Auto-Cropping…" : "AI Auto-Crop"}
+                          </button>
                         )}
                       {activeDetail?.media_art_ai_model &&
                         !activeDetail.media_art_hidden &&
@@ -4452,7 +4516,7 @@ export function ReleaseDetailPage({
                     {!isSandbox && (pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
                       <MediaArtSlotsManager
                         releaseId={activeDetail.release_id}
-                        refreshKey={`${JSON.stringify(activeDetail.media_art ?? null)}:${String(Boolean(activeDetail.media_art_hidden))}:${activeDetail.media_art_ai_model ?? ""}`}
+                        refreshKey={`${JSON.stringify(activeDetail.media_art ?? null)}:${String(Boolean(activeDetail.media_art_hidden))}:${activeDetail.media_art_ai_model ?? ""}:${slotsRefreshSeq}`}
                         llmConfigured={Boolean(mediaArtStatus?.llm_configured)}
                         aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
                         onUpdated={(res) => {

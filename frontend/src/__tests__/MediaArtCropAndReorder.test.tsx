@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaArtSlotsManager } from "../components/MediaArtSlotsManager";
 import { api } from "../lib/api";
-import type { MediaArtSlotsResponse } from "../types";
+import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
+import type { MediaArtSlotsResponse, MediaArtStatusResponse, ReleaseDetail } from "../types";
 
 const BASE_SLOTS: MediaArtSlotsResponse = {
   release_id: 700,
@@ -440,5 +441,156 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
       "cx 0.490 · cy 0.510 · r 0.220",
     );
+  });
+
+  it("runs AI Auto-Crop All from MediaArtSlotsManager header and updates toast & live state", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const autofitAllSpy = vi.spyOn(api, "aiAutofitAllMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: true,
+      recalibrated: 3,
+      skipped: 1,
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+    });
+    const onUpdated = vi.fn();
+    const onToast = vi.fn();
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="autofit-all"
+        llmConfigured
+        aiModel="google/gemini-3.5-flash-lite"
+        onUpdated={onUpdated}
+        onToast={onToast}
+      />,
+    );
+
+    await userEvent.click(await screen.findByTestId("media-art-autofit-all"));
+    await waitFor(() =>
+      expect(autofitAllSpy).toHaveBeenCalledWith(700, {
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+    expect(onToast).toHaveBeenCalledWith("AI auto-cropped 3 sides (1 skipped)");
+    expect(await screen.findByTestId("media-art-manual-badge")).toBeInTheDocument();
+  });
+
+  it("renders record-level AI Auto-Crop button on ReleaseDetailPage beside AI Scan Photos", async () => {
+    const detail: ReleaseDetail = {
+      instance_id: 1,
+      release_id: 700,
+      folder_id: 1,
+      date_added: "2026-10-01T00:00:00Z",
+      rating: 4,
+      title: "Prism Quartet",
+      artists: ["Geometric Ensemble"],
+      year: 2026,
+      genres: ["Electronic"],
+      styles: ["Ambient"],
+      labels: [{ name: "Demo", catno: "D-1" }],
+      formats: [{ name: "Vinyl", qty: "2", text: "Black", descriptions: ["LP"] }],
+      cover_image: "https://example.com/cover.jpg",
+      thumb: "https://example.com/cover.jpg",
+      master_id: null,
+      media_condition: null,
+      sleeve_condition: null,
+      notes_text: null,
+      lowest_price: null,
+      num_for_sale: null,
+      price_updated_at: null,
+      track_titles: ["Track A"],
+      purchase: null,
+      valuation: {
+        fallback_value: 0,
+        value_source: "raw",
+        traded_market_value: null,
+        last_known_price: null,
+        gain_usd: null,
+        gain_pct: null,
+      },
+      tracklist: [{ position: "A1", title: "Track A", duration: "4:00", type: "track" }],
+      identifiers: [],
+      community: { have: 5, want: 2, rating: 4.0 },
+      videos: [],
+      details_fetched_at: "2026-10-01T00:00:00Z",
+      synced_at: "2026-10-01T00:00:00Z",
+      price_history: [],
+      cover_palette: null,
+      media_art: BASE_SLOTS.media_art,
+      media_art_hidden: false,
+    };
+    const status: MediaArtStatusResponse = {
+      enabled: true,
+      llm_configured: true,
+      ai_fallback_enabled: false,
+      ai_model: "google/gemini-3.5-flash-lite",
+      available_models: [
+        {
+          id: "google/gemini-3.5-flash-lite",
+          label: "Gemini 3.5 Flash-Lite",
+          short_label: "3.5 Flash-Lite",
+          tier: "recommended",
+          hint: "Best accuracy",
+        },
+      ],
+      total_releases: 1,
+      with_art: 1,
+      ai_scanned: 0,
+      missing_or_incomplete: 0,
+      ai_running: false,
+      ai_current: 0,
+      ai_total: 0,
+      ai_updated: 0,
+      ai_skipped: 0,
+      ai_current_title: null,
+      ai_model_used: null,
+      ai_last_error: null,
+      ai_message: "",
+    };
+
+    vi.spyOn(api, "getRelease").mockResolvedValue(detail);
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 700, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(status);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const autofitAllSpy = vi.spyOn(api, "aiAutofitAllMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: true,
+      recalibrated: 4,
+      skipped: 0,
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+    });
+    const onChanged = vi.fn();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={700}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    const btn = await screen.findByTestId("stage-ai-autocrop-button");
+    expect(btn).toHaveTextContent("AI Auto-Crop");
+    await userEvent.click(btn);
+    await waitFor(() =>
+      expect(autofitAllSpy).toHaveBeenCalledWith(700, {
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+    expect(
+      await screen.findByText(/AI auto-cropped 4 sides \(3\.5 Flash-Lite\)/i),
+    ).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });

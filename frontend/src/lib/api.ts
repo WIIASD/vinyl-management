@@ -18,6 +18,7 @@ import type {
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
+  MediaArtAutofitAllResponse,
   MediaArtAutofitInput,
   MediaArtAutofitResponse,
   MediaArtCropInput,
@@ -271,6 +272,11 @@ export const api = {
     request<MediaArtAutofitResponse>(`/api/covers/${releaseId}/media-art/ai-autofit`, {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  aiAutofitAllMediaArt: (releaseId: number, payload: { model?: string } = {}) =>
+    request<MediaArtAutofitAllResponse>(`/api/covers/${releaseId}/media-art/ai-autofit-all`, {
+      method: "POST",
+      body: JSON.stringify(payload.model ? { model: payload.model } : {}),
     }),
   rescanMediaArt: (releaseId: number) =>
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/rescan`, {

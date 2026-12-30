@@ -414,3 +414,182 @@ def test_non_pic_vinyl_slot_category_incomplete_and_cv_rescan(tmp_path: Any) -> 
 
         # Unknown release -> 404
         assert client.post("/api/covers/99999/media-art/rescan").status_code == 404
+
+
+def test_ai_autofit_all_parallel_partial_failure_legacy_recovery_and_empty(tmp_path: Any) -> None:
+    from pathlib import Path
+
+    settings = _make_settings(tmp_path)
+    store = VinylStore(settings.db_path)
+    media_dir = Path(settings.data_dir) / "covers" / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    _seed_release(store, 400)
+    _seed_release(store, 401)
+    _seed_release(store, 402)
+    _seed_release(store, 403)
+
+    url_a = "https://i.discogs.com/all_a.jpg"
+    url_b = "https://i.discogs.com/all_b.jpg"
+    photo_a = _vinyl_photo(size=(400, 400), center=(0.5, 0.5), label_r_frac=0.20)
+    photo_b = _vinyl_photo(size=(400, 400), center=(0.5, 0.5), label_r_frac=0.20)
+    fetch_counts: dict[str, int] = {}
+
+    class _StubDiscogs:
+        is_configured = True
+
+        async def get_release(self, release_id: int) -> dict[str, Any]:
+            if release_id == 403:
+                return {"images": []}
+            return {
+                "images": [
+                    {
+                        "type": "secondary",
+                        "uri": url_a,
+                        "uri150": url_a,
+                        "width": 400,
+                        "height": 400,
+                    },
+                    {
+                        "type": "secondary",
+                        "uri": url_b,
+                        "uri150": url_b,
+                        "width": 400,
+                        "height": 400,
+                    },
+                ]
+            }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        fetch_counts[u] = fetch_counts.get(u, 0) + 1
+        if u == url_a:
+            return httpx.Response(200, content=photo_a)
+        if u == url_b:
+            return httpx.Response(200, content=photo_b)
+        return httpx.Response(404)
+
+    # Seed release 400 with 2 slots sharing url_a (tests fetch dedup) + 1 bad box partial failure
+    f0 = "rel_400_label_0_11111111.jpg"
+    f1 = "rel_400_label_1_22222222.jpg"
+    (media_dir / f0).write_bytes(photo_a)
+    (media_dir / f1).write_bytes(photo_b)
+    store.upsert_media_art(
+        400,
+        source_key="4:hash400",
+        art={"labels": [f0, f1], "discs": [], "shells": []},
+        sources={
+            f0: {"url": url_a, "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
+            f1: {"url": url_a, "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
+        },
+    )
+
+    # Release 401: legacy CV row with empty sources -> recovers via free rescan
+    fl = "rel_401_label_0_33333333.jpg"
+    (media_dir / fl).write_bytes(photo_a)
+    store.upsert_media_art(
+        401,
+        source_key="4:legacycv",
+        art={"labels": [fl], "discs": [], "shells": []},
+    )
+
+    # Release 402: legacy AI row with empty sources -> recovers via ai_scan_release
+    fai = "rel_402_label_0_44444444.jpg"
+    (media_dir / fai).write_bytes(photo_a)
+    store.upsert_media_art(
+        402,
+        source_key="4:llm:google/gemini-3.5-flash-lite:legacyai",
+        art={"labels": [fai], "discs": [], "shells": []},
+    )
+
+    class _SmartLLM:
+        configured = True
+        default_model = "google/gemini-3.5-flash-lite"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def is_configured(self) -> bool:
+            return self.configured
+
+        async def chat_json(
+            self,
+            messages: list[dict[str, Any]],
+            *,
+            max_tokens: int = 300,
+            temperature: float = 0.0,
+            model: str | None = None,
+        ) -> tuple[dict[str, Any], dict[str, Any]]:
+            self.calls += 1
+            text = messages[0]["content"][0]["text"]
+            if "TWO-STEP classification" in text:
+                return (
+                    {
+                        "tiles": [
+                            {"tile": 1, "category": "round_vinyl_disc"},
+                            {"tile": 2, "category": "round_vinyl_disc"},
+                        ],
+                        "assignments": {
+                            "discs": [{"disc": 1, "front": 1, "back": 2}],
+                            "back_cover": None,
+                        },
+                    },
+                    {},
+                )
+            # First autofit call on release 400 succeeds, second returns degenerate box (skipped!)
+            if self.calls == 2:
+                return {"box_2d": [100, 100, 100, 100]}, {}
+            return {"box_2d": [290, 290, 710, 710], "confidence": 0.9, "note": "ok"}, {}
+
+    llm = _SmartLLM()
+    app = create_app(
+        settings=settings,
+        store=store,
+        discogs_client=_StubDiscogs(),  # type: ignore[arg-type]
+        llm_client=llm,  # type: ignore[arg-type]
+    )
+    app.state.media_art_service._http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    app.state.media_art_service._photo_pause = 0
+
+    with TestClient(app) as client:
+        # 400: 1 recalibrated, 1 skipped (preserved existing file f1!), url_a fetched only ONCE
+        res400 = client.post("/api/covers/400/media-art/ai-autofit-all", json={})
+        assert res400.status_code == 200
+        d400 = res400.json()
+        assert d400["recalibrated"] == 1
+        assert d400["skipped"] == 1
+        assert d400["manual"] is True
+        assert d400["slots"][1]["filename"] == f1
+        assert (media_dir / f1).is_file()
+        assert not (media_dir / f0).exists()
+        assert fetch_counts[url_a] == 1
+
+        # 401: legacy CV recovery -> rescans via CV then autofits both sides
+        res401 = client.post("/api/covers/401/media-art/ai-autofit-all", json={})
+        assert res401.status_code == 200
+        d401 = res401.json()
+        assert d401["recalibrated"] == 2
+        assert d401["skipped"] == 0
+        assert d401["manual"] is True
+
+        # 402: legacy AI recovery -> calls ai_scan_release then autofits both sides
+        res402 = client.post("/api/covers/402/media-art/ai-autofit-all", json={})
+        assert res402.status_code == 200
+        d402 = res402.json()
+        assert d402["recalibrated"] == 2
+        assert d402["skipped"] == 0
+
+        # 403: empty release -> 200 with recalibrated=0, skipped=0
+        res403 = client.post("/api/covers/403/media-art/ai-autofit-all", json={})
+        assert res403.status_code == 200
+        d403 = res403.json()
+        assert d403["recalibrated"] == 0
+        assert d403["skipped"] == 0
+
+        # 503 when LLM unconfigured
+        llm.configured = False
+        assert (
+            client.post("/api/covers/400/media-art/ai-autofit-all", json={}).status_code == 503
+        )

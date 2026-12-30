@@ -139,6 +139,13 @@ export interface MediaArtAutofitResponse {
   note: string;
 }
 
+export interface MediaArtAutofitAllResponse extends MediaArtSlotsResponse {
+  recalibrated: number;
+  skipped: number;
+  model_used: string;
+  model_short_label: string;
+}
+
 export interface MediaArtAIModelOption {
   id: string;
   label: string;

@@ -457,6 +457,17 @@ class MediaArtAutofitResponse(BaseModel):
     note: str = ""
 
 
+class MediaArtAutofitAllInput(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+
+
+class MediaArtAutofitAllResponse(MediaArtSlotsResponse):
+    recalibrated: int = 0
+    skipped: int = 0
+    model_used: str
+    model_short_label: str
+
+
 class MediaArtAIModelOption(BaseModel):
     id: str
     label: str

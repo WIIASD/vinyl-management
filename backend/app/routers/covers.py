@@ -18,6 +18,8 @@ from app.models import (
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
     MediaArtAIScanResponse,
+    MediaArtAutofitAllInput,
+    MediaArtAutofitAllResponse,
     MediaArtAutofitInput,
     MediaArtAutofitResponse,
     MediaArtCircleCoords,
@@ -218,6 +220,43 @@ async def rescan_release_media_art(
         media_art_hidden=data["media_art_hidden"],
         manual=data["manual"],
         slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+    )
+
+
+@router.post(
+    "/{release_id}/media-art/ai-autofit-all", response_model=MediaArtAutofitAllResponse
+)
+async def ai_autofit_all_media_art_circles(
+    release_id: int,
+    request: Request,
+    payload: MediaArtAutofitAllInput | None = None,
+) -> MediaArtAutofitAllResponse:
+    """Recalibrates all circular side art slots for a release in one AI Auto-Crop pass."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    try:
+        data = await service.ai_autofit_release(
+            rel,
+            model=payload.model if payload else None,
+        )
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LLMError, DiscogsError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtAutofitAllResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+        recalibrated=data["recalibrated"],
+        skipped=data["skipped"],
+        model_used=data["model_used"],
+        model_short_label=data["model_short_label"],
     )
 
 
