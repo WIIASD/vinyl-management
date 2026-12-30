@@ -15,6 +15,7 @@ from app.models import (
     CoverUploadInput,
     GatefoldResponse,
     MediaArtAIAssistRequest,
+    MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
     MediaArtAIScanResponse,
     MediaArtInfo,
@@ -48,6 +49,11 @@ async def get_media_art_status(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return MediaArtStatusResponse(**status)
+
+
+@router.get("/media-art/ai-review", response_model=MediaArtAIReviewResponse)
+async def get_media_art_ai_review(request: Request) -> MediaArtAIReviewResponse:
+    return MediaArtAIReviewResponse(**request.app.state.media_art_service.list_ai_review())
 
 
 @router.post("/media-art/ai-assist", response_model=MediaArtStatusResponse, status_code=202)

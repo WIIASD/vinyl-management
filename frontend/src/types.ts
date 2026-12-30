@@ -111,6 +111,34 @@ export interface MediaArtAIScanResponse {
   back_cover_found: boolean;
 }
 
+export type MediaArtAIReviewCategory = "found_art" | "back_cover_only" | "empty";
+
+export interface MediaArtAIReviewItem {
+  release_id: number;
+  title: string;
+  artists: string[];
+  cover_image: string | null;
+  model_used: string;
+  model_short_label: string;
+  updated_at: string | null;
+  hidden: boolean;
+  category: MediaArtAIReviewCategory;
+  expected_sides: number;
+  matched_sides: number;
+  back_cover_found: boolean;
+  preview_urls: string[];
+  back_cover_url: string | null;
+}
+
+export interface MediaArtAIReviewResponse {
+  total_ai_scanned: number;
+  found_art_count: number;
+  back_cover_only_count: number;
+  empty_count: number;
+  hidden_count: number;
+  items: MediaArtAIReviewItem[];
+}
+
 export interface PressingOverrideResponse {
   release_id: number;
   override: PressingOverrideRecord | null;
@@ -396,6 +424,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   edition_hint?: EditionHint | null;
   media_art?: MediaArt | null;
   media_art_hidden?: boolean;
+  media_art_ai_model?: string | null;
   /** The Discogs photo of the back cover, shown when the cover is flipped. */
   back_cover_image?: string | null;
   /** The back cover was found by the barcode on the photo rather than picked by the owner. */

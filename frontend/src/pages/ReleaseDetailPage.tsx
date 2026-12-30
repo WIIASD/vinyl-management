@@ -1977,6 +1977,16 @@ export function ReleaseDetailPage({
     }
   };
 
+  const formatShortModelLabel = (
+    modelId: string,
+    models?: { id: string; short_label: string }[],
+  ): string => {
+    const hit = models?.find((m) => m.id === modelId)?.short_label;
+    if (hit) return hit;
+    const parts = modelId.split("/");
+    return (parts[parts.length - 1] || modelId).slice(0, 24);
+  };
+
   const handleAiScanMediaArt = async () => {
     if (!activeDetail || scanningMediaArt || savingMediaArt) return;
     const releaseId = activeDetail.release_id;
@@ -1991,14 +2001,13 @@ export function ReleaseDetailPage({
               ...cur,
               media_art: res.media_art,
               media_art_hidden: res.media_art_hidden,
+              media_art_ai_model: res.model_used,
               back_cover_image: res.back_cover_image,
               back_cover_automatic: res.back_cover_automatic,
             }
           : cur,
       );
-      const shortModel =
-        mediaArtStatus?.available_models.find((m) => m.id === res.model_used)?.short_label ??
-        res.model_used;
+      const shortModel = formatShortModelLabel(res.model_used, mediaArtStatus?.available_models);
       const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
       const bcText = res.back_cover_found ? " + back cover" : "";
       showToast(`AI scan found ${sideText}${bcText} (${shortModel})`);
@@ -2819,6 +2828,22 @@ export function ReleaseDetailPage({
                               ))}
                             </select>
                           </div>
+                        )}
+                      {activeDetail?.media_art_ai_model &&
+                        !activeDetail.media_art_hidden &&
+                        (activeDetail.media_art || activeDetail.back_cover_automatic) && (
+                          <span
+                            data-testid="stage-media-art-ai-badge"
+                            title={`Discogs photos matched by ${activeDetail.media_art_ai_model}`}
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
+                          >
+                            <Sparkles className="h-2.5 w-2.5" />
+                            AI ·{" "}
+                            {formatShortModelLabel(
+                              activeDetail.media_art_ai_model,
+                              mediaArtStatus?.available_models,
+                            )}
+                          </span>
                         )}
                       {heroItem.cover_audit?.status === "flagged" && (
                         <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">

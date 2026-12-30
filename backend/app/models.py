@@ -434,6 +434,32 @@ class MediaArtAIScanResponse(BaseModel):
     back_cover_found: bool = False
 
 
+class MediaArtAIReviewItem(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str]
+    cover_image: str | None = None
+    model_used: str
+    model_short_label: str
+    updated_at: str | None = None
+    hidden: bool = False
+    category: Literal["found_art", "back_cover_only", "empty"]
+    expected_sides: int = 0
+    matched_sides: int = 0
+    back_cover_found: bool = False
+    preview_urls: list[str] = Field(default_factory=list)
+    back_cover_url: str | None = None
+
+
+class MediaArtAIReviewResponse(BaseModel):
+    total_ai_scanned: int = 0
+    found_art_count: int = 0
+    back_cover_only_count: int = 0
+    empty_count: int = 0
+    hidden_count: int = 0
+    items: list[MediaArtAIReviewItem] = Field(default_factory=list)
+
+
 class MediaArtAIAssistRequest(BaseModel):
     scope: Literal["missing", "all"] = "missing"
     model: str | None = Field(default=None, max_length=200)
@@ -480,6 +506,7 @@ class ReleaseDetail(ReleaseSummary):
     edition_hint: EditionHint | None = None
     media_art: MediaArtInfo | None = None
     media_art_hidden: bool = False
+    media_art_ai_model: str | None = None
     back_cover_image: str | None = None
     # Found by the barcode on a Discogs photo rather than picked by the owner.
     back_cover_automatic: bool = False

@@ -611,4 +611,148 @@ describe("SettingsPage navigation and sticky save bar", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("opens Review AI Results panel, filters categories, shows thumbnails, rescans, and toggles Use Drawn", async () => {
+    stubAuxApis();
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      enabled: true,
+      llm_configured: true,
+      ai_fallback_enabled: false,
+      ai_model: "google/gemini-3.5-flash-lite",
+      available_models: [
+        {
+          id: "google/gemini-3.5-flash-lite",
+          label: "Gemini 3.5 Flash-Lite",
+          short_label: "3.5 Flash-Lite",
+          tier: "recommended",
+          hint: "Best accuracy",
+        },
+      ],
+      total_releases: 6,
+      with_art: 2,
+      ai_scanned: 3,
+      missing_or_incomplete: 4,
+      ai_running: false,
+      ai_current: 0,
+      ai_total: 0,
+      ai_updated: 0,
+      ai_skipped: 0,
+      ai_current_title: null,
+      ai_model_used: null,
+      ai_last_error: null,
+      ai_message: "",
+    });
+    const reviewSpy = vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 3,
+      found_art_count: 1,
+      back_cover_only_count: 1,
+      empty_count: 1,
+      hidden_count: 0,
+      items: [
+        {
+          release_id: 1001,
+          title: "Nocturne Echoes",
+          artists: ["Synthetic Quartet"],
+          cover_image: "/api/covers/1001/image?w=160",
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          updated_at: "2026-12-29T20:00:00+00:00",
+          hidden: false,
+          category: "found_art",
+          expected_sides: 2,
+          matched_sides: 2,
+          back_cover_found: true,
+          preview_urls: [
+            "/api/covers/1001/media-art/rel_1001_label_0_abcd1234.jpg?v=abc",
+            "/api/covers/1001/media-art/rel_1001_label_1_abcd1234.jpg?v=abc",
+          ],
+          back_cover_url: "https://i.discogs.com/back-1001.jpg",
+        },
+        {
+          release_id: 1002,
+          title: "Harbor Geometry",
+          artists: ["North Pier Trio"],
+          cover_image: null,
+          model_used: "google/gemini-2.5-flash-lite",
+          model_short_label: "2.5 Flash-Lite",
+          updated_at: "2026-12-29T19:00:00+00:00",
+          hidden: false,
+          category: "back_cover_only",
+          expected_sides: 2,
+          matched_sides: 0,
+          back_cover_found: true,
+          preview_urls: [],
+          back_cover_url: "https://i.discogs.com/back-1002.jpg",
+        },
+        {
+          release_id: 1003,
+          title: "Quiet Almanac",
+          artists: ["Cedar Press"],
+          cover_image: null,
+          model_used: "google/gemini-2.5-flash-lite",
+          model_short_label: "2.5 Flash-Lite",
+          updated_at: "2026-12-29T18:00:00+00:00",
+          hidden: false,
+          category: "empty",
+          expected_sides: 2,
+          matched_sides: 0,
+          back_cover_found: false,
+          preview_urls: [],
+          back_cover_url: null,
+        },
+      ],
+    });
+    const rescanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+      release_id: 1001,
+      media_art: null,
+      media_art_hidden: false,
+      back_cover_image: null,
+      back_cover_automatic: false,
+      model_used: "google/gemini-3.5-flash-lite",
+      matched_sides: 2,
+      back_cover_found: true,
+    });
+    const hideSpy = vi.spyOn(api, "setMediaArtHidden").mockResolvedValue({
+      release_id: 1001,
+      media_art: null,
+      media_art_hidden: true,
+    });
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+      />,
+    );
+
+    const toggle = await screen.findByTestId("toggle-ai-review-btn");
+    expect(toggle).toHaveTextContent("Review AI Results (3)");
+    await userEvent.click(toggle);
+
+    const panel = await screen.findByTestId("media-art-ai-review-panel");
+    expect(reviewSpy).toHaveBeenCalledTimes(1);
+    expect(panel).toHaveTextContent("Nocturne Echoes");
+    expect(panel).not.toHaveTextContent("Harbor Geometry");
+    expect(
+      screen.getByAltText("Nocturne Echoes cropped side 1"),
+    ).toHaveAttribute("src", "/api/covers/1001/media-art/rel_1001_label_0_abcd1234.jpg?v=abc");
+
+    await userEvent.click(screen.getByRole("button", { name: "Re-scan" }));
+    await waitFor(() =>
+      expect(rescanSpy).toHaveBeenCalledWith(1001, "google/gemini-3.5-flash-lite"),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Use Drawn" }));
+    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(1001, true));
+
+    await userEvent.click(screen.getByRole("button", { name: /Back Cover Only \(1\)/i }));
+    expect(panel).toHaveTextContent("Harbor Geometry");
+    expect(panel).not.toHaveTextContent("Nocturne Echoes");
+
+    await userEvent.click(screen.getByRole("button", { name: /All \(3\)/i }));
+    expect(panel).toHaveTextContent("Quiet Almanac");
+  });
 });

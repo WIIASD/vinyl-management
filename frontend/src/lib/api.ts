@@ -16,6 +16,7 @@ import type {
   InboxItem,
   JobType,
   ManualTriageMatchInput,
+  MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
   MediaArtStateResponse,
   MediaArtStatusResponse,
@@ -230,6 +231,8 @@ export const api = {
     request<MediaArtStatusResponse>(
       `/api/covers/media-art/status${model ? `?model=${encodeURIComponent(model)}` : ""}`,
     ),
+  getMediaArtAiReview: () =>
+    request<MediaArtAIReviewResponse>("/api/covers/media-art/ai-review"),
   startMediaArtAiAssist: (payload: { scope?: "missing" | "all"; model?: string } = {}) =>
     request<MediaArtStatusResponse>("/api/covers/media-art/ai-assist", {
       method: "POST",

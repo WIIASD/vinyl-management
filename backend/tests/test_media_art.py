@@ -1403,3 +1403,192 @@ def test_media_art_ai_api_endpoints_and_settings_validation(tmp_path: Path):
     assert assist_res.status_code == 202
     assert assist_res.json()["ai_total"] == 0
     assert client.post("/api/covers/media-art/ai-assist/cancel").status_code == 200
+
+
+def test_closeup_guard_and_prompt_guidance():
+    from app.services.media_art_llm import (
+        build_media_art_prompt,
+        crop_llm_media_image_debug,
+        format_media_art_model_short_label,
+    )
+
+    assert format_media_art_model_short_label("google/gemini-3.5-flash-lite") == "3.5 Flash-Lite"
+    assert format_media_art_model_short_label("google/gemini-2.5-flash-lite") == "2.5 Flash-Lite"
+    assert format_media_art_model_short_label("vendor/very-long-custom-vision-model-slug-v9") == (
+        "very-long-custom-vision-"
+    )
+
+    prompt = build_media_art_prompt(
+        title="Nocturne Echoes",
+        artists=["Synthetic Quartet"],
+        discs=[{"label": "Disc 1: Vinyl (Sides A/B)"}],
+        tiles_meta=[{"tile": 1, "aspect_desc": "1.00 square"}],
+        num_sheets=1,
+    )
+    assert "wide band of vinyl grooves" in prompt
+    assert "embossed pressing ring" in prompt
+    assert "illustrated textless label" in prompt
+    assert "sibling sides shot at the same zoom" in prompt
+
+    # Tight label close-up with embossed pressing ring (r=0.16) + graphics reaching r=0.48
+    size = 480
+    c = size // 2
+    cu = Image.new("RGB", (size, size), "#16171a")
+    d = ImageDraw.Draw(cu)
+    r_outer = int(size * 0.48)
+    d.ellipse((c - r_outer, c - r_outer, c + r_outer, c + r_outer), fill="#e8ddc4")
+    r_press = int(size * 0.16)
+    # Realistic embossed pressing ring shadow (~260 deg) so ring coverage stays < 0.85
+    d.arc((c - r_press, c - r_press, c + r_press, c + r_press), 20, 280, fill="#2c241b", width=5)
+    d.arc((c - r_press, c - r_press, c + r_press, c + r_press), 280, 20, fill="#d2c6b0", width=3)
+    for k in (0.28, 0.34, 0.40, 0.44):
+        for n in range(36):
+            a = 2 * math.pi * n / 36
+            x, y = c + size * k * math.cos(a), c + size * k * math.sin(a)
+            d.ellipse((x - 5, y - 5, x + 5, y + 5), fill="#1f2328")
+    d.ellipse((c - 18, c - 18, c + 18, c + 18), fill="#16171a")
+    _jb, cu_box, cu_method = crop_llm_media_image_debug(_jpeg(cu), "round_vinyl_disc")
+    assert cu_method.startswith("auto_cu_guard("), f"unexpected method: {cu_method}"
+    assert (cu_box[2] - cu_box[0]) >= int(size * 0.85)
+
+    # Whole LP (r=0.48 black vinyl, r=0.17 red label) still crops inner label
+    _jb2, lp_box, lp_method = crop_llm_media_image_debug(
+        _record(label=True, size=480), "round_vinyl_disc"
+    )
+    assert not lp_method.startswith("auto_cu_guard("), f"unexpected guard: {lp_method}"
+    assert (lp_box[2] - lp_box[0]) <= int(480 * 0.45)
+
+    # Margined whole LP (r=0.40 vinyl, r=0.14 label) still crops inner label
+    ml = Image.new("RGB", (size, size), "#e6e3dc")
+    dm = ImageDraw.Draw(ml)
+    r_mv = int(size * 0.40)
+    r_ml = int(size * 0.14)
+    dm.ellipse((c - r_mv, c - r_mv, c + r_mv, c + r_mv), fill="#111111")
+    dm.ellipse((c - r_ml, c - r_ml, c + r_ml, c + r_ml), fill="#c0392b")
+    _jb3, ml_box, ml_method = crop_llm_media_image_debug(_jpeg(ml), "round_vinyl_disc")
+    assert not ml_method.startswith("auto_cu_guard("), f"unexpected guard: {ml_method}"
+    assert (ml_box[2] - ml_box[0]) <= int(size * 0.45)
+
+
+def test_ai_review_endpoint_and_detail_ai_model_field(tmp_path: Path):
+    store = _store_with(
+        tmp_path,
+        {
+            201: "Vinyl",  # AI found art with duplicate shared filename (picture disc)
+            202: "Vinyl",  # AI found art but hidden=True (must still be inspectable)
+            203: "Vinyl",  # AI back cover only
+            204: "CD",  # AI empty
+            205: "Vinyl",  # CV only (ignored by ai-review, ai_model=None on detail)
+        },
+    )
+    with store.connect() as conn:
+        conn.execute(
+            "UPDATE releases SET title = ?, formats_json = ? WHERE release_id = 201",
+            (
+                "Alpha Disc",
+                '[{"name":"Vinyl","qty":"2","descriptions":["LP"]}]',
+            ),
+        )
+        conn.execute("UPDATE releases SET title = ? WHERE release_id = 202", ("Beta Hidden",))
+        conn.execute("UPDATE releases SET title = ? WHERE release_id = 203", ("Gamma Back",))
+        conn.execute("UPDATE releases SET title = ? WHERE release_id = 204", ("Delta Empty",))
+
+    media_dir = tmp_path / "covers" / "media"
+    media_dir.mkdir(parents=True)
+    shared = "rel_201_face_0_abcd1234.jpg"
+    other = "rel_201_face_1_abcd1234.jpg"
+    hid_lbl = "rel_202_label_0_abcd1234.jpg"
+    cv_lbl = "rel_205_label_0_abcd1234.jpg"
+    for name in (shared, other, hid_lbl, cv_lbl):
+        (media_dir / name).write_bytes(_record(label=False))
+
+    store.upsert_media_art(
+        201,
+        source_key="4:llm:google/gemini-3.5-flash-lite:" + "1" * 64,
+        art={"labels": [shared, ""], "discs": [shared, other], "shells": []},
+        back_cover="https://i.discogs.com/back-201.jpg",
+    )
+    store.upsert_media_art(
+        202,
+        source_key="4:llm:google/gemini-2.5-flash-lite:" + "2" * 64,
+        art={"labels": [hid_lbl], "discs": [], "shells": []},
+    )
+    store.set_media_art_hidden(202, True)
+    store.upsert_media_art(
+        203,
+        source_key="4:llm:vendor/custom-vision-v1:" + "3" * 64,
+        art={"labels": [], "discs": [], "shells": []},
+        back_cover="https://i.discogs.com/back-203.jpg",
+    )
+    store.upsert_media_art(
+        204,
+        source_key="4:llm:google/gemini-2.5-flash-lite:" + "4" * 64,
+        art={"labels": [], "discs": [], "shells": []},
+    )
+    store.upsert_media_art(
+        205,
+        source_key="4:" + "5" * 64,
+        art={"labels": [cv_lbl], "discs": [], "shells": []},
+    )
+    with store.connect() as conn:
+        conn.execute(
+            "UPDATE media_art SET updated_at = '2026-12-29T12:00:00+00:00' WHERE release_id = 201"
+        )
+        conn.execute(
+            "UPDATE media_art SET updated_at = '2026-12-29T11:00:00+00:00' WHERE release_id = 202"
+        )
+        conn.execute(
+            "UPDATE media_art SET updated_at = '2026-12-29T10:00:00+00:00' WHERE release_id = 203"
+        )
+        conn.execute(
+            "UPDATE media_art SET updated_at = '2026-12-29T10:00:00+00:00' WHERE release_id = 204"
+        )
+
+    client = _app_for(tmp_path, store)
+    res = client.get("/api/covers/media-art/ai-review")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total_ai_scanned"] == 4
+    assert body["found_art_count"] == 2
+    assert body["back_cover_only_count"] == 1
+    assert body["empty_count"] == 1
+    assert body["hidden_count"] == 1
+
+    # Sorted newest updated_at first, then title.casefold()
+    assert [i["release_id"] for i in body["items"]] == [201, 202, 204, 203]
+
+    by_id = {i["release_id"]: i for i in body["items"]}
+    i201 = by_id[201]
+    assert i201["matched_sides"] == 2  # shared picture-disc filename counted once
+    assert i201["expected_sides"] == 4  # 2LP vinyl
+    assert len(i201["preview_urls"]) == 2
+    assert all("?v=" in u for u in i201["preview_urls"])
+    assert i201["model_short_label"] == "3.5 Flash-Lite"
+    assert i201["back_cover_found"] is True
+    assert i201["category"] == "found_art"
+
+    i202 = by_id[202]
+    assert i202["hidden"] is True
+    assert i202["matched_sides"] == 1
+    assert len(i202["preview_urls"]) == 1
+    assert i202["model_short_label"] == "2.5 Flash-Lite"
+
+    i203 = by_id[203]
+    assert i203["category"] == "back_cover_only"
+    assert i203["model_short_label"] == "custom-vision-v1"
+
+    i204 = by_id[204]
+    assert i204["category"] == "empty"
+    assert i204["expected_sides"] == 1  # single CD
+
+    assert 205 not in by_id  # CV-only row ignored
+
+    # Release detail media_art_ai_model field
+    assert client.get("/api/collection/201").json()["media_art_ai_model"] == (
+        "google/gemini-3.5-flash-lite"
+    )
+    assert client.get("/api/collection/205").json()["media_art_ai_model"] is None
+
+    # Disabled media_art_enabled returns None
+    assert client.patch("/api/settings", json={"media_art_enabled": False}).status_code == 200
+    assert client.get("/api/collection/201").json()["media_art_ai_model"] is None

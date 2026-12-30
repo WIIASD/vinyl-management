@@ -1,7 +1,13 @@
 import {
   Bell,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
   Music2,
   RefreshCw,
   Save,
@@ -18,6 +24,9 @@ import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
   AppSettings,
   JobType,
+  MediaArtAIReviewCategory,
+  MediaArtAIReviewItem,
+  MediaArtAIReviewResponse,
   MediaArtStatusResponse,
   PreviewStatusResponse,
   PriceRefreshMode,
@@ -128,6 +137,16 @@ export function SettingsPage({
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
   const [startingMediaArtAi, setStartingMediaArtAi] = useState(false);
   const [mediaArtAiError, setMediaArtAiError] = useState<string | null>(null);
+  const [aiReviewOpen, setAiReviewOpen] = useState(false);
+  const [aiReview, setAiReview] = useState<MediaArtAIReviewResponse | null>(null);
+  const [loadingAiReview, setLoadingAiReview] = useState(false);
+  const [aiReviewFilter, setAiReviewFilter] = useState<MediaArtAIReviewCategory | "all">(
+    "found_art",
+  );
+  const [rescanningReleaseId, setRescanningReleaseId] = useState<number | null>(null);
+  const [togglingHiddenReleaseId, setTogglingHiddenReleaseId] = useState<number | null>(null);
+  const aiReviewOpenRef = useRef(false);
+  aiReviewOpenRef.current = aiReviewOpen;
   const [showAllRuns, setShowAllRuns] = useState(false);
   const previewNoticeTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -273,6 +292,30 @@ export function SettingsPage({
       });
   }, []);
 
+  const fetchAiReview = useCallback(async () => {
+    const fn = api.getMediaArtAiReview;
+    if (typeof fn !== "function") return;
+    setLoadingAiReview(true);
+    try {
+      const res = await fn();
+      if (res) setAiReview(res);
+    } catch (err) {
+      setMediaArtAiError(err instanceof Error ? err.message : "Failed to load AI photo results");
+    } finally {
+      setLoadingAiReview(false);
+    }
+  }, []);
+
+  const handleToggleAiReview = useCallback(() => {
+    setAiReviewOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        void fetchAiReview();
+      }
+      return next;
+    });
+  }, [fetchAiReview]);
+
   useEffect(() => {
     let active = true;
     const fn = api.getMediaArtStatus;
@@ -307,6 +350,9 @@ export function SettingsPage({
             active = false;
             window.clearInterval(timer);
             showToast(res.ai_message || "AI photo scan finished");
+            if (aiReviewOpenRef.current) {
+              void fetchAiReview();
+            }
           }
         })
         .catch(() => {
@@ -326,7 +372,7 @@ export function SettingsPage({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [mediaArtStatus?.ai_running, showToast]);
+  }, [mediaArtStatus?.ai_running, showToast, fetchAiReview]);
 
   const handleStartMediaArtAi = async (scope: "missing" | "all") => {
     setStartingMediaArtAi(true);
@@ -359,6 +405,47 @@ export function SettingsPage({
       setMediaArtAiError(err instanceof Error ? err.message : "Failed to cancel AI photo scan");
     }
   };
+
+  const handleRescanReviewRelease = async (releaseId: number) => {
+    if (rescanningReleaseId !== null) return;
+    setRescanningReleaseId(releaseId);
+    setMediaArtAiError(null);
+    try {
+      const res = await api.aiScanReleaseMediaArt(releaseId, selectedMediaArtModel);
+      const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
+      const bcText = res.back_cover_found ? " + back cover" : "";
+      showToast(`Re-scanned: found ${sideText}${bcText}`);
+      await fetchAiReview();
+      refreshMediaArtStatus(selectedMediaArtModel);
+    } catch (err) {
+      setMediaArtAiError(err instanceof Error ? err.message : "Failed to re-scan release");
+    } finally {
+      setRescanningReleaseId(null);
+    }
+  };
+
+  const handleToggleReviewHidden = async (item: MediaArtAIReviewItem) => {
+    if (togglingHiddenReleaseId !== null) return;
+    setTogglingHiddenReleaseId(item.release_id);
+    setMediaArtAiError(null);
+    try {
+      const nextHidden = !item.hidden;
+      await api.setMediaArtHidden(item.release_id, nextHidden);
+      showToast(nextHidden ? "Switched to drawn art" : "Showing Discogs photos");
+      await fetchAiReview();
+      refreshMediaArtStatus(selectedMediaArtModel);
+    } catch (err) {
+      setMediaArtAiError(err instanceof Error ? err.message : "Failed to update photo display");
+    } finally {
+      setTogglingHiddenReleaseId(null);
+    }
+  };
+
+  const filteredAiReviewItems = useMemo(() => {
+    const items = aiReview?.items ?? [];
+    if (aiReviewFilter === "all") return items;
+    return items.filter((item) => item.category === aiReviewFilter);
+  }, [aiReview, aiReviewFilter]);
 
   const handleScanPreviews = async (force = false) => {
     setStartingPreviewScan(true);
@@ -806,7 +893,8 @@ export function SettingsPage({
                     </p>
                   </div>
 
-                  <div className="max-w-xl">
+                  <div className="max-w-3xl">
+                    <div className="max-w-xl">
                     <label className="flex items-center gap-2.5 text-xs text-ink/90">
                       <input
                         type="checkbox"
@@ -937,6 +1025,22 @@ export function SettingsPage({
                                 <RefreshCw className="h-3 w-3" />
                                 Rescan All with AI
                               </button>
+                              {mediaArtStatus.ai_scanned > 0 && (
+                                <button
+                                  type="button"
+                                  data-testid="toggle-ai-review-btn"
+                                  aria-expanded={aiReviewOpen}
+                                  onClick={handleToggleAiReview}
+                                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                                >
+                                  Review AI Results ({mediaArtStatus.ai_scanned})
+                                  {aiReviewOpen ? (
+                                    <ChevronUp className="h-3 w-3" />
+                                  ) : (
+                                    <ChevronDown className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
                               {mediaArtStatus.ai_running && (
                                 <button
                                   type="button"
@@ -991,6 +1095,202 @@ export function SettingsPage({
                         </div>
                       )}
                     </div>
+                    </div>
+
+                    {aiReviewOpen && (
+                      <div
+                        data-testid="media-art-ai-review-panel"
+                        className="mt-3 rounded-[2px] border border-ink/[0.12] bg-surface/35 px-3.5 py-3.5 sm:px-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/[0.08] pb-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                {
+                                  key: "found_art",
+                                  label: "Found Art",
+                                  count: aiReview?.found_art_count ?? 0,
+                                },
+                                {
+                                  key: "back_cover_only",
+                                  label: "Back Cover Only",
+                                  count: aiReview?.back_cover_only_count ?? 0,
+                                },
+                                {
+                                  key: "empty",
+                                  label: "No Photos",
+                                  count: aiReview?.empty_count ?? 0,
+                                },
+                                {
+                                  key: "all",
+                                  label: "All",
+                                  count: aiReview?.total_ai_scanned ?? 0,
+                                },
+                              ] as const
+                            ).map((tab) => {
+                              const active = aiReviewFilter === tab.key;
+                              return (
+                                <button
+                                  key={tab.key}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setAiReviewFilter(tab.key)}
+                                  className={`rounded-[2px] border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] transition tabular-nums ${
+                                    active
+                                      ? "border-accent/60 bg-accent/15 text-accent"
+                                      : "border-ink/[0.14] bg-canvas-deep/60 text-muted hover:border-ink/30 hover:text-ink"
+                                  }`}
+                                >
+                                  {tab.label} ({tab.count})
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {aiReview && aiReview.hidden_count > 0 && (
+                            <span className="font-mono text-[10px] text-muted tabular-nums">
+                              {aiReview.hidden_count} hidden
+                            </span>
+                          )}
+                        </div>
+
+                        {loadingAiReview && !aiReview ? (
+                          <div className="flex items-center gap-2 py-5 font-mono text-[11px] text-muted">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                            Loading AI photo results...
+                          </div>
+                        ) : filteredAiReviewItems.length === 0 ? (
+                          <p className="py-5 text-xs text-muted">
+                            No AI-scanned releases in this filter.
+                          </p>
+                        ) : (
+                          <div className="mt-3 divide-y divide-ink/[0.08]">
+                            {filteredAiReviewItems.map((item) => {
+                              const complete =
+                                item.expected_sides > 0 &&
+                                item.matched_sides >= item.expected_sides;
+                              const rescanning = rescanningReleaseId === item.release_id;
+                              const toggling = togglingHiddenReleaseId === item.release_id;
+                              const shownPreviews = item.preview_urls.slice(0, 8);
+                              const extraCount = item.preview_urls.length - shownPreviews.length;
+                              return (
+                                <div
+                                  key={item.release_id}
+                                  data-testid={`ai-review-item-${item.release_id}`}
+                                  className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                    {item.cover_image ? (
+                                      <img
+                                        src={item.cover_image}
+                                        alt={item.title}
+                                        className="h-9 w-9 shrink-0 rounded-[2px] border border-ink/[0.12] bg-canvas-deep object-cover"
+                                      />
+                                    ) : (
+                                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.12] bg-canvas-deep font-mono text-[10px] text-muted">
+                                        LP
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <p className="truncate text-xs font-medium text-ink">
+                                        {item.title}
+                                      </p>
+                                      <p className="truncate text-[11px] text-muted">
+                                        {item.artists.join(", ") || "Unknown artist"}
+                                      </p>
+                                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                        <span
+                                          className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] tabular-nums ${
+                                            complete
+                                              ? "border-gain/35 bg-gain/10 text-gain"
+                                              : "border-accent/35 bg-accent/10 text-accent"
+                                          }`}
+                                        >
+                                          {item.matched_sides}/{item.expected_sides} sides
+                                        </span>
+                                        {item.back_cover_found && (
+                                          <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink/80">
+                                            Back
+                                          </span>
+                                        )}
+                                        <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] tracking-[0.03em] text-muted">
+                                          {item.model_short_label}
+                                        </span>
+                                        {item.hidden && (
+                                          <span className="rounded-[2px] border border-accent/35 bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-accent">
+                                            Drawn (Hidden)
+                                          </span>
+                                        )}
+                                      </div>
+                                      {shownPreviews.length > 0 && (
+                                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                          {shownPreviews.map((url, idx) => (
+                                            <img
+                                              key={url}
+                                              src={url}
+                                              alt={`${item.title} cropped side ${idx + 1}`}
+                                              className={`h-11 w-11 rounded-full border border-ink/20 object-cover ${
+                                                item.hidden ? "opacity-60" : ""
+                                              }`}
+                                            />
+                                          ))}
+                                          {extraCount > 0 && (
+                                            <span className="inline-flex h-11 min-w-11 items-center justify-center rounded-full border border-ink/[0.16] bg-canvas-deep px-2 font-mono text-[10.5px] text-muted tabular-nums">
+                                              +{extraCount}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
+                                    <a
+                                      href={`#/release/${item.release_id}`}
+                                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                      Open
+                                    </a>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        rescanning ||
+                                        !syncStatus?.discogs_configured ||
+                                        !mediaArtStatus?.llm_configured
+                                      }
+                                      onClick={() => void handleRescanReviewRelease(item.release_id)}
+                                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                                    >
+                                      {rescanning ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <RefreshCw className="h-3 w-3" />
+                                      )}
+                                      Re-scan
+                                    </button>
+                                    {(item.matched_sides > 0 || item.hidden) && (
+                                      <button
+                                        type="button"
+                                        disabled={toggling}
+                                        onClick={() => void handleToggleReviewHidden(item)}
+                                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                                      >
+                                        {item.hidden ? (
+                                          <Eye className="h-3 w-3" />
+                                        ) : (
+                                          <EyeOff className="h-3 w-3" />
+                                        )}
+                                        {item.hidden ? "Show Photos" : "Use Drawn"}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </section>

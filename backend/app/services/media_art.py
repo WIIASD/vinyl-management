@@ -29,6 +29,7 @@ from PIL import Image, ImageFilter
 from app.db import VinylStore
 from app.models import discogs_image_url
 from app.services.barcode import find_barcode
+from app.services.cover_service import effective_cover_url
 from app.services.discogs_client import DiscogsClient, DiscogsError
 from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.media import is_vinyl_format, release_other_medium
@@ -38,6 +39,7 @@ from app.services.media_art_llm import (
     build_media_art_prompt,
     crop_llm_media_image,
     describe_release_discs,
+    format_media_art_model_short_label,
     resolve_media_art_ai_model,
     validate_llm_assignments,
 )
@@ -1195,6 +1197,102 @@ class MediaArtService:
             targets.append(rel)
         return targets
 
+    def list_ai_review(self) -> dict[str, Any]:
+        """Return every AI-scanned release with deduplicated preview URLs, even when hidden."""
+        cached = self.store.list_media_art()
+        cover_overrides = self.store.list_cover_overrides()
+        items: list[dict[str, Any]] = []
+        found_art_count = 0
+        back_cover_only_count = 0
+        empty_count = 0
+        hidden_count = 0
+
+        for rel in self._physical_releases():
+            rid = int(rel["release_id"])
+            row = cached.get(rid)
+            if not row:
+                continue
+            _ver, llm_model, _gh = parse_source_key(row["source_key"])
+            if llm_model is None:
+                continue
+            kind = release_media_kind(rel.get("formats"))
+            if kind is None:
+                continue
+            discs = describe_release_discs(rel.get("formats"), kind)
+            expected_sides = 2 * len(discs) if kind == "vinyl" else len(discs)
+
+            discogs_cover = rel.get("cover_image") or rel.get("thumb") or None
+            eff_cover, _src = effective_cover_url(rid, discogs_cover, cover_overrides.get(rid))
+            if eff_cover and eff_cover.startswith(f"/api/covers/{rid}/image"):
+                sep = "&" if "?" in eff_cover else "?"
+                cover_image = f"{eff_cover}{sep}w=160"
+            else:
+                cover_image = rel.get("thumb") or eff_cover
+
+            version = _media_art_version(row)
+            art = row.get("art") or {}
+            seen_files: set[str] = set()
+            preview_urls: list[str] = []
+            for key in MEDIA_ART_KEYS:
+                for name in art.get(key) or []:
+                    if not isinstance(name, str) or not name or name in seen_files:
+                        continue
+                    match = MEDIA_ART_FILENAME_RE.match(name)
+                    if not match or int(match.group(1)) != rid:
+                        continue
+                    if not (self.media_dir / name).is_file():
+                        continue
+                    seen_files.add(name)
+                    preview_urls.append(f"/api/covers/{rid}/media-art/{name}?v={version}")
+
+            matched_sides = len(preview_urls)
+            raw_back = row.get("back_cover")
+            back_cover_url = raw_back if isinstance(raw_back, str) and raw_back else None
+            back_cover_found = bool(back_cover_url)
+            hidden = bool(row.get("hidden"))
+            if hidden:
+                hidden_count += 1
+
+            if matched_sides > 0:
+                category = "found_art"
+                found_art_count += 1
+            elif back_cover_found:
+                category = "back_cover_only"
+                back_cover_only_count += 1
+            else:
+                category = "empty"
+                empty_count += 1
+
+            items.append(
+                {
+                    "release_id": rid,
+                    "title": str(rel.get("title") or f"Release {rid}"),
+                    "artists": [str(a) for a in (rel.get("artists") or []) if a],
+                    "cover_image": cover_image,
+                    "model_used": llm_model,
+                    "model_short_label": format_media_art_model_short_label(llm_model),
+                    "updated_at": str(row["updated_at"]) if row.get("updated_at") else None,
+                    "hidden": hidden,
+                    "category": category,
+                    "expected_sides": expected_sides,
+                    "matched_sides": matched_sides,
+                    "back_cover_found": back_cover_found,
+                    "preview_urls": preview_urls,
+                    "back_cover_url": back_cover_url,
+                }
+            )
+
+        items.sort(key=lambda it: it["title"].casefold())
+        items.sort(key=lambda it: it["updated_at"] or "", reverse=True)
+        return {
+            "total_ai_scanned": len(items),
+            "found_art_count": found_art_count,
+            "back_cover_only_count": back_cover_only_count,
+            "empty_count": empty_count,
+            "hidden_count": hidden_count,
+            "items": items,
+        }
+
     def get_status(self, model: str | None = None) -> dict[str, Any]:
         active_model = self._resolve_model(model)
         settings = self.store.get_settings()
@@ -1373,6 +1471,15 @@ def media_art_files(
     return out if any(out.values()) else None
 
 
+def _media_art_version(row: dict[str, Any]) -> str:
+    source_key = str(row.get("source_key") or "")
+    return (
+        hashlib.sha256(source_key.encode("utf-8")).hexdigest()[:12]
+        if source_key
+        else re.sub(r"[^0-9A-Za-z]", "", str(row.get("updated_at") or "")) or "1"
+    )
+
+
 def media_art_urls(
     release_id: int, row: dict[str, Any] | None, prefix: str, *, media_dir: Path
 ) -> dict[str, list[str]] | None:
@@ -1384,12 +1491,7 @@ def media_art_urls(
     files = media_art_files(release_id, row, media_dir=media_dir)
     if files is None or row is None:
         return None
-    source_key = str(row.get("source_key") or "")
-    version = (
-        hashlib.sha256(source_key.encode("utf-8")).hexdigest()[:12]
-        if source_key
-        else re.sub(r"[^0-9A-Za-z]", "", str(row.get("updated_at") or "")) or "1"
-    )
+    version = _media_art_version(row)
     return {
         key: [f"{prefix}{name}?v={version}" if name else "" for name in names]
         for key, names in files.items()

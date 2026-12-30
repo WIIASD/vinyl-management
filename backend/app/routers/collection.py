@@ -41,6 +41,7 @@ from app.services.media import shelf_releases
 from app.services.media_art import (
     effective_back_cover,
     media_art_enabled,
+    parse_source_key,
     release_media_art_state,
 )
 from app.services.note_parser import extract_edition_hint
@@ -637,9 +638,13 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     media_art, media_art_hidden = release_media_art_state(
         store, release_id, media_dir=request.app.state.media_art_service.media_dir
     )
+    media_row = store.get_media_art(release_id) if media_art_enabled(store) else None
+    media_art_ai_model = (
+        parse_source_key(media_row["source_key"])[1] if media_row else None
+    )
     back_cover, back_cover_automatic = effective_back_cover(
         store.get_back_cover(release_id),
-        store.get_media_art(release_id) if media_art_enabled(store) else None,
+        media_row,
     )
     return ReleaseDetail(
         **summary.model_dump(),
@@ -661,6 +666,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         edition_hint=EditionHint(**edition_hint) if edition_hint else None,
         media_art=MediaArtInfo(**media_art) if media_art else None,
         media_art_hidden=media_art_hidden,
+        media_art_ai_model=media_art_ai_model,
         back_cover_image=back_cover,
         back_cover_automatic=back_cover_automatic,
     )

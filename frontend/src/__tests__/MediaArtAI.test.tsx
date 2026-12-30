@@ -137,7 +137,71 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     expect(
       await screen.findByText(/AI scan found 1 side \+ back cover \(2\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
+    expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
+      "AI · 2.5 Flash-Lite",
+    );
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows AI badge only when AI art is active and hides it when hidden or CV-only", async () => {
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    vi.spyOn(api, "getRelease").mockResolvedValue({
+      ...BASE_DETAIL,
+      media_art: {
+        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+      media_art_ai_model: "google/gemini-3.5-flash-lite",
+    });
+
+    const { unmount } = render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const badge = await screen.findByTestId("stage-media-art-ai-badge");
+    expect(badge).toHaveTextContent("AI · 3.5 Flash-Lite");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Discogs photos matched by google/gemini-3.5-flash-lite",
+    );
+    unmount();
+
+    vi.spyOn(api, "getRelease").mockResolvedValue({
+      ...BASE_DETAIL,
+      media_art: null,
+      media_art_hidden: true,
+      media_art_ai_model: "google/gemini-3.5-flash-lite",
+      back_cover_automatic: true,
+    });
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
+    expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
   });
 
   it("hides AI Scan control when LLM is unconfigured or release is digital-only", async () => {

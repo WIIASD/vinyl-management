@@ -75,6 +75,15 @@ _COS = [math.cos(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
 _SIN = [math.sin(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
 
 
+def format_media_art_model_short_label(model_id: str) -> str:
+    """Return a compact display label for a preset or custom Vision LLM model slug."""
+    cleaned = (model_id or "").strip()
+    for preset in MEDIA_ART_AI_MODEL_PRESETS:
+        if preset["id"] == cleaned:
+            return preset["short_label"]
+    return cleaned.rsplit("/", 1)[-1][:24]
+
+
 def available_media_art_ai_models(server_default_model: str | None) -> list[dict[str, str]]:
     """Return selectable model presets plus any distinct configured LLM_MODEL."""
     models = [dict(preset) for preset in MEDIA_ART_AI_MODEL_PRESETS]
@@ -400,10 +409,20 @@ def build_media_art_prompt(
         'STEP 1 — Classify EVERY tile independently in `"tiles"` '
         f"(one entry for every tile 1..{n}):\n"
         'Use ONLY these exact `"category"` values:\n'
-        '- `"round_vinyl_disc"`: full circular vinyl record visible from outer edge to center '
-        "label (label spans ~25–45% of the disc).\n"
-        '- `"round_label_closeup"`: zoomed-in photo where the **circular center paper label '
-        "itself fills >55% of the frame width** (with or without a narrow vinyl rim).\n"
+        '- `"round_vinyl_disc"`: full circular vinyl record visible from outer rim to center '
+        "label — there MUST be a wide band of vinyl grooves (at least half the radius, "
+        "black/colored/splatter vinyl) surrounding a much smaller distinct inner circle "
+        "(the center paper label, ~25–45% of the disc width) with a tiny pinpoint spindle "
+        "hole (~2% of the disc width).\n"
+        '- `"round_label_closeup"`: zoomed-in photo of the center paper label itself filling '
+        ">55% (often 80–98%) of the frame width, with only a narrow vinyl border or dark vinyl "
+        "corners outside it — NO wide vinyl groove band surrounds a smaller inner paper label. "
+        'Text, logos, side markers ("-A", "Side A", tracklist), or full-bleed label artwork '
+        "reach out toward the circle's outer edge, and the center spindle hole is noticeably "
+        "large (~6–10% of the label width). A circular embossed pressing ring in the paper or "
+        "an illustrated textless label is STILL `round_label_closeup`, NOT `round_vinyl_disc`. "
+        "If one side of a release is a tight label close-up, sibling sides shot at the same "
+        "zoom are also `round_label_closeup`.\n"
         '- `"picture_disc"`: full circular vinyl record with artwork printed across the grooved '
         "surface up to the rim (or release format specifies Picture Disc).\n"
         '- `"optical_disc"`: printed face of a CD/SACD/DVD/Blu-ray/MiniDisc.\n'
@@ -777,6 +796,35 @@ def _plain_bg_disc(im: Image.Image, diff_tol: int = 10) -> tuple[float, float, f
     return (cx / w, cy / h, mean / min(w, h))
 
 
+def _looks_like_closeup_not_whole_lp(
+    det: Image.Image,
+    data: bytes,
+    cx: float,
+    cy: float,
+    r: float,
+    lcov: float,
+) -> bool:
+    """Guard against mistaking a tight label close-up (e.g. pressing ring) for a whole LP."""
+    if r < min(det.size) * 0.45 or lcov >= 0.85:
+        return False
+    # Import lazily to avoid circular imports with app.services.media_art.
+    from app.services.media_art import _ring_edge_density, find_disc
+
+    fd = find_disc(data)
+    if fd is not None and fd.label is not None:
+        return False
+    radii = (0.55 * r, 0.65 * r, 0.75 * r, 0.85 * r)
+    outer_density = _ring_edge_density(det.load(), det.size, cx, cy, radii)
+    if (
+        fd is not None
+        and fd.face is not None
+        and fd.face[2] >= 0.45
+        and outer_density >= 0.05
+    ):
+        return True
+    return outer_density >= 0.10
+
+
 def _encode_jpeg(im: Image.Image) -> bytes:
     out_im = im.copy()
     out_im.thumbnail((SAVED_MAX_PX, SAVED_MAX_PX), Image.Resampling.LANCZOS)
@@ -882,6 +930,14 @@ def crop_llm_media_image_debug(
             strong_floor=0.65,
             edge_dist2=32 * 32,
         )
+        lcov = inner[0] if inner is not None else 0.0
+        if _looks_like_closeup_not_whole_lp(det, data, cx, cy, r, lcov):
+            box = circle_to_box(cx / dw, cy / dh, r / dm)
+            return (
+                _encode_jpeg(full.crop(box)),
+                box,
+                f"auto_cu_guard({outer_src},lc={lcov:.2f},r={r / dm:.2f})",
+            )
         if inner is not None:
             lcov, lr, lcx, lcy = inner
             box = circle_to_box(lcx / dw, lcy / dh, lr / dm)
