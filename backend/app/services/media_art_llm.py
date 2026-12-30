@@ -57,7 +57,7 @@ CASSETTE_MEDIA_CATEGORIES = frozenset({"cassette_shell"})
 GRID_COLS = 4
 GRID_ROWS = 3
 TILES_PER_SHEET = GRID_COLS * GRID_ROWS
-MAX_TILES = 24
+MAX_TILES = 72
 CELL_IMG = 150
 HEADER_H = 22
 GUTTER = 12
@@ -287,7 +287,7 @@ def build_contact_sheets(
     photos: Sequence[Any],
     thumb_bytes_list: Sequence[bytes],
 ) -> tuple[list[bytes], list[dict[str, Any]]]:
-    """Pack up to 24 thumbnails into 4x3 mid-grey contact sheets with white numbered headers."""
+    """Pack up to 72 thumbnails into 4x3 mid-grey contact sheets with white numbered headers."""
     count = min(len(photos), len(thumb_bytes_list), MAX_TILES)
     if count == 0:
         return [], []

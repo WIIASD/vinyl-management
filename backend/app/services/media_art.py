@@ -55,7 +55,8 @@ MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f
 # Bump when detection changes; releases scanned by an older detector are scanned again.
 DETECTOR_VERSION = "4"
 REFRESH_AFTER = timedelta(days=30)
-MAX_PHOTOS = 24
+# Multi-LP box sets regularly carry 30-60+ Discogs gallery photos.
+MAX_PHOTOS = 72
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 SAVED_MAX_PX = 640
 OPTICAL_MEDIA = frozenset({"CD", "SACD", "DVD", "Blu-ray", "MiniDisc"})
@@ -971,7 +972,7 @@ class MediaArtService:
             parsed, _usage = await self.llm_client.chat_json(
                 [{"role": "user", "content": content}],
                 model=model,
-                max_tokens=2048,
+                max_tokens=max(2048, min(8192, len(photos_valid) * 75 + len(discs) * 80)),
                 temperature=0.0,
             )
             validated = validate_llm_assignments(

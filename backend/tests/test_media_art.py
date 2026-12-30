@@ -343,7 +343,7 @@ def _rectangular_barcode_sticker(size: int = 300) -> bytes:
 
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
     assert DETECTOR_VERSION == "4"
-    assert MAX_PHOTOS == 24
+    assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
     framed = find_disc(_framed_closeup(radius=0.38, gradient=24))
@@ -969,12 +969,12 @@ def test_build_contact_sheets_and_prompt_guardrails():
             thumbnail=f"https://i.discogs.com/t{i}.jpg",
             aspect=None if i == 1 else (2.2 if i == 2 else (0.75 if i == 3 else 1.0)),
         )
-        for i in range(1, 27)  # 26 provided -> capped at 24 -> 2 sheets
+        for i in range(1, 75)  # 74 provided -> capped at 72 -> 6 sheets
     ]
-    thumbs = [small_thumb if i == 0 else large_thumb for i in range(26)]
+    thumbs = [small_thumb if i == 0 else large_thumb for i in range(74)]
     sheets, meta = build_contact_sheets(photos, thumbs)
-    assert len(sheets) == 2
-    assert len(meta) == 24
+    assert len(sheets) == 6
+    assert len(meta) == 72
     assert meta[0]["aspect_source"] == "url" and "square" in meta[0]["aspect_desc"]
     assert meta[1]["aspect_source"] == "metadata" and "very wide" in meta[1]["aspect_desc"]
     assert meta[2]["aspect_source"] == "metadata" and "tall" in meta[2]["aspect_desc"]
@@ -1619,3 +1619,98 @@ def test_ai_review_endpoint_and_detail_ai_model_field(tmp_path: Path):
     # Disabled media_art_enabled returns None
     assert client.patch("/api/settings", json={"media_art_enabled": False}).status_code == 200
     assert client.get("/api/collection/201").json()["media_art_ai_model"] is None
+
+
+def test_release_photos_cap_and_gallery_hash_stability():
+    import hashlib
+
+    from app.services.media_art import _gallery_hash, _release_photos
+
+    assert MAX_PHOTOS == 72
+    images_34 = [_photo(f"p{i:02d}") for i in range(34)]
+    photos_34 = _release_photos({"images": images_34})
+    assert len(photos_34) == 34
+
+    images_80 = [_photo(f"p{i:02d}") for i in range(80)]
+    photos_80 = _release_photos({"images": images_80})
+    assert len(photos_80) == MAX_PHOTOS == 72
+
+    # Galleries with <= 24 secondary photos keep the exact same hash format (no rescan churn).
+    images_24 = [_photo(f"s{i:02d}") for i in range(24)]
+    photos_24 = _release_photos({"images": images_24})
+    expected_raw = "\n".join(["vinyl", *(p.url for p in photos_24)])
+    assert _gallery_hash("vinyl", photos_24) == hashlib.sha256(
+        expected_raw.encode("utf-8")
+    ).hexdigest()
+
+
+def test_build_contact_sheets_packs_34_tiles_across_three_sheets():
+    from app.services.media_art import _release_photos
+    from app.services.media_art_llm import MAX_TILES, build_contact_sheets
+
+    assert MAX_TILES == 72
+    photos = _release_photos({"images": [_photo(f"t{i:02d}") for i in range(34)]})
+    thumb = _jpeg(Image.new("RGB", (120, 120), "#446688"))
+    sheets, tiles_meta = build_contact_sheets(photos, [thumb] * 34)
+    assert len(sheets) == 3  # 12 + 12 + 10
+    assert [t["tile"] for t in tiles_meta] == list(range(1, 35))
+    # Sheet 1 and 2 have 3 full rows; sheet 3 has 3 rows (10 tiles in a 4x3 grid).
+    with Image.open(io.BytesIO(sheets[0])) as s0, Image.open(io.BytesIO(sheets[1])) as s1:
+        assert s0.size == s1.size
+    with Image.open(io.BytesIO(sheets[2])) as s2:
+        assert s2.width == s0.width
+
+
+async def test_detect_with_llm_scales_max_tokens_for_large_boxset(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 1,
+            "release_id": 777,
+            "folder_id": 1,
+            "title": "Six LP Box",
+            "artists": ["Demo Ensemble"],
+            "genres": [],
+            "styles": [],
+            "labels": [],
+            "formats": [{"name": "Vinyl", "qty": "6", "descriptions": ["LP", "Box Set"]}],
+            "synced_at": "2026-12-01T00:00:00Z",
+        }
+    )
+    rel = store.get_release_by_id(777)
+    assert rel is not None
+
+    photo_entries = [_photo(f"box{i:02d}") for i in range(34)]
+    from app.services.media_art import _release_photos
+
+    photos = _release_photos({"images": photo_entries})
+    thumb = _jpeg(Image.new("RGB", (120, 120), "#335577"))
+    files = {f"box{i:02d}": thumb for i in range(34)}
+
+    llm = _FakeLLM(
+        [
+            {
+                "tiles": [{"tile": i, "category": "other"} for i in range(1, 35)],
+                "assignments": {"discs": [], "back_cover": None},
+            }
+        ]
+    )
+    service = MediaArtService(
+        store,
+        _Gallery({777: photo_entries}),
+        media_dir=tmp_path / "media",
+        llm_client=llm,
+        http_client=httpx.AsyncClient(transport=_transport(files, [])),
+        photo_pause_seconds=0,
+        release_pause_seconds=0,
+    )
+    await service._detect_with_llm(
+        rel,
+        "vinyl",
+        photos,
+        gallery_hash="abc123",
+        model="google/gemini-3.5-flash-lite",
+        previous_back=None,
+    )
+    assert len(llm.calls) == 1
+    assert llm.calls[0]["max_tokens"] == 34 * 75 + 6 * 80  # 3030 > 2048
