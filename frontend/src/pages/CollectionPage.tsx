@@ -1455,7 +1455,7 @@ export const CollectionPage = memo(function CollectionPage({
                 className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition ${
                   onlyMultiGroups
                     ? "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
-                    : "border-[#d6a054]/45 bg-[#d6a054]/12 text-[#d6a054]"
+                    : "border-[#d6a054]/45 bg-[#d6a054]/15 text-[#d6a054]"
                 }`}
               >
                 {onlyMultiGroups

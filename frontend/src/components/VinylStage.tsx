@@ -2635,7 +2635,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             aria-live="polite"
             data-testid="vinyl-interact-hint"
             data-state={hintExiting ? "exiting" : "open"}
-            className={`vinyl-interact-hint pointer-events-none absolute -top-3 right-0 z-[26] inline-flex items-center gap-1.5 rounded-full border border-[var(--detail-accent,var(--accent))]/50 bg-[#191512] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] shadow-[0_8px_22px_rgba(0,0,0,0.62)] sm:bottom-[calc(100%+6px)] sm:top-auto ${
+            style={{
+              borderColor: "color-mix(in srgb, var(--detail-accent, var(--accent)) 50%, transparent)",
+            }}
+            className={`vinyl-interact-hint pointer-events-none absolute -top-3 right-0 z-[26] inline-flex items-center gap-1.5 rounded-full border bg-[#191512] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] shadow-[0_8px_22px_rgba(0,0,0,0.62)] sm:bottom-[calc(100%+6px)] sm:top-auto ${
               hintExiting ? "vinyl-hint-exit" : "vinyl-hint-enter"
             }`}
           >
@@ -2689,12 +2692,26 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                             forActiveIdx: activeDiscIdx,
                           });
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                        style={
                           isActivePage
-                            ? "border-[var(--detail-accent,#d6a054)] bg-[var(--detail-accent,#d6a054)]/18 text-[#f6f1e8]"
+                            ? {
+                                borderColor: "var(--detail-accent, #d6a054)",
+                                backgroundColor:
+                                  "color-mix(in srgb, var(--detail-accent, #d6a054) 18%, transparent)",
+                              }
                             : hasPlayingDisc
-                              ? "border-[var(--detail-accent,#d6a054)]/55 bg-[var(--detail-accent,#d6a054)]/10 text-[#f6f1e8]"
-                              : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                              ? {
+                                  borderColor:
+                                    "color-mix(in srgb, var(--detail-accent, #d6a054) 55%, transparent)",
+                                  backgroundColor:
+                                    "color-mix(in srgb, var(--detail-accent, #d6a054) 10%, transparent)",
+                                }
+                              : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                          isActivePage || hasPlayingDisc
+                            ? "text-[#f6f1e8]"
+                            : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
                         }`}
                       >
                         <span>{pageLabel}</span>

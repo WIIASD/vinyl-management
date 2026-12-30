@@ -1,3 +1,5 @@
+// @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
+import { readFileSync } from "node:fs";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import mediaAiQueuePanelSource from "../components/MediaAiQueuePanel.tsx?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
@@ -994,9 +996,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       /(?:bg|text|border|ring|from|to|via|divide|placeholder|outline|decoration|fill|stroke|shadow|accent|caret)-[^\s"'`]+\/(?:8|12|16|18|22|24|28|32|36|38|42|48|52|62|68|72|78|82|88|92)(?=[\s"'`]|$)/g;
     const hits: string[] = [];
     for (const [rel, content] of optionAFiles) {
-      const matches = (content.match(deadOpacityRe) ?? []).filter(
-        (m) => !(rel === "pages/ReleaseDetailPage.tsx" && m.includes("var(--detail-accent)")),
-      );
+      const matches = content.match(deadOpacityRe) ?? [];
       if (matches.length > 0) {
         hits.push(`${rel}: ${matches.join(", ")}`);
       }
@@ -1204,5 +1204,241 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const confirmAgain = await screen.findByRole("dialog");
     await user.click(within(confirmAgain).getByRole("button", { name: "Discard & Open Studio" }));
     expect(onOpenRecordStudio).toHaveBeenCalledWith(901, "sleeve", [901]);
+  });
+
+  it("shows single studio-inline-error (hiding page-level alert) when Studio API fails", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "upsertPressingOverride").mockRejectedValue(new Error("Studio save failed"));
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    await user.click(within(drawer).getByRole("button", { name: "Save Pressing Override" }));
+
+    await waitFor(() => {
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveAttribute("data-testid", "studio-inline-error");
+      expect(alerts[0]).toHaveTextContent("Studio save failed");
+    });
+  });
+
+  it("renders Media & AI Queue inline with eyebrow when !showQueueStepper and with stepper row when showQueueStepper", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        onOpenMediaAiQueue={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const inlineQueueBtn = within(drawer).getByTestId("studio-open-queue-btn");
+    expect(within(drawer).queryByTestId("studio-queue-stepper")).not.toBeInTheDocument();
+    expect(inlineQueueBtn.parentElement).toHaveTextContent("Pressing Studio");
+    unmount();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        queueReleaseIds={[900, 901, 902]}
+        onSelectQueueRelease={vi.fn()}
+        onOpenMediaAiQueue={vi.fn()}
+      />,
+    );
+
+    const studioBtn2 = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn2).toBeEnabled());
+    await user.click(studioBtn2);
+
+    const drawer2 = await screen.findByTestId("pressing-studio-drawer");
+    const stepper = within(drawer2).getByTestId("studio-queue-stepper");
+    const stepperQueueBtn = within(drawer2).getByTestId("studio-open-queue-btn");
+    expect(stepper.parentElement).toContainElement(stepperQueueBtn);
+    expect(stepper.parentElement).not.toHaveTextContent("Pressing Studio");
+  });
+
+  it("confirms before discarding unsaved pressing draft on top-nav tab click in App", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+      auth_enabled: false,
+      authenticated: true,
+      username: null,
+      auth_method: null,
+      password_login_enabled: false,
+      read_only: false,
+      csrf_token: null,
+      archive_title: "Synthetic Archive",
+    });
+    vi.spyOn(api, "getCollection").mockResolvedValue({
+      items: [BASE_DETAIL],
+      facets: {
+        genres: [],
+        styles: [],
+        retailers: [],
+        formats: [],
+        artists: [],
+        series: [],
+        folders: [{ folder_id: 1, name: "All", count: 1 }],
+        fields: [],
+      },
+      total: 1,
+      price_floor_usd: 2,
+    });
+    vi.spyOn(api, "getStats").mockResolvedValue({
+      total_records: 1,
+      records_with_purchase: 0,
+      records_missing_purchase: 1,
+      records_missing_purchase_date: 0,
+      total_cost_usd: 0,
+      fallback_value_usd: 38,
+      realtime_listings_usd: 38,
+      traded_cost_usd: 0,
+      traded_market_usd: 0,
+      traded_gain_usd: 0,
+      traded_gain_pct: 0,
+      discogs_min_usd: null,
+      discogs_median_usd: null,
+      discogs_max_usd: null,
+      discogs_value_date: null,
+      avg_cost_usd: 0,
+      avg_value_usd: 38,
+      preorders_count: 0,
+      preorders_spend_usd: 0,
+      unassigned_count: 0,
+      unassigned_spend_usd: 0,
+      price_floor_usd: 2,
+      winners: [],
+      losers: [],
+      series: [],
+      by_style: [],
+      by_genre: [],
+      by_year: [],
+      by_decade: [],
+      by_retailer: [],
+      by_format: [],
+      acquisitions_by_month: [],
+      acquisitions_confirmed_by_month: [],
+      flatline_start: null,
+      flatline_end: null,
+    });
+    vi.spyOn(api, "getInbox").mockResolvedValue([]);
+    vi.spyOn(api, "getPreorders").mockResolvedValue([]);
+    vi.spyOn(api, "getUnassigned").mockResolvedValue([]);
+    vi.spyOn(api, "getRetailers").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlist").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
+      progress: {
+        running: false,
+        current: 0,
+        total: 0,
+        silent: false,
+        started_at: null,
+        message: "",
+      },
+      monitor_active: false,
+      discogs_configured: true,
+      unacknowledged_alerts: 0,
+      high_priority_count: 0,
+      normal_priority_count: 0,
+      paused_priority_count: 0,
+      priced_count: 0,
+      total_count: 0,
+      last_checked_at: null,
+    });
+    vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
+    vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/#/release/901?studio=discs");
+    render(<App />);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Clicking top-nav Portfolio shows ConfirmDialog instead of silently discarding
+    const header = document.querySelector("header")!;
+    await user.click(within(header).getByRole("button", { name: "Portfolio" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "" }).catch(() =>
+      screen.getByText("Discard unsaved pressing changes?").closest('[role="dialog"]') as HTMLElement,
+    );
+    expect(confirmDialog).toHaveTextContent("Discard unsaved pressing changes?");
+
+    // Cancel keeps user on release with draft intact
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Discard unsaved pressing changes?")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pressing-studio-drawer")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+    expect(window.location.hash).toContain("#/release/901");
+
+    // Discard & Leave navigates to Portfolio and clears the draft guard
+    await user.click(within(header).getByRole("button", { name: "Portfolio" }));
+    const confirmAgain = (await screen.findByText("Discard unsaved pressing changes?")).closest(
+      '[role="dialog"]',
+    ) as HTMLElement;
+    await user.click(within(confirmAgain).getByRole("button", { name: "Discard & Leave" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+    expect(window.location.hash).toBe("#/stats");
+  });
+
+  it("includes Studio puck clearance rules for desktop top-right and mobile expanded sheet", () => {
+    const indexCssSource = readFileSync("src/index.css", "utf8");
+    const tailwindConfigSource = readFileSync("tailwind.config.js", "utf8");
+    expect(indexCssSource).toMatch(
+      /body\[data-studio-open="true"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner="top-right"\]\[data-dragging="false"\]\s*\{[^}]*margin-top:\s*max\(0px,\s*calc\(var\(--app-header-h,\s*72px\)\s*\+\s*32px\)\)/,
+    );
+    expect(indexCssSource).toMatch(
+      /body\[data-studio-open="true"\]\[data-studio-sheet="expanded"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner\^="bottom-"\]\[data-dragging="false"\]\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/,
+    );
+    expect(tailwindConfigSource).toContain("!./src/__tests__/**");
   });
 });

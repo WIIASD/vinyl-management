@@ -1973,6 +1973,10 @@ body.is-vinyl-dragging * {
     margin-right: 420px;
     transition: margin-right 220ms var(--ease-fluid);
   }
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="top-right"][data-dragging="false"] {
+    margin-top: max(0px, calc(var(--app-header-h, 72px) + 32px));
+    transition: margin-right 220ms var(--ease-fluid), margin-top 200ms var(--ease-fluid);
+  }
 }
 @media (min-width: 1280px) {
   body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="bottom-right"][data-dragging="false"],
@@ -1990,8 +1994,11 @@ body.is-vinyl-dragging * {
     transition: margin-bottom 200ms ease-out;
   }
   body[data-studio-open="true"][data-studio-sheet="expanded"] [data-testid="floating-vinyl-puck"][data-corner^="bottom-"][data-dragging="false"] {
-    margin-bottom: 86dvh;
-    transition: margin-bottom 200ms ease-out;
+    margin-bottom: 57dvh;
+    opacity: 0 !important;
+    visibility: hidden;
+    pointer-events: none;
+    transition: margin-bottom 200ms ease-out, opacity 150ms ease-out, visibility 150ms ease-out;
   }
 }
 @media (min-width: 768px) and (max-width: 1023px) {

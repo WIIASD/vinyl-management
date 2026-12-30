@@ -315,7 +315,7 @@ export function MediaArtCircleCropModal({
             aria-label="Close crop editor"
             disabled={submitting}
             onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:opacity-45"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
           >
             <X className="h-4 w-4" />
           </button>
@@ -720,7 +720,7 @@ export function MediaArtCircleCropModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="rounded-[2px] border border-[rgba(246,241,232,0.2)] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.8)] transition hover:border-[rgba(246,241,232,0.4)] hover:text-[#f6f1e8] disabled:opacity-45"
+            className="rounded-[2px] border border-[rgba(246,241,232,0.2)] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.8)] transition hover:border-[rgba(246,241,232,0.4)] hover:text-[#f6f1e8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
           >
             Cancel
           </button>
@@ -728,7 +728,7 @@ export function MediaArtCircleCropModal({
             type="button"
             disabled={!sourceUrl || submitting || autofitting}
             onClick={() => void handleApply()}
-            className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
             {submitting ? "Applying..." : "Apply Crop"}

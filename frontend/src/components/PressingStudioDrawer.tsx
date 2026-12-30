@@ -233,7 +233,7 @@ export function PressingStudioDrawer({
   const showQueueStepper = Boolean(onSelectQueueRelease && queueReleaseIds && queueIndex >= 0);
 
   const tabBtnClass = (tab: PressingStudioTab) =>
-    `inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] transition ${
+    `inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] ${
       activeTab === tab
         ? "border-[#d6a054] text-[#f2ece1]"
         : "border-transparent text-[#a39686] hover:text-[#f2ece1]"
@@ -336,55 +336,121 @@ export function PressingStudioDrawer({
       >
         {/* Drawer Header */}
         <div className="shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
-                  <Sparkles className="h-3 w-3" />
-                  Pressing Studio
-                </span>
-                {draftPressing && (
-                  <span
-                    data-testid="studio-draft-pill"
-                    className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
-                  >
-                    Draft
+          {!showQueueStepper && onOpenMediaAiQueue ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
+                    <Sparkles className="h-3 w-3" />
+                    Pressing Studio
                   </span>
-                )}
+                  {draftPressing && (
+                    <span
+                      data-testid="studio-draft-pill"
+                      className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
+                    >
+                      Draft
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="studio-open-queue-btn"
+                  disabled={savingDraftForNav}
+                  onClick={requestOpenQueue}
+                  className="-mx-1 -my-0.5 inline-flex min-h-[24px] items-center gap-1 whitespace-nowrap rounded-[2px] px-1 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
+                >
+                  <LayoutList className="h-3 w-3" />
+                  Media &amp; AI Queue →
+                </button>
               </div>
-              <h2 className="mt-1 truncate font-serif text-[17px] font-medium leading-snug text-[#f2ece1]">
-                {release.title}
-              </h2>
-              <p className="truncate text-[11px] text-[#a39686]">
-                {release.artists.join(", ") || "Unknown Artist"}
-              </p>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate font-serif text-[17px] font-medium leading-snug text-[#f2ece1]">
+                    {release.title}
+                  </h2>
+                  <p className="truncate text-[11px] text-[#a39686]">
+                    {release.artists.join(", ") || "Unknown Artist"}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="studio-sheet-expand-btn"
+                    aria-expanded={sheetExpanded}
+                    aria-label={sheetExpanded ? "Compact sheet" : "Expand sheet"}
+                    title={sheetExpanded ? "Compact sheet" : "Expand sheet"}
+                    onClick={() => setSheetExpanded((v) => !v)}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] lg:hidden"
+                  >
+                    {sheetExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronUp className="h-4 w-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close Pressing Studio"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
+                    <Sparkles className="h-3 w-3" />
+                    Pressing Studio
+                  </span>
+                  {draftPressing && (
+                    <span
+                      data-testid="studio-draft-pill"
+                      className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
+                    >
+                      Draft
+                    </span>
+                  )}
+                </div>
+                <h2 className="mt-1 truncate font-serif text-[17px] font-medium leading-snug text-[#f2ece1]">
+                  {release.title}
+                </h2>
+                <p className="truncate text-[11px] text-[#a39686]">
+                  {release.artists.join(", ") || "Unknown Artist"}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="studio-sheet-expand-btn"
+                  aria-expanded={sheetExpanded}
+                  aria-label={sheetExpanded ? "Compact sheet" : "Expand sheet"}
+                  title={sheetExpanded ? "Compact sheet" : "Expand sheet"}
+                  onClick={() => setSheetExpanded((v) => !v)}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] lg:hidden"
+                >
+                  {sheetExpanded ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronUp className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close Pressing Studio"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="studio-sheet-expand-btn"
-                aria-expanded={sheetExpanded}
-                aria-label={sheetExpanded ? "Compact sheet" : "Expand sheet"}
-                title={sheetExpanded ? "Compact sheet" : "Expand sheet"}
-                onClick={() => setSheetExpanded((v) => !v)}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] lg:hidden"
-              >
-                {sheetExpanded ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronUp className="h-4 w-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close Pressing Studio"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+          )}
 
           {pendingNav && (
             <div
@@ -402,7 +468,7 @@ export function PressingStudioDrawer({
                     type="button"
                     disabled={savingDraftForNav}
                     onClick={() => void handleSaveAndContinue()}
-                    className="inline-flex items-center gap-1 rounded-[2px] bg-[#d6a054] px-2 py-1 font-mono text-[9.5px] font-semibold uppercase tracking-[0.05em] text-[#161310] transition hover:bg-[#e1ae64] disabled:opacity-45"
+                    className="inline-flex items-center gap-1 rounded-[2px] bg-[#d6a054] px-2 py-1 font-mono text-[9.5px] font-semibold uppercase tracking-[0.05em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
                   >
                     {savingDraftForNav && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
                     Save &amp; Continue
@@ -412,7 +478,7 @@ export function PressingStudioDrawer({
                   type="button"
                   disabled={savingDraftForNav}
                   onClick={handleDiscardAndContinue}
-                  className="rounded-[2px] border border-[#d98276]/50 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#f0b4ab] transition hover:bg-[#d98276]/15 disabled:opacity-45"
+                  className="rounded-[2px] border border-[#d98276]/50 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#f0b4ab] transition hover:bg-[#d98276]/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
                 >
                   Discard &amp; Continue
                 </button>
@@ -420,7 +486,7 @@ export function PressingStudioDrawer({
                   type="button"
                   disabled={savingDraftForNav}
                   onClick={() => setPendingNav(null)}
-                  className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#a39686] transition hover:text-[#f2ece1] disabled:opacity-45"
+                  className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#a39686] transition hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
                 >
                   Cancel
                 </button>
@@ -428,40 +494,36 @@ export function PressingStudioDrawer({
             </div>
           )}
 
-          {(showQueueStepper || onOpenMediaAiQueue) && (
+          {showQueueStepper && queueReleaseIds && onSelectQueueRelease && (
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-ink/[0.08] pt-2">
-              {showQueueStepper && queueReleaseIds && onSelectQueueRelease ? (
-                <div
-                  data-testid="studio-queue-stepper"
-                  className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em]"
+              <div
+                data-testid="studio-queue-stepper"
+                className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em]"
+              >
+                <button
+                  type="button"
+                  disabled={queueIndex <= 0 || savingDraftForNav}
+                  onClick={() => requestQueueStep(queueReleaseIds[queueIndex - 1])}
+                  aria-label="Previous queued record"
+                  className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-35"
                 >
-                  <button
-                    type="button"
-                    disabled={queueIndex <= 0 || savingDraftForNav}
-                    onClick={() => requestQueueStep(queueReleaseIds[queueIndex - 1])}
-                    aria-label="Previous queued record"
-                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    <ChevronLeft className="h-3 w-3" />
-                    Prev
-                  </button>
-                  <span className="px-1.5 text-[#a39686] tabular-nums">
-                    {queueIndex + 1} / {queueReleaseIds.length}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={queueIndex >= queueReleaseIds.length - 1 || savingDraftForNav}
-                    onClick={() => requestQueueStep(queueReleaseIds[queueIndex + 1])}
-                    aria-label="Next queued record"
-                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    Next
-                    <ChevronRight className="h-3 w-3" />
-                  </button>
-                </div>
-              ) : (
-                <span />
-              )}
+                  <ChevronLeft className="h-3 w-3" />
+                  Prev
+                </button>
+                <span className="px-1.5 text-[#a39686] tabular-nums">
+                  {queueIndex + 1} / {queueReleaseIds.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={queueIndex >= queueReleaseIds.length - 1 || savingDraftForNav}
+                  onClick={() => requestQueueStep(queueReleaseIds[queueIndex + 1])}
+                  aria-label="Next queued record"
+                  className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  Next
+                  <ChevronRight className="h-3 w-3" />
+                </button>
+              </div>
 
               {onOpenMediaAiQueue && (
                 <button
@@ -469,7 +531,7 @@ export function PressingStudioDrawer({
                   data-testid="studio-open-queue-btn"
                   disabled={savingDraftForNav}
                   onClick={requestOpenQueue}
-                  className="-mx-1.5 -my-1 inline-flex min-h-[28px] items-center gap-1 whitespace-nowrap px-1.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d] disabled:opacity-45"
+                  className="-mx-1.5 -my-1 inline-flex min-h-[28px] items-center gap-1 whitespace-nowrap rounded-[2px] px-1.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
                 >
                   <LayoutList className="h-3 w-3" />
                   Media &amp; AI Queue →
@@ -529,7 +591,7 @@ export function PressingStudioDrawer({
               type="button"
               aria-label="Dismiss error"
               onClick={() => onError(null)}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-[#f0b4ab] transition hover:text-[#f6f1e8]"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-[#f0b4ab] transition hover:text-[#f6f1e8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -574,7 +636,7 @@ export function PressingStudioDrawer({
                       onClick={() => {
                         if (detail?.media_art_hidden) onToggleMediaArt();
                       }}
-                      className={`rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-45 ${
+                      className={`rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45 ${
                         !detail?.media_art_hidden
                           ? "bg-[#d6a054] font-semibold text-[#161310]"
                           : "text-[#a39686] hover:text-[#f2ece1]"
@@ -589,7 +651,7 @@ export function PressingStudioDrawer({
                       onClick={() => {
                         if (!detail?.media_art_hidden) onToggleMediaArt();
                       }}
-                      className={`rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-45 ${
+                      className={`rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45 ${
                         detail?.media_art_hidden
                           ? "bg-[#d6a054] font-semibold text-[#161310]"
                           : "text-[#a39686] hover:text-[#f2ece1]"
@@ -633,7 +695,7 @@ export function PressingStudioDrawer({
                         data-testid="studio-ai-scan-button"
                         disabled={anyMediaBusy}
                         onClick={onAiScanMediaArt}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-45"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {scanningMediaArt ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -649,7 +711,7 @@ export function PressingStudioDrawer({
                         data-testid="studio-ai-autocrop-button"
                         disabled={anyMediaBusy}
                         onClick={onAiAutoCropMediaArt}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/55 bg-[#1b150f] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-45"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/55 bg-[#1b150f] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {autoCroppingMediaArt ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -667,7 +729,7 @@ export function PressingStudioDrawer({
                         onClick={onRescanMediaArt}
                         className={`${
                           pairAiButtons ? "col-span-2 w-full sm:col-span-1 sm:w-auto" : "w-full sm:w-auto"
-                        } inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-45`}
+                        } inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45`}
                       >
                         <RefreshCw
                           className={`h-3 w-3 ${rescanningMediaArt ? "animate-spin" : ""}`}

@@ -1,5 +1,6 @@
 import { ExternalLink, Layers, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
 import { NewVersionBanner } from "./components/NewVersionBanner";
@@ -305,6 +306,23 @@ export function App() {
     initialRoute.mediaQueueSection ?? "attention",
   );
   const [studioQueueIds, setStudioQueueIds] = useState<number[]>([]);
+  const [hasPressingDraft, setHasPressingDraft] = useState(false);
+  const hasPressingDraftRef = useRef(false);
+  hasPressingDraftRef.current = hasPressingDraft;
+  const [pendingTopNav, setPendingTopNav] = useState<
+    | { kind: "tab"; tab: NavTab }
+    | { kind: "stats"; subTab: StatsSubTab }
+    | { kind: "purchases"; subTab: PurchasesSubTab }
+    | { kind: "settings"; subTab: SettingsSubTab }
+    | null
+  >(null);
+  const handlePressingDraftChange = useCallback((dirty: boolean) => {
+    hasPressingDraftRef.current = dirty;
+    setHasPressingDraft(dirty);
+    if (!dirty) {
+      setPendingTopNav(null);
+    }
+  }, []);
   const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
     initialRoute.purchasesSubTab,
   );
@@ -699,7 +717,7 @@ export function App() {
     }
   }, [activeTab, cancelPageTransition]);
 
-  const navigateStatsSubTab = useCallback(
+  const performNavigateStatsSubTab = useCallback(
     (subTab: StatsSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
@@ -721,7 +739,18 @@ export function App() {
     [updatePeerTabDirection, setHashSilently],
   );
 
-  const navigatePurchasesSubTab = useCallback(
+  const navigateStatsSubTab = useCallback(
+    (subTab: StatsSubTab) => {
+      if (selectedReleaseIdRef.current !== null && hasPressingDraftRef.current) {
+        setPendingTopNav({ kind: "stats", subTab });
+        return;
+      }
+      performNavigateStatsSubTab(subTab);
+    },
+    [performNavigateStatsSubTab],
+  );
+
+  const performNavigatePurchasesSubTab = useCallback(
     (subTab: PurchasesSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
@@ -737,7 +766,18 @@ export function App() {
     [updatePeerTabDirection, setHashSilently],
   );
 
-  const navigateSettingsSubTab = useCallback(
+  const navigatePurchasesSubTab = useCallback(
+    (subTab: PurchasesSubTab) => {
+      if (selectedReleaseIdRef.current !== null && hasPressingDraftRef.current) {
+        setPendingTopNav({ kind: "purchases", subTab });
+        return;
+      }
+      performNavigatePurchasesSubTab(subTab);
+    },
+    [performNavigatePurchasesSubTab],
+  );
+
+  const performNavigateSettingsSubTab = useCallback(
     (subTab: SettingsSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
@@ -753,7 +793,18 @@ export function App() {
     [updatePeerTabDirection, setHashSilently],
   );
 
-  const navigate = useCallback(
+  const navigateSettingsSubTab = useCallback(
+    (subTab: SettingsSubTab) => {
+      if (selectedReleaseIdRef.current !== null && hasPressingDraftRef.current) {
+        setPendingTopNav({ kind: "settings", subTab });
+        return;
+      }
+      performNavigateSettingsSubTab(subTab);
+    },
+    [performNavigateSettingsSubTab],
+  );
+
+  const performNavigate = useCallback(
     (tab: NavTab) => {
       if (selectedReleaseIdRef.current !== null && tab === activeTabRef.current) {
         pendingOriginRef.current = null;
@@ -762,11 +813,11 @@ export function App() {
         return;
       }
       if (tab === "purchases") {
-        navigatePurchasesSubTab("receipts");
+        performNavigatePurchasesSubTab("receipts");
         return;
       }
       if (tab === "stats") {
-        navigateStatsSubTab("portfolio");
+        performNavigateStatsSubTab("portfolio");
         return;
       }
       if (tab === "settings") {
@@ -786,13 +837,47 @@ export function App() {
       }
     },
     [
-      navigatePurchasesSubTab,
-      navigateStatsSubTab,
+      performNavigatePurchasesSubTab,
+      performNavigateStatsSubTab,
       requestCloseRelease,
       updatePeerTabDirection,
       setHashSilently,
     ],
   );
+
+  const navigate = useCallback(
+    (tab: NavTab) => {
+      if (selectedReleaseIdRef.current !== null && hasPressingDraftRef.current) {
+        setPendingTopNav({ kind: "tab", tab });
+        return;
+      }
+      performNavigate(tab);
+    },
+    [performNavigate],
+  );
+
+  const handleConfirmPendingTopNav = useCallback(() => {
+    const target = pendingTopNav;
+    setPendingTopNav(null);
+    hasPressingDraftRef.current = false;
+    setHasPressingDraft(false);
+    if (!target) return;
+    if (target.kind === "stats") {
+      performNavigateStatsSubTab(target.subTab);
+    } else if (target.kind === "purchases") {
+      performNavigatePurchasesSubTab(target.subTab);
+    } else if (target.kind === "settings") {
+      performNavigateSettingsSubTab(target.subTab);
+    } else {
+      performNavigate(target.tab);
+    }
+  }, [
+    pendingTopNav,
+    performNavigate,
+    performNavigateStatsSubTab,
+    performNavigatePurchasesSubTab,
+    performNavigateSettingsSubTab,
+  ]);
 
   const handlePrepareTransition = useCallback((origin: ReleaseTransitionOrigin) => {
     pendingOriginRef.current = origin;
@@ -1344,10 +1429,13 @@ export function App() {
   const handleConsumeStudioTab = useCallback(() => setInitialStudioTab(null), []);
   const handleOpenMediaAiQueue = useCallback(
     (section: StudioQueueSection = "attention") => {
+      hasPressingDraftRef.current = false;
+      setHasPressingDraft(false);
+      setPendingTopNav(null);
       setMediaQueueSection(section);
-      navigateSettingsSubTab("media");
+      performNavigateSettingsSubTab("media");
     },
-    [navigateSettingsSubTab],
+    [performNavigateSettingsSubTab],
   );
   const handleOpenRecordStudio = useCallback(
     (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => {
@@ -1552,6 +1640,7 @@ export function App() {
         queueReleaseIds={studioQueueIds}
         onSelectQueueRelease={handleSelectQueueRelease}
         onOpenMediaAiQueue={handleOpenMediaAiQueue}
+        onPressingDraftChange={handlePressingDraftChange}
       />
     ) : null;
 
@@ -1781,6 +1870,15 @@ export function App() {
       onDockedChange={handlePuckDockedChange}
     />
     <NewVersionBanner indexUrl="/" />
+    <ConfirmDialog
+      open={pendingTopNav !== null}
+      title="Discard unsaved pressing changes?"
+      description="You have unsaved pressing override changes in Pressing Studio. Leaving this release will discard them."
+      confirmLabel="Discard & Leave"
+      danger={false}
+      onConfirm={handleConfirmPendingTopNav}
+      onCancel={() => setPendingTopNav(null)}
+    />
     {restockToasts.length > 0 && (
       <div
         role="region"
