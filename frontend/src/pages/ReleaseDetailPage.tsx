@@ -2801,6 +2801,7 @@ export function ReleaseDetailPage({
                               type="button"
                               disabled={scanningMediaArt || savingMediaArt}
                               onClick={() => void handleAiScanMediaArt()}
+                              title="Scan this release's Discogs gallery with AI to match labels, disc faces, tape shells & back cover"
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
                             >
                               {scanningMediaArt ? (
@@ -2808,7 +2809,7 @@ export function ReleaseDetailPage({
                               ) : (
                                 <Sparkles className="h-3 w-3" />
                               )}
-                              {scanningMediaArt ? "Scanning…" : "AI Scan"}
+                              {scanningMediaArt ? "Scanning Photos…" : "AI Scan Photos"}
                             </button>
                             <select
                               aria-label="AI scan model"
@@ -2838,7 +2839,7 @@ export function ReleaseDetailPage({
                             className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
                           >
                             <Sparkles className="h-2.5 w-2.5" />
-                            AI ·{" "}
+                            AI Photos ·{" "}
                             {formatShortModelLabel(
                               activeDetail.media_art_ai_model,
                               mediaArtStatus?.available_models,

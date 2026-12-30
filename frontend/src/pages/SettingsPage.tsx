@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MediaArtReviewLightbox } from "../components/MediaArtReviewLightbox";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
 import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
 import { api } from "../lib/api";
@@ -145,6 +146,9 @@ export function SettingsPage({
   );
   const [rescanningReleaseId, setRescanningReleaseId] = useState<number | null>(null);
   const [togglingHiddenReleaseId, setTogglingHiddenReleaseId] = useState<number | null>(null);
+  const [lightboxState, setLightboxState] = useState<{ releaseId: number; index: number } | null>(
+    null,
+  );
   const aiReviewOpenRef = useRef(false);
   aiReviewOpenRef.current = aiReviewOpen;
   const [showAllRuns, setShowAllRuns] = useState(false);
@@ -446,6 +450,14 @@ export function SettingsPage({
     if (aiReviewFilter === "all") return items;
     return items.filter((item) => item.category === aiReviewFilter);
   }, [aiReview, aiReviewFilter]);
+
+  const lightboxItem = useMemo(
+    () =>
+      lightboxState
+        ? (aiReview?.items.find((it) => it.release_id === lightboxState.releaseId) ?? null)
+        : null,
+    [aiReview, lightboxState],
+  );
 
   const handleScanPreviews = async (force = false) => {
     setStartingPreviewScan(true);
@@ -1207,11 +1219,27 @@ export function SettingsPage({
                                         >
                                           {item.matched_sides}/{item.expected_sides} sides
                                         </span>
-                                        {item.back_cover_found && (
-                                          <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink/80">
-                                            Back
-                                          </span>
-                                        )}
+                                        {item.back_cover_found &&
+                                          (item.back_cover_url ? (
+                                            <button
+                                              type="button"
+                                              aria-label={`Preview ${item.title} back cover`}
+                                              title="Click to enlarge back cover"
+                                              onClick={() =>
+                                                setLightboxState({
+                                                  releaseId: item.release_id,
+                                                  index: item.preview_urls.length,
+                                                })
+                                              }
+                                              className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink/80 transition hover:border-accent/50 hover:text-accent focus:outline-none focus:ring-1 focus:ring-accent"
+                                            >
+                                              Back
+                                            </button>
+                                          ) : (
+                                            <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink/80">
+                                              Back
+                                            </span>
+                                          ))}
                                         <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] tracking-[0.03em] text-muted">
                                           {item.model_short_label}
                                         </span>
@@ -1224,19 +1252,43 @@ export function SettingsPage({
                                       {shownPreviews.length > 0 && (
                                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                           {shownPreviews.map((url, idx) => (
-                                            <img
+                                            <button
                                               key={url}
-                                              src={url}
-                                              alt={`${item.title} cropped side ${idx + 1}`}
-                                              className={`h-11 w-11 rounded-full border border-ink/20 object-cover ${
+                                              type="button"
+                                              aria-label={`Preview ${item.title} side ${idx + 1}`}
+                                              title="Click to enlarge"
+                                              onClick={() =>
+                                                setLightboxState({
+                                                  releaseId: item.release_id,
+                                                  index: idx,
+                                                })
+                                              }
+                                              className={`h-12 w-12 shrink-0 overflow-hidden rounded-full border border-ink/20 bg-canvas-deep transition hover:scale-105 hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent ${
                                                 item.hidden ? "opacity-60" : ""
                                               }`}
-                                            />
+                                            >
+                                              <img
+                                                src={url}
+                                                alt={`${item.title} cropped side ${idx + 1}`}
+                                                className="h-full w-full object-cover"
+                                              />
+                                            </button>
                                           ))}
                                           {extraCount > 0 && (
-                                            <span className="inline-flex h-11 min-w-11 items-center justify-center rounded-full border border-ink/[0.16] bg-canvas-deep px-2 font-mono text-[10.5px] text-muted tabular-nums">
+                                            <button
+                                              type="button"
+                                              aria-label={`Preview remaining sides for ${item.title}`}
+                                              title="Click to view remaining sides"
+                                              onClick={() =>
+                                                setLightboxState({
+                                                  releaseId: item.release_id,
+                                                  index: 8,
+                                                })
+                                              }
+                                              className="inline-flex h-12 min-w-12 items-center justify-center rounded-full border border-ink/[0.16] bg-canvas-deep px-2 font-mono text-[10.5px] text-muted tabular-nums transition hover:border-accent hover:text-accent focus:outline-none focus:ring-1 focus:ring-accent"
+                                            >
                                               +{extraCount}
-                                            </span>
+                                            </button>
                                           )}
                                         </div>
                                       )}
@@ -1244,6 +1296,16 @@ export function SettingsPage({
                                   </div>
 
                                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
+                                    <a
+                                      href={`https://www.discogs.com/release/${item.release_id}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="Open Discogs release page in a new tab"
+                                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                      Discogs
+                                    </a>
                                     <a
                                       href={`#/release/${item.release_id}`}
                                       className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
@@ -2583,6 +2645,18 @@ export function SettingsPage({
             </div>
           </div>
         </div>
+      )}
+      {aiReviewOpen && lightboxState && lightboxItem && (
+        <MediaArtReviewLightbox
+          item={lightboxItem}
+          initialIndex={lightboxState.index}
+          onClose={() => setLightboxState(null)}
+          onRescan={(releaseId) => void handleRescanReviewRelease(releaseId)}
+          rescanning={rescanningReleaseId === lightboxItem.release_id}
+          canRescan={Boolean(syncStatus?.discogs_configured && mediaArtStatus?.llm_configured)}
+          onToggleHidden={(it) => void handleToggleReviewHidden(it)}
+          togglingHidden={togglingHiddenReleaseId === lightboxItem.release_id}
+        />
       )}
     </div>
   );
