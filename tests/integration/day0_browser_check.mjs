@@ -239,6 +239,107 @@ async function waitForCondition(cdp, description, expression, timeoutMs = 15000,
   throw new Error(`Timed out waiting for: ${description} (last value: ${JSON.stringify(lastVal)})`);
 }
 
+function isNetworkChangedError(text) {
+  return String(text || "").includes("ERR_NETWORK_CHANGED");
+}
+
+function hasNetworkChangedSince(jsErrors, errStart, networkFailures, netStart) {
+  for (let i = errStart; i < jsErrors.length; i++) {
+    if (isNetworkChangedError(jsErrors[i])) return true;
+  }
+  for (let i = netStart; i < networkFailures.length; i++) {
+    if (isNetworkChangedError(networkFailures[i]?.errorText)) return true;
+  }
+  return false;
+}
+
+function stripNetworkChangedSince(jsErrors, errStart, networkFailures, netStart) {
+  for (let i = jsErrors.length - 1; i >= errStart; i--) {
+    if (isNetworkChangedError(jsErrors[i])) jsErrors.splice(i, 1);
+  }
+  for (let i = networkFailures.length - 1; i >= netStart; i--) {
+    if (isNetworkChangedError(networkFailures[i]?.errorText)) networkFailures.splice(i, 1);
+  }
+}
+
+async function navigateAndWaitReady(
+  cdp,
+  {
+    url,
+    description,
+    readyExpression,
+    jsErrors,
+    networkFailures,
+    diagnostics,
+    timeoutMs = 15000,
+    intervalMs = 200,
+    maxRetries = 2,
+    onRetry = null,
+  },
+) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const errStart = jsErrors.length;
+    const netStart = networkFailures.length;
+    if (attempt > 0) {
+      await cdp.send("Page.navigate", { url: "about:blank" });
+      await sleep(500);
+      if (onRetry) onRetry();
+    }
+
+    const navRes = await cdp.send("Page.navigate", { url });
+    if (isNetworkChangedError(navRes?.errorText) && attempt < maxRetries) {
+      await sleep(200);
+      stripNetworkChangedSince(jsErrors, errStart, networkFailures, netStart);
+      diagnostics.networkChangeRetries += 1;
+      continue;
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    let lastVal = null;
+    let shouldRetry = false;
+    while (Date.now() < deadline) {
+      lastVal = await evalValue(cdp, readyExpression);
+      if (lastVal) {
+        if (
+          hasNetworkChangedSince(jsErrors, errStart, networkFailures, netStart) &&
+          attempt < maxRetries
+        ) {
+          await sleep(200);
+          stripNetworkChangedSince(jsErrors, errStart, networkFailures, netStart);
+          diagnostics.networkChangeRetries += 1;
+          shouldRetry = true;
+          break;
+        }
+        return lastVal;
+      }
+      if (
+        hasNetworkChangedSince(jsErrors, errStart, networkFailures, netStart) &&
+        attempt < maxRetries
+      ) {
+        await sleep(200);
+        stripNetworkChangedSince(jsErrors, errStart, networkFailures, netStart);
+        diagnostics.networkChangeRetries += 1;
+        shouldRetry = true;
+        break;
+      }
+      await sleep(intervalMs);
+    }
+
+    if (shouldRetry) continue;
+    if (
+      hasNetworkChangedSince(jsErrors, errStart, networkFailures, netStart) &&
+      attempt < maxRetries
+    ) {
+      await sleep(200);
+      stripNetworkChangedSince(jsErrors, errStart, networkFailures, netStart);
+      diagnostics.networkChangeRetries += 1;
+      continue;
+    }
+    throw new Error(`Timed out waiting for: ${description} (last value: ${JSON.stringify(lastVal)})`);
+  }
+  throw new Error(`Timed out waiting for: ${description} after ${maxRetries} network retries`);
+}
+
 async function auditLayoutAndBlur(cdp, label) {
   const metrics = await evalValue(
     cdp,
@@ -284,17 +385,19 @@ async function saveScreenshot(cdp, screenshotsDir, filename, savedList) {
   savedList.push(outPath);
 }
 
-async function runUnconfigured(cdp, opts, jsErrors, screenshots) {
+async function runUnconfigured(cdp, opts, jsErrors, screenshots, networkFailures, diagnostics) {
   const checks = {};
 
-  await cdp.send("Page.navigate", { url: `${opts.dashboardUrl}/#/` });
-  await waitForCondition(
-    cdp,
-    "[data-testid='first-run-onboarding']",
-    `Boolean(document.querySelector('[data-testid="first-run-onboarding"]'))`,
-    15000,
-  );
-  await sleep(400);
+  await navigateAndWaitReady(cdp, {
+    url: `${opts.dashboardUrl}/#/`,
+    description: "[data-testid='first-run-onboarding']",
+    readyExpression: `Boolean(document.querySelector('[data-testid="first-run-onboarding"]'))`,
+    jsErrors,
+    networkFailures,
+    diagnostics,
+    timeoutMs: 15000,
+  });
+  await sleep(150);
 
   const onboarding = await evalValue(
     cdp,
@@ -305,15 +408,23 @@ async function runUnconfigured(cdp, opts, jsErrors, screenshots) {
       const fullSyncBtn = Array.from(root.querySelectorAll("button")).find(
         (b) => (b.textContent || "").trim() === "Full Sync + Prices",
       );
+      const alertTexts = Array.from(document.querySelectorAll('[role="alert"]'))
+        .map((el) => (el.innerText || "").trim())
+        .filter(Boolean);
       return {
         text: root.innerText || "",
         step1Text: step1 ? (step1.innerText || "") : "",
         hasFullSyncBtn: Boolean(fullSyncBtn),
         fullSyncDisabled: fullSyncBtn ? fullSyncBtn.disabled : null,
+        alertTexts,
       };
     })()`,
   );
 
+  assert(
+    onboarding && onboarding.alertTexts.length === 0,
+    `Unexpected alert banner on unconfigured onboarding: ${JSON.stringify(onboarding?.alertTexts)}`,
+  );
   assert(
     onboarding && onboarding.text.includes("Welcome to Vinyl Archive"),
     "Unconfigured onboarding missing 'Welcome to Vinyl Archive'",
@@ -335,14 +446,19 @@ async function runUnconfigured(cdp, opts, jsErrors, screenshots) {
   checks.onboarding = await auditLayoutAndBlur(cdp, "unconfigured-onboarding");
   await saveScreenshot(cdp, opts.screenshotsDir, "day0-unconfigured.png", screenshots);
 
-  await cdp.send("Page.navigate", { url: `${opts.dashboardUrl}/#/settings` });
-  await waitForCondition(
-    cdp,
-    "[data-testid='keyless-vs-ai-panel']",
-    `Boolean(document.querySelector('[data-testid="keyless-vs-ai-panel"]'))`,
-    15000,
-  );
-  await sleep(400);
+  await navigateAndWaitReady(cdp, {
+    url: `${opts.dashboardUrl}/#/settings`,
+    description: "[data-testid='keyless-vs-ai-panel'] with 'Optional — Not Configured'",
+    readyExpression: `(() => {
+      const panel = document.querySelector('[data-testid="keyless-vs-ai-panel"]');
+      return Boolean(panel && /optional\\s*[—–-]\\s*not configured/i.test(panel.innerText || ""));
+    })()`,
+    jsErrors,
+    networkFailures,
+    diagnostics,
+    timeoutMs: 15000,
+  });
+  await sleep(150);
 
   const settingsText = await evalValue(
     cdp,
@@ -363,17 +479,36 @@ async function runUnconfigured(cdp, opts, jsErrors, screenshots) {
   return checks;
 }
 
-async function runConfigured(cdp, opts, jsErrors, screenshots) {
+async function runConfigured(cdp, opts, jsErrors, screenshots, networkFailures, diagnostics) {
   const checks = {};
 
-  await cdp.send("Page.navigate", { url: `${opts.dashboardUrl}/#/` });
-  await waitForCondition(
-    cdp,
-    "[data-testid='first-run-onboarding']",
-    `Boolean(document.querySelector('[data-testid="first-run-onboarding"]'))`,
-    15000,
-  );
-  await sleep(400);
+  await navigateAndWaitReady(cdp, {
+    url: `${opts.dashboardUrl}/#/`,
+    description:
+      "[data-testid='first-run-onboarding'] ready state (Step 1 Connected, Step 4 export enabled)",
+    readyExpression: `(() => {
+      const root = document.querySelector('[data-testid="first-run-onboarding"]');
+      if (!root) return false;
+      const steps = Array.from(root.querySelectorAll("ol > li"));
+      const step1Text = steps[0] ? (steps[0].innerText || "") : "";
+      const step4Text = steps[3] ? (steps[3].innerText || "") : "";
+      const fullSyncBtn = Array.from(root.querySelectorAll("button")).find(
+        (b) => (b.textContent || "").trim() === "Full Sync + Prices",
+      );
+      return (
+        /\\bconnected\\b/i.test(step1Text) &&
+        /export enabled/i.test(step4Text) &&
+        /static export is active/i.test(step4Text) &&
+        Boolean(fullSyncBtn) &&
+        !fullSyncBtn.disabled
+      );
+    })()`,
+    jsErrors,
+    networkFailures,
+    diagnostics,
+    timeoutMs: 15000,
+  });
+  await sleep(150);
 
   const readyState = await evalValue(
     cdp,
@@ -558,20 +693,24 @@ async function runConfigured(cdp, opts, jsErrors, screenshots) {
   await sleep(200);
 
   const showcaseRequests = [];
-  await cdp.send("Network.enable");
   cdp.on("Network.requestWillBeSent", (params) => {
     const reqUrl = String(params?.request?.url || "");
     if (reqUrl) showcaseRequests.push(reqUrl);
   });
 
-  await cdp.send("Page.navigate", { url: `${opts.showcaseUrl}/` });
-  await waitForCondition(
-    cdp,
-    `static showcase renders ${opts.expectedRecords} release cards`,
-    `document.querySelectorAll('[data-release-card]').length === ${opts.expectedRecords}`,
-    15000,
-    200,
-  );
+  await navigateAndWaitReady(cdp, {
+    url: `${opts.showcaseUrl}/`,
+    description: `static showcase renders ${opts.expectedRecords} release cards`,
+    readyExpression: `document.querySelectorAll('[data-release-card]').length === ${opts.expectedRecords}`,
+    jsErrors,
+    networkFailures,
+    diagnostics,
+    timeoutMs: 15000,
+    intervalMs: 200,
+    onRetry: () => {
+      showcaseRequests.length = 0;
+    },
+  });
   await sleep(500);
 
   const apiHitsBeforeClick = showcaseRequests.filter((u) => u.includes("/api/"));
@@ -694,6 +833,24 @@ async function main() {
     await cdp.open();
 
     const jsErrors = [];
+    const requestUrls = new Map();
+    const networkFailures = [];
+    const diagnostics = { networkChangeRetries: 0 };
+
+    cdp.on("Network.requestWillBeSent", (params) => {
+      if (params?.requestId) {
+        requestUrls.set(params.requestId, String(params?.request?.url || ""));
+      }
+    });
+    cdp.on("Network.loadingFailed", (params) => {
+      const url = requestUrls.get(params?.requestId) || "";
+      if (params?.requestId) requestUrls.delete(params.requestId);
+      const errorText = String(params?.errorText || "");
+      if (EXTERNAL_FONT_ORIGIN_RE.test(url)) return;
+      if (params?.canceled && errorText === "net::ERR_ABORTED") return;
+      networkFailures.push({ url, errorText });
+    });
+
     cdp.on("Runtime.exceptionThrown", (params) => {
       const desc =
         params?.exceptionDetails?.exception?.description ||
@@ -734,6 +891,7 @@ async function main() {
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Log.enable");
+    await cdp.send("Network.enable");
     await cdp.send("Fetch.enable", {
       patterns: [
         { urlPattern: "https://fonts.googleapis.com/*" },
@@ -747,16 +905,54 @@ async function main() {
       mobile: false,
     });
 
-    const checks =
-      opts.phase === "unconfigured"
-        ? await runUnconfigured(cdp, opts, jsErrors, screenshots)
-        : await runConfigured(cdp, opts, jsErrors, screenshots);
+    let checks;
+    try {
+      checks =
+        opts.phase === "unconfigured"
+          ? await runUnconfigured(cdp, opts, jsErrors, screenshots, networkFailures, diagnostics)
+          : await runConfigured(cdp, opts, jsErrors, screenshots, networkFailures, diagnostics);
+    } catch (err) {
+      let alertTexts = [];
+      let onboardingSteps = null;
+      try {
+        const snapshot = await evalValue(
+          cdp,
+          `(() => {
+            const alertTexts = Array.from(document.querySelectorAll('[role="alert"]'))
+              .map((el) => (el.innerText || "").trim())
+              .filter(Boolean);
+            const root = document.querySelector('[data-testid="first-run-onboarding"]');
+            const onboardingSteps = root
+              ? Array.from(root.querySelectorAll("ol > li")).map((el) => (el.innerText || "").trim())
+              : null;
+            return { alertTexts, onboardingSteps };
+          })()`,
+        );
+        if (snapshot) {
+          alertTexts = snapshot.alertTexts || [];
+          onboardingSteps = snapshot.onboardingSteps ?? null;
+        }
+      } catch {
+        // Best-effort diagnostics only
+      }
+      const wrapped = err instanceof Error ? err : new Error(String(err));
+      wrapped.day0Phase = opts.phase;
+      wrapped.day0Diagnostics = {
+        jsErrors,
+        networkFailures,
+        networkChangeRetries: diagnostics.networkChangeRetries,
+        alertTexts,
+        onboardingSteps,
+      };
+      throw wrapped;
+    }
 
     const report = {
       ok: true,
       phase: opts.phase,
       durationMs: Date.now() - startedAt,
       chromeBin,
+      networkChangeRetries: diagnostics.networkChangeRetries,
       jsErrors,
       checks,
       screenshots,
@@ -776,15 +972,16 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(
-    JSON.stringify(
-      {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      },
-      null,
-      2,
-    ),
-  );
+  const payload = {
+    ok: false,
+    error: err instanceof Error ? err.message : String(err),
+  };
+  if (err && typeof err === "object" && "day0Phase" in err) {
+    payload.phase = err.day0Phase;
+  }
+  if (err && typeof err === "object" && "day0Diagnostics" in err) {
+    payload.diagnostics = err.day0Diagnostics;
+  }
+  console.error(JSON.stringify(payload, null, 2));
   process.exit(1);
 });

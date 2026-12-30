@@ -43,6 +43,7 @@ from urllib.parse import urlparse
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BROWSER_CHECK = REPO_ROOT / "tests" / "integration" / "day0_browser_check.mjs"
 EXPECTED_USERNAME = "demo_user"
+IFA_F_TENTATIVE = 0x40
 
 
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
@@ -382,6 +383,64 @@ def wait_for_health(
             last_err = exc
         time.sleep(0.25)
     raise RuntimeError(f"Timed out waiting for healthy API at {base_url}: {last_err}")
+
+
+def wait_for_http_ready(url: str, *, timeout_s: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    last_err: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=3.0) as resp:
+                if resp.status < 500:
+                    return
+                last_err = RuntimeError(f"HTTP {resp.status} from {url}")
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500:
+                return
+            last_err = exc
+        except (OSError, urllib.error.URLError) as exc:
+            last_err = exc
+        time.sleep(0.2)
+    raise RuntimeError(f"Timed out waiting for HTTP server at {url}: {last_err}")
+
+
+def _read_ipv6_addr_state(
+    proc_path: Path = Path("/proc/net/if_inet6"),
+) -> tuple[bool, tuple[tuple[str, str, str, str], ...]] | None:
+    try:
+        raw = proc_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+    has_tentative = False
+    entries: list[tuple[str, str, str, str]] = []
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) < 6:
+            continue
+        try:
+            flags = int(parts[4], 16)
+        except ValueError:
+            continue
+        if flags & IFA_F_TENTATIVE:
+            has_tentative = True
+        entries.append((parts[0], parts[1], parts[4], parts[5]))
+    return has_tentative, tuple(sorted(entries))
+
+
+def wait_for_host_network_settled(*, timeout_s: float = 10.0, settle_s: float = 0.25) -> None:
+    """Wait until Docker veth/bridge IPv6 link-local addresses exit tentative (DAD) state."""
+    deadline = time.monotonic() + timeout_s
+    prev_snapshot: tuple[tuple[str, str, str, str], ...] | None = None
+    while time.monotonic() < deadline:
+        state = _read_ipv6_addr_state()
+        if state is None:
+            return
+        has_tentative, snapshot = state
+        if not has_tentative and prev_snapshot is not None and snapshot == prev_snapshot:
+            return
+        prev_snapshot = None if has_tentative else snapshot
+        time.sleep(settle_s)
 
 
 def find_node() -> str:
@@ -725,6 +784,7 @@ def run_compose_mode(
         dash_url = f"http://127.0.0.1:{port}"
         health1 = wait_for_health(dash_url, expect_configured=False, timeout_s=45.0)
         assert health1["total_records"] == 0, health1
+        wait_for_host_network_settled()
         phase1_report = run_browser_check(
             phase="unconfigured",
             dashboard_url=dash_url,
@@ -751,6 +811,8 @@ def run_compose_mode(
         showcase_url = f"http://127.0.0.1:{showcase_port}"
         health2 = wait_for_health(dash_url, expect_configured=True, timeout_s=45.0)
         assert health2["total_records"] == 0, health2
+        wait_for_http_ready(showcase_url, timeout_s=20.0)
+        wait_for_host_network_settled()
         phase2_report = run_browser_check(
             phase="configured",
             dashboard_url=dash_url,
