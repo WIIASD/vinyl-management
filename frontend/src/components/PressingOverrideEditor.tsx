@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import {
   DEFAULT_GLOW_COLORS,
+  discName,
   getDiscSideLabels,
   MAX_PRESSING_DISCS,
   MAX_STAGE_DISCS,
@@ -139,6 +140,14 @@ export function PressingOverrideEditor({
   });
 
   const discogsSpec = useMemo(() => parseVinylPressing(formats), [formats]);
+  const discogsVinylDiscs = useMemo(
+    () => discogsSpec.discs.filter((d) => !d.medium),
+    [discogsSpec.discs],
+  );
+  const discLabelFor = (idx: number) =>
+    idx < discogsVinylDiscs.length
+      ? discName({ ...discogsSpec, discs: discogsVinylDiscs }, idx)
+      : `LP ${idx + 1}`;
 
   const previewSpec = useMemo(
     () =>
@@ -433,12 +442,13 @@ export function PressingOverrideEditor({
             >
               {discs.flatMap((disc, idx) => {
                 const labels = getDiscSideLabels([], idx);
+                const label = discLabelFor(idx);
                 return [
                   <option key={idx * 2} value={idx * 2}>
-                    LP {idx + 1} · {labels.front}{disc.front_image ? " (custom)" : ""}
+                    {label} · {labels.front}{disc.front_image ? " (custom)" : ""}
                   </option>,
                   <option key={idx * 2 + 1} value={idx * 2 + 1}>
-                    LP {idx + 1} · {labels.back}{disc.back_image ? " (custom)" : ""}
+                    {label} · {labels.back}{disc.back_image ? " (custom)" : ""}
                   </option>,
                 ];
               })}
@@ -518,6 +528,8 @@ export function PressingOverrideEditor({
               secondary: disc.secondary,
               tertiary: disc.tertiary || undefined,
               labelColor: disc.label_color || "#c89648",
+              size: discogsVinylDiscs[idx]?.size,
+              rpm: discogsVinylDiscs[idx]?.rpm,
             };
 
             const slotBtnCls = (slot: ColorSlot) =>
@@ -549,7 +561,7 @@ export function PressingOverrideEditor({
                         />
                       </div>
                       <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#f2ece1]">
-                        LP {idx + 1}
+                        {discLabelFor(idx)}
                       </span>
                     </div>
                     <button

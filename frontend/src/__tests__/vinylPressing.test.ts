@@ -14,6 +14,9 @@ import {
   discOfTotal,
   formatDiscCount,
   getDiscSideLabels,
+  hasMixedVinylSizes,
+  inferFormatEntryRpm,
+  inferFormatEntryVinylSize,
   inferShelfSize,
   inferVinylSize,
   MAX_PRESSING_DISCS,
@@ -24,6 +27,7 @@ import {
   PKG_PHYSICS,
   PRESSING_COLOR_PRESETS,
   PRESSING_FINISH_OPTIONS,
+  relativeDiscSize,
   resolveTrackDiscAndSide,
   resolveVinylPressing,
   sideIndexToLabel,
@@ -720,6 +724,8 @@ describe("vinylPressing", () => {
       secondary: "#0f1115",
       tertiary: "#2c313a",
       labelColor: "#d4b47c",
+      size: "12in",
+      rpm: "33",
     });
     expect(custom.discs[1].label).toBe("Liquid Filled");
     expect(custom.discs[1].finish).toBe("liquid");
@@ -873,7 +879,8 @@ describe("vinylPressing", () => {
       { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "45 RPM", "Single"] },
     ]);
     expect(mixedBonusSeven.size).toBe("12in");
-    expect(mixedBonusSeven.shortPkg).toBe("3LP");
+    expect(mixedBonusSeven.shortPkg).toBe('2LP + 7"');
+    expect(mixedBonusSeven.label).toBe('2LP + 7"');
 
     // 12" Single stays 12in
     expect(
@@ -1563,6 +1570,232 @@ describe("vinylPressing", () => {
       label: "12×CD Box Set",
     });
     expect(formatDiscCount(cd12)).toBe("12 CDs");
+  });
+
+  it("formats compound vinyl captions, per-disc sizes/RPMs, overrides, and label proportions", () => {
+    // Format entry helpers
+    expect(
+      inferFormatEntryVinylSize({ name: "Vinyl", qty: "1", text: null, descriptions: ['10"', "EP"] }),
+    ).toBe("10in");
+    expect(
+      inferFormatEntryRpm({ name: "Vinyl", qty: "1", text: null, descriptions: ['7"'] }, "7in"),
+    ).toBe("45");
+    expect(
+      inferFormatEntryRpm(
+        { name: "Vinyl", qty: "1", text: null, descriptions: ["LP", "33 1/3 RPM"] },
+        "12in",
+      ),
+    ).toBe("33");
+    expect(
+      inferFormatEntryRpm(
+        { name: "Vinyl", qty: "1", text: null, descriptions: ['10"', "78 RPM"] },
+        "10in",
+      ),
+    ).toBe("78");
+    expect(
+      inferFormatEntryRpm(
+        { name: "Vinyl", qty: "1", text: null, descriptions: ['12"', "45 RPM"] },
+        "12in",
+      ),
+    ).toBe("45");
+    expect(
+      inferFormatEntryRpm(
+        { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "33⅓ RPM"] },
+        "7in",
+      ),
+    ).toBe("33");
+
+    // 2LP + 7"
+    const twoLpPlus7 = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "Obsidian Black", descriptions: ["LP", "Album"] },
+      { name: "Vinyl", qty: "1", text: "Amber Gold", descriptions: ['7"', "45 RPM", "Single"] },
+    ]);
+    expect(twoLpPlus7).toMatchObject({ size: "12in", shortPkg: '2LP + 7"', label: '2LP + 7"' });
+    expect(hasMixedVinylSizes(twoLpPlus7.discs)).toBe(true);
+    expect(twoLpPlus7.discs.map((d) => [d.size, d.rpm])).toEqual([
+      ["12in", "33"],
+      ["12in", "33"],
+      ["7in", "45"],
+    ]);
+    expect(twoLpPlus7.discs.map((d) => relativeDiscSize(d, twoLpPlus7.size))).toEqual([
+      undefined,
+      undefined,
+      "7in",
+    ]);
+    expect([0, 1, 2].map((i) => discName(twoLpPlus7, i))).toEqual(["LP 1", "LP 2", '7"']);
+    expect([0, 1, 2].map((i) => discOfTotal(twoLpPlus7, i))).toEqual([
+      "LP 1 of 2",
+      "LP 2 of 2",
+      '7"',
+    ]);
+    expect(allDiscsLabel(twoLpPlus7)).toBe("All 3 Discs");
+
+    // 1LP + 2×7"
+    const oneLpPlusTwo7 = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: null, descriptions: ["LP"] },
+      { name: "Vinyl", qty: "2", text: null, descriptions: ['7"'] },
+    ]);
+    expect(oneLpPlusTwo7).toMatchObject({ shortPkg: '1LP + 2×7"', label: '1LP + 2×7"' });
+    expect([0, 1, 2].map((i) => discName(oneLpPlusTwo7, i))).toEqual(["LP", '7" 1', '7" 2']);
+    expect([0, 1, 2].map((i) => discOfTotal(oneLpPlusTwo7, i))).toEqual([
+      "LP",
+      '7" 1 of 2',
+      '7" 2 of 2',
+    ]);
+
+    // 2LP + 10"
+    const twoLpPlus10 = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['10"', "EP"] },
+    ]);
+    expect(twoLpPlus10).toMatchObject({ size: "12in", shortPkg: '2LP + 10"', label: '2LP + 10"' });
+    expect(relativeDiscSize(twoLpPlus10.discs[2], twoLpPlus10.size)).toBe("10in");
+
+    // 1LP + 10" + 7"
+    const triptych = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Amber Translucent", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Cobalt Blue", descriptions: ['10"', "EP"] },
+      { name: "Vinyl", qty: "1", text: "Crimson Splatter", descriptions: ['7"', "45 RPM"] },
+    ]);
+    expect(triptych).toMatchObject({
+      size: "12in",
+      shortPkg: '1LP + 10" + 7"',
+      label: '1LP + 10" + 7"',
+    });
+    expect([0, 1, 2].map((i) => discName(triptych, i))).toEqual(["LP", '10"', '7"']);
+    expect(triptych.discs.map((d) => relativeDiscSize(d, triptych.size))).toEqual([
+      undefined,
+      "10in",
+      "7in",
+    ]);
+
+    // 10" + 7"
+    const tenPlus7 = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['10"'] },
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['7"'] },
+    ]);
+    expect(tenPlus7).toMatchObject({ size: "10in", shortPkg: '10" + 7"', label: '10" + 7"' });
+    expect(tenPlus7.discs.map((d) => relativeDiscSize(d, tenPlus7.size))).toEqual([
+      undefined,
+      "7in",
+    ]);
+
+    // 2LP + 7" + CD and 2LP + 7" BOX
+    const withCd = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "45 RPM"] },
+      { name: "CD", qty: "1", text: null, descriptions: [] },
+    ]);
+    expect(withCd.shortPkg).toBe('2LP + 7" + CD');
+    expect([0, 1, 2, 3].map((i) => discName(withCd, i))).toEqual(["LP 1", "LP 2", '7"', "CD"]);
+    expect(relativeDiscSize(withCd.discs[3], withCd.size)).toBeUndefined();
+
+    const boxCompound = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: null, descriptions: [] },
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "45 RPM"] },
+    ]);
+    expect(boxCompound).toMatchObject({ shortPkg: '2LP + 7" BOX', label: '2LP + 7" Box Set' });
+
+    // Single-size vinyl stays unchanged
+    const single2lp = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP"] },
+    ]);
+    expect(hasMixedVinylSizes(single2lp.discs)).toBe(false);
+    expect([0, 1].map((i) => discName(single2lp, i))).toEqual(["LP 1", "LP 2"]);
+    expect(discOfTotal(single2lp, 0)).toBe("LP 1 of 2");
+    expect(allDiscsLabel(single2lp)).toBe("All 2 LPs");
+
+    // Color override preserves per-disc size and RPM (and falls back for extra added discs)
+    const overrideFormats: FormatInfo[] = [
+      { name: "Vinyl", qty: "2", text: null, descriptions: ["LP", "Album"] },
+      { name: "Vinyl", qty: "1", text: null, descriptions: ['7"', "45 RPM", "Single"] },
+    ];
+    const overridden = resolveVinylPressing(overrideFormats, {
+      release_id: 9001,
+      packaging: null,
+      discs: [
+        { label: "Deep Navy", finish: "solid", base: "#1d2d44", secondary: "#3e5c76" },
+        { label: "Deep Navy", finish: "solid", base: "#1d2d44", secondary: "#3e5c76" },
+        { label: "Signal Gold", finish: "solid", base: "#c9a227", secondary: "#f0d978" },
+        { label: "Extra LP", finish: "black", base: "#151619", secondary: "#2a2d33" },
+      ],
+      updated_at: "2026-12-30T00:00:00Z",
+    });
+    expect(overridden.discs.map((d) => [d.size, d.rpm])).toEqual([
+      ["12in", "33"],
+      ["12in", "33"],
+      ["7in", "45"],
+      ["12in", "33"],
+    ]);
+    expect(overridden.shortPkg).toBe('3LP + 7" BOX');
+
+    // VinylDiscSvg label proportions, data-disc-size, and RPM stamps
+    const disc7 = render(
+      createElement(VinylDiscSvg, {
+        disc: twoLpPlus7.discs[2],
+        uid: "cmp-7in",
+        sideLabel: "Side E",
+      }),
+    );
+    const svg7 = disc7.container.querySelector("svg")!;
+    expect(svg7.getAttribute("data-disc-size")).toBe("7in");
+    expect(svg7.querySelector('circle[r="56"]')).not.toBeNull();
+    expect(svg7.querySelector('circle[r="51"]')).not.toBeNull();
+    expect(disc7.container.textContent).toContain("SIDE E");
+    expect(disc7.container.textContent).toContain('7"');
+    expect(disc7.container.textContent).toContain("45 RPM");
+
+    const disc10 = render(
+      createElement(VinylDiscSvg, {
+        disc: triptych.discs[1],
+        uid: "cmp-10in",
+        sideLabel: "Side C",
+      }),
+    );
+    const svg10 = disc10.container.querySelector("svg")!;
+    expect(svg10.getAttribute("data-disc-size")).toBe("10in");
+    expect(svg10.querySelector('circle[r="49"]')).not.toBeNull();
+    expect(disc10.container.textContent).toContain('10"');
+    expect(disc10.container.textContent).toContain("33⅓ RPM");
+
+    const disc12 = render(
+      createElement(VinylDiscSvg, {
+        disc: { ...twoLpPlus7.discs[0], rpm: "78" },
+        uid: "cmp-12in",
+        sideLabel: "Side A",
+      }),
+    );
+    const svg12 = disc12.container.querySelector("svg")!;
+    expect(svg12.getAttribute("data-disc-size")).toBe("12in");
+    expect(svg12.querySelector('circle[r="44"]')).not.toBeNull();
+    expect(svg12.querySelector('circle[r="39"]')).not.toBeNull();
+    expect(disc12.container.textContent).toContain("LP");
+    expect(disc12.container.textContent).toContain("78 RPM");
+
+    // PressingOverrideEditor shows compound disc names and preserves disc size in preview SVGs
+    const editorView = render(
+      createElement(PressingOverrideEditor, {
+        releaseId: 9001,
+        formats: overrideFormats,
+        savedOverride: null,
+        draftOverride: null,
+        onDraftChange: vi.fn(),
+        onSaved: vi.fn(),
+        onReset: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    expect(editorView.getByTestId("pressing-disc-row-2").textContent).toContain('7"');
+    expect(
+      editorView.getByTestId("pressing-disc-row-2").querySelector("svg")?.getAttribute("data-disc-size"),
+    ).toBe("7in");
+    expect(editorView.getByLabelText("LP 3 finish")).toBeInTheDocument();
+    expect(
+      Array.from(editorView.container.querySelectorAll("select")[0].querySelectorAll("option")).map(
+        (o) => o.textContent,
+      ),
+    ).toContain('7" · Side E');
   });
 
 });

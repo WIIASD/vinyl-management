@@ -1554,6 +1554,26 @@ body.is-vinyl-dragging * {
   margin-top: calc(var(--disc-size) * (1 - var(--packed-scale)) / 2);
   margin-left: calc(var(--disc-size) * (1 - var(--packed-scale)));
 }
+.sleeve-stage .vinyl-disc[data-disc-size="10in"] {
+  --packed-scale: 0.84;
+  width: calc(var(--disc-size) * var(--packed-scale));
+  height: calc(var(--disc-size) * var(--packed-scale));
+  margin-top: calc(var(--disc-size) * (1 - var(--packed-scale)) / 2);
+  margin-left: calc(var(--disc-size) * (1 - var(--packed-scale)));
+}
+.sleeve-stage .vinyl-disc[data-disc-size="7in"] {
+  --packed-scale: 0.64;
+  width: calc(var(--disc-size) * var(--packed-scale));
+  height: calc(var(--disc-size) * var(--packed-scale));
+  margin-top: calc(var(--disc-size) * (1 - var(--packed-scale)) / 2);
+  margin-left: calc(var(--disc-size) * (1 - var(--packed-scale)));
+}
+.sleeve-stage[data-sleeve-size="10in"] .vinyl-disc[data-disc-size="7in"] {
+  --packed-scale: 0.74;
+}
+.sleeve-stage[data-has-small-vinyl] .vinyl-disc[data-packed] {
+  --packed-scale: 0.56;
+}
 
 .flip-clone {
   position: fixed;

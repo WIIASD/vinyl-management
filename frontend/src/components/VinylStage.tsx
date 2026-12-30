@@ -22,8 +22,10 @@ import {
   type DiscSideGroup,
   discName,
   getDiscSideLabels,
+  hasMixedVinylSizes,
   MAX_STAGE_DISCS,
   PKG_PHYSICS,
+  relativeDiscSize,
   type VinylDiscSpec,
   type VinylPackaging,
   type VinylPressingSpec,
@@ -405,12 +407,16 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       : null;
   const pagerUnitPlural = useMemo(
     () =>
-      pressing.discs.some((d) => d.medium)
+      pressing.discs.some((d) => d.medium) || hasMixedVinylSizes(pressing.discs)
         ? "Discs"
         : pressing.isVinyl
           ? "LPs"
           : `${pressing.unit}s`,
     [pressing.discs, pressing.isVinyl, pressing.unit],
+  );
+  const hasSmallVinyl = useMemo(
+    () => pressing.discs.some((d) => relativeDiscSize(d, pressing.size) === "7in"),
+    [pressing.discs, pressing.size],
   );
   const layout = useMemo(
     () => computeDiscLayout(pressing.packaging, visibleDiscs.length),
@@ -2417,6 +2423,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       >
         <div
           ref={stageRef}
+          data-sleeve-size={pressing.size}
+          data-has-small-vinyl={hasSmallVinyl ? "true" : undefined}
           className={`sleeve-stage pkg-${pressing.packaging}${
             pressing.discs.length === 0 ? " no-discs" : ""
           }${isCassette ? " has-cassette" : ""}`}
@@ -2451,6 +2459,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 data-disc-layer={layer}
                 data-disc-spinning={spinningState}
                 data-packed={disc.medium}
+                data-disc-size={relativeDiscSize(disc, pressing.size)}
                 data-testid={slotIdx === 0 ? "release-hero-vinyl-peek" : undefined}
                 className="vinyl-disc"
                 style={{ zIndex: 14 - slotIdx }}

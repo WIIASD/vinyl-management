@@ -13,6 +13,7 @@ export type VinylPackaging = VinylPackagingType;
 export type VinylFinish = VinylFinishType;
 
 export type VinylSize = "12in" | "10in" | "7in";
+export type VinylRpm = "33" | "45" | "78";
 
 export interface PressingFinishOption {
   value: VinylFinish;
@@ -217,6 +218,10 @@ export interface VinylDiscSpec {
   optical?: boolean;
   /** A CD, DVD or Blu-ray packed with the vinyl ("CD", "DVD"), named by medium instead of "LP n". */
   medium?: string;
+  /** Physical disc diameter for vinyl records (omitted for optical discs and legacy overrides). */
+  size?: VinylSize;
+  /** Pressed playback speed for vinyl center label stamps. */
+  rpm?: VinylRpm;
 }
 
 export interface VinylPressingSpec {
@@ -774,6 +779,29 @@ function inferPackaging(discCount: number, isBoxSetHint: boolean): VinylPackagin
   return "1lp";
 }
 
+export function inferFormatEntryVinylSize(entry: FormatInfo): VinylSize {
+  const tokens = [entry.name, ...(entry.descriptions ?? []), entry.text]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .join(" ");
+  const is12 = /\b12(?:"|\s*-?\s*inch|\s*in\b)|\bLP\b/i.test(tokens);
+  const is10 = /\b10(?:"|\s*-?\s*inch|\s*in\b)/i.test(tokens);
+  const is7 = /\b7(?:"|\s*-?\s*inch|\s*in\b)/i.test(tokens);
+  if (is12) return "12in";
+  if (is10) return "10in";
+  if (is7) return "7in";
+  return "12in";
+}
+
+export function inferFormatEntryRpm(entry: FormatInfo, size: VinylSize): VinylRpm {
+  const tokens = [entry.name, ...(entry.descriptions ?? []), entry.text]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .join(" ");
+  if (/\b45\s*rpm\b/i.test(tokens)) return "45";
+  if (/\b78\s*rpm\b/i.test(tokens)) return "78";
+  if (/\b33(?:\s*[⅓]|(?:\s*1\/3))?\s*rpm\b/i.test(tokens)) return "33";
+  return size === "7in" ? "45" : "33";
+}
+
 export function inferVinylSize(formats: FormatInfo[]): VinylSize {
   const vinylEntries = formats.filter(isVinylFormat);
   if (vinylEntries.length === 0) return "12in";
@@ -783,27 +811,38 @@ export function inferVinylSize(formats: FormatInfo[]): VinylSize {
   let has7 = false;
 
   for (const entry of vinylEntries) {
-    const tokens = [entry.name, ...(entry.descriptions ?? []), entry.text]
-      .filter((v): v is string => Boolean(v && v.trim()))
-      .join(" ");
-    const is12 = /\b12(?:"|\s*-?\s*inch|\s*in\b)|\bLP\b/i.test(tokens);
-    const is10 = /\b10(?:"|\s*-?\s*inch|\s*in\b)/i.test(tokens);
-    const is7 = /\b7(?:"|\s*-?\s*inch|\s*in\b)/i.test(tokens);
-    if (is12) {
-      has12 = true;
-    } else if (is10) {
-      has10 = true;
-    } else if (is7) {
-      has7 = true;
-    } else {
-      has12 = true;
-    }
+    const entrySize = inferFormatEntryVinylSize(entry);
+    if (entrySize === "12in") has12 = true;
+    else if (entrySize === "10in") has10 = true;
+    else has7 = true;
   }
 
   if (has12) return "12in";
   if (has10) return "10in";
   if (has7) return "7in";
   return "12in";
+}
+
+/** True when a set combines vinyl discs of two or more physical sizes (missing size counts as 12in). */
+export function hasMixedVinylSizes(discs: VinylDiscSpec[]): boolean {
+  const sizes = new Set<VinylSize>();
+  for (const d of discs) {
+    if (d.medium) continue;
+    sizes.add(d.size ?? "12in");
+    if (sizes.size >= 2) return true;
+  }
+  return false;
+}
+
+/** Relative CSS sizing token when a smaller vinyl disc shares a larger sleeve (never for optical discs). */
+export function relativeDiscSize(
+  disc: VinylDiscSpec,
+  sleeveSize: VinylSize,
+): "10in" | "7in" | undefined {
+  if (disc.medium) return undefined;
+  if (disc.size === "10in" && sleeveSize === "12in") return "10in";
+  if (disc.size === "7in" && (sleeveSize === "12in" || sleeveSize === "10in")) return "7in";
+  return undefined;
 }
 
 export type ShelfSize = VinylSize | "cd" | "cassette";
@@ -861,7 +900,20 @@ function buildPressingSpec(
   }
   let shortPkg: string;
   let label: string;
-  if (size === "7in") {
+  if (hasMixedVinylSizes(discs)) {
+    const counts: Record<VinylSize, number> = { "12in": 0, "10in": 0, "7in": 0 };
+    for (const d of discs) {
+      if (d.medium) continue;
+      counts[d.size ?? "12in"] += 1;
+    }
+    const parts: string[] = [];
+    if (counts["12in"] > 0) parts.push(`${counts["12in"]}LP`);
+    if (counts["10in"] > 0) parts.push(counts["10in"] === 1 ? '10"' : `${counts["10in"]}×10"`);
+    if (counts["7in"] > 0) parts.push(counts["7in"] === 1 ? '7"' : `${counts["7in"]}×7"`);
+    const joined = parts.join(" + ");
+    shortPkg = isBoxSet ? `${joined} BOX` : joined;
+    label = isBoxSet ? `${joined} Box Set` : joined;
+  } else if (size === "7in") {
     shortPkg =
       packaging === "boxset"
         ? `${discCount}×7" BOX`
@@ -927,27 +979,45 @@ export function formatDiscCount(spec: VinylPressingSpec): string {
 
 function nameAmong(discs: VinylDiscSpec[], idx: number, unit: string): string {
   const medium = discs[idx]?.medium;
-  if (!medium) return `${unit} ${idx + 1}`;
-  const same = discs.flatMap((d, i) => (d.medium === medium ? [i] : []));
-  return same.length > 1 ? `${medium} ${same.indexOf(idx) + 1}` : medium;
+  if (medium) {
+    const same = discs.flatMap((d, i) => (d.medium === medium ? [i] : []));
+    return same.length > 1 ? `${medium} ${same.indexOf(idx) + 1}` : medium;
+  }
+  if (hasMixedVinylSizes(discs)) {
+    const discSize = discs[idx]?.size ?? "12in";
+    const sizeLabel = discSize === "7in" ? '7"' : discSize === "10in" ? '10"' : unit;
+    const same = discs.flatMap((d, i) =>
+      !d.medium && (d.size ?? "12in") === discSize ? [i] : [],
+    );
+    return same.length > 1 ? `${sizeLabel} ${same.indexOf(idx) + 1}` : sizeLabel;
+  }
+  return `${unit} ${idx + 1}`;
 }
 
-/** "LP 2", or "CD" / "DVD 2" for a disc packed with the vinyl. */
+/** "LP 2", "7\"", or "CD" / "DVD 2" for a disc packed with the vinyl. */
 export function discName(spec: VinylPressingSpec, idx: number): string {
   return nameAmong(spec.discs, idx, spec.unit);
 }
 
-/** "LP 2 of 3"; a disc packed with the vinyl is just named ("CD"). */
+/** "LP 2 of 3"; unique sizes in mixed sets ("7\"") and packed discs ("CD") omit "of N". */
 export function discOfTotal(spec: VinylPressingSpec, idx: number): string {
-  return spec.discs[idx]?.medium
-    ? discName(spec, idx)
-    : `${discName(spec, idx)} of ${spec.discCount}`;
+  if (spec.discs[idx]?.medium) return discName(spec, idx);
+  if (hasMixedVinylSizes(spec.discs)) {
+    const discSize = spec.discs[idx]?.size ?? "12in";
+    const sameCount = spec.discs.filter(
+      (d) => !d.medium && (d.size ?? "12in") === discSize,
+    ).length;
+    return sameCount <= 1 ? discName(spec, idx) : `${discName(spec, idx)} of ${sameCount}`;
+  }
+  return `${discName(spec, idx)} of ${spec.discCount}`;
 }
 
-/** "All 3 LPs", or "All 3 Discs" when CDs or DVDs come with the vinyl. */
+/** "All 3 LPs", or "All 3 Discs" when mixed vinyl sizes or CDs/DVDs are present. */
 export function allDiscsLabel(spec: VinylPressingSpec): string {
   const n = spec.discs.length;
-  return spec.discs.some((d) => d.medium) ? `All ${n} Discs` : `All ${n} ${spec.unit}s`;
+  return spec.discs.some((d) => d.medium) || hasMixedVinylSizes(spec.discs)
+    ? `All ${n} Discs`
+    : `All ${n} ${spec.unit}s`;
 }
 
 /** CDs, DVDs and Blu-rays listed next to the vinyl, so a mixed box shows every disc. */
@@ -1019,16 +1089,24 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
     const isPictureDisc =
       (entry.descriptions ?? []).some((d) => /picture\s*disc/i.test(d)) ||
       /\bpicture\s*disc\b/i.test(text);
+    const entrySize = inferFormatEntryVinylSize(entry);
+    const entryRpm = inferFormatEntryRpm(entry, entrySize);
 
     const perDisc = splitMultiDiscColorString(text, qty);
     for (let i = 0; i < qty; i++) {
       const part = pressingFinishText(entry, perDisc?.[i] ?? text);
-      expanded.push(buildDiscFromText(part, expanded.length, { isPictureDisc }));
+      expanded.push({
+        ...buildDiscFromText(part, expanded.length, { isPictureDisc }),
+        size: entrySize,
+        rpm: entryRpm,
+      });
     }
   }
 
   const discs =
-    expanded.length > 0 ? expanded.slice(0, MAX_PRESSING_DISCS) : [{ ...CLASSIC_BLACK_DISC }];
+    expanded.length > 0
+      ? expanded.slice(0, MAX_PRESSING_DISCS)
+      : [{ ...CLASSIC_BLACK_DISC, size: "12in" as VinylSize, rpm: "33" as VinylRpm }];
   const packaging = inferPackaging(discs.length, isBoxSet);
   return withPackedDiscs(buildPressingSpec(packaging, discs, size), formats);
 }
@@ -1084,6 +1162,9 @@ function resolveOverride(
     return parseVinylPressing(formats);
   }
   const media = detectOtherMedia(formats);
+  const fallbackSize = inferVinylSize(formats);
+  const fallbackRpm: VinylRpm = fallbackSize === "7in" ? "45" : "33";
+  const parsedVinyl = media ? [] : parseVinylPressing(formats).discs.filter((d) => !d.medium);
   const discs: VinylDiscSpec[] = override.discs.slice(0, MAX_PRESSING_DISCS).map((d, idx) => ({
     label: d.label.trim() || FINISH_DEFAULT_LABELS[d.finish] || "Colored Vinyl",
     finish: d.finish,
@@ -1093,10 +1174,17 @@ function resolveOverride(
     labelColor: d.label_color || LABEL_COLORS[idx % LABEL_COLORS.length],
     frontImage: d.front_image || undefined,
     backImage: d.back_image || undefined,
-    ...(media?.optical ? { optical: true } : {}),
+    ...(media?.optical
+      ? { optical: true }
+      : !media
+        ? {
+            size: parsedVinyl[idx]?.size ?? fallbackSize,
+            rpm: parsedVinyl[idx]?.rpm ?? fallbackRpm,
+          }
+        : {}),
   }));
   const packaging = override.packaging ?? inferPackaging(discs.length, hasBoxSetHint(formats));
-  return withPackedDiscs(buildPressingSpec(packaging, discs, inferVinylSize(formats), media), formats);
+  return withPackedDiscs(buildPressingSpec(packaging, discs, fallbackSize, media), formats);
 }
 
 const VINYL_MEDIUM_PREFIXES = new Set(["LP", "EP", "VINYL"]);

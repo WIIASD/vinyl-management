@@ -712,7 +712,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     disc.finish === "translucent" ? 0.74 : disc.finish === "smoke" ? 0.92 : 1;
   const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
   const sloshDelay = `${(-discIdx * 2.7).toFixed(1)}s`;
-  const labelR = mini ? 46 : 44;
+  const labelR =
+    disc.size === "7in" ? (mini ? 54 : 56) : disc.size === "10in" ? 49 : mini ? 46 : 44;
   const isPicture = disc.finish === "picture";
   const [failedArt, setFailedArt] = useState<string | null>(null);
   const selectedArt = isBackFace ? disc.backImage : disc.frontImage;
@@ -1654,6 +1655,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         viewBox="0 0 264 264"
         xmlns="http://www.w3.org/2000/svg"
         data-finish={disc.finish}
+        data-disc-size={disc.size ?? "12in"}
         overflow={showHalo ? "visible" : undefined}
       >
         <defs>
@@ -1909,7 +1911,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               <circle
                 cx={c}
                 cy={c}
-                r={45}
+                r={Math.max(45, labelR + 1)}
                 fill="none"
                 stroke="rgba(255,255,255,0.34)"
                 strokeWidth={mini ? 1.8 : 1.1}
@@ -2402,7 +2404,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 <circle
                   cx={c}
                   cy={c}
-                  r={39}
+                  r={labelR - 5}
                   fill="none"
                   stroke={labelInk(0.24)}
                   strokeWidth={0.75}
@@ -2410,7 +2412,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 <circle
                   cx={c}
                   cy={c}
-                  r={36.6}
+                  r={labelR - 7.4}
                   fill="none"
                   stroke={labelInk(0.11)}
                   strokeWidth={0.5}
@@ -2481,7 +2483,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                       fill={labelInk(0.52)}
                       style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
                     >
-                      LP
+                      {disc.size === "7in" ? '7"' : disc.size === "10in" ? '10"' : "LP"}
                     </text>
                     <text
                       x={c}
@@ -2493,7 +2495,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                       fill={labelInk(0.4)}
                       style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
                     >
-                      33⅓ RPM
+                      {disc.rpm === "45" ? "45 RPM" : disc.rpm === "78" ? "78 RPM" : "33⅓ RPM"}
                     </text>
                   </>
                 ) : (

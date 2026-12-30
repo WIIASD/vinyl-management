@@ -1555,4 +1555,110 @@ describe("VinylStage drag pull-out", () => {
     ).toEqual(["1–8", "9–16", "17–24", "25–32", "33–40", "41–46"]);
     expect(view46.container.querySelectorAll(".vinyl-disc")).toHaveLength(8);
   });
+
+  it("tags compound vinyl sizes on stage discs, sleeves, swatches, and SVGs without shrinking standalone 7-inch singles", () => {
+    const twoLpPlus7 = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "Obsidian Black", descriptions: ["LP", "Album"] },
+      { name: "Vinyl", qty: "1", text: "Amber Gold", descriptions: ['7"', "45 RPM", "Single"] },
+    ]);
+    const sides: DiscSideGroup[][] = [
+      [{ side: "Side A", tracks: [] }, { side: "Side B", tracks: [] }],
+      [{ side: "Side C", tracks: [] }, { side: "Side D", tracks: [] }],
+      [{ side: "Side E", tracks: [] }, { side: "Side F", tracks: [] }],
+    ];
+    const view2plus7 = render(
+      <Harness releaseId={9001} pressing={twoLpPlus7} discSides={sides} />,
+    );
+    const stageEl = view2plus7.container.querySelector(".sleeve-stage")!;
+    expect(stageEl).toHaveAttribute("data-sleeve-size", "12in");
+    expect(stageEl).toHaveAttribute("data-has-small-vinyl", "true");
+    const discSizeAttr = (i: number) =>
+      view2plus7.container.querySelector(`[data-disc-idx="${i}"]`)?.getAttribute("data-disc-size");
+    expect([discSizeAttr(0), discSizeAttr(1), discSizeAttr(2)]).toEqual([null, null, "7in"]);
+    expect(
+      Array.from(view2plus7.container.querySelectorAll("[data-swatch-idx]")).map((b) =>
+        b.textContent?.trim(),
+      ),
+    ).toEqual(["LP 1 · Obsidian Black", "LP 2 · Obsidian Black", '7" · Amber Gold']);
+    const disc2Svg = view2plus7.container.querySelector('[data-disc-idx="2"] svg')!;
+    expect(disc2Svg).toHaveAttribute("data-disc-size", "7in");
+    expect(disc2Svg.textContent).toContain("SIDE E");
+    expect(disc2Svg.textContent).toContain('7"');
+    expect(disc2Svg.textContent).toContain("45 RPM");
+    view2plus7.unmount();
+
+    // Standalone 7" does not shrink inside its 7in sleeve
+    const solo7 = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Emerald", descriptions: ['7"', "45 RPM", "Single"] },
+    ]);
+    const viewSolo7 = render(<Harness releaseId={9004} pressing={solo7} />);
+    const soloStage = viewSolo7.container.querySelector(".sleeve-stage")!;
+    expect(soloStage).toHaveAttribute("data-sleeve-size", "7in");
+    expect(soloStage.getAttribute("data-has-small-vinyl")).toBeNull();
+    expect(
+      viewSolo7.container.querySelector('[data-disc-idx="0"]')?.getAttribute("data-disc-size"),
+    ).toBeNull();
+    expect(viewSolo7.container.querySelector('[data-disc-idx="0"] svg')).toHaveAttribute(
+      "data-disc-size",
+      "7in",
+    );
+    viewSolo7.unmount();
+
+    // 10" + 7" sets sleeve to 10in and tags only the 7" disc
+    const tenPlus7 = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Cobalt", descriptions: ['10"', "EP"] },
+      { name: "Vinyl", qty: "1", text: "Crimson", descriptions: ['7"', "45 RPM"] },
+    ]);
+    const viewTenPlus7 = render(<Harness releaseId={9005} pressing={tenPlus7} />);
+    const stage10 = viewTenPlus7.container.querySelector(".sleeve-stage")!;
+    expect(stage10).toHaveAttribute("data-sleeve-size", "10in");
+    expect(stage10).toHaveAttribute("data-has-small-vinyl", "true");
+    expect(
+      viewTenPlus7.container.querySelector('[data-disc-idx="0"]')?.getAttribute("data-disc-size"),
+    ).toBeNull();
+    expect(
+      viewTenPlus7.container.querySelector('[data-disc-idx="1"]')?.getAttribute("data-disc-size"),
+    ).toBe("7in");
+    expect(
+      Array.from(viewTenPlus7.container.querySelectorAll("[data-swatch-idx]")).map((b) =>
+        b.textContent?.trim(),
+      ),
+    ).toEqual(['10" · Cobalt', '7" · Crimson']);
+    viewTenPlus7.unmount();
+
+    // 1LP + 10" + 7" shows stepped sizes
+    const triptych = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Amber", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Cobalt", descriptions: ['10"', "EP"] },
+      { name: "Vinyl", qty: "1", text: "Crimson", descriptions: ['7"', "45 RPM"] },
+    ]);
+    const viewTrip = render(<Harness releaseId={9002} pressing={triptych} />);
+    const tripAttr = (i: number) =>
+      viewTrip.container.querySelector(`[data-disc-idx="${i}"]`)?.getAttribute("data-disc-size");
+    expect([tripAttr(0), tripAttr(1), tripAttr(2)]).toEqual([null, "10in", "7in"]);
+    viewTrip.unmount();
+
+    // 2LP + 7" + CD keeps CD optical data-packed separate from vinyl data-disc-size
+    const withCd = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "Black", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Gold", descriptions: ['7"', "45 RPM"] },
+      { name: "CD", qty: "1", text: "", descriptions: [] },
+    ]);
+    const viewCd = render(<Harness releaseId={9006} pressing={withCd} />);
+    expect(viewCd.container.querySelector(".sleeve-stage")).toHaveAttribute(
+      "data-has-small-vinyl",
+      "true",
+    );
+    expect(viewCd.container.querySelector('[data-disc-idx="2"]')).toHaveAttribute(
+      "data-disc-size",
+      "7in",
+    );
+    expect(viewCd.container.querySelector('[data-disc-idx="3"]')).toHaveAttribute(
+      "data-packed",
+      "CD",
+    );
+    expect(
+      viewCd.container.querySelector('[data-disc-idx="3"]')?.getAttribute("data-disc-size"),
+    ).toBeNull();
+  });
 });
