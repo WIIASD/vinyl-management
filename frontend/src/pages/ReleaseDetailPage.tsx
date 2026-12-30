@@ -255,8 +255,7 @@ interface ReleaseDetailPageProps {
   onStudioTabConsumed?: () => void;
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
-  onOpenCollectionQueue?: (section?: StudioQueueSection) => void;
-  studioToggleSeq?: number;
+  onOpenMediaAiQueue?: (section?: StudioQueueSection) => void;
   onStudioOpenChange?: (open: boolean) => void;
 }
 
@@ -306,8 +305,7 @@ export function ReleaseDetailPage({
   onStudioTabConsumed,
   queueReleaseIds,
   onSelectQueueRelease,
-  onOpenCollectionQueue,
-  studioToggleSeq = 0,
+  onOpenMediaAiQueue,
   onStudioOpenChange,
 }: ReleaseDetailPageProps) {
   const isSandbox = Boolean(sandboxDetail && sandboxDetail.release_id === releaseId);
@@ -569,7 +567,6 @@ export function ReleaseDetailPage({
     initialStudioTab === "audio" ? "previews" : (initialStudioTab ?? "discs"),
   );
   const prevReleaseIdForStudioRef = useRef(releaseId);
-  const prevStudioToggleSeqRef = useRef(studioToggleSeq);
 
   // Franchise / series inline editor
   const [editingSeries, setEditingSeries] = useState(false);
@@ -591,17 +588,6 @@ export function ReleaseDetailPage({
       onStudioTabConsumed?.();
     }
   }, [initialStudioTab, isSandbox, onStudioTabConsumed]);
-
-  useEffect(() => {
-    if (prevStudioToggleSeqRef.current === studioToggleSeq) return;
-    prevStudioToggleSeqRef.current = studioToggleSeq;
-    if (!isSandbox) {
-      setStudioOpen((cur) => {
-        if (!cur) setStudioTab((tab) => tab || "discs");
-        return !cur;
-      });
-    }
-  }, [studioToggleSeq, isSandbox]);
 
   useEffect(() => {
     onStudioOpenChange?.(studioOpen && !isSandbox);
@@ -4824,11 +4810,11 @@ export function ReleaseDetailPage({
           }}
           queueReleaseIds={queueReleaseIds}
           onSelectQueueRelease={onSelectQueueRelease}
-          onOpenCollectionQueue={
-            onOpenCollectionQueue
+          onOpenMediaAiQueue={
+            onOpenMediaAiQueue
               ? (section) => {
                   setStudioOpen(false);
-                  onOpenCollectionQueue(section);
+                  onOpenMediaAiQueue(section);
                 }
               : undefined
           }

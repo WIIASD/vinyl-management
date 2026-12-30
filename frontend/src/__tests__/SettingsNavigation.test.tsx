@@ -175,8 +175,16 @@ afterEach(() => {
 });
 
 describe("SettingsPage navigation and sticky save bar", () => {
-  it("renders all 4 pure-config tabs and switches panels cleanly", async () => {
+  it("renders all 5 tabs and switches panels cleanly", async () => {
     stubAuxApis();
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
     render(
       <SettingsPage
         syncStatus={BASE_SYNC_STATUS}
@@ -190,8 +198,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
     expect(screen.getByRole("tab", { name: /general/i })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "General" })).toBeInTheDocument();
     expect(screen.getByLabelText("Archive Title")).toBeInTheDocument();
-    expect(screen.getByTestId("settings-media-defaults-section")).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /media & ai/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-media-defaults-section")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: /sync & pricing/i }));
     expect(screen.getByRole("tabpanel", { name: "Sync & Pricing" })).toBeInTheDocument();
@@ -200,6 +207,11 @@ describe("SettingsPage navigation and sticky save bar", () => {
     await userEvent.click(screen.getByRole("tab", { name: /wantlist & alerts/i }));
     expect(screen.getByRole("tabpanel", { name: "Wantlist & Alerts" })).toBeInTheDocument();
     expect(screen.getByText(/Wantlist Price Monitor/i)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /media & ai/i }));
+    expect(screen.getByRole("tabpanel", { name: "Media & AI" })).toBeInTheDocument();
+    expect(screen.getByTestId("settings-media-defaults-section")).toBeInTheDocument();
+    expect(screen.getByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
     expect(screen.getByRole("tabpanel", { name: "Integrations" })).toBeInTheDocument();
@@ -486,8 +498,16 @@ describe("SettingsPage navigation and sticky save bar", () => {
     expect(screen.getAllByRole("row")).toHaveLength(11);
   });
 
-  it("shows concise LLM note when unconfigured and full AI Photo Assist controls when configured", async () => {
+  it("shows concise LLM note when unconfigured and full AI Defaults + queue panel when configured in Media & AI", async () => {
     stubAuxApis();
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
     const { unmount } = render(
       <SettingsPage
         syncStatus={BASE_SYNC_STATUS}
@@ -495,12 +515,12 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
-        activeSubTab="general"
+        activeSubTab="media"
       />,
     );
     const panel = await screen.findByTestId("settings-media-defaults-section");
     expect(panel).toHaveTextContent(/LLM_API_KEY/i);
-    expect(screen.queryByRole("button", { name: /AI Scan Missing/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /AI Scan Missing Photos/i })).not.toBeInTheDocument();
     unmount();
 
     const aiStatusSpy = vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
@@ -538,7 +558,6 @@ describe("SettingsPage navigation and sticky save bar", () => {
       ai_last_error: null,
       ai_message: "",
     });
-    const onOpenStudioQueue = vi.fn();
 
     render(
       <SettingsPage
@@ -547,8 +566,8 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
-        onOpenStudioQueue={onOpenStudioQueue}
-        activeSubTab="general"
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
       />,
     );
 
@@ -561,10 +580,9 @@ describe("SettingsPage navigation and sticky save bar", () => {
 
     await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
     await waitFor(() => expect(aiStatusSpy).toHaveBeenCalledWith("google/gemini-2.5-flash-lite"));
-    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
-
-    await userEvent.click(screen.getByTestId("settings-open-studio-link"));
-    expect(onOpenStudioQueue).toHaveBeenCalledWith("attention");
-    expect(screen.queryByRole("button", { name: /AI Scan Missing/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("Media & AI");
+    expect(
+      await screen.findByRole("button", { name: /AI Scan Missing Photos \(4\)/i }),
+    ).toBeInTheDocument();
   });
 });

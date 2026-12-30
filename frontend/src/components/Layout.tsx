@@ -1,4 +1,4 @@
-import { ArrowUp, LogOut, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowUp, LogOut, RefreshCw } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { formatPct, formatRelativeTime } from "../lib/format";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
@@ -16,9 +16,6 @@ interface LayoutProps {
   collectionSummary?: string | null;
   collectionGainPct?: number | null;
   onQuickSync: () => void;
-  onOpenStudio?: () => void;
-  studioBadgeCount?: number;
-  studioActive?: boolean;
   scrollContainerRef?: RefObject<HTMLDivElement>;
   overlay?: ReactNode;
   overlayScrollRef?: RefObject<HTMLDivElement>;
@@ -51,9 +48,6 @@ export function Layout({
   collectionSummary = null,
   collectionGainPct = null,
   onQuickSync,
-  onOpenStudio,
-  studioBadgeCount = 0,
-  studioActive = false,
   scrollContainerRef,
   overlay = null,
   overlayScrollRef,
@@ -131,33 +125,6 @@ export function Layout({
                 <span className="rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
                   Read-only
                 </span>
-              )}
-              {onOpenStudio && (
-                <button
-                  type="button"
-                  data-testid="header-studio-btn-mobile"
-                  onClick={onOpenStudio}
-                  aria-label={
-                    studioBadgeCount > 0 ? `Open Studio (${studioBadgeCount})` : "Open Studio"
-                  }
-                  aria-pressed={studioActive}
-                  title="Studio"
-                  className={`relative inline-flex items-center justify-center rounded-[2px] p-1 transition-colors duration-300 ${
-                    studioActive
-                      ? "bg-[#d6a054]/20 text-[#d6a054]"
-                      : `${mutedChromeText} hover:text-[#e6c38d]`
-                  }`}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {studioBadgeCount > 0 && (
-                    <span
-                      data-testid="header-studio-badge-mobile"
-                      className="ml-0.5 rounded-[2px] bg-[#d6a054] px-1 py-px font-mono text-[8.5px] font-semibold leading-none text-[#161310] tabular-nums"
-                    >
-                      {studioBadgeCount}
-                    </span>
-                  )}
-                </button>
               )}
               <RoomLightControl toneClassName={mutedChromeText} />
               <button
@@ -265,31 +232,6 @@ export function Layout({
                 <span className="inline-flex rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
                   Read-only
                 </span>
-              )}
-              {onOpenStudio && (
-                <button
-                  type="button"
-                  data-testid="header-studio-btn"
-                  onClick={onOpenStudio}
-                  aria-pressed={studioActive}
-                  title="Open Studio"
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[2px] border px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.07em] transition-colors duration-300 ${
-                    studioActive
-                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#e6c38d]"
-                      : `border-[rgba(242,236,225,0.14)] hover:border-[#d6a054]/55 hover:text-[#e6c38d] ${mutedChromeText}`
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3 text-[#d6a054]" />
-                  <span>Studio</span>
-                  {studioBadgeCount > 0 && (
-                    <span
-                      data-testid="header-studio-badge"
-                      className="rounded-[2px] bg-[#d6a054] px-1 py-px font-mono text-[9px] font-semibold leading-none text-[#161310] tabular-nums"
-                    >
-                      {studioBadgeCount}
-                    </span>
-                  )}
-                </button>
               )}
               <RoomLightControl toneClassName={mutedChromeText} />
               <button

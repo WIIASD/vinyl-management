@@ -12,10 +12,6 @@ import {
   writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
 import type { PressingStudioTab, StudioQueueSection } from "./components/PressingStudioDrawer";
-import {
-  StudioQueueModal,
-  type StudioQueueSummaryCounts,
-} from "./components/StudioQueueModal";
 import { api, ApiError, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
@@ -117,7 +113,7 @@ function parseHashRoute(): {
   settingsSubTab: SettingsSubTab | null;
   releaseId: number | null;
   studioTab: PressingStudioTab | null;
-  openStudioQueueSection: StudioQueueSection | null;
+  mediaQueueSection: StudioQueueSection | null;
 } {
   const rawHash = window.location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = rawHash.split("?");
@@ -135,7 +131,7 @@ function parseHashRoute(): {
         settingsSubTab: null,
         releaseId: parsed,
         studioTab: parseStudioTabParam(queryPart),
-        openStudioQueueSection: null,
+        mediaQueueSection: null,
       };
     }
   }
@@ -147,7 +143,7 @@ function parseHashRoute(): {
       settingsSubTab: null,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection: null,
+      mediaQueueSection: null,
     };
   }
   if (head === "stats" || head === "portfolio") {
@@ -159,7 +155,7 @@ function parseHashRoute(): {
         settingsSubTab: null,
         releaseId: null,
         studioTab: null,
-        openStudioQueueSection: null,
+        mediaQueueSection: null,
       };
     }
     if (sub === "year" || sub === "year-in-review" || sub === "year-in-vinyl") {
@@ -170,7 +166,7 @@ function parseHashRoute(): {
         settingsSubTab: null,
         releaseId: null,
         studioTab: null,
-        openStudioQueueSection: null,
+        mediaQueueSection: null,
       };
     }
     return {
@@ -180,7 +176,7 @@ function parseHashRoute(): {
       settingsSubTab: null,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection: null,
+      mediaQueueSection: null,
     };
   }
   if (head === "wantlist") {
@@ -191,12 +187,12 @@ function parseHashRoute(): {
       settingsSubTab: null,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection: null,
+      mediaQueueSection: null,
     };
   }
   if (head === "settings") {
     let settingsSubTab: SettingsSubTab | null = null;
-    let openStudioQueueSection: StudioQueueSection | null = null;
+    let mediaQueueSection: StudioQueueSection | null = null;
     if (sub === "general") {
       settingsSubTab = "general";
     } else if (sub === "sync" || sub === "pricing" || sub === "valuation") {
@@ -209,11 +205,11 @@ function parseHashRoute(): {
     ) {
       settingsSubTab = "alerts";
     } else if (sub === "previews" || sub === "audio") {
-      settingsSubTab = "general";
-      openStudioQueueSection = "previews";
+      settingsSubTab = "media";
+      mediaQueueSection = "previews";
     } else if (sub === "media") {
-      settingsSubTab = "general";
-      openStudioQueueSection = "attention";
+      settingsSubTab = "media";
+      mediaQueueSection = "attention";
     } else if (sub === "integrations" || sub === "setup" || sub === "ai") {
       settingsSubTab = "integrations";
     }
@@ -224,7 +220,7 @@ function parseHashRoute(): {
       settingsSubTab,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection,
+      mediaQueueSection,
     };
   }
   if (head === "preorders") {
@@ -235,7 +231,7 @@ function parseHashRoute(): {
       settingsSubTab: null,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection: null,
+      mediaQueueSection: null,
     };
   }
   if (head === "inbox") {
@@ -246,7 +242,7 @@ function parseHashRoute(): {
       settingsSubTab: null,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection: null,
+      mediaQueueSection: null,
     };
   }
   if (head === "purchases") {
@@ -258,7 +254,7 @@ function parseHashRoute(): {
         settingsSubTab: null,
         releaseId: null,
         studioTab: null,
-        openStudioQueueSection: null,
+        mediaQueueSection: null,
       };
     }
     if (sub === "triage" || sub === "inbox" || sub === "dates") {
@@ -269,7 +265,7 @@ function parseHashRoute(): {
         settingsSubTab: null,
         releaseId: null,
         studioTab: null,
-        openStudioQueueSection: null,
+        mediaQueueSection: null,
       };
     }
     return {
@@ -279,7 +275,7 @@ function parseHashRoute(): {
       settingsSubTab: null,
       releaseId: null,
       studioTab: null,
-      openStudioQueueSection: null,
+      mediaQueueSection: null,
     };
   }
   return {
@@ -289,7 +285,7 @@ function parseHashRoute(): {
     settingsSubTab: null,
     releaseId: null,
     studioTab: null,
-    openStudioQueueSection: null,
+    mediaQueueSection: null,
   };
 }
 
@@ -303,19 +299,10 @@ export function App() {
   const [initialStudioTab, setInitialStudioTab] = useState<PressingStudioTab | null>(
     initialRoute.studioTab,
   );
-  const [studioQueueOpen, setStudioQueueOpen] = useState<boolean>(
-    Boolean(initialRoute.openStudioQueueSection),
-  );
-  const [studioQueueSection, setStudioQueueSection] = useState<StudioQueueSection>(
-    initialRoute.openStudioQueueSection ?? "attention",
+  const [mediaQueueSection, setMediaQueueSection] = useState<StudioQueueSection>(
+    initialRoute.mediaQueueSection ?? "attention",
   );
   const [studioQueueIds, setStudioQueueIds] = useState<number[]>([]);
-  const [studioToggleSeq, setStudioToggleSeq] = useState(0);
-  const [studioDrawerOpen, setStudioDrawerOpen] = useState(false);
-  const [cachedStudioCounts, setCachedStudioCounts] = useState<{
-    missingArtCount: number;
-    pendingPreviewCount: number;
-  }>({ missingArtCount: 0, pendingPreviewCount: 0 });
   const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
     initialRoute.purchasesSubTab,
   );
@@ -664,9 +651,8 @@ export function App() {
       }
       if (next.tab === "settings") {
         setSettingsSubTab(next.settingsSubTab);
-        if (next.openStudioQueueSection) {
-          setStudioQueueSection(next.openStudioQueueSection);
-          setStudioQueueOpen(true);
+        if (next.mediaQueueSection) {
+          setMediaQueueSection(next.mediaQueueSection);
         }
       }
       setActiveTab(next.tab);
@@ -1329,29 +1315,19 @@ export function App() {
   }, [handleTriggerSync]);
 
   const handleConsumeStudioTab = useCallback(() => setInitialStudioTab(null), []);
-  const handleOpenStudioQueue = useCallback((section: StudioQueueSection = "attention") => {
-    setStudioQueueSection(section);
-    setStudioQueueOpen(true);
-  }, []);
-  const handleHeaderStudioClick = useCallback(() => {
-    const viewingRelease =
-      selectedReleaseIdRef.current !== null &&
-      selectedReleaseIdRef.current >= 0 &&
-      overlayStateRef.current !== "closed" &&
-      overlayStateRef.current !== "closing";
-    if (viewingRelease) {
-      setStudioToggleSeq((seq) => seq + 1);
-      return;
-    }
-    setStudioQueueSection("attention");
-    setStudioQueueOpen(true);
-  }, []);
+  const handleOpenMediaAiQueue = useCallback(
+    (section: StudioQueueSection = "attention") => {
+      setMediaQueueSection(section);
+      navigateSettingsSubTab("media");
+    },
+    [navigateSettingsSubTab],
+  );
   const handleOpenRecordStudio = useCallback(
     (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => {
-      setStudioQueueOpen(false);
       setStudioQueueIds(queueIds);
       setInitialStudioTab(tab);
-      openRelease(releaseId, undefined, tab);
+      setSettingsSubTab("media");
+      openRelease(releaseId, "settings", tab);
     },
     [openRelease],
   );
@@ -1362,16 +1338,6 @@ export function App() {
     },
     [openRelease, returnTab],
   );
-  const handleStudioStatusSummary = useCallback((summary: StudioQueueSummaryCounts) => {
-    setCachedStudioCounts({
-      missingArtCount: summary.missingArtCount,
-      pendingPreviewCount: summary.pendingPreviewCount,
-    });
-  }, []);
-  const handleOpenStudioDefaults = useCallback(() => {
-    setStudioQueueOpen(false);
-    navigateSettingsSubTab("general");
-  }, [navigateSettingsSubTab]);
   const handleOpenSettings = useCallback(() => navigate("settings"), [navigate]);
   const handleSelectCollectionRelease = useCallback(
     (id: number) => openRelease(id, "collection"),
@@ -1420,22 +1386,6 @@ export function App() {
       if (nonVinylChanged) void loadAll();
     },
     [syncStatus?.settings.show_non_vinyl, loadAll],
-  );
-
-  const flaggedCoverCount = useMemo(
-    () => items.filter((item) => item.cover_audit?.status === "flagged").length,
-    [items],
-  );
-  const studioBadgeCount =
-    flaggedCoverCount +
-    cachedStudioCounts.missingArtCount +
-    cachedStudioCounts.pendingPreviewCount;
-
-  const isViewingNonSandboxRelease = Boolean(
-    selectedReleaseId !== null &&
-      selectedReleaseId >= 0 &&
-      overlayState !== "closed" &&
-      overlayState !== "closing",
   );
 
   const collectionSummary = useMemo(() => {
@@ -1560,9 +1510,7 @@ export function App() {
         onStudioTabConsumed={handleConsumeStudioTab}
         queueReleaseIds={studioQueueIds}
         onSelectQueueRelease={handleSelectQueueRelease}
-        onOpenCollectionQueue={handleOpenStudioQueue}
-        studioToggleSeq={studioToggleSeq}
-        onStudioOpenChange={setStudioDrawerOpen}
+        onOpenMediaAiQueue={handleOpenMediaAiQueue}
       />
     ) : null;
 
@@ -1636,9 +1584,6 @@ export function App() {
             : null
       }
       onQuickSync={handleQuickSync}
-      onOpenStudio={handleHeaderStudioClick}
-      studioBadgeCount={studioBadgeCount}
-      studioActive={studioQueueOpen || (isViewingNonSandboxRelease && studioDrawerOpen)}
       scrollContainerRef={scrollContainerRef}
       overlay={releaseOverlay}
       overlayScrollRef={overlayScrollRef}
@@ -1746,12 +1691,15 @@ export function App() {
             <SettingsPage
               syncStatus={syncStatus}
               runs={syncRuns}
+              items={items}
               onTriggerSync={handleTriggerSync}
               onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
               onSettingsSaved={handleSettingsSaved}
               activeSubTab={settingsSubTab}
               onSelectSubTab={navigateSettingsSubTab}
-              onOpenStudioQueue={handleOpenStudioQueue}
+              initialMediaQueueSection={mediaQueueSection}
+              onOpenRecordStudio={handleOpenRecordStudio}
+              onChanged={loadAll}
               sandboxEnabled={sandboxState.enabled}
               sandboxCount={sandboxReleases.length}
               onToggleSandbox={handleToggleSandbox}
@@ -1792,18 +1740,6 @@ export function App() {
       onDockedChange={handlePuckDockedChange}
     />
     <NewVersionBanner indexUrl="/" />
-    <StudioQueueModal
-      open={studioQueueOpen}
-      initialSection={studioQueueSection}
-      items={items}
-      discogsConfigured={syncStatus?.discogs_configured ?? false}
-      defaultAiModel={syncStatus?.settings.media_art_ai_model ?? null}
-      onClose={() => setStudioQueueOpen(false)}
-      onOpenRecordStudio={handleOpenRecordStudio}
-      onOpenDefaults={handleOpenStudioDefaults}
-      onChanged={loadAll}
-      onStatusSummary={handleStudioStatusSummary}
-    />
     {restockToasts.length > 0 && (
       <div
         role="region"

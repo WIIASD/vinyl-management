@@ -68,7 +68,7 @@ export interface PressingStudioDrawerProps {
   onPreviewsChanged?: () => void;
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
-  onOpenCollectionQueue?: (section?: StudioQueueSection) => void;
+  onOpenMediaAiQueue?: (section?: StudioQueueSection) => void;
   onToast: (msg: string) => void;
   onError: (msg: string | null) => void;
 }
@@ -115,7 +115,7 @@ export function PressingStudioDrawer({
   onPreviewsChanged,
   queueReleaseIds,
   onSelectQueueRelease,
-  onOpenCollectionQueue,
+  onOpenMediaAiQueue,
   onToast,
   onError,
 }: PressingStudioDrawerProps) {
@@ -233,7 +233,7 @@ export function PressingStudioDrawer({
             </button>
           </div>
 
-          {(showQueueStepper || onOpenCollectionQueue) && (
+          {(showQueueStepper || onOpenMediaAiQueue) && (
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-ink/[0.08] pt-2">
               {showQueueStepper && queueReleaseIds && onSelectQueueRelease ? (
                 <div
@@ -268,12 +268,12 @@ export function PressingStudioDrawer({
                 <span />
               )}
 
-              {onOpenCollectionQueue && (
+              {onOpenMediaAiQueue && (
                 <button
                   type="button"
                   data-testid="studio-open-queue-btn"
                   onClick={() =>
-                    onOpenCollectionQueue(
+                    onOpenMediaAiQueue(
                       activeTab === "sleeve"
                         ? "covers"
                         : activeTab === "discs"
@@ -284,7 +284,7 @@ export function PressingStudioDrawer({
                   className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d]"
                 >
                   <LayoutList className="h-3 w-3" />
-                  Collection Queue →
+                  Media &amp; AI Queue →
                 </button>
               )}
             </div>

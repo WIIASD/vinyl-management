@@ -301,7 +301,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     });
     const onChanged = vi.fn();
     const onSelectQueueRelease = vi.fn();
-    const onOpenCollectionQueue = vi.fn();
+    const onOpenMediaAiQueue = vi.fn();
     const user = userEvent.setup();
 
     render(
@@ -318,7 +318,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
         onChanged={onChanged}
         queueReleaseIds={[900, 901, 902]}
         onSelectQueueRelease={onSelectQueueRelease}
-        onOpenCollectionQueue={onOpenCollectionQueue}
+        onOpenMediaAiQueue={onOpenMediaAiQueue}
       />,
     );
 
@@ -332,7 +332,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const callout = await screen.findByTestId("manage-studio-callout");
     await user.click(within(callout).getByRole("button", { name: /Open Pressing Studio/i }));
 
-    // Drawer opens on Discs & Labels with queue stepper + Collection Queue button
+    // Drawer opens on Discs & Labels with queue stepper + Media & AI Queue button
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     const stepper = within(drawer).getByTestId("studio-queue-stepper");
     expect(stepper).toHaveTextContent("2 / 3");
@@ -340,9 +340,9 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(onSelectQueueRelease).toHaveBeenCalledWith(902, "discs");
 
     await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
-    expect(onOpenCollectionQueue).toHaveBeenCalledWith("photos");
+    expect(onOpenMediaAiQueue).toHaveBeenCalledWith("photos");
 
-    // Reopen drawer after Collection Queue closed it
+    // Reopen drawer after navigating away closed it
     await user.click(studioBtn);
     const reopened = await screen.findByTestId("pressing-studio-drawer");
 
@@ -534,7 +534,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
   });
 
-  it("renders pure-config Media & AI Defaults in Settings -> General with link to Studio", async () => {
+  it("renders compact Defaults and inline MediaAiQueuePanel in Settings -> Media & AI", async () => {
     vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
       enabled: false,
       bundle_synced: false,
@@ -545,6 +545,37 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     });
     vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      total_releases: 1,
+      matched_releases: 0,
+      partial_releases: 1,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      total_tracks: 2,
+      matched_tracks: 1,
+      progress: {
+        running: false,
+        processed: 0,
+        total: 0,
+        matched_releases: 0,
+        partial_releases: 0,
+        unmatched_releases: 0,
+        current_title: null,
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      unmatched: [],
+      releases: [],
+    });
     vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
       bot_configured: false,
       chat_configured: false,
@@ -559,28 +590,26 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       last_error: null,
     });
 
-    const onOpenStudioQueue = vi.fn();
-    const user = userEvent.setup();
     render(
       <SettingsPage
         syncStatus={BASE_SYNC_STATUS}
         runs={[]}
+        items={[BASE_DETAIL]}
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
-        onOpenStudioQueue={onOpenStudioQueue}
-        activeSubTab="general"
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
       />,
     );
 
     const defaults = await screen.findByTestId("settings-media-defaults-section");
-    expect(within(defaults).getByText("Media & AI Defaults")).toBeInTheDocument();
+    expect(within(defaults).getByText("Defaults")).toBeInTheDocument();
     expect(await within(defaults).findByLabelText("Default Vision AI model")).toBeInTheDocument();
+    const panel = await screen.findByTestId("media-ai-queue-panel");
     expect(
-      within(defaults).queryByRole("button", { name: /AI Scan Missing/i }),
-    ).not.toBeInTheDocument();
-
-    await user.click(within(defaults).getByTestId("settings-open-studio-link"));
-    expect(onOpenStudioQueue).toHaveBeenCalledWith("attention");
+      await within(panel).findByRole("button", { name: /AI Scan Missing Photos \(1\)/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("release-preview-editor")).not.toBeInTheDocument();
   });
 });

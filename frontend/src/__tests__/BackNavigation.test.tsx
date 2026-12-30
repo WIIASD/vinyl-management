@@ -345,7 +345,7 @@ describe("accurate back navigation", () => {
     render(<App />);
 
     expect(await screen.findByRole("tab", { name: /general/i })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /media & ai/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /media & ai/i })).toBeInTheDocument();
     triggerHashRelease(SYNTHETIC_RELEASE.release_id);
 
     const backBtn = await screen.findByRole("button", { name: "Back to Settings" });
@@ -353,25 +353,24 @@ describe("accurate back navigation", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/settings"));
   });
 
-  it("aliases #/settings/previews to Settings General + opens StudioQueueModal on Previews", async () => {
+  it("maps #/settings/previews to Settings → Media & AI with Previews filter and restores #/settings/media on back", async () => {
     mockAppApis();
     window.history.replaceState({}, "", "/#/settings/previews");
     const user = userEvent.setup();
     render(<App />);
 
-    const generalTab = await screen.findByRole("tab", { name: /general/i });
-    expect(generalTab).toHaveAttribute("aria-selected", "true");
-    const modal = await screen.findByTestId("studio-queue-modal");
-    expect(within(modal).getByRole("button", { name: /^Previews/i })).toHaveAttribute(
+    const mediaTab = await screen.findByRole("tab", { name: /media & ai/i });
+    expect(mediaTab).toHaveAttribute("aria-selected", "true");
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    expect(within(panel).getByRole("button", { name: /^Previews/i })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await user.click(within(modal).getByRole("button", { name: "Close Studio Queue" }));
     triggerHashRelease(SYNTHETIC_RELEASE.release_id);
 
     const backBtn = await screen.findByRole("button", { name: "Back to Settings" });
     await user.click(backBtn);
-    await waitFor(() => expect(window.location.hash).toBe("#/settings"));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/media"));
   });
 
   it("remembers Wantlist when opening #/release/:id via hash and restores #/wantlist", async () => {

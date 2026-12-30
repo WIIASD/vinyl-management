@@ -2,6 +2,7 @@ import {
   Bell,
   Check,
   Download,
+  Image as ImageIcon,
   RefreshCw,
   Save,
   Send,
@@ -9,8 +10,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
-import type { StudioQueueSection } from "../components/PressingStudioDrawer";
+import type { PressingStudioTab, StudioQueueSection } from "../components/PressingStudioDrawer";
 import { api } from "../lib/api";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
@@ -19,6 +21,7 @@ import type {
   JobType,
   MediaArtStatusResponse,
   PriceRefreshMode,
+  ReleaseSummary,
   SettingsSubTab,
   SyncRunRecord,
   SyncStatus,
@@ -30,12 +33,15 @@ import type {
 interface SettingsPageProps {
   syncStatus: SyncStatus | null;
   runs: SyncRunRecord[];
+  items?: ReleaseSummary[];
   onTriggerSync: (jobType: JobType) => void;
   onRefreshWantlistBaseline: () => void;
   onSettingsSaved: (next: AppSettings) => void;
   activeSubTab?: SettingsSubTab | null;
   onSelectSubTab?: (subTab: SettingsSubTab) => void;
-  onOpenStudioQueue?: (section?: StudioQueueSection) => void;
+  initialMediaQueueSection?: StudioQueueSection;
+  onOpenRecordStudio?: (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => void;
+  onChanged?: () => void;
   sandboxEnabled?: boolean;
   sandboxCount?: number;
   onToggleSandbox?: (enabled: boolean) => void;
@@ -75,12 +81,15 @@ function fxRatesEqual(a: Record<string, number>, b: Record<string, number>): boo
 export function SettingsPage({
   syncStatus,
   runs,
+  items = [],
   onTriggerSync,
   onRefreshWantlistBaseline,
   onSettingsSaved,
   activeSubTab,
   onSelectSubTab,
-  onOpenStudioQueue,
+  initialMediaQueueSection = "attention",
+  onOpenRecordStudio,
+  onChanged,
   sandboxEnabled = false,
   sandboxCount = 0,
   onToggleSandbox,
@@ -231,11 +240,12 @@ export function SettingsPage({
 
   const dirtyByTab = useMemo(() => {
     if (!form || !savedForm) {
-      return { general: false, sync: false, alerts: false };
+      return { general: false, sync: false, alerts: false, media: false };
     }
     const general =
       (form.archive_title ?? "") !== (savedForm.archive_title ?? "") ||
-      Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl) ||
+      Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl);
+    const media =
       (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true) ||
       (form.media_art_ai_fallback ?? false) !== (savedForm.media_art_ai_fallback ?? false) ||
       (form.media_art_ai_model ?? "google/gemini-3.5-flash-lite") !==
@@ -264,7 +274,7 @@ export function SettingsPage({
       (form.telegram_thread_id ?? null) !== (savedForm.telegram_thread_id ?? null) ||
       Boolean(form.discord_enabled) !== Boolean(savedForm.discord_enabled) ||
       (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim();
-    return { general, sync, alerts };
+    return { general, sync, alerts, media };
   }, [form, savedForm]);
 
   const dirtyGroups = useMemo(() => {
@@ -272,6 +282,7 @@ export function SettingsPage({
     if (dirtyByTab.general) groups.push("General");
     if (dirtyByTab.sync) groups.push("Sync & Pricing");
     if (dirtyByTab.alerts) groups.push("Wantlist & Alerts");
+    if (dirtyByTab.media) groups.push("Media & AI");
     return groups;
   }, [dirtyByTab]);
 
@@ -525,6 +536,24 @@ export function SettingsPage({
           </button>
 
           <button
+            ref={setSubTabItemRef("media")}
+            type="button"
+            role="tab"
+            aria-selected={currentSubTab === "media"}
+            onClick={() => selectSubTab("media")}
+            className={tabButtonClass("media")}
+          >
+            <ImageIcon className="hidden h-3.5 w-3.5 text-accent sm:block" />
+            <span>Media &amp; AI</span>
+            {dirtyByTab.media && (
+              <span
+                aria-label="Unsaved changes"
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+              />
+            )}
+          </button>
+
+          <button
             ref={setSubTabItemRef("integrations")}
             type="button"
             role="tab"
@@ -607,116 +636,6 @@ export function SettingsPage({
                       always counts vinyl pressings only.
                     </p>
                   </div>
-                </div>
-              </section>
-
-              <section
-                data-testid="settings-media-defaults-section"
-                className="border-b border-ink/[0.12] py-5 sm:py-7"
-              >
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-5">
-                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                    Media &amp; AI Defaults
-                  </h2>
-                  {mediaArtStatus?.llm_configured ? (
-                    <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
-                      AI Ready
-                    </span>
-                  ) : (
-                    <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-muted">
-                      Keyless Mode
-                    </span>
-                  )}
-                </div>
-
-                <div className="max-w-xl space-y-5">
-                  <div>
-                    <label className="flex items-center gap-2.5 text-xs text-ink/90">
-                      <input
-                        type="checkbox"
-                        checked={form.media_art_enabled ?? true}
-                        onChange={(e) =>
-                          setForm({ ...form, media_art_enabled: e.target.checked })
-                        }
-                        className="accent-[#d6a054]"
-                      />
-                      Use label, disc, tape-shell &amp; back-cover photos from Discogs
-                    </label>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                      Applies detected label, disc, tape-shell, and barcode back-cover photos on
-                      the detail stage and static showcase. Off reverts to drawn art everywhere.
-                    </p>
-                  </div>
-
-                  {mediaArtStatus?.llm_configured ? (
-                    <>
-                      <div>
-                        <label
-                          htmlFor="settings-media-art-ai-model"
-                          className="block font-mono text-[10px] uppercase tracking-[0.06em] text-dim"
-                        >
-                          Default Vision AI model
-                        </label>
-                        <select
-                          id="settings-media-art-ai-model"
-                          aria-label="Default Vision AI model"
-                          value={selectedMediaArtModel}
-                          onChange={(e) =>
-                            setForm({ ...form, media_art_ai_model: e.target.value })
-                          }
-                          className="mt-1.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
-                        >
-                          {mediaArtStatus.available_models.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label} — {opt.hint}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="flex items-center gap-2.5 text-xs text-ink/90">
-                          <input
-                            type="checkbox"
-                            checked={form.media_art_ai_fallback ?? false}
-                            onChange={(e) =>
-                              setForm({ ...form, media_art_ai_fallback: e.target.checked })
-                            }
-                            className="accent-[#d6a054]"
-                          />
-                          Auto-run AI fallback when keyless scan is incomplete
-                        </label>
-                        <p className="mt-1 text-[11px] leading-relaxed text-muted">
-                          Off by default. When enabled, new or updated galleries that come back
-                          incomplete retry with{" "}
-                          <span className="text-ink/90">
-                            {mediaArtStatus.available_models.find(
-                              (m) => m.id === selectedMediaArtModel,
-                            )?.label ?? selectedMediaArtModel}
-                          </span>
-                          .
-                        </p>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-[11px] leading-relaxed text-muted">
-                      Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
-                      to unlock optional vision-assisted disc, label, and back-cover detection.
-                    </p>
-                  )}
-
-                  <p className="border-t border-ink/[0.08] pt-3 text-xs text-muted">
-                    Run batch scans or triage covers, AI photos, and track previews in{" "}
-                    <button
-                      type="button"
-                      data-testid="settings-open-studio-link"
-                      onClick={() => onOpenStudioQueue?.("attention")}
-                      className="inline-flex items-center gap-1 font-medium text-accent transition hover:text-[#e6c38d] hover:underline"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      Studio →
-                    </button>
-                  </p>
                 </div>
               </section>
             </form>
@@ -1607,6 +1526,123 @@ export function SettingsPage({
           ) : (
             <p className="py-6 text-center text-xs text-dim">Loading alert settings...</p>
           )}
+        </div>
+      )}
+
+      {/* Media & AI Tab */}
+      {currentSubTab === "media" && (
+        <div role="tabpanel" aria-label="Media & AI" className="space-y-5 sm:space-y-7">
+          {form && (
+            <form onSubmit={handleSave}>
+              <section
+                data-testid="settings-media-defaults-section"
+                className="border-b border-ink/[0.12] pb-5 sm:pb-6"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                    Defaults
+                  </h2>
+                  {mediaArtStatus?.llm_configured ? (
+                    <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
+                      AI Ready
+                    </span>
+                  ) : (
+                    <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-muted">
+                      Keyless Mode
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
+                  <div className="space-y-3">
+                    <div>
+                      <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                        <input
+                          type="checkbox"
+                          checked={form.media_art_enabled ?? true}
+                          onChange={(e) =>
+                            setForm({ ...form, media_art_enabled: e.target.checked })
+                          }
+                          className="accent-[#d6a054]"
+                        />
+                        Use label, disc, tape-shell &amp; back-cover photos from Discogs
+                      </label>
+                      <p className="mt-1 pl-6 text-[11px] leading-relaxed text-muted">
+                        Off reverts to drawn art on the detail stage and static showcase.
+                      </p>
+                    </div>
+
+                    {mediaArtStatus?.llm_configured && (
+                      <div>
+                        <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                          <input
+                            type="checkbox"
+                            checked={form.media_art_ai_fallback ?? false}
+                            onChange={(e) =>
+                              setForm({ ...form, media_art_ai_fallback: e.target.checked })
+                            }
+                            className="accent-[#d6a054]"
+                          />
+                          Auto-run AI fallback when keyless scan is incomplete
+                        </label>
+                        <p className="mt-1 pl-6 text-[11px] leading-relaxed text-muted">
+                          Retries incomplete galleries with{" "}
+                          <span className="text-ink/90">
+                            {mediaArtStatus.available_models.find(
+                              (m) => m.id === selectedMediaArtModel,
+                            )?.label ?? selectedMediaArtModel}
+                          </span>
+                          .
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    {mediaArtStatus?.llm_configured ? (
+                      <div>
+                        <label
+                          htmlFor="settings-media-art-ai-model"
+                          className="block font-mono text-[10px] uppercase tracking-[0.06em] text-dim"
+                        >
+                          Default Vision AI model
+                        </label>
+                        <select
+                          id="settings-media-art-ai-model"
+                          aria-label="Default Vision AI model"
+                          value={selectedMediaArtModel}
+                          onChange={(e) =>
+                            setForm({ ...form, media_art_ai_model: e.target.value })
+                          }
+                          className="mt-1.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
+                        >
+                          {mediaArtStatus.available_models.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label} — {opt.hint}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] leading-relaxed text-muted">
+                        Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
+                        to unlock optional vision-assisted disc, label, and back-cover detection.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
+            </form>
+          )}
+
+          <MediaAiQueuePanel
+            initialSection={initialMediaQueueSection}
+            items={items}
+            discogsConfigured={Boolean(syncStatus?.discogs_configured)}
+            defaultAiModel={form?.media_art_ai_model ?? null}
+            onOpenRecordStudio={onOpenRecordStudio}
+            onChanged={onChanged}
+          />
         </div>
       )}
 

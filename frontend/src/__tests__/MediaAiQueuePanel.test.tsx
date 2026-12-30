@@ -367,6 +367,28 @@ function mockAppApis() {
   });
   vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
   vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+  vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+    enabled: false,
+    bundle_synced: false,
+    record_count: 0,
+    cover_count: 0,
+    last_exported_at: null,
+    last_error: null,
+  });
+  vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
+  vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+    bot_configured: false,
+    chat_configured: false,
+    ready: false,
+    enabled: false,
+    chat_id_source: "none",
+    chat_id_masked: null,
+    thread_id_source: "none",
+    effective_thread_id: null,
+    last_sent_at: null,
+    last_status: null,
+    last_error: null,
+  });
   vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_MEDIA_STATUS);
   vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue(AI_REVIEW);
   vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
@@ -435,7 +457,7 @@ function mockAppApis() {
   });
 }
 
-describe("StudioQueueModal & Global Header Studio Entry", () => {
+describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState({}, "", "/#/");
@@ -447,7 +469,7 @@ describe("StudioQueueModal & Global Header Studio Entry", () => {
     window.history.replaceState({}, "", "/#/");
   });
 
-  it("opens from header Studio button, filters queues, launches bulk scans, and handles nested Escape", async () => {
+  it("keeps top nav clean (no header Studio button) and runs inline bulk scans and triage in Settings → Media & AI", async () => {
     mockAppApis();
     const aiScanSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
       ...READY_MEDIA_STATUS,
@@ -480,45 +502,53 @@ describe("StudioQueueModal & Global Header Studio Entry", () => {
 
     render(<App />);
 
-    // Badge shows flagged cover count initially without blocking load
-    const headerBtn = await screen.findByTestId("header-studio-btn");
-    expect(await screen.findByTestId("header-studio-badge")).toHaveTextContent("1");
+    // Predictable 5-item header nav — no extra Studio button
+    const nav = await screen.findByRole("navigation", { name: "Primary" });
+    expect(within(nav).getAllByRole("button")).toHaveLength(5);
+    expect(screen.queryByTestId("header-studio-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("header-studio-btn-mobile")).not.toBeInTheDocument();
 
-    await user.click(headerBtn);
-    const modal = await screen.findByTestId("studio-queue-modal");
-    expect(within(modal).getByTestId("studio-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
+    await user.click(within(nav).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: /media & ai/i }));
+
+    // Compact Defaults section + inline queue panel (no modal shell, no embedded per-record editors)
+    expect(await screen.findByTestId("settings-media-defaults-section")).toBeInTheDocument();
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    expect(within(panel).getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
+    expect(screen.queryByTestId("release-preview-editor")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("studio-queue-modal")).not.toBeInTheDocument();
 
     // Default Needs Attention shows union (1001 flagged cover, 1002 partial+back-cover-only, 1003 unmatched+empty)
-    expect(await within(modal).findByTestId("studio-queue-row-1001")).toBeInTheDocument();
-    expect(within(modal).getByTestId("studio-queue-row-1002")).toBeInTheDocument();
-    expect(within(modal).getByTestId("studio-queue-row-1003")).toBeInTheDocument();
+    expect(await within(panel).findByTestId("media-queue-row-1001")).toBeInTheDocument();
+    expect(within(panel).getByTestId("media-queue-row-1002")).toBeInTheDocument();
+    expect(within(panel).getByTestId("media-queue-row-1003")).toBeInTheDocument();
 
     // Bulk scans work
-    await user.click(within(modal).getByRole("button", { name: /AI Scan Missing \(2\)/i }));
+    await user.click(within(panel).getByRole("button", { name: /AI Scan Missing Photos \(2\)/i }));
     await waitFor(() =>
       expect(aiScanSpy).toHaveBeenCalledWith({
         scope: "missing",
         model: "google/gemini-3.5-flash-lite",
       }),
     );
-    await user.click(await within(modal).findByRole("button", { name: "Cancel" }));
+    await user.click(await within(panel).findByRole("button", { name: "Cancel" }));
     expect(cancelAiSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(within(modal).getByRole("button", { name: /Scan Missing Previews \(2\)/i }));
+    await user.click(within(panel).getByRole("button", { name: /Scan Missing Previews \(2\)/i }));
     await waitFor(() => expect(previewBackfillSpy).toHaveBeenCalledWith(false));
 
-    // Bulk Cover Audit opens above StudioQueueModal and Escape closes Cover Audit only
-    await user.click(within(modal).getByRole("button", { name: "Bulk Cover Audit" }));
+    // Bulk Cover Audit opens as modal above Settings and Escape closes it cleanly
+    await user.click(within(panel).getByRole("button", { name: "Bulk Cover Audit" }));
     expect(await screen.findByRole("dialog", { name: "Cover Art Studio" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Cover Art Studio" })).not.toBeInTheDocument(),
     );
-    expect(screen.getByTestId("studio-queue-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
-    // AI Photos tab: thumbnails, lightbox nested Escape, Use Drawn, Discogs link
-    await user.click(within(modal).getByRole("button", { name: /^AI Photos/i }));
-    const row1001 = await within(modal).findByTestId("ai-review-item-1001");
+    // AI Photos filter: thumbnails, lightbox Escape, Use Drawn, Discogs link
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    const row1001 = await within(panel).findByTestId("ai-review-item-1001");
     expect(within(row1001).getByRole("link", { name: "Discogs" })).toHaveAttribute(
       "href",
       "https://www.discogs.com/release/1001",
@@ -529,40 +559,35 @@ describe("StudioQueueModal & Global Header Studio Entry", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("ai-review-lightbox")).not.toBeInTheDocument(),
     );
-    expect(screen.getByTestId("studio-queue-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
     await user.click(within(row1001).getByRole("button", { name: "Use Drawn" }));
     await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(1001, true));
 
-    // Switch sub-filter to Back Cover Only and Empty
-    await user.click(within(modal).getByRole("button", { name: /Back Cover Only \(1\)/i }));
-    expect(within(modal).getByTestId("ai-review-item-1002")).toBeInTheDocument();
-    await user.click(within(modal).getByRole("button", { name: /Empty \(1\)/i }));
-    expect(within(modal).getByTestId("ai-review-item-1003")).toBeInTheDocument();
+    // Sub-filters
+    await user.click(within(panel).getByRole("button", { name: /Back Cover Only \(1\)/i }));
+    expect(within(panel).getByTestId("ai-review-item-1002")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: /Empty \(1\)/i }));
+    expect(within(panel).getByTestId("ai-review-item-1003")).toBeInTheDocument();
 
-    // Covers tab shows flagged cover row
-    await user.click(within(modal).getByRole("button", { name: /^Covers/i }));
-    expect(within(modal).getByTestId("studio-cover-row-1001")).toBeInTheDocument();
-    expect(within(modal).queryByTestId("studio-cover-row-1002")).not.toBeInTheDocument();
+    // Covers filter
+    await user.click(within(panel).getByRole("button", { name: /^Covers/i }));
+    expect(within(panel).getByTestId("media-cover-row-1001")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("media-cover-row-1002")).not.toBeInTheDocument();
   });
 
-  it("launches PressingStudioDrawer on exact tab with queue IDs and toggles via header Studio on release view", async () => {
+  it("launches PressingStudioDrawer on matching tab with queue stepper and returns to #/settings/media", async () => {
     mockAppApis();
+    window.history.replaceState({}, "", "/#/settings/media");
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("header-studio-btn"));
-    const modal = await screen.findByTestId("studio-queue-modal");
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    await user.click(within(panel).getByRole("button", { name: /^Previews/i }));
+    const previewRow = await within(panel).findByTestId("media-preview-row-1002");
+    await user.click(within(previewRow).getByRole("button", { name: "Customize →" }));
 
-    // Open Previews tab filter and jump into Harbor Geometry (1002)
-    await user.click(within(modal).getByRole("button", { name: /^Previews/i }));
-    const previewRow = await within(modal).findByTestId("studio-preview-row-1002");
-    await user.click(within(previewRow).getByRole("button", { name: "Open Studio →" }));
-
-    // Modal closes and PressingStudioDrawer opens on Previews tab with queue [1002, 1003]
-    await waitFor(() =>
-      expect(screen.queryByTestId("studio-queue-modal")).not.toBeInTheDocument(),
-    );
+    // PressingStudioDrawer opens on Previews tab with queue [1002, 1003]
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
       "aria-selected",
@@ -573,17 +598,26 @@ describe("StudioQueueModal & Global Header Studio Entry", () => {
     // Step Next -> 1003
     await user.click(within(drawer).getByRole("button", { name: "Next queued record" }));
     await waitFor(() =>
-      expect(within(screen.getByTestId("pressing-studio-drawer")).getByTestId("studio-queue-stepper")).toHaveTextContent("2 / 2"),
+      expect(
+        within(screen.getByTestId("pressing-studio-drawer")).getByTestId("studio-queue-stepper"),
+      ).toHaveTextContent("2 / 2"),
     );
 
-    // Header Studio button toggles PressingStudioDrawer on release view (does NOT open StudioQueueModal)
-    await user.click(screen.getByTestId("header-studio-btn"));
-    await waitFor(() =>
-      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
-    );
-    expect(screen.queryByTestId("studio-queue-modal")).not.toBeInTheDocument();
+    // Media & AI Queue → link returns directly to #/settings/media
+    await user.click(within(screen.getByTestId("pressing-studio-drawer")).getByTestId("studio-open-queue-btn"));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/media"));
+    expect(await screen.findByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
-    await user.click(screen.getByTestId("header-studio-btn"));
+    // Opening via Customize → and clicking Back to Settings also returns directly to #/settings/media
+    const panelAgain = await screen.findByTestId("media-ai-queue-panel");
+    await user.click(within(panelAgain).getByRole("button", { name: /^Covers/i }));
+    await user.click(
+      within(await within(panelAgain).findByTestId("media-cover-row-1001")).getByRole("button", {
+        name: "Customize →",
+      }),
+    );
     expect(await screen.findByTestId("pressing-studio-drawer")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to Settings" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/media"));
   });
 });
