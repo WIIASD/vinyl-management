@@ -67,6 +67,7 @@ interface VinylStageProps {
   animateMetaClass?: string;
   focusedMode?: boolean;
   isPlayingPreview?: boolean;
+  suppressHint?: boolean;
   onPortalFlightChange?: (active: boolean) => void;
 }
 
@@ -357,6 +358,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     animateMetaClass = "",
     focusedMode = false,
     isPlayingPreview = false,
+    suppressHint = false,
     onPortalFlightChange,
   },
   ref,
@@ -490,6 +492,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   });
   const isClosingRef = useRef(isClosing);
   isClosingRef.current = isClosing;
+  const suppressHintRef = useRef(suppressHint);
+  suppressHintRef.current = suppressHint;
   const holdForFlightRef = useRef(holdForFlight);
   holdForFlightRef.current = holdForFlight;
   const discSpecsRef = useRef(pressing.discs);
@@ -548,7 +552,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       dismissInteractHint(true);
       return;
     }
-    if (isClosing || holdForFlight || pressing.discs.length === 0 || hasSeenStageHint()) {
+    if (
+      isClosing ||
+      suppressHint ||
+      holdForFlight ||
+      pressing.discs.length === 0 ||
+      hasSeenStageHint()
+    ) {
       cancelTugAnim();
       setShowInteractHint(false);
       return;
@@ -565,6 +575,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (
         !isMountedRef.current ||
         isClosingRef.current ||
+        suppressHintRef.current ||
         holdForFlightRef.current ||
         isRetractingRef.current ||
         activeDiscIdxRef.current !== -1 ||
@@ -625,6 +636,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     releaseId,
     activeDiscIdx,
     isClosing,
+    suppressHint,
     holdForFlight,
     pressing.packaging,
     pressing.discs.length,

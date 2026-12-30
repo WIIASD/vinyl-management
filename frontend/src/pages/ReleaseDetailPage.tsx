@@ -38,9 +38,9 @@ import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PlexListenLink } from "../components/PlexListenLink";
 import {
-  type MediaHubSection,
   PressingStudioDrawer,
   type PressingStudioTab,
+  type StudioQueueSection,
 } from "../components/PressingStudioDrawer";
 import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
@@ -251,9 +251,13 @@ interface ReleaseDetailPageProps {
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
   sandboxDetail?: ReleaseDetail | null;
   onRemoveSandboxItem?: (releaseId: number) => void;
-  initialStudioTab?: PressingStudioTab | null;
+  initialStudioTab?: PressingStudioTab | "audio" | null;
   onStudioTabConsumed?: () => void;
-  onOpenSettingsMedia?: (section?: MediaHubSection) => void;
+  queueReleaseIds?: number[];
+  onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
+  onOpenCollectionQueue?: (section?: StudioQueueSection) => void;
+  studioToggleSeq?: number;
+  onStudioOpenChange?: (open: boolean) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -300,7 +304,11 @@ export function ReleaseDetailPage({
   onRemoveSandboxItem,
   initialStudioTab = null,
   onStudioTabConsumed,
-  onOpenSettingsMedia,
+  queueReleaseIds,
+  onSelectQueueRelease,
+  onOpenCollectionQueue,
+  studioToggleSeq = 0,
+  onStudioOpenChange,
 }: ReleaseDetailPageProps) {
   const isSandbox = Boolean(sandboxDetail && sandboxDetail.release_id === releaseId);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
@@ -557,8 +565,11 @@ export function ReleaseDetailPage({
     useState<AttachedReceiptPrompt | null>(null);
   const [applyingReceiptPrompt, setApplyingReceiptPrompt] = useState(false);
   const [studioOpen, setStudioOpen] = useState<boolean>(() => Boolean(initialStudioTab && !isSandbox));
-  const [studioTab, setStudioTab] = useState<PressingStudioTab>(() => initialStudioTab ?? "discs");
+  const [studioTab, setStudioTab] = useState<PressingStudioTab>(() =>
+    initialStudioTab === "audio" ? "previews" : (initialStudioTab ?? "discs"),
+  );
   const prevReleaseIdForStudioRef = useRef(releaseId);
+  const prevStudioToggleSeqRef = useRef(studioToggleSeq);
 
   // Franchise / series inline editor
   const [editingSeries, setEditingSeries] = useState(false);
@@ -575,11 +586,26 @@ export function ReleaseDetailPage({
 
   useEffect(() => {
     if (initialStudioTab && !isSandbox) {
-      setStudioTab(initialStudioTab);
+      setStudioTab(initialStudioTab === "audio" ? "previews" : initialStudioTab);
       setStudioOpen(true);
       onStudioTabConsumed?.();
     }
   }, [initialStudioTab, isSandbox, onStudioTabConsumed]);
+
+  useEffect(() => {
+    if (prevStudioToggleSeqRef.current === studioToggleSeq) return;
+    prevStudioToggleSeqRef.current = studioToggleSeq;
+    if (!isSandbox) {
+      setStudioOpen((cur) => {
+        if (!cur) setStudioTab((tab) => tab || "discs");
+        return !cur;
+      });
+    }
+  }, [studioToggleSeq, isSandbox]);
+
+  useEffect(() => {
+    onStudioOpenChange?.(studioOpen && !isSandbox);
+  }, [studioOpen, isSandbox, onStudioOpenChange]);
 
   useEffect(() => {
     if (prevReleaseIdForStudioRef.current !== releaseId) {
@@ -2862,6 +2888,7 @@ export function ReleaseDetailPage({
                 animateMetaClass={metaAnimClass}
                 focusedMode={sheetOpen}
                 isPlayingPreview={previewAudio.isPlaying}
+                suppressHint={studioOpen && !isSandbox}
                 onPortalFlightChange={handlePortalFlightChange}
               />
 
@@ -4784,10 +4811,27 @@ export function ReleaseDetailPage({
             );
             showToast(url ? "Back cover saved" : "Back cover removed");
           }}
-          onOpenMediaHub={(section) => {
-            setStudioOpen(false);
-            onOpenSettingsMedia?.(section);
+          onPreviewsChanged={() => {
+            if (!activeDetail) return;
+            const changedId = activeDetail.release_id;
+            api
+              .getRelease(changedId)
+              .then((refreshed) => {
+                setDetail((cur) => (cur && cur.release_id === changedId ? refreshed : cur));
+              })
+              .catch(() => {});
+            onChanged();
           }}
+          queueReleaseIds={queueReleaseIds}
+          onSelectQueueRelease={onSelectQueueRelease}
+          onOpenCollectionQueue={
+            onOpenCollectionQueue
+              ? (section) => {
+                  setStudioOpen(false);
+                  onOpenCollectionQueue(section);
+                }
+              : undefined
+          }
           onToast={showToast}
           onError={(msg) => setError(msg)}
         />

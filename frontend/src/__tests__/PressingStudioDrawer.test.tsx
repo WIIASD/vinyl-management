@@ -10,6 +10,7 @@ import type {
   MediaArtSlotsResponse,
   MediaArtStatusResponse,
   ReleaseDetail,
+  ResolvePreviewResponse,
   SyncStatus,
 } from "../types";
 
@@ -151,6 +152,25 @@ const SLOTS_RESPONSE: MediaArtSlotsResponse = {
   ],
 };
 
+const PREVIEW_TRACKS_RESPONSE: ResolvePreviewResponse = {
+  release_id: 901,
+  meta: {
+    release_id: 901,
+    status: "partial",
+    provider: "itunes",
+    itunes_collection_id: 555,
+    itunes_collection_name: "Velvet Meridian LP",
+    storefront: "us",
+    matched_tracks: 1,
+    total_tracks: 2,
+    manual: false,
+    external_listen_url: null,
+    external_listen_label: null,
+    checked_at: "2026-10-01T00:00:00Z",
+  },
+  tracklist: BASE_DETAIL.tracklist,
+};
+
 const BASE_SETTINGS: AppSettings = {
   archive_title: "Synthetic Archive",
   price_floor_usd: 2,
@@ -194,6 +214,27 @@ function stubDetailApis() {
   vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 901, palette: null });
   vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
   vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(SLOTS_RESPONSE);
+  vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue(PREVIEW_TRACKS_RESPONSE);
+  vi.spyOn(api, "getPreviewAIAssistStatus").mockResolvedValue({
+    running: false,
+    release_id: null,
+    release_title: null,
+    phase: "idle",
+    step_message: "",
+    matched_before: 0,
+    matched_now: 0,
+    total_tracks: 0,
+    itunes_calls: 0,
+    max_itunes_calls: 28,
+    llm_calls: 0,
+    cost_usd: 0,
+    discovered_albums: [],
+    proposed_matches: [],
+    logs: [],
+    last_error: null,
+    started_at: null,
+    finished_at: null,
+  });
   vi.spyOn(api, "getCoverCandidates").mockResolvedValue({
     release_id: 901,
     query_used: "Velvet Meridian",
@@ -205,7 +246,7 @@ function stubDetailApis() {
   });
 }
 
-describe("PressingStudioDrawer & Media & AI Hub", () => {
+describe("PressingStudioDrawer (Option B hybrid)", () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState({}, "", "/#/");
@@ -217,13 +258,50 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
     window.history.replaceState({}, "", "/#/");
   });
 
-  it("opens from Studio button, switches Sleeve / Discs & Labels / Audio & AI, and removes duplicated controls from Manage & Ledger", async () => {
+  it("opens Sleeve | Discs & Labels | Previews with a real inline preview editor and live refresh", async () => {
     stubDetailApis();
     const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
       ...SLOTS_RESPONSE,
       manual: false,
     });
-    const onOpenSettingsMedia = vi.fn();
+    const searchSpy = vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
+      query: "Velvet Meridian Studio Quartet",
+      storefront: "us",
+      candidates: [
+        {
+          collection_id: 777,
+          collection_name: "Velvet Meridian (Deluxe)",
+          artist_name: "Studio Quartet",
+          track_count: 2,
+          release_date: "2026-01-01",
+          artwork_url: "https://example.invalid/art.jpg",
+          collection_view_url: "https://music.apple.com/album/777",
+          storefront: "us",
+        },
+      ],
+    });
+    const applySpy = vi.spyOn(api, "applyPreviewAlbum").mockResolvedValue({
+      ...PREVIEW_TRACKS_RESPONSE,
+      meta: { ...PREVIEW_TRACKS_RESPONSE.meta, matched_tracks: 2, status: "matched" },
+      tracklist: [
+        BASE_DETAIL.tracklist[0],
+        {
+          ...BASE_DETAIL.tracklist[1],
+          preview_url: "https://example.invalid/dusk.m4a",
+        },
+      ],
+    });
+    const extSpy = vi.spyOn(api, "setReleaseExternalListenLink").mockResolvedValue({
+      ...PREVIEW_TRACKS_RESPONSE,
+      meta: {
+        ...PREVIEW_TRACKS_RESPONSE.meta,
+        external_listen_url: "https://bandcamp.example/album",
+        external_listen_label: "Bandcamp",
+      },
+    });
+    const onChanged = vi.fn();
+    const onSelectQueueRelease = vi.fn();
+    const onOpenCollectionQueue = vi.fn();
     const user = userEvent.setup();
 
     render(
@@ -237,8 +315,10 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
         discogsConfigured
         onBack={vi.fn()}
         onSelectRelease={vi.fn()}
-        onChanged={vi.fn()}
-        onOpenSettingsMedia={onOpenSettingsMedia}
+        onChanged={onChanged}
+        queueReleaseIds={[900, 901, 902]}
+        onSelectQueueRelease={onSelectQueueRelease}
+        onOpenCollectionQueue={onOpenCollectionQueue}
       />,
     );
 
@@ -252,31 +332,58 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
     const callout = await screen.findByTestId("manage-studio-callout");
     await user.click(within(callout).getByRole("button", { name: /Open Pressing Studio/i }));
 
-    // Drawer opens on Discs & Labels with unified action bar + embedded editors
+    // Drawer opens on Discs & Labels with queue stepper + Collection Queue button
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    expect(within(drawer).getByTestId("studio-media-action-bar")).toBeInTheDocument();
-    expect(await within(drawer).findByTestId("media-art-slots-manager")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
-    expect(
-      within(drawer).getByText(/Pick, swap, or crop side photos in Side Art Slots above/i),
-    ).toBeInTheDocument();
+    const stepper = within(drawer).getByTestId("studio-queue-stepper");
+    expect(stepper).toHaveTextContent("2 / 3");
+    await user.click(within(stepper).getByRole("button", { name: "Next queued record" }));
+    expect(onSelectQueueRelease).toHaveBeenCalledWith(902, "discs");
+
+    await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
+    expect(onOpenCollectionQueue).toHaveBeenCalledWith("photos");
+
+    // Reopen drawer after Collection Queue closed it
+    await user.click(studioBtn);
+    const reopened = await screen.findByTestId("pressing-studio-drawer");
 
     // Unified CV re-detect action works
-    await user.click(within(drawer).getByTestId("studio-rescan-cv-button"));
+    expect(await within(reopened).findByTestId("media-art-slots-manager")).toBeInTheDocument();
+    await user.click(within(reopened).getByTestId("studio-rescan-cv-button"));
     await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(901));
 
     // Switch to Sleeve tab
-    await user.click(within(drawer).getByRole("tab", { name: "Sleeve" }));
-    expect(await within(drawer).findByLabelText("Upload cover image")).toBeInTheDocument();
+    await user.click(within(reopened).getByRole("tab", { name: "Sleeve" }));
+    expect(await within(reopened).findByLabelText("Upload cover image")).toBeInTheDocument();
 
-    // Switch to Audio & AI tab and verify summary + Media & AI Hub link
-    await user.click(within(drawer).getByRole("tab", { name: "Audio & AI" }));
-    expect(within(drawer).getByText("1 / 2 matched")).toBeInTheDocument();
-    expect(within(drawer).getByText("Dusk")).toBeInTheDocument();
-    await user.click(
-      within(drawer).getByRole("button", { name: /Open Track Previews in Media & AI/i }),
+    // Switch to Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
+    await user.click(within(reopened).getByRole("tab", { name: "Previews" }));
+    expect(await within(reopened).findByTestId("release-preview-editor")).toBeInTheDocument();
+    expect(
+      within(reopened).queryByRole("button", { name: /Open Track Previews in Media & AI/i }),
+    ).not.toBeInTheDocument();
+    expect(within(reopened).getByRole("button", { name: /AI Find Missing/i })).toBeInTheDocument();
+
+    // Save external link inline
+    const extInput = within(reopened).getByLabelText("External listen link");
+    await user.type(extInput, "https://bandcamp.example/album");
+    await user.click(within(reopened).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(extSpy).toHaveBeenCalledWith(901, { url: "https://bandcamp.example/album" }),
     );
-    expect(onOpenSettingsMedia).toHaveBeenCalledWith("previews");
+
+    // Search and apply Apple Music album inline
+    await user.click(within(reopened).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(searchSpy).toHaveBeenCalled());
+    await user.click(await within(reopened).findByRole("button", { name: "Fill Smart" }));
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(901, {
+        itunes_collection_id: 777,
+        storefront: "us",
+        match_mode: "smart",
+        merge: true,
+      }),
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
   });
 
   it("handles layered Escape: closes crop modal first, then drawer, without closing release page", async () => {
@@ -324,7 +431,7 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
-  it("supports ?studio=sleeve|discs|audio deep-linking via App hash routing", async () => {
+  it("supports ?studio=sleeve|discs|previews|audio deep-linking via App hash routing", async () => {
     stubDetailApis();
     vi.spyOn(api, "getAuthStatus").mockResolvedValue({
       auth_enabled: false,
@@ -395,7 +502,14 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
     vi.spyOn(api, "getWantlist").mockResolvedValue([]);
     vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
     vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
-      progress: { running: false, current: 0, total: 0, silent: false, started_at: null, message: "" },
+      progress: {
+        running: false,
+        current: 0,
+        total: 0,
+        silent: false,
+        started_at: null,
+        message: "",
+      },
       monitor_active: false,
       discogs_configured: true,
       unacknowledged_alerts: 0,
@@ -409,17 +523,18 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
     vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
     vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
 
-    window.history.replaceState({}, "", "/#/release/901?studio=sleeve");
+    window.history.replaceState({}, "", "/#/release/901?studio=audio");
     render(<App />);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    expect(within(drawer).getByRole("tab", { name: "Sleeve" })).toHaveAttribute(
+    expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
   });
 
-  it("renders Settings Media & AI KPI strip, Covers sub-section, and deep-links to Studio", async () => {
+  it("renders pure-config Media & AI Defaults in Settings -> General with link to Studio", async () => {
     vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
       enabled: false,
       bundle_synced: false,
@@ -427,29 +542,6 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
       cover_count: 0,
       last_exported_at: null,
       last_error: null,
-    });
-    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
-      total_releases: 4,
-      matched_releases: 3,
-      partial_releases: 1,
-      unmatched_releases: 0,
-      unchecked_releases: 0,
-      total_tracks: 20,
-      matched_tracks: 16,
-      progress: {
-        running: false,
-        processed: 0,
-        total: 0,
-        matched_releases: 0,
-        partial_releases: 0,
-        unmatched_releases: 0,
-        current_title: null,
-        last_error: null,
-        started_at: null,
-        finished_at: null,
-      },
-      unmatched: [],
-      releases: [],
     });
     vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
@@ -466,46 +558,29 @@ describe("PressingStudioDrawer & Media & AI Hub", () => {
       last_status: null,
       last_error: null,
     });
-    vi.spyOn(api, "getPlexStatus").mockResolvedValue({
-      signed_in: false,
-      server_id: null,
-      server_name: null,
-      public_links: false,
-      matched_at: null,
-      linked_count: 0,
-      release_count: 4,
-      album_count: null,
-      matching: false,
-      last_error: null,
-    });
 
+    const onOpenStudioQueue = vi.fn();
     const user = userEvent.setup();
     render(
       <SettingsPage
         syncStatus={BASE_SYNC_STATUS}
         runs={[]}
-        items={[BASE_DETAIL]}
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
-        activeSubTab="media"
+        onOpenStudioQueue={onOpenStudioQueue}
+        activeSubTab="general"
       />,
     );
 
-    const kpi = await screen.findByTestId("media-ai-kpi-strip");
-    expect(kpi).toHaveTextContent("Discogs Photos");
-    expect(kpi).toHaveTextContent("AI Scanned");
-    expect(kpi).toHaveTextContent("Cover Audit");
-    expect(kpi).toHaveTextContent("1 flagged");
-    expect(kpi).toHaveTextContent("16 / 20");
+    const defaults = await screen.findByTestId("settings-media-defaults-section");
+    expect(within(defaults).getByText("Media & AI Defaults")).toBeInTheDocument();
+    expect(await within(defaults).findByLabelText("Default Vision AI model")).toBeInTheDocument();
+    expect(
+      within(defaults).queryByRole("button", { name: /AI Scan Missing/i }),
+    ).not.toBeInTheDocument();
 
-    // Switch to Covers sub-section and verify flagged item deep-link to ?studio=sleeve
-    await user.click(screen.getByRole("button", { name: /^Covers/i }));
-    const covers = await screen.findByTestId("media-covers-section");
-    expect(within(covers).getByText("Velvet Meridian")).toBeInTheDocument();
-    expect(within(covers).getByRole("link", { name: "Customize →" })).toHaveAttribute(
-      "href",
-      "#/release/901?studio=sleeve",
-    );
+    await user.click(within(defaults).getByTestId("settings-open-studio-link"));
+    expect(onOpenStudioQueue).toHaveBeenCalledWith("attention");
   });
 });

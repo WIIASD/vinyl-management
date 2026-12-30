@@ -51,10 +51,13 @@ export function CoverAuditModal({
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pickerItem) onClose();
+      if (e.key === "Escape" && !pickerItem) {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, pickerItem, onClose]);
 
   const summary = useMemo(() => {
@@ -176,11 +179,14 @@ export function CoverAuditModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !pickerItem) onClose();
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
+      className={`fixed inset-0 z-[55] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Cover Art Studio"
         className={`drawer-panel flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}

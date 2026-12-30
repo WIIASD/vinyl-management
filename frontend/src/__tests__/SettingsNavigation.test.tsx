@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -175,7 +175,7 @@ afterEach(() => {
 });
 
 describe("SettingsPage navigation and sticky save bar", () => {
-  it("renders all 5 tabs and switches panels cleanly", async () => {
+  it("renders all 4 pure-config tabs and switches panels cleanly", async () => {
     stubAuxApis();
     render(
       <SettingsPage
@@ -190,6 +190,8 @@ describe("SettingsPage navigation and sticky save bar", () => {
     expect(screen.getByRole("tab", { name: /general/i })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "General" })).toBeInTheDocument();
     expect(screen.getByLabelText("Archive Title")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-media-defaults-section")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /media & ai/i })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: /sync & pricing/i }));
     expect(screen.getByRole("tabpanel", { name: "Sync & Pricing" })).toBeInTheDocument();
@@ -198,12 +200,6 @@ describe("SettingsPage navigation and sticky save bar", () => {
     await userEvent.click(screen.getByRole("tab", { name: /wantlist & alerts/i }));
     expect(screen.getByRole("tabpanel", { name: "Wantlist & Alerts" })).toBeInTheDocument();
     expect(screen.getByText(/Wantlist Price Monitor/i)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("tab", { name: /media & ai/i }));
-    expect(screen.getByRole("tabpanel", { name: "Media & AI" })).toBeInTheDocument();
-    expect(screen.getByTestId("media-ai-kpi-strip")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /track previews/i }));
-    expect(await screen.findByText(/Track Previews \(Apple Music\)/i)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
     expect(screen.getByRole("tabpanel", { name: "Integrations" })).toBeInTheDocument();
@@ -451,7 +447,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
     await userEvent.type(resetInput, "Midnight Wax");
     expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
 
-    await userEvent.click(screen.getByRole("tab", { name: /media & ai/i }));
+    await userEvent.click(screen.getByRole("tab", { name: /sync & pricing/i }));
     expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /save settings/i }));
 
@@ -499,10 +495,10 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
-        activeSubTab="media"
+        activeSubTab="general"
       />,
     );
-    const panel = await screen.findByTestId("media-art-ai-panel");
+    const panel = await screen.findByTestId("settings-media-defaults-section");
     expect(panel).toHaveTextContent(/LLM_API_KEY/i);
     expect(screen.queryByRole("button", { name: /AI Scan Missing/i })).not.toBeInTheDocument();
     unmount();
@@ -542,46 +538,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
       ai_last_error: null,
       ai_message: "",
     });
-    const startSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
-      enabled: true,
-      llm_configured: true,
-      ai_fallback_enabled: false,
-      ai_model: "google/gemini-2.5-flash-lite",
-      available_models: [],
-      total_releases: 12,
-      with_art: 8,
-      ai_scanned: 2,
-      missing_or_incomplete: 4,
-      ai_running: true,
-      ai_current: 0,
-      ai_total: 4,
-      ai_updated: 0,
-      ai_skipped: 0,
-      ai_current_title: "Nocturne Echoes",
-      ai_model_used: "google/gemini-2.5-flash-lite",
-      ai_last_error: null,
-      ai_message: "Scanning 4 releases...",
-    });
-    const cancelSpy = vi.spyOn(api, "cancelMediaArtAiAssist").mockResolvedValue({
-      enabled: true,
-      llm_configured: true,
-      ai_fallback_enabled: false,
-      ai_model: "google/gemini-2.5-flash-lite",
-      available_models: [],
-      total_releases: 12,
-      with_art: 8,
-      ai_scanned: 2,
-      missing_or_incomplete: 4,
-      ai_running: false,
-      ai_current: 0,
-      ai_total: 4,
-      ai_updated: 0,
-      ai_skipped: 0,
-      ai_current_title: null,
-      ai_model_used: "google/gemini-2.5-flash-lite",
-      ai_last_error: null,
-      ai_message: "Cancelled",
-    });
+    const onOpenStudioQueue = vi.fn();
 
     render(
       <SettingsPage
@@ -590,11 +547,12 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
-        activeSubTab="media"
+        onOpenStudioQueue={onOpenStudioQueue}
+        activeSubTab="general"
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("AI Photo Assist Model");
+    const modelSelect = await screen.findByLabelText("Default Vision AI model");
     expect(modelSelect).toHaveValue("google/gemini-3.5-flash-lite");
     const fallbackBox = screen.getByRole("checkbox", {
       name: /Auto-run AI fallback when keyless scan is incomplete/i,
@@ -603,389 +561,10 @@ describe("SettingsPage navigation and sticky save bar", () => {
 
     await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
     await waitFor(() => expect(aiStatusSpy).toHaveBeenCalledWith("google/gemini-2.5-flash-lite"));
-    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("Media & AI");
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
 
-    await userEvent.click(screen.getByRole("button", { name: /AI Scan Missing \(4\)/i }));
-    await waitFor(() =>
-      expect(startSpy).toHaveBeenCalledWith({
-        scope: "missing",
-        model: "google/gemini-2.5-flash-lite",
-      }),
-    );
-    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect(cancelSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens Review AI Results panel, filters categories, shows thumbnails, rescans, and toggles Use Drawn", async () => {
-    stubAuxApis();
-    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
-      enabled: true,
-      llm_configured: true,
-      ai_fallback_enabled: false,
-      ai_model: "google/gemini-3.5-flash-lite",
-      available_models: [
-        {
-          id: "google/gemini-3.5-flash-lite",
-          label: "Gemini 3.5 Flash-Lite",
-          short_label: "3.5 Flash-Lite",
-          tier: "recommended",
-          hint: "Best accuracy",
-        },
-      ],
-      total_releases: 6,
-      with_art: 2,
-      ai_scanned: 3,
-      missing_or_incomplete: 4,
-      ai_running: false,
-      ai_current: 0,
-      ai_total: 0,
-      ai_updated: 0,
-      ai_skipped: 0,
-      ai_current_title: null,
-      ai_model_used: null,
-      ai_last_error: null,
-      ai_message: "",
-    });
-    const reviewSpy = vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
-      total_ai_scanned: 3,
-      found_art_count: 1,
-      back_cover_only_count: 1,
-      empty_count: 1,
-      hidden_count: 0,
-      items: [
-        {
-          release_id: 1001,
-          title: "Nocturne Echoes",
-          artists: ["Synthetic Quartet"],
-          cover_image: "/api/covers/1001/image?w=160",
-          model_used: "google/gemini-3.5-flash-lite",
-          model_short_label: "3.5 Flash-Lite",
-          updated_at: "2026-12-29T20:00:00+00:00",
-          hidden: false,
-          category: "found_art",
-          expected_sides: 2,
-          matched_sides: 2,
-          back_cover_found: true,
-          preview_urls: [
-            "/api/covers/1001/media-art/rel_1001_label_0_abcd1234.jpg?v=abc",
-            "/api/covers/1001/media-art/rel_1001_label_1_abcd1234.jpg?v=abc",
-          ],
-          back_cover_url: "https://i.discogs.com/back-1001.jpg",
-        },
-        {
-          release_id: 1002,
-          title: "Harbor Geometry",
-          artists: ["North Pier Trio"],
-          cover_image: null,
-          model_used: "google/gemini-2.5-flash-lite",
-          model_short_label: "2.5 Flash-Lite",
-          updated_at: "2026-12-29T19:00:00+00:00",
-          hidden: false,
-          category: "back_cover_only",
-          expected_sides: 2,
-          matched_sides: 0,
-          back_cover_found: true,
-          preview_urls: [],
-          back_cover_url: "https://i.discogs.com/back-1002.jpg",
-        },
-        {
-          release_id: 1003,
-          title: "Quiet Almanac",
-          artists: ["Cedar Press"],
-          cover_image: null,
-          model_used: "google/gemini-2.5-flash-lite",
-          model_short_label: "2.5 Flash-Lite",
-          updated_at: "2026-12-29T18:00:00+00:00",
-          hidden: false,
-          category: "empty",
-          expected_sides: 2,
-          matched_sides: 0,
-          back_cover_found: false,
-          preview_urls: [],
-          back_cover_url: null,
-        },
-      ],
-    });
-    const rescanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
-      release_id: 1001,
-      media_art: null,
-      media_art_hidden: false,
-      back_cover_image: null,
-      back_cover_automatic: false,
-      model_used: "google/gemini-3.5-flash-lite",
-      matched_sides: 2,
-      back_cover_found: true,
-    });
-    const hideSpy = vi.spyOn(api, "setMediaArtHidden").mockResolvedValue({
-      release_id: 1001,
-      media_art: null,
-      media_art_hidden: true,
-    });
-
-    render(
-      <SettingsPage
-        syncStatus={BASE_SYNC_STATUS}
-        runs={[]}
-        onTriggerSync={vi.fn()}
-        onRefreshWantlistBaseline={vi.fn()}
-        onSettingsSaved={vi.fn()}
-        activeSubTab="media"
-      />,
-    );
-
-    const toggle = await screen.findByTestId("toggle-ai-review-btn");
-    expect(toggle).toHaveTextContent("Review AI Results (3)");
-    await userEvent.click(toggle);
-
-    const panel = await screen.findByTestId("media-art-ai-review-panel");
-    expect(reviewSpy).toHaveBeenCalledTimes(1);
-    expect(panel).toHaveTextContent("Nocturne Echoes");
-    expect(panel).not.toHaveTextContent("Harbor Geometry");
-    expect(
-      screen.getByAltText("Nocturne Echoes cropped side 1"),
-    ).toHaveAttribute("src", "/api/covers/1001/media-art/rel_1001_label_0_abcd1234.jpg?v=abc");
-
-    const customizeLink = within(panel).getByRole("link", { name: "Customize →" });
-    expect(customizeLink).toHaveAttribute("href", "#/release/1001?studio=discs");
-
-    const rowDiscogsLink = within(panel).getByRole("link", { name: "Discogs" });
-    expect(rowDiscogsLink).toHaveAttribute("href", "https://www.discogs.com/release/1001");
-    expect(rowDiscogsLink).toHaveAttribute("target", "_blank");
-    expect(rowDiscogsLink).toHaveAttribute("rel", "noopener noreferrer");
-
-    await userEvent.click(screen.getByRole("button", { name: "Re-scan" }));
-    await waitFor(() =>
-      expect(rescanSpy).toHaveBeenCalledWith(1001, "google/gemini-3.5-flash-lite"),
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Use Drawn" }));
-    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(1001, true));
-
-    await userEvent.click(screen.getByRole("button", { name: /Back Cover Only \(1\)/i }));
-    expect(panel).toHaveTextContent("Harbor Geometry");
-    expect(panel).not.toHaveTextContent("Nocturne Echoes");
-    expect(within(panel).getByRole("link", { name: "Discogs" })).toHaveAttribute(
-      "href",
-      "https://www.discogs.com/release/1002",
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: /All \(3\)/i }));
-    expect(panel).toHaveTextContent("Quiet Almanac");
-    expect(within(panel).getAllByRole("link", { name: "Discogs" }).map((a) => a.getAttribute("href"))).toEqual([
-      "https://www.discogs.com/release/1001",
-      "https://www.discogs.com/release/1002",
-      "https://www.discogs.com/release/1003",
-    ]);
-  });
-
-  it("opens click-to-enlarge AI review lightbox with keyboard nav, crop toggle, Back jump, and actions", async () => {
-    stubAuxApis();
-    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
-      enabled: true,
-      llm_configured: true,
-      ai_fallback_enabled: false,
-      ai_model: "google/gemini-3.5-flash-lite",
-      available_models: [
-        {
-          id: "google/gemini-3.5-flash-lite",
-          label: "Gemini 3.5 Flash-Lite",
-          short_label: "3.5 Flash-Lite",
-          tier: "recommended",
-          hint: "Best accuracy",
-        },
-      ],
-      total_releases: 2,
-      with_art: 1,
-      ai_scanned: 1,
-      missing_or_incomplete: 1,
-      ai_running: false,
-      ai_current: 0,
-      ai_total: 0,
-      ai_updated: 0,
-      ai_skipped: 0,
-      ai_current_title: null,
-      ai_model_used: null,
-      ai_last_error: null,
-      ai_message: "",
-    });
-    const fullItem = {
-      release_id: 2001,
-      title: "Midnight Meridian",
-      artists: ["Glass Harbor"],
-      cover_image: "/api/covers/2001/image?w=160",
-      model_used: "google/gemini-3.5-flash-lite",
-      model_short_label: "3.5 Flash-Lite",
-      updated_at: "2026-12-29T20:00:00+00:00",
-      hidden: false,
-      category: "found_art" as const,
-      expected_sides: 2,
-      matched_sides: 2,
-      back_cover_found: true,
-      preview_urls: [
-        "/api/covers/2001/media-art/side_1.jpg",
-        "/api/covers/2001/media-art/side_2.jpg",
-      ],
-      back_cover_url: "/api/covers/2001/back.jpg",
-    };
-    const reviewSpy = vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
-      total_ai_scanned: 1,
-      found_art_count: 1,
-      back_cover_only_count: 0,
-      empty_count: 0,
-      hidden_count: 0,
-      items: [fullItem],
-    });
-    const rescanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
-      release_id: 2001,
-      media_art: null,
-      media_art_hidden: false,
-      back_cover_image: null,
-      back_cover_automatic: false,
-      model_used: "google/gemini-3.5-flash-lite",
-      matched_sides: 1,
-      back_cover_found: false,
-    });
-    const hideSpy = vi.spyOn(api, "setMediaArtHidden").mockResolvedValue({
-      release_id: 2001,
-      media_art: null,
-      media_art_hidden: true,
-    });
-
-    render(
-      <SettingsPage
-        syncStatus={BASE_SYNC_STATUS}
-        runs={[]}
-        onTriggerSync={vi.fn()}
-        onRefreshWantlistBaseline={vi.fn()}
-        onSettingsSaved={vi.fn()}
-        activeSubTab="media"
-      />,
-    );
-
-    await userEvent.click(await screen.findByTestId("toggle-ai-review-btn"));
-    await screen.findByTestId("media-art-ai-review-panel");
-
-    // Open via cropped side 1 thumbnail
-    await userEvent.click(screen.getByRole("button", { name: "Preview Midnight Meridian side 1" }));
-    const dialog = await screen.findByTestId("ai-review-lightbox");
-    expect(within(dialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Side 1 of 3",
-    );
-    const modalDiscogs = within(dialog).getByRole("link", { name: "Discogs" });
-    expect(modalDiscogs).toHaveAttribute("href", "https://www.discogs.com/release/2001");
-    expect(modalDiscogs).toHaveAttribute("target", "_blank");
-    expect(modalDiscogs).toHaveAttribute("rel", "noopener noreferrer");
-
-    // Stage image defaults to circle
-    expect(within(dialog).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
-      "data-crop-shape",
-      "circle",
-    );
-
-    // Toggle Square / Circle crop mask
-    await userEvent.click(within(dialog).getByRole("button", { name: "Square" }));
-    expect(within(dialog).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
-      "data-crop-shape",
-      "square",
-    );
-    await userEvent.click(within(dialog).getByRole("button", { name: "Circle" }));
-    expect(within(dialog).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
-      "data-crop-shape",
-      "circle",
-    );
-
-    // Next / Previous preview buttons
-    await userEvent.click(within(dialog).getByRole("button", { name: "Next preview" }));
-    expect(within(dialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Side 2 of 3",
-    );
-    await userEvent.click(within(dialog).getByRole("button", { name: "Previous preview" }));
-    expect(within(dialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Side 1 of 3",
-    );
-
-    // ArrowRight / ArrowLeft keyboard navigation
-    await userEvent.keyboard("{ArrowRight}");
-    expect(within(dialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Side 2 of 3",
-    );
-    await userEvent.keyboard("{ArrowRight}");
-    expect(within(dialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Back Cover · 3 of 3",
-    );
-    expect(within(dialog).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
-      "data-crop-shape",
-      "square",
-    );
-    expect(within(dialog).queryByRole("button", { name: "Circle" })).not.toBeInTheDocument();
-
-    await userEvent.keyboard("{ArrowLeft}");
-    expect(within(dialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Side 2 of 3",
-    );
-
-    // Escape closes lightbox
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByTestId("ai-review-lightbox")).not.toBeInTheDocument(),
-    );
-
-    // Clicking Back badge jumps straight to Back Cover slide
-    await userEvent.click(
-      screen.getByRole("button", { name: "Preview Midnight Meridian back cover" }),
-    );
-    const backDialog = await screen.findByTestId("ai-review-lightbox");
-    expect(within(backDialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-      "Back Cover · 3 of 3",
-    );
-
-    // Re-scan reduces slides from 3 to 1 and clamps activeIndex cleanly without closing
-    reviewSpy.mockResolvedValueOnce({
-      total_ai_scanned: 1,
-      found_art_count: 1,
-      back_cover_only_count: 0,
-      empty_count: 0,
-      hidden_count: 0,
-      items: [
-        {
-          ...fullItem,
-          matched_sides: 1,
-          back_cover_found: false,
-          preview_urls: ["/api/covers/2001/media-art/side_1_rescan.jpg"],
-          back_cover_url: null,
-        },
-      ],
-    });
-    await userEvent.click(within(backDialog).getByRole("button", { name: "Re-scan" }));
-    await waitFor(() =>
-      expect(rescanSpy).toHaveBeenCalledWith(2001, "google/gemini-3.5-flash-lite"),
-    );
-    await waitFor(() =>
-      expect(within(backDialog).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
-        "Side 1 of 1",
-      ),
-    );
-
-    // Use Drawn inside lightbox invokes setMediaArtHidden
-    reviewSpy.mockResolvedValueOnce({
-      total_ai_scanned: 1,
-      found_art_count: 1,
-      back_cover_only_count: 0,
-      empty_count: 0,
-      hidden_count: 1,
-      items: [
-        {
-          ...fullItem,
-          hidden: true,
-          matched_sides: 1,
-          back_cover_found: false,
-          preview_urls: ["/api/covers/2001/media-art/side_1_rescan.jpg"],
-          back_cover_url: null,
-        },
-      ],
-    });
-    await userEvent.click(within(backDialog).getByRole("button", { name: "Use Drawn" }));
-    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(2001, true));
-    expect(await within(backDialog).findByRole("button", { name: "Show Photos" })).toBeVisible();
+    await userEvent.click(screen.getByTestId("settings-open-studio-link"));
+    expect(onOpenStudioQueue).toHaveBeenCalledWith("attention");
+    expect(screen.queryByRole("button", { name: /AI Scan Missing/i })).not.toBeInTheDocument();
   });
 });

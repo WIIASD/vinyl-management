@@ -575,7 +575,7 @@ export function CoverPickerModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className={`fixed inset-0 z-[52] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
+      className={`fixed inset-0 z-[58] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >

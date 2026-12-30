@@ -1,15 +1,7 @@
 import {
   Bell,
   Check,
-  ChevronDown,
-  ChevronUp,
   Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Images,
-  Loader2,
-  Music2,
   RefreshCw,
   Save,
   Send,
@@ -17,25 +9,16 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CoverArt } from "../components/CoverArt";
-import { CoverAuditModal } from "../components/CoverAuditModal";
-import { MediaArtReviewLightbox } from "../components/MediaArtReviewLightbox";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
-import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
-import type { MediaHubSection } from "../components/PressingStudioDrawer";
+import type { StudioQueueSection } from "../components/PressingStudioDrawer";
 import { api } from "../lib/api";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
   AppSettings,
   JobType,
-  MediaArtAIReviewCategory,
-  MediaArtAIReviewItem,
-  MediaArtAIReviewResponse,
   MediaArtStatusResponse,
-  PreviewStatusResponse,
   PriceRefreshMode,
-  ReleaseSummary,
   SettingsSubTab,
   SyncRunRecord,
   SyncStatus,
@@ -47,15 +30,12 @@ import type {
 interface SettingsPageProps {
   syncStatus: SyncStatus | null;
   runs: SyncRunRecord[];
-  items?: ReleaseSummary[];
-  onChanged?: () => void;
   onTriggerSync: (jobType: JobType) => void;
   onRefreshWantlistBaseline: () => void;
   onSettingsSaved: (next: AppSettings) => void;
   activeSubTab?: SettingsSubTab | null;
   onSelectSubTab?: (subTab: SettingsSubTab) => void;
-  initialMediaSection?: MediaHubSection | null;
-  onMediaSectionConsumed?: () => void;
+  onOpenStudioQueue?: (section?: StudioQueueSection) => void;
   sandboxEnabled?: boolean;
   sandboxCount?: number;
   onToggleSandbox?: (enabled: boolean) => void;
@@ -95,15 +75,12 @@ function fxRatesEqual(a: Record<string, number>, b: Record<string, number>): boo
 export function SettingsPage({
   syncStatus,
   runs,
-  items = [],
-  onChanged,
   onTriggerSync,
   onRefreshWantlistBaseline,
   onSettingsSaved,
   activeSubTab,
   onSelectSubTab,
-  initialMediaSection = null,
-  onMediaSectionConsumed,
+  onOpenStudioQueue,
   sandboxEnabled = false,
   sandboxCount = 0,
   onToggleSandbox,
@@ -145,55 +122,8 @@ export function SettingsPage({
   const [testingDiscord, setTestingDiscord] = useState(false);
   const [discordResult, setDiscordResult] = useState<TelegramTestResponse | null>(null);
   const [discordError, setDiscordError] = useState<string | null>(null);
-  const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
-  const [startingPreviewScan, setStartingPreviewScan] = useState(false);
-  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
-  const [startingMediaArtAi, setStartingMediaArtAi] = useState(false);
-  const [mediaArtAiError, setMediaArtAiError] = useState<string | null>(null);
-  const [aiReviewOpen, setAiReviewOpen] = useState(false);
-  const [aiReview, setAiReview] = useState<MediaArtAIReviewResponse | null>(null);
-  const [loadingAiReview, setLoadingAiReview] = useState(false);
-  const [aiReviewFilter, setAiReviewFilter] = useState<MediaArtAIReviewCategory | "all">(
-    "found_art",
-  );
-  const [rescanningReleaseId, setRescanningReleaseId] = useState<number | null>(null);
-  const [togglingHiddenReleaseId, setTogglingHiddenReleaseId] = useState<number | null>(null);
-  const [lightboxState, setLightboxState] = useState<{ releaseId: number; index: number } | null>(
-    null,
-  );
-  const aiReviewOpenRef = useRef(false);
-  aiReviewOpenRef.current = aiReviewOpen;
-  const [mediaSection, setMediaSection] = useState<MediaHubSection>(
-    () => initialMediaSection ?? "photos",
-  );
-  const [coverAuditOpen, setCoverAuditOpen] = useState(false);
-
-  useEffect(() => {
-    if (initialMediaSection) {
-      setMediaSection(initialMediaSection);
-      onMediaSectionConsumed?.();
-    }
-  }, [initialMediaSection, onMediaSectionConsumed]);
-
-  const coverAuditSummary = useMemo(() => {
-    let flagged = 0;
-    let upgraded = 0;
-    let exclusive = 0;
-    const flaggedItems: ReleaseSummary[] = [];
-    for (const item of items) {
-      if (item.cover_audit?.status === "flagged") {
-        flagged += 1;
-        flaggedItems.push(item);
-      }
-      if (item.cover_audit?.status === "upgraded") upgraded += 1;
-      if (item.cover_audit?.likely_vinyl_exclusive) exclusive += 1;
-    }
-    return { flagged, upgraded, exclusive, flaggedItems };
-  }, [items]);
-
   const [showAllRuns, setShowAllRuns] = useState(false);
-  const previewNoticeTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -207,22 +137,8 @@ export function SettingsPage({
     }, 3000);
   }, []);
 
-  const showPreviewNotice = useCallback((message: string) => {
-    if (previewNoticeTimerRef.current !== null) {
-      window.clearTimeout(previewNoticeTimerRef.current);
-    }
-    setPreviewNotice(message);
-    previewNoticeTimerRef.current = window.setTimeout(() => {
-      setPreviewNotice(null);
-      previewNoticeTimerRef.current = null;
-    }, 3500);
-  }, []);
-
   useEffect(() => {
     return () => {
-      if (previewNoticeTimerRef.current !== null) {
-        window.clearTimeout(previewNoticeTimerRef.current);
-      }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -255,14 +171,6 @@ export function SettingsPage({
         // Ignore if unavailable in older mock environments
       });
     api
-      .getPreviewStatus()
-      .then((res) => {
-        if (active) setPreviewStatus(res);
-      })
-      .catch(() => {
-        // Ignore if unavailable in older mock environments
-      });
-    api
       .getTriageStatus()
       .then((res) => {
         if (active) setTriageStatus(res);
@@ -283,83 +191,7 @@ export function SettingsPage({
     };
   }, []);
 
-  useEffect(() => {
-    if (!previewStatus?.progress.running) return;
-    let active = true;
-    let inFlight = false;
-    let timer = 0;
-    const poll = () => {
-      if (!active || inFlight || document.hidden) return;
-      inFlight = true;
-      api
-        .getPreviewStatus()
-        .then((res) => {
-          if (!active) return;
-          setPreviewStatus(res);
-          if (!res.progress.running) {
-            active = false;
-            window.clearInterval(timer);
-            showPreviewNotice("Preview scan finished");
-          }
-        })
-        .catch(() => {
-          // Keep polling silently
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    };
-    timer = window.setInterval(poll, 3000);
-    const onVisibility = () => {
-      if (!document.hidden) poll();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [previewStatus?.progress.running, showPreviewNotice]);
-
   const selectedMediaArtModel = form?.media_art_ai_model ?? "google/gemini-3.5-flash-lite";
-  const mediaArtModelRef = useRef(selectedMediaArtModel);
-  mediaArtModelRef.current = selectedMediaArtModel;
-
-  const refreshMediaArtStatus = useCallback((model?: string) => {
-    const fn = api.getMediaArtStatus;
-    if (typeof fn !== "function") return;
-    Promise.resolve(fn(model))
-      .then((res) => {
-        if (res) setMediaArtStatus(res);
-      })
-      .catch(() => {
-        // Ignore if unavailable in older mock environments
-      });
-  }, []);
-
-  const fetchAiReview = useCallback(async () => {
-    const fn = api.getMediaArtAiReview;
-    if (typeof fn !== "function") return;
-    setLoadingAiReview(true);
-    try {
-      const res = await fn();
-      if (res) setAiReview(res);
-    } catch (err) {
-      setMediaArtAiError(err instanceof Error ? err.message : "Failed to load AI photo results");
-    } finally {
-      setLoadingAiReview(false);
-    }
-  }, []);
-
-  const handleToggleAiReview = useCallback(() => {
-    setAiReviewOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        void fetchAiReview();
-      }
-      return next;
-    });
-  }, [fetchAiReview]);
 
   useEffect(() => {
     let active = true;
@@ -376,147 +208,6 @@ export function SettingsPage({
       active = false;
     };
   }, [selectedMediaArtModel]);
-
-  useEffect(() => {
-    if (!mediaArtStatus?.ai_running) return;
-    let active = true;
-    let inFlight = false;
-    let timer = 0;
-    const poll = () => {
-      if (!active || inFlight || document.hidden) return;
-      const fn = api.getMediaArtStatus;
-      if (typeof fn !== "function") return;
-      inFlight = true;
-      Promise.resolve(fn(mediaArtModelRef.current))
-        .then((res) => {
-          if (!active || !res) return;
-          setMediaArtStatus(res);
-          if (!res.ai_running) {
-            active = false;
-            window.clearInterval(timer);
-            showToast(res.ai_message || "AI photo scan finished");
-            if (aiReviewOpenRef.current) {
-              void fetchAiReview();
-            }
-          }
-        })
-        .catch(() => {
-          // Keep polling silently
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    };
-    timer = window.setInterval(poll, 2000);
-    const onVisibility = () => {
-      if (!document.hidden) poll();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [mediaArtStatus?.ai_running, showToast, fetchAiReview]);
-
-  const handleStartMediaArtAi = async (scope: "missing" | "all") => {
-    setStartingMediaArtAi(true);
-    setMediaArtAiError(null);
-    try {
-      const next = await api.startMediaArtAiAssist({
-        scope,
-        model: selectedMediaArtModel,
-      });
-      setMediaArtStatus(next);
-      if (next.ai_running) {
-        showToast(`AI photo scan started (${next.ai_total})`);
-      } else if (next.ai_message) {
-        showToast(next.ai_message);
-      }
-    } catch (err) {
-      setMediaArtAiError(err instanceof Error ? err.message : "Failed to start AI photo scan");
-    } finally {
-      setStartingMediaArtAi(false);
-    }
-  };
-
-  const handleCancelMediaArtAi = async () => {
-    setMediaArtAiError(null);
-    try {
-      const next = await api.cancelMediaArtAiAssist();
-      setMediaArtStatus(next);
-      refreshMediaArtStatus(selectedMediaArtModel);
-    } catch (err) {
-      setMediaArtAiError(err instanceof Error ? err.message : "Failed to cancel AI photo scan");
-    }
-  };
-
-  const handleRescanReviewRelease = async (releaseId: number) => {
-    if (rescanningReleaseId !== null) return;
-    setRescanningReleaseId(releaseId);
-    setMediaArtAiError(null);
-    try {
-      const res = await api.aiScanReleaseMediaArt(releaseId, selectedMediaArtModel);
-      const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
-      const bcText = res.back_cover_found ? " + back cover" : "";
-      showToast(`Re-scanned: found ${sideText}${bcText}`);
-      await fetchAiReview();
-      refreshMediaArtStatus(selectedMediaArtModel);
-    } catch (err) {
-      setMediaArtAiError(err instanceof Error ? err.message : "Failed to re-scan release");
-    } finally {
-      setRescanningReleaseId(null);
-    }
-  };
-
-  const handleToggleReviewHidden = async (item: MediaArtAIReviewItem) => {
-    if (togglingHiddenReleaseId !== null) return;
-    setTogglingHiddenReleaseId(item.release_id);
-    setMediaArtAiError(null);
-    try {
-      const nextHidden = !item.hidden;
-      await api.setMediaArtHidden(item.release_id, nextHidden);
-      showToast(nextHidden ? "Switched to drawn art" : "Showing Discogs photos");
-      await fetchAiReview();
-      refreshMediaArtStatus(selectedMediaArtModel);
-    } catch (err) {
-      setMediaArtAiError(err instanceof Error ? err.message : "Failed to update photo display");
-    } finally {
-      setTogglingHiddenReleaseId(null);
-    }
-  };
-
-  const filteredAiReviewItems = useMemo(() => {
-    const items = aiReview?.items ?? [];
-    if (aiReviewFilter === "all") return items;
-    return items.filter((item) => item.category === aiReviewFilter);
-  }, [aiReview, aiReviewFilter]);
-
-  const lightboxItem = useMemo(
-    () =>
-      lightboxState
-        ? (aiReview?.items.find((it) => it.release_id === lightboxState.releaseId) ?? null)
-        : null,
-    [aiReview, lightboxState],
-  );
-
-  const handleScanPreviews = async (force = false) => {
-    setStartingPreviewScan(true);
-    setError(null);
-    try {
-      const next = await api.triggerPreviewBackfill(force);
-      setPreviewStatus(next);
-      if (next.progress.running) {
-        showPreviewNotice(`Scanning ${next.progress.total} missing/partial releases...`);
-      } else if (next.progress.total === 0) {
-        showPreviewNotice("All non-manual releases are already matched");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to start preview scan");
-    } finally {
-      setStartingPreviewScan(false);
-    }
-  };
 
   const handleExportShowcase = async () => {
     setExportingShowcase(true);
@@ -540,12 +231,11 @@ export function SettingsPage({
 
   const dirtyByTab = useMemo(() => {
     if (!form || !savedForm) {
-      return { general: false, sync: false, alerts: false, media: false };
+      return { general: false, sync: false, alerts: false };
     }
     const general =
       (form.archive_title ?? "") !== (savedForm.archive_title ?? "") ||
-      Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl);
-    const media =
+      Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl) ||
       (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true) ||
       (form.media_art_ai_fallback ?? false) !== (savedForm.media_art_ai_fallback ?? false) ||
       (form.media_art_ai_model ?? "google/gemini-3.5-flash-lite") !==
@@ -574,7 +264,7 @@ export function SettingsPage({
       (form.telegram_thread_id ?? null) !== (savedForm.telegram_thread_id ?? null) ||
       Boolean(form.discord_enabled) !== Boolean(savedForm.discord_enabled) ||
       (form.discord_thread_id ?? "").trim() !== (savedForm.discord_thread_id ?? "").trim();
-    return { general, sync, alerts, media };
+    return { general, sync, alerts };
   }, [form, savedForm]);
 
   const dirtyGroups = useMemo(() => {
@@ -582,7 +272,6 @@ export function SettingsPage({
     if (dirtyByTab.general) groups.push("General");
     if (dirtyByTab.sync) groups.push("Sync & Pricing");
     if (dirtyByTab.alerts) groups.push("Wantlist & Alerts");
-    if (dirtyByTab.media) groups.push("Media & AI");
     return groups;
   }, [dirtyByTab]);
 
@@ -695,12 +384,8 @@ export function SettingsPage({
           cls: "border-gain/35 bg-gain/10 text-gain",
         };
 
-  const pendingPreviewCount =
-    (previewStatus?.partial_releases ?? 0) + (previewStatus?.unmatched_releases ?? 0);
-  const previewRunning = Boolean(previewStatus?.progress.running);
   const discogsMissing = syncStatus !== null && !syncStatus.discogs_configured;
 
-  const mediaArtRunning = Boolean(mediaArtStatus?.ai_running);
   const {
     containerRef: subTabPillRef,
     setItemRef: setSubTabItemRef,
@@ -708,9 +393,6 @@ export function SettingsPage({
   } = useSlidingPill<SettingsSubTab>(currentSubTab, [
     dirtyGroups.join(","),
     Boolean(notifStatus?.ready || notifStatus?.discord?.ready),
-    pendingPreviewCount,
-    previewRunning,
-    mediaArtRunning,
     discogsMissing,
     running,
   ]);
@@ -746,7 +428,7 @@ export function SettingsPage({
   const hasMoreRuns = runs.length > DEFAULT_RUNS_PREVIEW;
 
   const tabButtonClass = (tab: SettingsSubTab) =>
-    `relative z-10 flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10.5px] uppercase tracking-[0.05em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] ${
+    `relative z-10 flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[9.5px] uppercase tracking-[0.02em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] sm:tracking-[0.05em] ${
       currentSubTab === tab
         ? subTabPill.width > 0
           ? "text-ink"
@@ -762,7 +444,7 @@ export function SettingsPage({
           ref={subTabPillRef}
           role="tablist"
           aria-label="Settings sections"
-          className="relative flex min-w-0 max-w-full flex-1 items-center gap-4 overflow-x-auto [scrollbar-width:none] sm:gap-6 [&::-webkit-scrollbar]:hidden"
+          className="relative flex min-w-0 max-w-full flex-1 items-center gap-2.5 overflow-x-auto [scrollbar-width:none] sm:gap-6 [&::-webkit-scrollbar]:hidden"
         >
           {subTabPill.width > 0 && (
             <span
@@ -838,35 +520,6 @@ export function SettingsPage({
                   aria-label="Push alerts ready"
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-gain"
                 />
-              )
-            )}
-          </button>
-
-          <button
-            ref={setSubTabItemRef("media")}
-            type="button"
-            role="tab"
-            aria-selected={currentSubTab === "media"}
-            onClick={() => selectSubTab("media")}
-            className={tabButtonClass("media")}
-          >
-            <Images className="hidden h-3.5 w-3.5 text-accent sm:block" />
-            <span>Media &amp; AI</span>
-            {dirtyByTab.media ? (
-              <span
-                aria-label="Unsaved changes"
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-              />
-            ) : previewRunning || mediaArtRunning ? (
-              <span
-                aria-label="Media scan running"
-                className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
-              />
-            ) : (
-              pendingPreviewCount > 0 && (
-                <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-px font-mono text-[9.5px] leading-none text-accent tabular-nums">
-                  {pendingPreviewCount}
-                </span>
               )
             )}
           </button>
@@ -954,6 +607,116 @@ export function SettingsPage({
                       always counts vinyl pressings only.
                     </p>
                   </div>
+                </div>
+              </section>
+
+              <section
+                data-testid="settings-media-defaults-section"
+                className="border-b border-ink/[0.12] py-5 sm:py-7"
+              >
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-5">
+                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                    Media &amp; AI Defaults
+                  </h2>
+                  {mediaArtStatus?.llm_configured ? (
+                    <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
+                      AI Ready
+                    </span>
+                  ) : (
+                    <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-muted">
+                      Keyless Mode
+                    </span>
+                  )}
+                </div>
+
+                <div className="max-w-xl space-y-5">
+                  <div>
+                    <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                      <input
+                        type="checkbox"
+                        checked={form.media_art_enabled ?? true}
+                        onChange={(e) =>
+                          setForm({ ...form, media_art_enabled: e.target.checked })
+                        }
+                        className="accent-[#d6a054]"
+                      />
+                      Use label, disc, tape-shell &amp; back-cover photos from Discogs
+                    </label>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                      Applies detected label, disc, tape-shell, and barcode back-cover photos on
+                      the detail stage and static showcase. Off reverts to drawn art everywhere.
+                    </p>
+                  </div>
+
+                  {mediaArtStatus?.llm_configured ? (
+                    <>
+                      <div>
+                        <label
+                          htmlFor="settings-media-art-ai-model"
+                          className="block font-mono text-[10px] uppercase tracking-[0.06em] text-dim"
+                        >
+                          Default Vision AI model
+                        </label>
+                        <select
+                          id="settings-media-art-ai-model"
+                          aria-label="Default Vision AI model"
+                          value={selectedMediaArtModel}
+                          onChange={(e) =>
+                            setForm({ ...form, media_art_ai_model: e.target.value })
+                          }
+                          className="mt-1.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
+                        >
+                          {mediaArtStatus.available_models.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label} — {opt.hint}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                          <input
+                            type="checkbox"
+                            checked={form.media_art_ai_fallback ?? false}
+                            onChange={(e) =>
+                              setForm({ ...form, media_art_ai_fallback: e.target.checked })
+                            }
+                            className="accent-[#d6a054]"
+                          />
+                          Auto-run AI fallback when keyless scan is incomplete
+                        </label>
+                        <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                          Off by default. When enabled, new or updated galleries that come back
+                          incomplete retry with{" "}
+                          <span className="text-ink/90">
+                            {mediaArtStatus.available_models.find(
+                              (m) => m.id === selectedMediaArtModel,
+                            )?.label ?? selectedMediaArtModel}
+                          </span>
+                          .
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
+                      to unlock optional vision-assisted disc, label, and back-cover detection.
+                    </p>
+                  )}
+
+                  <p className="border-t border-ink/[0.08] pt-3 text-xs text-muted">
+                    Run batch scans or triage covers, AI photos, and track previews in{" "}
+                    <button
+                      type="button"
+                      data-testid="settings-open-studio-link"
+                      onClick={() => onOpenStudioQueue?.("attention")}
+                      className="inline-flex items-center gap-1 font-medium text-accent transition hover:text-[#e6c38d] hover:underline"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Studio →
+                    </button>
+                  </p>
                 </div>
               </section>
             </form>
@@ -1847,790 +1610,6 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* Media & AI Hub Tab */}
-      {currentSubTab === "media" && (
-        <div role="tabpanel" aria-label="Media & AI" className="space-y-5 sm:space-y-6">
-          {/* Top hairline-divided 4-metric KPI strip */}
-          <div
-            data-testid="media-ai-kpi-strip"
-            className="grid grid-cols-2 border-y border-ink/[0.12] sm:grid-cols-4"
-          >
-            <div className="border-b border-r border-ink/[0.1] py-3.5 pr-3 sm:border-b-0 sm:pr-4">
-              <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                Discogs Photos
-              </div>
-              <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
-                {mediaArtStatus ? (
-                  <>
-                    {mediaArtStatus.with_art}
-                    <span className="text-sm font-normal text-muted">
-                      {" "}
-                      / {mediaArtStatus.total_releases}
-                    </span>
-                  </>
-                ) : (
-                  "—"
-                )}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-muted tabular-nums">
-                {mediaArtStatus
-                  ? `${mediaArtStatus.missing_or_incomplete} missing`
-                  : "Loading…"}
-              </div>
-            </div>
-
-            <div className="border-b border-ink/[0.1] py-3.5 pl-3 sm:border-b-0 sm:border-r sm:px-4">
-              <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                AI Scanned
-              </div>
-              <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
-                {mediaArtStatus ? mediaArtStatus.ai_scanned : "—"}
-              </div>
-              <div className="mt-0.5 truncate font-mono text-[10px] text-accent">
-                {mediaArtStatus?.llm_configured
-                  ? mediaArtStatus.available_models.find(
-                      (m) => m.id === selectedMediaArtModel,
-                    )?.short_label ?? selectedMediaArtModel.split("/").pop()
-                  : "Key required"}
-              </div>
-            </div>
-
-            <div className="border-r border-ink/[0.1] py-3.5 pr-3 sm:px-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                  Cover Audit
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCoverAuditOpen(true)}
-                  className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent hover:underline"
-                >
-                  Audit
-                </button>
-              </div>
-              <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
-                <span className={coverAuditSummary.flagged > 0 ? "text-accent" : "text-ink"}>
-                  {coverAuditSummary.flagged}
-                </span>
-                <span className="text-sm font-normal text-muted"> flagged</span>
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-muted tabular-nums">
-                {coverAuditSummary.upgraded} upgraded
-              </div>
-            </div>
-
-            <div className="py-3.5 pl-3 sm:pl-4">
-              <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-                Track Previews
-              </div>
-              <div className="mt-1 font-serif text-xl font-medium text-ink tabular-nums">
-                {previewStatus ? (
-                  <>
-                    {previewStatus.matched_tracks}
-                    <span className="text-sm font-normal text-muted">
-                      {" "}
-                      / {previewStatus.total_tracks}
-                    </span>
-                  </>
-                ) : (
-                  "—"
-                )}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-muted tabular-nums">
-                {previewStatus
-                  ? `${previewStatus.matched_releases}/${previewStatus.total_releases} releases`
-                  : "Loading…"}
-              </div>
-            </div>
-          </div>
-
-          {/* Solid brass sub-section pills */}
-          <div
-            role="group"
-            aria-label="Media & AI sections"
-            className="flex flex-wrap items-center gap-2"
-          >
-            {(
-              [
-                { id: "photos" as const, label: "Photos & AI", badge: null as number | null },
-                {
-                  id: "covers" as const,
-                  label: "Covers",
-                  badge: coverAuditSummary.flagged > 0 ? coverAuditSummary.flagged : null,
-                },
-                {
-                  id: "previews" as const,
-                  label: "Track Previews",
-                  badge: pendingPreviewCount > 0 ? pendingPreviewCount : null,
-                },
-              ] as const
-            ).map((pill) => {
-              const active = mediaSection === pill.id;
-              return (
-                <button
-                  key={pill.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setMediaSection(pill.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.06em] transition ${
-                    active
-                      ? "bg-accent font-semibold text-canvas"
-                      : "border border-ink/[0.16] text-muted hover:border-accent/50 hover:text-ink"
-                  }`}
-                >
-                  <span>{pill.label}</span>
-                  {pill.badge !== null && (
-                    <span
-                      className={`rounded-[2px] px-1 py-px text-[9px] tabular-nums ${
-                        active ? "bg-canvas/20 text-canvas" : "bg-accent/15 text-accent"
-                      }`}
-                    >
-                      {pill.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Sub-section: Photos & AI */}
-          {mediaSection === "photos" && (
-            <div className="space-y-5">
-              {form && (
-                <form onSubmit={handleSave}>
-                  <div className="max-w-3xl">
-                    <div className="max-w-xl">
-                      <label className="flex items-center gap-2.5 text-xs text-ink/90">
-                        <input
-                          type="checkbox"
-                          checked={form.media_art_enabled ?? true}
-                          onChange={(e) =>
-                            setForm({ ...form, media_art_enabled: e.target.checked })
-                          }
-                          className="accent-[#d6a054]"
-                        />
-                        Use label, disc, tape-shell &amp; back-cover photos from Discogs
-                      </label>
-                      <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                        Scans each release&apos;s Discogs photos and draws the matches on the detail
-                        stage and static showcase; a photo showing the barcode becomes the back
-                        cover unless one was picked. Off stops the scan and goes back to the drawn
-                        labels, discs, and cassettes everywhere. A single release can also be
-                        switched back from Pressing Studio.
-                      </p>
-
-                      <div
-                        data-testid="media-art-ai-panel"
-                        className="mt-4 rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3.5"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <Sparkles className="h-3.5 w-3.5 text-accent" />
-                            <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink">
-                              AI Photo Assist (Optional)
-                            </span>
-                          </div>
-                          {mediaArtStatus?.llm_configured ? (
-                            <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
-                              Ready
-                            </span>
-                          ) : (
-                            <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-muted">
-                              Key Required
-                            </span>
-                          )}
-                        </div>
-
-                        {!mediaArtStatus?.llm_configured ? (
-                          <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                            Set{" "}
-                            <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
-                            to unlock optional vision-assisted disc, label, and back-cover detection
-                            for tricky Discogs galleries.
-                          </p>
-                        ) : (
-                          <div className="mt-3 space-y-3">
-                            <label className="block">
-                              <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
-                                Vision Model
-                              </span>
-                              <select
-                                aria-label="AI Photo Assist Model"
-                                value={selectedMediaArtModel}
-                                onChange={(e) => {
-                                  const nextModel = e.target.value;
-                                  setForm({ ...form, media_art_ai_model: nextModel });
-                                }}
-                                className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
-                              >
-                                {mediaArtStatus.available_models.map((opt) => (
-                                  <option key={opt.id} value={opt.id}>
-                                    {opt.label} — {opt.hint}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-
-                            <div>
-                              <label className="flex items-center gap-2.5 text-xs text-ink/90">
-                                <input
-                                  type="checkbox"
-                                  checked={form.media_art_ai_fallback ?? false}
-                                  onChange={(e) =>
-                                    setForm({ ...form, media_art_ai_fallback: e.target.checked })
-                                  }
-                                  className="accent-[#d6a054]"
-                                />
-                                Auto-run AI fallback when keyless scan is incomplete
-                              </label>
-                              <p className="mt-1 text-[11px] leading-relaxed text-muted">
-                                Off by default. When enabled, new or updated galleries that come
-                                back incomplete retry with{" "}
-                                <span className="text-ink/90">
-                                  {mediaArtStatus.available_models.find(
-                                    (m) => m.id === selectedMediaArtModel,
-                                  )?.label ?? selectedMediaArtModel}
-                                </span>
-                                .
-                              </p>
-                            </div>
-
-                            <div className="border-t border-ink/[0.08] pt-3">
-                              <p className="font-mono text-[11px] text-muted tabular-nums">
-                                <span className="text-ink">{mediaArtStatus.with_art}</span> /{" "}
-                                {mediaArtStatus.total_releases} with photos ·{" "}
-                                <span className="text-accent">
-                                  {mediaArtStatus.missing_or_incomplete}
-                                </span>{" "}
-                                missing or incomplete
-                              </p>
-                              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={
-                                    startingMediaArtAi ||
-                                    mediaArtStatus.ai_running ||
-                                    !syncStatus?.discogs_configured ||
-                                    mediaArtStatus.missing_or_incomplete === 0
-                                  }
-                                  onClick={() => void handleStartMediaArtAi("missing")}
-                                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
-                                >
-                                  <Sparkles className="h-3 w-3" />
-                                  AI Scan Missing ({mediaArtStatus.missing_or_incomplete})
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={
-                                    startingMediaArtAi ||
-                                    mediaArtStatus.ai_running ||
-                                    !syncStatus?.discogs_configured ||
-                                    mediaArtStatus.total_releases === 0
-                                  }
-                                  onClick={() => void handleStartMediaArtAi("all")}
-                                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
-                                >
-                                  <RefreshCw className="h-3 w-3" />
-                                  Rescan All with AI
-                                </button>
-                                {mediaArtStatus.ai_scanned > 0 && (
-                                  <button
-                                    type="button"
-                                    data-testid="toggle-ai-review-btn"
-                                    aria-expanded={aiReviewOpen}
-                                    onClick={handleToggleAiReview}
-                                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
-                                  >
-                                    Review AI Results ({mediaArtStatus.ai_scanned})
-                                    {aiReviewOpen ? (
-                                      <ChevronUp className="h-3 w-3" />
-                                    ) : (
-                                      <ChevronDown className="h-3 w-3" />
-                                    )}
-                                  </button>
-                                )}
-                                {mediaArtStatus.ai_running && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleCancelMediaArtAi()}
-                                    className="inline-flex items-center gap-1 rounded-[2px] border border-loss/40 px-2.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-loss transition hover:bg-loss/10"
-                                  >
-                                    Cancel
-                                  </button>
-                                )}
-                              </div>
-
-                              {mediaArtStatus.ai_running && (
-                                <div className="mt-3">
-                                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-ink">
-                                    <span className="truncate">
-                                      {mediaArtStatus.ai_current_title || "Scanning releases..."}
-                                    </span>
-                                    <span className="shrink-0 font-mono text-accent tabular-nums">
-                                      {mediaArtStatus.ai_current}/{mediaArtStatus.ai_total}
-                                    </span>
-                                  </div>
-                                  <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
-                                    <div
-                                      className="h-full bg-accent transition-all duration-300"
-                                      style={{
-                                        width: `${
-                                          mediaArtStatus.ai_total > 0
-                                            ? Math.round(
-                                                (mediaArtStatus.ai_current /
-                                                  mediaArtStatus.ai_total) *
-                                                  100,
-                                              )
-                                            : 0
-                                        }%`,
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-
-                              {mediaArtStatus.ai_message && !mediaArtStatus.ai_running && (
-                                <p className="mt-2 font-mono text-[10.5px] text-muted">
-                                  {mediaArtStatus.ai_message}
-                                </p>
-                              )}
-                              {(mediaArtAiError || mediaArtStatus.ai_last_error) && (
-                                <p className="mt-1 text-[11px] text-loss">
-                                  {mediaArtAiError || mediaArtStatus.ai_last_error}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {aiReviewOpen && (
-                      <div
-                        data-testid="media-art-ai-review-panel"
-                        className="mt-3 rounded-[2px] border border-ink/[0.12] bg-surface/35 px-3.5 py-3.5 sm:px-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/[0.08] pb-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {(
-                              [
-                                {
-                                  key: "found_art",
-                                  label: "Found Art",
-                                  count: aiReview?.found_art_count ?? 0,
-                                },
-                                {
-                                  key: "back_cover_only",
-                                  label: "Back Cover Only",
-                                  count: aiReview?.back_cover_only_count ?? 0,
-                                },
-                                {
-                                  key: "empty",
-                                  label: "No Photos",
-                                  count: aiReview?.empty_count ?? 0,
-                                },
-                                {
-                                  key: "all",
-                                  label: "All",
-                                  count: aiReview?.total_ai_scanned ?? 0,
-                                },
-                              ] as const
-                            ).map((tab) => {
-                              const active = aiReviewFilter === tab.key;
-                              return (
-                                <button
-                                  key={tab.key}
-                                  type="button"
-                                  aria-pressed={active}
-                                  onClick={() => setAiReviewFilter(tab.key)}
-                                  className={`rounded-[2px] border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] transition tabular-nums ${
-                                    active
-                                      ? "border-accent/60 bg-accent/15 text-accent"
-                                      : "border-ink/[0.14] bg-canvas-deep/60 text-muted hover:border-ink/30 hover:text-ink"
-                                  }`}
-                                >
-                                  {tab.label} ({tab.count})
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {aiReview && aiReview.hidden_count > 0 && (
-                            <span className="font-mono text-[10px] text-muted tabular-nums">
-                              {aiReview.hidden_count} hidden
-                            </span>
-                          )}
-                        </div>
-
-                        {loadingAiReview && !aiReview ? (
-                          <div className="flex items-center gap-2 py-5 font-mono text-[11px] text-muted">
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                            Loading AI photo results...
-                          </div>
-                        ) : filteredAiReviewItems.length === 0 ? (
-                          <p className="py-5 text-xs text-muted">
-                            No AI-scanned releases in this filter.
-                          </p>
-                        ) : (
-                          <div className="mt-3 divide-y divide-ink/[0.08]">
-                            {filteredAiReviewItems.map((item) => {
-                              const complete =
-                                item.expected_sides > 0 &&
-                                item.matched_sides >= item.expected_sides;
-                              const rescanning = rescanningReleaseId === item.release_id;
-                              const toggling = togglingHiddenReleaseId === item.release_id;
-                              const shownPreviews = item.preview_urls.slice(0, 8);
-                              const extraCount = item.preview_urls.length - shownPreviews.length;
-                              return (
-                                <div
-                                  key={item.release_id}
-                                  data-testid={`ai-review-item-${item.release_id}`}
-                                  className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-                                >
-                                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                                    {item.cover_image ? (
-                                      <img
-                                        src={item.cover_image}
-                                        alt={item.title}
-                                        className="h-9 w-9 shrink-0 rounded-[2px] border border-ink/[0.12] bg-canvas-deep object-cover"
-                                      />
-                                    ) : (
-                                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.12] bg-canvas-deep font-mono text-[10px] text-muted">
-                                        LP
-                                      </div>
-                                    )}
-                                    <div className="min-w-0 flex-1">
-                                      <p className="truncate text-xs font-medium text-ink">
-                                        {item.title}
-                                      </p>
-                                      <p className="truncate text-[11px] text-muted">
-                                        {item.artists.join(", ") || "Unknown artist"}
-                                      </p>
-                                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                        <span
-                                          className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] tabular-nums ${
-                                            complete
-                                              ? "border-gain/35 bg-gain/10 text-gain"
-                                              : "border-accent/35 bg-accent/10 text-accent"
-                                          }`}
-                                        >
-                                          {item.matched_sides}/{item.expected_sides} sides
-                                        </span>
-                                        {item.back_cover_found &&
-                                          (item.back_cover_url ? (
-                                            <button
-                                              type="button"
-                                              aria-label={`Preview ${item.title} back cover`}
-                                              title="Click to enlarge back cover"
-                                              onClick={() =>
-                                                setLightboxState({
-                                                  releaseId: item.release_id,
-                                                  index: item.preview_urls.length,
-                                                })
-                                              }
-                                              className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink/80 transition hover:border-accent/50 hover:text-accent focus:outline-none focus:ring-1 focus:ring-accent"
-                                            >
-                                              Back
-                                            </button>
-                                          ) : (
-                                            <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-ink/80">
-                                              Back
-                                            </span>
-                                          ))}
-                                        <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] tracking-[0.03em] text-muted">
-                                          {item.model_short_label}
-                                        </span>
-                                        {item.hidden && (
-                                          <span className="rounded-[2px] border border-accent/35 bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-accent">
-                                            Drawn (Hidden)
-                                          </span>
-                                        )}
-                                      </div>
-                                      {shownPreviews.length > 0 && (
-                                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                          {shownPreviews.map((url, idx) => (
-                                            <button
-                                              key={url}
-                                              type="button"
-                                              aria-label={`Preview ${item.title} side ${idx + 1}`}
-                                              title="Click to enlarge"
-                                              onClick={() =>
-                                                setLightboxState({
-                                                  releaseId: item.release_id,
-                                                  index: idx,
-                                                })
-                                              }
-                                              className={`h-12 w-12 shrink-0 overflow-hidden rounded-full border border-ink/20 bg-canvas-deep transition hover:scale-105 hover:border-accent focus:outline-none focus:ring-1 focus:ring-accent ${
-                                                item.hidden ? "opacity-60" : ""
-                                              }`}
-                                            >
-                                              <img
-                                                src={url}
-                                                alt={`${item.title} cropped side ${idx + 1}`}
-                                                className="h-full w-full object-cover"
-                                              />
-                                            </button>
-                                          ))}
-                                          {extraCount > 0 && (
-                                            <button
-                                              type="button"
-                                              aria-label={`Preview remaining sides for ${item.title}`}
-                                              title="Click to view remaining sides"
-                                              onClick={() =>
-                                                setLightboxState({
-                                                  releaseId: item.release_id,
-                                                  index: 8,
-                                                })
-                                              }
-                                              className="inline-flex h-12 min-w-12 items-center justify-center rounded-full border border-ink/[0.16] bg-canvas-deep px-2 font-mono text-[10.5px] text-muted tabular-nums transition hover:border-accent hover:text-accent focus:outline-none focus:ring-1 focus:ring-accent"
-                                            >
-                                              +{extraCount}
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
-                                    <a
-                                      href={`https://www.discogs.com/release/${item.release_id}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      title="Open Discogs release page in a new tab"
-                                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
-                                    >
-                                      <ExternalLink className="h-3 w-3" />
-                                      Discogs
-                                    </a>
-                                    <a
-                                      href={`#/release/${item.release_id}?studio=discs`}
-                                      className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
-                                    >
-                                      Customize →
-                                    </a>
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        rescanning ||
-                                        !syncStatus?.discogs_configured ||
-                                        !mediaArtStatus?.llm_configured
-                                      }
-                                      onClick={() => void handleRescanReviewRelease(item.release_id)}
-                                      className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
-                                    >
-                                      {rescanning ? (
-                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                      ) : (
-                                        <RefreshCw className="h-3 w-3" />
-                                      )}
-                                      Re-scan
-                                    </button>
-                                    {(item.matched_sides > 0 || item.hidden) && (
-                                      <button
-                                        type="button"
-                                        disabled={toggling}
-                                        onClick={() => void handleToggleReviewHidden(item)}
-                                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
-                                      >
-                                        {item.hidden ? (
-                                          <Eye className="h-3 w-3" />
-                                        ) : (
-                                          <EyeOff className="h-3 w-3" />
-                                        )}
-                                        {item.hidden ? "Show Photos" : "Use Drawn"}
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </form>
-              )}
-            </div>
-          )}
-
-          {/* Sub-section: Covers */}
-          {mediaSection === "covers" && (
-            <section data-testid="media-covers-section" className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-ink/[0.1] pb-4">
-                <div>
-                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                    Cover Art Audit
-                  </h2>
-                  <p className="mt-1 font-mono text-[11px] text-muted tabular-nums">
-                    Flagged: <span className="text-accent">{coverAuditSummary.flagged}</span> ·{" "}
-                    Upgraded: <span className="text-gain">{coverAuditSummary.upgraded}</span> ·{" "}
-                    Vinyl-exclusive clues: {coverAuditSummary.exclusive}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCoverAuditOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Open Cover Audit
-                </button>
-              </div>
-
-              {coverAuditSummary.flaggedItems.length === 0 ? (
-                <p className="py-6 text-xs text-muted">
-                  No flagged covers detected across your collection.
-                </p>
-              ) : (
-                <div className="divide-y divide-ink/[0.08]">
-                  {coverAuditSummary.flaggedItems.slice(0, 20).map((item) => (
-                    <div
-                      key={item.release_id}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <CoverArt
-                          src={item.cover_image || item.thumb}
-                          title={item.title}
-                          className="h-10 w-10 shrink-0 rounded-[2px] ring-1 ring-ink/10"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-medium text-ink">{item.title}</p>
-                          <p className="truncate text-[11px] text-muted">
-                            {item.artists.join(", ") || "Unknown artist"}
-                          </p>
-                          {item.cover_audit && item.cover_audit.issues.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {item.cover_audit.issues.map((issue) => (
-                                <span
-                                  key={issue}
-                                  className="rounded-[2px] border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.04em] text-accent"
-                                >
-                                  {issue.replace(/_/g, " ")}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <a
-                        href={`#/release/${item.release_id}?studio=sleeve`}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
-                      >
-                        Customize →
-                      </a>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* Sub-section: Track Previews (outside <form>) */}
-          {mediaSection === "previews" && (
-            previewStatus ? (
-              <section>
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
-                        <Music2 className="h-4 w-4 text-accent" />
-                        Track Previews (Apple Music)
-                      </h2>
-                      {previewNotice && (
-                        <span
-                          role="status"
-                          aria-live="polite"
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-gain/35 bg-gain/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] text-gain"
-                        >
-                          <Check className="h-3 w-3" /> {previewNotice}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 font-mono text-[11px] text-muted tabular-nums">
-                      Matched: <span className="text-gain">{previewStatus.matched_releases}</span> ·{" "}
-                      Partial: <span className="text-accent">{previewStatus.partial_releases}</span>{" "}
-                      · Unmatched:{" "}
-                      <span className="text-loss">{previewStatus.unmatched_releases}</span> ·
-                      Unchecked:{" "}
-                      <span className="text-dim">{previewStatus.unchecked_releases}</span> ·{" "}
-                      {(previewStatus.unavailable_releases ?? 0) > 0 && (
-                        <>
-                          Unavailable:{" "}
-                          <span className="text-muted">{previewStatus.unavailable_releases}</span> ·{" "}
-                        </>
-                      )}
-                      Tracks: {previewStatus.matched_tracks}/{previewStatus.total_tracks}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={startingPreviewScan || previewStatus.progress.running}
-                    onClick={() => handleScanPreviews(false)}
-                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3.5 py-2 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${
-                        startingPreviewScan || previewStatus.progress.running ? "animate-spin" : ""
-                      }`}
-                    />
-                    {previewStatus.progress.running ? "Scanning..." : "Scan Missing Previews"}
-                  </button>
-                </div>
-
-                {previewStatus.progress.running && (
-                  <div className="mt-4 border-l-2 border-accent bg-surface/65 px-4 py-3">
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-ink">
-                      <span className="truncate">
-                        {previewStatus.progress.current_title || "Scanning iTunes previews..."}
-                      </span>
-                      <span className="shrink-0 font-mono text-accent tabular-nums">
-                        {previewStatus.progress.processed}/{previewStatus.progress.total}
-                      </span>
-                    </div>
-                    <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
-                      <div
-                        className="h-full bg-accent transition-all duration-300"
-                        style={{
-                          width: `${
-                            previewStatus.progress.total > 0
-                              ? Math.round(
-                                  (previewStatus.progress.processed /
-                                    previewStatus.progress.total) *
-                                    100,
-                                )
-                              : 0
-                          }%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {previewStatus.progress.last_error && (
-                  <p className="mt-2 text-xs text-loss">{previewStatus.progress.last_error}</p>
-                )}
-
-                <PreviewCurationPanel
-                  status={previewStatus}
-                  onStatusUpdated={setPreviewStatus}
-                  onToast={(msg) => {
-                    showPreviewNotice(msg);
-                    showToast(msg);
-                  }}
-                  onError={setError}
-                />
-              </section>
-            ) : (
-              <p className="py-10 text-center font-serif text-sm italic text-muted">
-                Loading track preview status...
-              </p>
-            )
-          )}
-        </div>
-      )}
-
       {/* Integrations Tab */}
       {currentSubTab === "integrations" && (
         <div role="tabpanel" aria-label="Integrations" className="space-y-5 sm:space-y-7">
@@ -2927,24 +1906,6 @@ export function SettingsPage({
             </div>
           </div>
         </div>
-      )}
-      <CoverAuditModal
-        open={coverAuditOpen}
-        items={items}
-        onRefresh={() => onChanged?.()}
-        onClose={() => setCoverAuditOpen(false)}
-      />
-      {aiReviewOpen && lightboxState && lightboxItem && (
-        <MediaArtReviewLightbox
-          item={lightboxItem}
-          initialIndex={lightboxState.index}
-          onClose={() => setLightboxState(null)}
-          onRescan={(releaseId) => void handleRescanReviewRelease(releaseId)}
-          rescanning={rescanningReleaseId === lightboxItem.release_id}
-          canRescan={Boolean(syncStatus?.discogs_configured && mediaArtStatus?.llm_configured)}
-          onToggleHidden={(it) => void handleToggleReviewHidden(it)}
-          togglingHidden={togglingHiddenReleaseId === lightboxItem.release_id}
-        />
       )}
     </div>
   );

@@ -1,16 +1,17 @@
 import {
-  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Disc3,
   Image as ImageIcon,
+  LayoutList,
   Loader2,
   Music2,
   RefreshCw,
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { trackAudioUrl } from "../lib/useTrackPreviewAudio";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
 import type {
   MediaArtSlotsResponse,
@@ -22,13 +23,22 @@ import type {
 import { CoverPickerBody } from "./CoverPickerModal";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
 import { PressingOverrideEditor } from "./PressingOverrideEditor";
+import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
 
-export type PressingStudioTab = "sleeve" | "discs" | "audio";
-export type MediaHubSection = "photos" | "covers" | "previews";
+export type PressingStudioTab = "sleeve" | "discs" | "previews";
+export type StudioQueueSection = "attention" | "photos" | "covers" | "previews";
+
+export function normalizePressingStudioTab(
+  raw: PressingStudioTab | "audio" | null | undefined,
+): PressingStudioTab {
+  if (raw === "sleeve" || raw === "discs" || raw === "previews") return raw;
+  if (raw === "audio") return "previews";
+  return "discs";
+}
 
 export interface PressingStudioDrawerProps {
   open: boolean;
-  initialTab: PressingStudioTab;
+  initialTab: PressingStudioTab | "audio";
   onClose: () => void;
   release: ReleaseSummary;
   detail: ReleaseDetail | null;
@@ -55,7 +65,10 @@ export interface PressingStudioDrawerProps {
   onCoverUpdated: () => void;
   onBackCoverChange: (url: string | null) => void;
   onGatefoldChange: (url: string | null) => void;
-  onOpenMediaHub: (section: MediaHubSection) => void;
+  onPreviewsChanged?: () => void;
+  queueReleaseIds?: number[];
+  onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
+  onOpenCollectionQueue?: (section?: StudioQueueSection) => void;
   onToast: (msg: string) => void;
   onError: (msg: string | null) => void;
 }
@@ -68,16 +81,6 @@ function formatShortModelLabel(
   if (hit) return hit;
   const parts = modelId.split("/");
   return (parts[parts.length - 1] || modelId).slice(0, 24);
-}
-
-function coverSourceLabel(source?: string | null): string {
-  if (source === "itunes") return "iTunes";
-  if (source === "deezer") return "Deezer";
-  if (source === "shopify") return "Vinyl Store";
-  if (source === "discogs_master") return "Discogs Master";
-  if (source === "custom_url") return "Custom URL";
-  if (source === "custom_upload") return "Local Upload";
-  return "Discogs";
 }
 
 export function PressingStudioDrawer({
@@ -109,16 +112,21 @@ export function PressingStudioDrawer({
   onCoverUpdated,
   onBackCoverChange,
   onGatefoldChange,
-  onOpenMediaHub,
+  onPreviewsChanged,
+  queueReleaseIds,
+  onSelectQueueRelease,
+  onOpenCollectionQueue,
   onToast,
   onError,
 }: PressingStudioDrawerProps) {
-  const [activeTab, setActiveTab] = useState<PressingStudioTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<PressingStudioTab>(() =>
+    normalizePressingStudioTab(initialTab),
+  );
   const drawerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (open) {
-      setActiveTab(initialTab);
+      setActiveTab(normalizePressingStudioTab(initialTab));
     }
   }, [open, initialTab]);
 
@@ -137,29 +145,6 @@ export function PressingStudioDrawer({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
-
-  const previewSummary = useMemo(() => {
-    const playable = (detail?.tracklist ?? []).filter((t) => t.type !== "heading");
-    let plexCount = 0;
-    let appleCount = 0;
-    const missing: Array<{ position: string; title: string }> = [];
-    for (const track of playable) {
-      if (track.plex_stream_url) {
-        plexCount += 1;
-      } else if (track.preview_url || trackAudioUrl(track)) {
-        appleCount += 1;
-      } else {
-        missing.push({ position: track.position, title: track.title });
-      }
-    }
-    return {
-      total: playable.length,
-      matched: plexCount + appleCount,
-      plexCount,
-      appleCount,
-      missing,
-    };
-  }, [detail?.tracklist]);
 
   if (!open) return null;
 
@@ -184,8 +169,9 @@ export function PressingStudioDrawer({
       ? formatShortModelLabel(detail.media_art_ai_model, mediaArtStatus?.available_models)
       : null;
 
-  const currentCoverSource = release.cover_source ?? detail?.cover_source ?? "discogs";
-  const coverAudit = detail?.cover_audit ?? release.cover_audit ?? null;
+  const queueIndex =
+    queueReleaseIds && queueReleaseIds.length > 1 ? queueReleaseIds.indexOf(release.release_id) : -1;
+  const showQueueStepper = Boolean(onSelectQueueRelease && queueReleaseIds && queueIndex >= 0);
 
   const tabBtnClass = (tab: PressingStudioTab) =>
     `inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] transition ${
@@ -213,37 +199,96 @@ export function PressingStudioDrawer({
         className="drawer-panel pointer-events-auto fixed inset-x-0 bottom-0 flex h-[74dvh] flex-col overflow-hidden rounded-t-[3px] border-t border-ink/[0.18] bg-[#1d1915] shadow-[0_-16px_44px_rgba(0,0,0,0.72)] md:inset-y-0 md:left-auto md:h-auto md:w-[424px] md:rounded-none md:border-l md:border-t-0 md:border-ink/[0.15] md:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:w-[476px]"
       >
         {/* Drawer Header */}
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
-                <Sparkles className="h-3 w-3" />
-                Pressing Studio
-              </span>
-              {draftPressing && (
-                <span
-                  data-testid="studio-draft-pill"
-                  className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/12 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
-                >
-                  Draft
+        <div className="shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
+                  <Sparkles className="h-3 w-3" />
+                  Pressing Studio
                 </span>
+                {draftPressing && (
+                  <span
+                    data-testid="studio-draft-pill"
+                    className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/12 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
+                  >
+                    Draft
+                  </span>
+                )}
+              </div>
+              <h2 className="mt-1 truncate font-serif text-[17px] font-medium leading-snug text-[#f2ece1]">
+                {release.title}
+              </h2>
+              <p className="truncate text-[11px] text-[#a39686]">
+                {release.artists.join(", ") || "Unknown Artist"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Pressing Studio"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {(showQueueStepper || onOpenCollectionQueue) && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-ink/[0.08] pt-2">
+              {showQueueStepper && queueReleaseIds && onSelectQueueRelease ? (
+                <div
+                  data-testid="studio-queue-stepper"
+                  className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.06em]"
+                >
+                  <button
+                    type="button"
+                    disabled={queueIndex <= 0}
+                    onClick={() => onSelectQueueRelease(queueReleaseIds[queueIndex - 1], activeTab)}
+                    aria-label="Previous queued record"
+                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                    Prev
+                  </button>
+                  <span className="px-1.5 text-[#a39686] tabular-nums">
+                    {queueIndex + 1} / {queueReleaseIds.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={queueIndex >= queueReleaseIds.length - 1}
+                    onClick={() => onSelectQueueRelease(queueReleaseIds[queueIndex + 1], activeTab)}
+                    aria-label="Next queued record"
+                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    Next
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <span />
+              )}
+
+              {onOpenCollectionQueue && (
+                <button
+                  type="button"
+                  data-testid="studio-open-queue-btn"
+                  onClick={() =>
+                    onOpenCollectionQueue(
+                      activeTab === "sleeve"
+                        ? "covers"
+                        : activeTab === "discs"
+                          ? "photos"
+                          : "previews",
+                    )
+                  }
+                  className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d]"
+                >
+                  <LayoutList className="h-3 w-3" />
+                  Collection Queue →
+                </button>
               )}
             </div>
-            <h2 className="mt-1 truncate font-serif text-[17px] font-medium leading-snug text-[#f2ece1]">
-              {release.title}
-            </h2>
-            <p className="truncate text-[11px] text-[#a39686]">
-              {release.artists.join(", ") || "Unknown Artist"}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Pressing Studio"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          )}
         </div>
 
         {/* Sub-tabs */}
@@ -275,17 +320,17 @@ export function PressingStudioDrawer({
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "audio"}
-            onClick={() => setActiveTab("audio")}
-            className={tabBtnClass("audio")}
+            aria-selected={activeTab === "previews"}
+            onClick={() => setActiveTab("previews")}
+            className={tabBtnClass("previews")}
           >
             <Music2 className="h-3 w-3 shrink-0" />
-            <span>Audio &amp; AI</span>
+            <span>Previews</span>
           </button>
         </div>
 
         {/* Scrollable Content */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))]">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))]">
           {activeTab === "sleeve" && (
             <div role="tabpanel" aria-label="Sleeve">
               <CoverPickerBody
@@ -476,139 +521,18 @@ export function PressingStudioDrawer({
             </div>
           )}
 
-          {activeTab === "audio" && (
-            <div role="tabpanel" aria-label="Audio & AI" className="space-y-5">
-              {/* Track Previews Summary */}
-              <section className="space-y-3 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-                    <Music2 className="h-3.5 w-3.5" />
-                    Track Previews
-                  </h3>
-                  <span className="font-mono text-[11px] tabular-nums text-[#f2ece1]">
-                    {previewSummary.matched} / {previewSummary.total} matched
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 border-y border-ink/[0.08] py-2.5 font-mono text-[10px] tabular-nums">
-                  <div>
-                    <div className="uppercase tracking-[0.06em] text-[#796d5e]">Plex</div>
-                    <div className="mt-0.5 text-sm text-[#85c299]">{previewSummary.plexCount}</div>
-                  </div>
-                  <div>
-                    <div className="uppercase tracking-[0.06em] text-[#796d5e]">Apple Music</div>
-                    <div className="mt-0.5 text-sm text-[#f2ece1]">{previewSummary.appleCount}</div>
-                  </div>
-                  <div>
-                    <div className="uppercase tracking-[0.06em] text-[#796d5e]">Missing</div>
-                    <div
-                      className={`mt-0.5 text-sm ${
-                        previewSummary.missing.length > 0 ? "text-[#d6a054]" : "text-[#a39686]"
-                      }`}
-                    >
-                      {previewSummary.missing.length}
-                    </div>
-                  </div>
-                </div>
-
-                {previewSummary.missing.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#a39686]">
-                      Missing previews
-                    </div>
-                    <ul className="max-h-40 space-y-1 overflow-y-auto pr-1 text-xs text-[#f2ece1]/85">
-                      {previewSummary.missing.map((track, idx) => (
-                        <li
-                          key={`${track.position}-${track.title}-${idx}`}
-                          className="flex items-baseline gap-2 border-b border-ink/[0.06] py-1 last:border-b-0"
-                        >
-                          <span className="w-7 shrink-0 font-mono text-[10px] text-[#796d5e] tabular-nums">
-                            {track.position || "—"}
-                          </span>
-                          <span className="min-w-0 truncate">{track.title}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onOpenMediaHub("previews")}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-3 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f2ece1]"
-                >
-                  Open Track Previews in Media &amp; AI
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              </section>
-
-              {/* AI & Media Provenance */}
-              <section className="space-y-3 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-4">
-                <h3 className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  AI &amp; Media Provenance
-                </h3>
-
-                <dl className="divide-y divide-ink/[0.08] text-xs">
-                  <div className="flex items-center justify-between gap-3 py-2">
-                    <dt className="text-[#a39686]">Front cover source</dt>
-                    <dd className="font-mono text-[11px] text-[#f2ece1]">
-                      {coverSourceLabel(currentCoverSource)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 py-2">
-                    <dt className="text-[#a39686]">Cover audit</dt>
-                    <dd className="font-mono text-[11px] uppercase tracking-[0.05em]">
-                      {coverAudit?.status === "flagged" ? (
-                        <span className="text-[#d6a054]">
-                          Flagged{coverAudit.issues.length ? ` (${coverAudit.issues.join(", ")})` : ""}
-                        </span>
-                      ) : coverAudit?.status === "upgraded" ? (
-                        <span className="text-[#85c299]">Upgraded</span>
-                      ) : (
-                        <span className="text-[#f2ece1]/80">OK</span>
-                      )}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 py-2">
-                    <dt className="text-[#a39686]">Back cover</dt>
-                    <dd className="font-mono text-[11px] text-[#f2ece1]">
-                      {detail?.back_cover_image
-                        ? detail.back_cover_automatic
-                          ? "Auto (barcode)"
-                          : "Manual"
-                        : "None"}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 py-2">
-                    <dt className="text-[#a39686]">Gatefold interior</dt>
-                    <dd className="font-mono text-[11px] text-[#f2ece1]">
-                      {detail?.gatefold_image ? "Set" : "None"}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 py-2">
-                    <dt className="text-[#a39686]">Disc / label photos</dt>
-                    <dd className="font-mono text-[11px] text-[#f2ece1]">
-                      {detail?.media_art_hidden
-                        ? "Hidden (Drawn Art)"
-                        : activeAiBadge
-                          ? `AI · ${activeAiBadge}`
-                          : detail?.media_art
-                            ? "CV (Keyless)"
-                            : "None"}
-                    </dd>
-                  </div>
-                </dl>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenMediaHub("photos")}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-3 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#f2ece1]/90 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
-                >
-                  Open Media &amp; AI Hub
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              </section>
+          {activeTab === "previews" && (
+            <div role="tabpanel" aria-label="Previews">
+              <ReleasePreviewEditor
+                releaseId={detail?.release_id ?? release.release_id}
+                title={release.title}
+                artists={release.artists}
+                llmConfigured={mediaArtStatus ? mediaArtStatus.llm_configured : undefined}
+                compact
+                onChanged={onPreviewsChanged}
+                onToast={onToast}
+                onError={onError}
+              />
             </div>
           )}
         </div>

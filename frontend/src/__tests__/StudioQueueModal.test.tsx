@@ -1,0 +1,589 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { api } from "../lib/api";
+import type {
+  AppSettings,
+  MediaArtAIReviewResponse,
+  MediaArtStatusResponse,
+  PreviewStatusResponse,
+  ReleaseDetail,
+  SyncStatus,
+} from "../types";
+
+const BASE_SETTINGS: AppSettings = {
+  archive_title: "Synthetic Archive",
+  price_floor_usd: 2,
+  fx_rates: { USD: 1 },
+  daily_sync_hour: 3,
+  daily_sync_minute: 0,
+  price_refresh_mode: "daily",
+  price_refresh_weekday: 6,
+  rolling_batch_size: 20,
+  scheduler_enabled: true,
+  wantlist_monitor_enabled: true,
+  wantlist_restock_only_alerts: true,
+  wantlist_grail_tracked_low_alerts: true,
+  wantlist_high_interval_minutes: 5,
+  wantlist_normal_interval_minutes: 30,
+  wantlist_drop_pct_threshold: 15,
+  wantlist_alert_cooldown_hours: 24,
+  show_non_vinyl: false,
+  media_art_enabled: true,
+  media_art_ai_model: "google/gemini-3.5-flash-lite",
+  media_art_ai_fallback: false,
+};
+
+const BASE_SYNC_STATUS: SyncStatus = {
+  progress: {
+    running: false,
+    job_type: null,
+    phase: null,
+    current: 0,
+    total: 0,
+    started_at: null,
+    message: "",
+  },
+  last_run: null,
+  discogs_configured: true,
+  discogs_username: "demo",
+  scheduler_active: true,
+  timezone: "UTC",
+  settings: BASE_SETTINGS,
+};
+
+function makeRelease(id: number, title: string, flagged = false): ReleaseDetail {
+  return {
+    instance_id: id,
+    release_id: id,
+    folder_id: 1,
+    date_added: "2026-10-01T00:00:00Z",
+    rating: 4,
+    title,
+    artists: [`Artist ${id}`],
+    year: 2026,
+    genres: ["Jazz"],
+    styles: ["Ambient"],
+    labels: [{ name: "Demo", catno: `DM-${id}` }],
+    formats: [{ name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP"] }],
+    cover_image: `https://example.invalid/${id}.jpg`,
+    thumb: `https://example.invalid/${id}.jpg`,
+    cover_source: "discogs",
+    cover_audit: flagged
+      ? {
+          status: "flagged",
+          issues: ["low_res"],
+          discogs_width: 480,
+          discogs_height: 480,
+          aspect_ratio: 1,
+          likely_vinyl_exclusive: false,
+          vinyl_exclusive_reasons: [],
+        }
+      : {
+          status: "ok",
+          issues: [],
+          discogs_width: 1000,
+          discogs_height: 1000,
+          aspect_ratio: 1,
+          likely_vinyl_exclusive: false,
+          vinyl_exclusive_reasons: [],
+        },
+    master_id: null,
+    media_condition: null,
+    sleeve_condition: null,
+    notes_text: null,
+    lowest_price: 30,
+    num_for_sale: 2,
+    price_updated_at: null,
+    track_titles: ["Intro", "Outro"],
+    purchase: null,
+    valuation: {
+      fallback_value: 30,
+      value_source: "marketplace",
+      traded_market_value: 30,
+      last_known_price: 30,
+      gain_usd: null,
+      gain_pct: null,
+    },
+    tracklist: [
+      { position: "A1", title: "Intro", duration: "3:00", type: "track" },
+      { position: "B1", title: "Outro", duration: "3:30", type: "track" },
+    ],
+    identifiers: [],
+    community: { have: 10, want: 5, rating: 4.5 },
+    videos: [],
+    details_fetched_at: "2026-10-01T00:00:00Z",
+    synced_at: "2026-10-01T00:00:00Z",
+    price_history: [],
+    cover_palette: null,
+    media_art: null,
+    media_art_hidden: false,
+  };
+}
+
+const REL_1 = makeRelease(1001, "Nocturne Echoes", true);
+const REL_2 = makeRelease(1002, "Harbor Geometry", false);
+const REL_3 = makeRelease(1003, "Quiet Almanac", false);
+
+const READY_MEDIA_STATUS: MediaArtStatusResponse = {
+  enabled: true,
+  llm_configured: true,
+  ai_fallback_enabled: false,
+  ai_model: "google/gemini-3.5-flash-lite",
+  available_models: [
+    {
+      id: "google/gemini-3.5-flash-lite",
+      label: "Gemini 3.5 Flash-Lite",
+      short_label: "3.5 Flash-Lite",
+      tier: "recommended",
+      hint: "Best accuracy",
+    },
+  ],
+  total_releases: 3,
+  with_art: 1,
+  ai_scanned: 3,
+  missing_or_incomplete: 2,
+  ai_running: false,
+  ai_current: 0,
+  ai_total: 0,
+  ai_updated: 0,
+  ai_skipped: 0,
+  ai_current_title: null,
+  ai_model_used: null,
+  ai_last_error: null,
+  ai_message: "",
+};
+
+const AI_REVIEW: MediaArtAIReviewResponse = {
+  total_ai_scanned: 3,
+  found_art_count: 1,
+  back_cover_only_count: 1,
+  empty_count: 1,
+  hidden_count: 0,
+  items: [
+    {
+      release_id: 1001,
+      title: "Nocturne Echoes",
+      artists: ["Artist 1001"],
+      cover_image: "https://example.invalid/1001.jpg",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      updated_at: "2026-12-29T20:00:00+00:00",
+      hidden: false,
+      category: "found_art",
+      expected_sides: 2,
+      matched_sides: 2,
+      back_cover_found: true,
+      preview_urls: [
+        "/api/covers/1001/media-art/side_1.jpg",
+        "/api/covers/1001/media-art/side_2.jpg",
+      ],
+      back_cover_url: "/api/covers/1001/back.jpg",
+    },
+    {
+      release_id: 1002,
+      title: "Harbor Geometry",
+      artists: ["Artist 1002"],
+      cover_image: "https://example.invalid/1002.jpg",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      updated_at: "2026-12-29T19:00:00+00:00",
+      hidden: false,
+      category: "back_cover_only",
+      expected_sides: 2,
+      matched_sides: 0,
+      back_cover_found: true,
+      preview_urls: [],
+      back_cover_url: "/api/covers/1002/back.jpg",
+    },
+    {
+      release_id: 1003,
+      title: "Quiet Almanac",
+      artists: ["Artist 1003"],
+      cover_image: "https://example.invalid/1003.jpg",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      updated_at: "2026-12-29T18:00:00+00:00",
+      hidden: false,
+      category: "empty",
+      expected_sides: 2,
+      matched_sides: 0,
+      back_cover_found: false,
+      preview_urls: [],
+      back_cover_url: null,
+    },
+  ],
+};
+
+const PREVIEW_STATUS: PreviewStatusResponse = {
+  total_releases: 3,
+  matched_releases: 1,
+  partial_releases: 1,
+  unmatched_releases: 1,
+  unchecked_releases: 0,
+  total_tracks: 6,
+  matched_tracks: 3,
+  progress: {
+    running: false,
+    processed: 0,
+    total: 0,
+    matched_releases: 0,
+    partial_releases: 0,
+    unmatched_releases: 0,
+    current_title: null,
+    last_error: null,
+    started_at: null,
+    finished_at: null,
+  },
+  llm_configured: true,
+  unmatched: [],
+  releases: [
+    {
+      release_id: 1001,
+      title: "Nocturne Echoes",
+      artists: ["Artist 1001"],
+      track_count: 2,
+      matched_tracks: 2,
+      status: "matched",
+      itunes_collection_id: 11,
+      itunes_collection_name: "Nocturne Echoes",
+      storefront: "us",
+      manual: false,
+      has_youtube_videos: false,
+      checked_at: "2026-10-01T00:00:00Z",
+    },
+    {
+      release_id: 1002,
+      title: "Harbor Geometry",
+      artists: ["Artist 1002"],
+      track_count: 2,
+      matched_tracks: 1,
+      status: "partial",
+      itunes_collection_id: 12,
+      itunes_collection_name: "Harbor Geometry",
+      storefront: "us",
+      manual: false,
+      has_youtube_videos: false,
+      checked_at: "2026-10-01T00:00:00Z",
+    },
+    {
+      release_id: 1003,
+      title: "Quiet Almanac",
+      artists: ["Artist 1003"],
+      track_count: 2,
+      matched_tracks: 0,
+      status: "unmatched",
+      itunes_collection_id: null,
+      itunes_collection_name: null,
+      storefront: null,
+      manual: false,
+      has_youtube_videos: false,
+      checked_at: "2026-10-01T00:00:00Z",
+    },
+  ],
+};
+
+function mockAppApis() {
+  vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+    auth_enabled: false,
+    authenticated: true,
+    username: null,
+    auth_method: null,
+    password_login_enabled: false,
+    read_only: false,
+    csrf_token: null,
+    archive_title: "Synthetic Archive",
+  });
+  vi.spyOn(api, "getCollection").mockResolvedValue({
+    items: [REL_1, REL_2, REL_3],
+    facets: {
+      genres: [],
+      styles: [],
+      retailers: [],
+      formats: [],
+      artists: [],
+      series: [],
+      folders: [{ folder_id: 1, name: "All", count: 3 }],
+      fields: [],
+    },
+    total: 3,
+    price_floor_usd: 2,
+  });
+  vi.spyOn(api, "getStats").mockResolvedValue({
+    total_records: 3,
+    records_with_purchase: 0,
+    records_missing_purchase: 3,
+    records_missing_purchase_date: 0,
+    total_cost_usd: 0,
+    fallback_value_usd: 90,
+    realtime_listings_usd: 90,
+    traded_cost_usd: 0,
+    traded_market_usd: 0,
+    traded_gain_usd: 0,
+    traded_gain_pct: 0,
+    discogs_min_usd: null,
+    discogs_median_usd: null,
+    discogs_max_usd: null,
+    discogs_value_date: null,
+    avg_cost_usd: 0,
+    avg_value_usd: 30,
+    preorders_count: 0,
+    preorders_spend_usd: 0,
+    unassigned_count: 0,
+    unassigned_spend_usd: 0,
+    price_floor_usd: 2,
+    winners: [],
+    losers: [],
+    series: [],
+    by_style: [],
+    by_genre: [],
+    by_year: [],
+    by_decade: [],
+    by_retailer: [],
+    by_format: [],
+    acquisitions_by_month: [],
+    acquisitions_confirmed_by_month: [],
+    flatline_start: null,
+    flatline_end: null,
+  });
+  vi.spyOn(api, "getInbox").mockResolvedValue([]);
+  vi.spyOn(api, "getPreorders").mockResolvedValue([]);
+  vi.spyOn(api, "getUnassigned").mockResolvedValue([]);
+  vi.spyOn(api, "getRetailers").mockResolvedValue([]);
+  vi.spyOn(api, "getWantlist").mockResolvedValue([]);
+  vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
+  vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
+    progress: { running: false, current: 0, total: 0, silent: false, started_at: null, message: "" },
+    monitor_active: false,
+    discogs_configured: true,
+    unacknowledged_alerts: 0,
+    high_priority_count: 0,
+    normal_priority_count: 0,
+    paused_priority_count: 0,
+    priced_count: 0,
+    total_count: 0,
+    last_checked_at: null,
+  });
+  vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
+  vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+  vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_MEDIA_STATUS);
+  vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue(AI_REVIEW);
+  vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
+  vi.spyOn(api, "getRelease").mockImplementation(async (id) => {
+    if (id === 1002) return REL_2;
+    if (id === 1003) return REL_3;
+    return REL_1;
+  });
+  vi.spyOn(api, "getCoverPalette").mockImplementation(async (id) => ({
+    release_id: id,
+    palette: null,
+  }));
+  vi.spyOn(api, "getMediaArtSlots").mockImplementation(async (id) => ({
+    release_id: id,
+    media_art: null,
+    media_art_hidden: false,
+    manual: false,
+    slots: [],
+  }));
+  vi.spyOn(api, "getCoverCandidates").mockImplementation(async (id) => ({
+    release_id: id,
+    query_used: `Release ${id}`,
+    audit: (id === 1001 ? REL_1 : REL_2).cover_audit!,
+    current_source: "discogs",
+    current_cover_url: `https://example.invalid/${id}.jpg`,
+    discogs_cover_url: `https://example.invalid/${id}.jpg`,
+    candidates: [],
+  }));
+  vi.spyOn(api, "getReleasePreviewTracks").mockImplementation(async (id) => ({
+    release_id: id,
+    meta: {
+      release_id: id,
+      status: "partial",
+      provider: "itunes",
+      itunes_collection_id: null,
+      itunes_collection_name: null,
+      storefront: "us",
+      matched_tracks: 1,
+      total_tracks: 2,
+      manual: false,
+      external_listen_url: null,
+      external_listen_label: null,
+      checked_at: "2026-10-01T00:00:00Z",
+    },
+    tracklist: REL_2.tracklist,
+  }));
+  vi.spyOn(api, "getPreviewAIAssistStatus").mockResolvedValue({
+    running: false,
+    release_id: null,
+    release_title: null,
+    phase: "idle",
+    step_message: "",
+    matched_before: 0,
+    matched_now: 0,
+    total_tracks: 0,
+    itunes_calls: 0,
+    max_itunes_calls: 28,
+    llm_calls: 0,
+    cost_usd: 0,
+    discovered_albums: [],
+    proposed_matches: [],
+    logs: [],
+    last_error: null,
+    started_at: null,
+    finished_at: null,
+  });
+}
+
+describe("StudioQueueModal & Global Header Studio Entry", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState({}, "", "/#/");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState({}, "", "/#/");
+  });
+
+  it("opens from header Studio button, filters queues, launches bulk scans, and handles nested Escape", async () => {
+    mockAppApis();
+    const aiScanSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      ai_running: true,
+      ai_current: 0,
+      ai_total: 2,
+      ai_current_title: "Harbor Geometry",
+    });
+    const cancelAiSpy = vi.spyOn(api, "cancelMediaArtAiAssist").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      ai_running: false,
+      ai_message: "Cancelled",
+    });
+    const previewBackfillSpy = vi.spyOn(api, "triggerPreviewBackfill").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      progress: {
+        ...PREVIEW_STATUS.progress,
+        running: true,
+        processed: 0,
+        total: 2,
+        current_title: "Harbor Geometry",
+      },
+    });
+    const hideSpy = vi.spyOn(api, "setMediaArtHidden").mockResolvedValue({
+      release_id: 1001,
+      media_art: null,
+      media_art_hidden: true,
+    });
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    // Badge shows flagged cover count initially without blocking load
+    const headerBtn = await screen.findByTestId("header-studio-btn");
+    expect(await screen.findByTestId("header-studio-badge")).toHaveTextContent("1");
+
+    await user.click(headerBtn);
+    const modal = await screen.findByTestId("studio-queue-modal");
+    expect(within(modal).getByTestId("studio-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
+
+    // Default Needs Attention shows union (1001 flagged cover, 1002 partial+back-cover-only, 1003 unmatched+empty)
+    expect(await within(modal).findByTestId("studio-queue-row-1001")).toBeInTheDocument();
+    expect(within(modal).getByTestId("studio-queue-row-1002")).toBeInTheDocument();
+    expect(within(modal).getByTestId("studio-queue-row-1003")).toBeInTheDocument();
+
+    // Bulk scans work
+    await user.click(within(modal).getByRole("button", { name: /AI Scan Missing \(2\)/i }));
+    await waitFor(() =>
+      expect(aiScanSpy).toHaveBeenCalledWith({
+        scope: "missing",
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+    await user.click(await within(modal).findByRole("button", { name: "Cancel" }));
+    expect(cancelAiSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(within(modal).getByRole("button", { name: /Scan Missing Previews \(2\)/i }));
+    await waitFor(() => expect(previewBackfillSpy).toHaveBeenCalledWith(false));
+
+    // Bulk Cover Audit opens above StudioQueueModal and Escape closes Cover Audit only
+    await user.click(within(modal).getByRole("button", { name: "Bulk Cover Audit" }));
+    expect(await screen.findByRole("dialog", { name: "Cover Art Studio" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Cover Art Studio" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("studio-queue-modal")).toBeInTheDocument();
+
+    // AI Photos tab: thumbnails, lightbox nested Escape, Use Drawn, Discogs link
+    await user.click(within(modal).getByRole("button", { name: /^AI Photos/i }));
+    const row1001 = await within(modal).findByTestId("ai-review-item-1001");
+    expect(within(row1001).getByRole("link", { name: "Discogs" })).toHaveAttribute(
+      "href",
+      "https://www.discogs.com/release/1001",
+    );
+    await user.click(within(row1001).getByRole("button", { name: "Preview Nocturne Echoes side 1" }));
+    expect(await screen.findByTestId("ai-review-lightbox")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("ai-review-lightbox")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("studio-queue-modal")).toBeInTheDocument();
+
+    await user.click(within(row1001).getByRole("button", { name: "Use Drawn" }));
+    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(1001, true));
+
+    // Switch sub-filter to Back Cover Only and Empty
+    await user.click(within(modal).getByRole("button", { name: /Back Cover Only \(1\)/i }));
+    expect(within(modal).getByTestId("ai-review-item-1002")).toBeInTheDocument();
+    await user.click(within(modal).getByRole("button", { name: /Empty \(1\)/i }));
+    expect(within(modal).getByTestId("ai-review-item-1003")).toBeInTheDocument();
+
+    // Covers tab shows flagged cover row
+    await user.click(within(modal).getByRole("button", { name: /^Covers/i }));
+    expect(within(modal).getByTestId("studio-cover-row-1001")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("studio-cover-row-1002")).not.toBeInTheDocument();
+  });
+
+  it("launches PressingStudioDrawer on exact tab with queue IDs and toggles via header Studio on release view", async () => {
+    mockAppApis();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("header-studio-btn"));
+    const modal = await screen.findByTestId("studio-queue-modal");
+
+    // Open Previews tab filter and jump into Harbor Geometry (1002)
+    await user.click(within(modal).getByRole("button", { name: /^Previews/i }));
+    const previewRow = await within(modal).findByTestId("studio-preview-row-1002");
+    await user.click(within(previewRow).getByRole("button", { name: "Open Studio →" }));
+
+    // Modal closes and PressingStudioDrawer opens on Previews tab with queue [1002, 1003]
+    await waitFor(() =>
+      expect(screen.queryByTestId("studio-queue-modal")).not.toBeInTheDocument(),
+    );
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(drawer).getByTestId("studio-queue-stepper")).toHaveTextContent("1 / 2");
+
+    // Step Next -> 1003
+    await user.click(within(drawer).getByRole("button", { name: "Next queued record" }));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("pressing-studio-drawer")).getByTestId("studio-queue-stepper")).toHaveTextContent("2 / 2"),
+    );
+
+    // Header Studio button toggles PressingStudioDrawer on release view (does NOT open StudioQueueModal)
+    await user.click(screen.getByTestId("header-studio-btn"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("studio-queue-modal")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("header-studio-btn"));
+    expect(await screen.findByTestId("pressing-studio-drawer")).toBeInTheDocument();
+  });
+});
