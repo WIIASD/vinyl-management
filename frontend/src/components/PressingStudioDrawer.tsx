@@ -1192,16 +1192,20 @@ export function PressingStudioDrawer({
   };
 
   const scrimBottomClass = sheetExpanded
-    ? "bottom-[86dvh]"
+    ? "bottom-[100dvh]"
     : pendingNav
       ? "bottom-[70dvh]"
       : "bottom-[57dvh] md:bottom-[52dvh]";
 
   const drawerHeightClass = sheetExpanded
-    ? "h-[86dvh]"
+    ? "h-[100dvh]"
     : pendingNav
       ? "h-[70dvh]"
       : "h-[57dvh] md:h-[52dvh]";
+
+  const drawerChromeClass = sheetExpanded
+    ? "rounded-none border-t-0"
+    : "rounded-t-[4px] border-t border-ink/[0.22]";
 
   const pairAiButtons = canAiScan && canAutoCropAll;
 
@@ -1210,13 +1214,20 @@ export function PressingStudioDrawer({
       aria-hidden={exiting || undefined}
       className="fixed inset-0 z-[40] pointer-events-none"
     >
-      {/* Dismiss scrim below <header> below lg (leaves header nav clickable and stage inspectable) */}
+      {/* Dismiss scrim active in compact mode below <header> below lg (hidden when expanded full-screen) */}
       <button
         type="button"
+        data-testid="studio-sheet-scrim"
         aria-label="Close Release Studio"
+        aria-hidden={sheetExpanded || undefined}
+        tabIndex={sheetExpanded ? -1 : undefined}
         onClick={onClose}
-        className={`fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom] duration-200 lg:hidden ${scrimBottomClass} ${
-          exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter pointer-events-auto"
+        className={`fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom,opacity] duration-200 lg:hidden ${scrimBottomClass} ${
+          sheetExpanded
+            ? "opacity-0 pointer-events-none"
+            : exiting
+              ? "modal-backdrop-exit pointer-events-none"
+              : "modal-backdrop-enter pointer-events-auto"
         }`}
       />
 
@@ -1228,12 +1239,16 @@ export function PressingStudioDrawer({
         tabIndex={-1}
         data-testid="pressing-studio-drawer"
         data-sheet-expanded={sheetExpanded ? "true" : "false"}
-        className={`drawer-panel fixed inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[4px] border-t border-ink/[0.22] bg-[#1d1915] shadow-[0_-18px_46px_rgba(0,0,0,0.72)] transition-[height] duration-200 ease-out focus:outline-none lg:bottom-0 lg:left-auto lg:right-0 lg:top-[var(--app-header-h,72px)] lg:h-auto lg:w-[420px] lg:rounded-none lg:border-l lg:border-t-0 lg:border-ink/[0.15] lg:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:transition-none xl:w-[476px] ${drawerHeightClass} ${
+        className={`drawer-panel fixed inset-x-0 bottom-0 flex flex-col overflow-hidden ${drawerChromeClass} bg-[#1d1915] shadow-[0_-18px_46px_rgba(0,0,0,0.72)] transition-[height] duration-200 ease-out focus:outline-none lg:bottom-0 lg:left-auto lg:right-0 lg:top-[var(--app-header-h,72px)] lg:h-auto lg:w-[420px] lg:rounded-none lg:border-l lg:border-t-0 lg:border-ink/[0.15] lg:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:transition-none xl:w-[476px] ${drawerHeightClass} ${
           exiting ? "studio-drawer-exit pointer-events-none" : "studio-drawer-enter pointer-events-auto"
         }`}
       >
         {/* Drawer Header */}
-        <div className="shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3">
+        <div
+          className={`shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 pb-3 ${
+            sheetExpanded ? "pt-[calc(12px+env(safe-area-inset-top,0px))] lg:pt-3" : "pt-3"
+          }`}
+        >
           {!sandboxMode && !showQueueStepper && onOpenMediaAiQueue ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">

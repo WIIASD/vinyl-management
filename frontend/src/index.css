@@ -2180,6 +2180,12 @@ body.is-vinyl-dragging * {
     pointer-events: none;
     transition: margin-bottom 200ms ease-out, opacity 150ms ease-out, visibility 150ms ease-out;
   }
+  body[data-studio-open="true"][data-studio-sheet="expanded"] [data-testid="floating-vinyl-puck"][data-corner^="top-"][data-dragging="false"] {
+    opacity: 0 !important;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 150ms ease-out, visibility 150ms ease-out;
+  }
 }
 @media (min-width: 768px) and (max-width: 1023px) {
   body[data-studio-open="true"][data-studio-sheet="compact"] [data-testid="floating-vinyl-puck"][data-corner^="bottom-"][data-dragging="false"] {

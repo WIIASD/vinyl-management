@@ -726,17 +726,27 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const modelSelect = await within(drawer).findByLabelText("AI scan model");
     expect(modelSelect.querySelector("option")?.textContent).toBe("Gemini 3.5 Flash-Lite");
 
-    // Sheet opens expanded by default on mobile/portrait; toggle collapses and re-expands
+    // Sheet opens expanded full-screen by default on mobile/portrait; toggle collapses and re-expands
     const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
+    const scrim = screen.getByTestId("studio-sheet-scrim");
     expect(drawer).toHaveAttribute("data-sheet-expanded", "true");
+    expect(drawer).toHaveClass("h-[100dvh]", "rounded-none", "border-t-0", "lg:h-auto", "lg:top-[var(--app-header-h,72px)]");
+    expect(scrim).toHaveAttribute("aria-hidden", "true");
+    expect(scrim).toHaveAttribute("tabindex", "-1");
+    expect(scrim).toHaveClass("opacity-0", "pointer-events-none");
     expect(expandBtn).toHaveAttribute("aria-expanded", "true");
     expect(expandBtn).toHaveAttribute("aria-label", "Compact sheet");
     await user.click(expandBtn);
     expect(drawer).toHaveAttribute("data-sheet-expanded", "false");
+    expect(drawer).toHaveClass("h-[57dvh]", "rounded-t-[4px]", "border-t");
+    expect(scrim).not.toHaveAttribute("aria-hidden");
+    expect(scrim).not.toHaveAttribute("tabindex");
+    expect(scrim).toHaveClass("pointer-events-auto");
     expect(expandBtn).toHaveAttribute("aria-expanded", "false");
     expect(expandBtn).toHaveAttribute("aria-label", "Expand sheet");
     await user.click(expandBtn);
     expect(drawer).toHaveAttribute("data-sheet-expanded", "true");
+    expect(drawer).toHaveClass("h-[100dvh]", "rounded-none", "border-t-0");
     expect(expandBtn).toHaveAttribute("aria-expanded", "true");
     expect(expandBtn).toHaveAttribute("aria-label", "Compact sheet");
 
@@ -1486,6 +1496,9 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     expect(indexCssSource).toMatch(
       /body\[data-studio-open="true"\]\[data-studio-sheet="expanded"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner\^="bottom-"\]\[data-dragging="false"\]\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/,
+    );
+    expect(indexCssSource).toMatch(
+      /body\[data-studio-open="true"\]\[data-studio-sheet="expanded"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner\^="top-"\]\[data-dragging="false"\]\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/,
     );
     expect(tailwindConfigSource).toContain("!./src/__tests__/**");
   });
