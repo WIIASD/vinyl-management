@@ -370,6 +370,8 @@ export function ReleaseDetailPage({
   const ambientRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
   const stageColumnRef = useRef<HTMLDivElement>(null);
+  const rightGatefoldRef = useRef<HTMLDivElement>(null);
+  const studioFlipSnapRef = useRef<{ stage: DOMRect | null; right: DOMRect | null } | null>(null);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
   const mobileStackSnapRef = useRef<{ stageTop: number; sheetTop: number | null } | null>(null);
   const vinylStageRef = useRef<VinylStageHandle>(null);
@@ -578,10 +580,36 @@ export function ReleaseDetailPage({
     useState<AttachedReceiptPrompt | null>(null);
   const [applyingReceiptPrompt, setApplyingReceiptPrompt] = useState(false);
   const [studioOpen, setStudioOpen] = useState<boolean>(() => Boolean(initialStudioTab && !isSandbox));
+  const studioOpenRef = useRef(studioOpen);
+  studioOpenRef.current = studioOpen;
   const [studioTab, setStudioTab] = useState<PressingStudioTab>(() =>
     initialStudioTab === "audio" ? "previews" : (initialStudioTab ?? "discs"),
   );
   const prevReleaseIdForStudioRef = useRef(releaseId);
+
+  const captureStudioFlipSnapshot = useCallback(() => {
+    if (
+      typeof window === "undefined" ||
+      window.innerWidth < 1024 ||
+      prefersReducedMotion()
+    ) {
+      studioFlipSnapRef.current = null;
+      return;
+    }
+    studioFlipSnapRef.current = {
+      stage: stageColumnRef.current ? stageColumnRef.current.getBoundingClientRect() : null,
+      right: rightGatefoldRef.current ? rightGatefoldRef.current.getBoundingClientRect() : null,
+    };
+  }, []);
+
+  const setStudioOpenWithFlip = useCallback(
+    (nextOpen: boolean) => {
+      if (studioOpenRef.current === nextOpen) return;
+      captureStudioFlipSnapshot();
+      setStudioOpen(nextOpen);
+    },
+    [captureStudioFlipSnapshot],
+  );
 
   // Franchise / series inline editor
   const [editingSeries, setEditingSeries] = useState(false);
@@ -599,28 +627,28 @@ export function ReleaseDetailPage({
   useEffect(() => {
     if (initialStudioTab && !isSandbox) {
       setStudioTab(initialStudioTab === "audio" ? "previews" : initialStudioTab);
-      setStudioOpen(true);
+      setStudioOpenWithFlip(true);
       onStudioTabConsumed?.();
     }
-  }, [initialStudioTab, isSandbox, onStudioTabConsumed]);
+  }, [initialStudioTab, isSandbox, onStudioTabConsumed, setStudioOpenWithFlip]);
 
   const prevStudioCloseSeqRef = useRef(studioCloseSeq);
 
   useEffect(() => {
     if (prevStudioCloseSeqRef.current !== studioCloseSeq) {
       prevStudioCloseSeqRef.current = studioCloseSeq;
-      setStudioOpen(false);
+      setStudioOpenWithFlip(false);
     }
-  }, [studioCloseSeq]);
+  }, [studioCloseSeq, setStudioOpenWithFlip]);
 
   useEffect(() => {
     if (prevReleaseIdForStudioRef.current !== releaseId) {
       prevReleaseIdForStudioRef.current = releaseId;
       if (!initialStudioTab) {
-        setStudioOpen(false);
+        setStudioOpenWithFlip(false);
       }
     }
-  }, [releaseId, initialStudioTab]);
+  }, [releaseId, initialStudioTab, setStudioOpenWithFlip]);
 
   // Numbered edition local editor
   const [editionNumberDraft, setEditionNumberDraft] = useState("");
@@ -1463,6 +1491,60 @@ export function ReleaseDetailPage({
       animateFlip(mobileSheetRef.current, snap.sheetTop);
     }
   }, [sheetOpen, shownDiscIdx, showAllTracks]);
+
+  useLayoutEffect(() => {
+    const snap = studioFlipSnapRef.current;
+    studioFlipSnapRef.current = null;
+    if (
+      !snap ||
+      typeof window === "undefined" ||
+      window.innerWidth < 1024 ||
+      prefersReducedMotion()
+    ) {
+      return;
+    }
+    const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const stageEl = stageColumnRef.current;
+    if (stageEl && snap.stage && typeof stageEl.animate === "function") {
+      const next = stageEl.getBoundingClientRect();
+      const dx = snap.stage.left - next.left;
+      const dy = snap.stage.top - next.top;
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+        stageEl.getAnimations?.().forEach((a) => a.cancel());
+        stageEl.animate(
+          [
+            { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+            { transform: "translate3d(0, 0, 0)" },
+          ],
+          { duration: 300, easing: ease },
+        );
+      }
+    }
+    const rightEl = rightGatefoldRef.current;
+    if (rightEl && snap.right && typeof rightEl.animate === "function") {
+      const next = rightEl.getBoundingClientRect();
+      const dx = snap.right.left - next.left;
+      const dy = snap.right.top - next.top;
+      rightEl.getAnimations?.().forEach((a) => a.cancel());
+      if (Math.abs(dx) < 600 && Math.abs(dy) < 900 && (Math.abs(dx) >= 1 || Math.abs(dy) >= 1)) {
+        rightEl.animate(
+          [
+            { transform: `translate3d(${dx}px, ${dy}px, 0)`, opacity: 0.55 },
+            { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          ],
+          { duration: 300, easing: ease },
+        );
+      } else {
+        rightEl.animate(
+          [
+            { transform: "translate3d(0, 12px, 0)", opacity: 0.55 },
+            { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          ],
+          { duration: 300, easing: ease },
+        );
+      }
+    }
+  }, [studioOpen]);
 
   const albumPreviewQueue = useMemo(
     () =>
@@ -2766,13 +2848,15 @@ export function ReleaseDetailPage({
       {backdropSlot ? createPortal(backdropNodes, backdropSlot) : backdropNodes}
 
       <div
-        className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+        className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col ${
           studioOpen && !isSandbox ? "lg:pr-[420px] xl:pr-[476px]" : ""
         } ${
           sheetOpen ? "min-h-0 flex-1" : ""
         } ${
           chromeCollapsed
-            ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
+            ? studioOpen && !isSandbox
+              ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[59dvh] sm:px-8 sm:pt-6 lg:pb-14"
+              : "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
             : studioOpen && !isSandbox
               ? "px-4 pb-[59dvh] pt-4 sm:px-8 sm:pt-6 lg:pb-14"
               : sheetOpen
@@ -2905,7 +2989,7 @@ export function ReleaseDetailPage({
             className={
               sheetOpen
                 ? studioOpen && !isSandbox
-                  ? "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5"
+                  ? "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:justify-start"
                   : "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:grid lg:grid-cols-[47%_53%] lg:items-stretch lg:justify-start lg:gap-0"
                 : studioOpen && !isSandbox
                   ? "grid flex-1 grid-cols-1 gap-6"
@@ -2915,10 +2999,10 @@ export function ReleaseDetailPage({
             {/* LEFT GATEFOLD: Multi-LP Spinning Disc Stage + Swatch Chips */}
             <div
               ref={stageColumnRef}
-              className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+              className={`flex flex-col items-center justify-start ${
                 studioOpen && !isSandbox
                   ? sheetOpen
-                    ? "shrink-0 gap-0 pt-0"
+                    ? "shrink-0 gap-0 pt-0 lg:gap-3"
                     : "gap-4 pt-2"
                   : sheetOpen
                     ? "shrink-0 gap-0 pt-0 lg:sticky lg:top-8 lg:self-start lg:gap-5 lg:pr-8 lg:pt-12"
@@ -2972,7 +3056,7 @@ export function ReleaseDetailPage({
                         disabled={!activeDetail}
                         onClick={() => {
                           setStudioTab("discs");
-                          setStudioOpen(true);
+                          setStudioOpenWithFlip(true);
                         }}
                         className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
                           studioOpen
@@ -3028,7 +3112,7 @@ export function ReleaseDetailPage({
             </div>
 
             {/* Mobile / portrait-tablet coupled tracklist card directly beneath the foreground vinyl */}
-            {sheetOpen && activeDetail && shownDisc && (
+            {sheetOpen && activeDetail && shownDisc && !(studioOpen && !isSandbox) && (
               <div
                 ref={mobileSheetRef}
                 role="region"
@@ -3145,12 +3229,49 @@ export function ReleaseDetailPage({
               </div>
             )}
 
+            {/* Compact inline Flip / Put Back pills below stage when Studio sheet is open on < lg */}
+            {sheetOpen && activeDetail && shownDisc && studioOpen && !isSandbox && isDiscFocused && (
+              <div
+                data-testid="studio-mobile-disc-actions"
+                className="flex flex-wrap items-center justify-center gap-2 lg:hidden"
+              >
+                <button
+                  type="button"
+                  aria-label={`Flip to ${otherSideLabel}`}
+                  disabled={isFocusedDiscPlaying}
+                  onClick={() => {
+                    if (isFocusedDiscPlaying) return;
+                    setDiscFace((cur) => (cur === "front" ? "back" : "front"));
+                  }}
+                  title={
+                    isFocusedDiscPlaying
+                      ? "Pause preview before flipping disc"
+                      : `Flip disc to ${otherSideLabel}`
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.42)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.88)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCw className="h-3 w-3" />
+                  <span>Flip to {otherSideLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Put disc back"
+                  onClick={() => handleSelectDisc(-1)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.48)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                >
+                  <X className="h-3 w-3" />
+                  <span>Put Back</span>
+                </button>
+              </div>
+            )}
+
             {/* RIGHT GATEFOLD: Editorial Metadata, Tracklist & Ledger */}
             <div
+              ref={rightGatefoldRef}
               className={
                 studioOpen && !isSandbox
                   ? hideOverviewForFocus
-                    ? "hidden"
+                    ? "hidden lg:relative lg:flex lg:w-full lg:flex-col lg:border-t lg:border-[rgba(246,241,232,0.12)] lg:pt-5"
                     : "relative flex flex-col border-t border-[rgba(246,241,232,0.12)] pt-6"
                   : hideOverviewForFocus
                     ? "hidden lg:relative lg:flex lg:flex-col lg:pl-12 lg:pt-6"
@@ -4640,7 +4761,7 @@ export function ReleaseDetailPage({
                           type="button"
                           onClick={() => {
                             setStudioTab("discs");
-                            setStudioOpen(true);
+                            setStudioOpenWithFlip(true);
                           }}
                           className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8]"
                         >
@@ -4797,7 +4918,7 @@ export function ReleaseDetailPage({
         <PressingStudioDrawer
           open={studioOpen}
           initialTab={studioTab}
-          onClose={() => setStudioOpen(false)}
+          onClose={() => setStudioOpenWithFlip(false)}
           release={heroItem}
           detail={activeDetail}
           coverSrc={coverSrc}
@@ -4908,7 +5029,7 @@ export function ReleaseDetailPage({
           onOpenMediaAiQueue={
             onOpenMediaAiQueue
               ? (section) => {
-                  setStudioOpen(false);
+                  setStudioOpenWithFlip(false);
                   onOpenMediaAiQueue(section);
                 }
               : undefined

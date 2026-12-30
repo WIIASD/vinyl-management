@@ -511,7 +511,7 @@ export function MediaAiQueuePanel({
     { id: "attention", label: "Needs Attention", count: attentionRows.length },
     { id: "photos", label: "AI Photos", count: aiReview?.total_ai_scanned ?? aiItems.length },
     { id: "covers", label: "Covers", count: flaggedCoverItems.length },
-    { id: "previews", label: "Previews", count: pendingPreviewReleases.length },
+    { id: "previews", label: "Track Previews", count: pendingPreviewReleases.length },
   ];
 
   return (
@@ -570,7 +570,7 @@ export function MediaAiQueuePanel({
                   missingArtCount === 0
                 }
                 onClick={() => void handleStartAiScan("missing")}
-                className="inline-flex items-center justify-center gap-1.5 rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2 py-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
               >
                 {startingAiScan || mediaArtStatus?.ai_running ? (
                   <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
@@ -582,6 +582,7 @@ export function MediaAiQueuePanel({
               </button>
               <button
                 type="button"
+                title="Re-scan every release's Discogs gallery with Vision AI"
                 disabled={
                   startingAiScan ||
                   Boolean(mediaArtStatus?.ai_running) ||
@@ -589,10 +590,11 @@ export function MediaAiQueuePanel({
                   (mediaArtStatus?.total_releases ?? 0) === 0
                 }
                 onClick={() => void handleStartAiScan("all")}
-                className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.05em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
               >
                 <RefreshCw className="h-3 w-3 shrink-0" />
-                Re-scan All
+                <span className="sm:hidden">AI Re-scan Photos</span>
+                <span className="hidden sm:inline">AI Re-scan All Photos</span>
               </button>
               {mediaArtStatus?.ai_running && (
                 <button
@@ -618,24 +620,24 @@ export function MediaAiQueuePanel({
               type="button"
               disabled={startingPreviewScan || Boolean(previewStatus?.progress.running)}
               onClick={() => void handleScanPreviews()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.05em] text-[#f2ece1]/90 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#f2ece1]/90 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
             >
               <Music2 className="h-3 w-3 shrink-0 text-[#d6a054]" />
               <span className="sm:hidden">
                 {previewStatus?.progress.running
                   ? "Scanning…"
-                  : `Scan Previews (${pendingPreviewCount})`}
+                  : `Track Previews (${pendingPreviewCount})`}
               </span>
               <span className="hidden sm:inline">
                 {previewStatus?.progress.running
-                  ? "Scanning Previews…"
-                  : `Scan Missing Previews (${pendingPreviewCount})`}
+                  ? "Scanning Track Previews…"
+                  : `Scan Missing Track Previews (${pendingPreviewCount})`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => setCoverAuditOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
             >
               Bulk Cover Audit
             </button>
@@ -672,7 +674,7 @@ export function MediaAiQueuePanel({
           <div>
             <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] text-[#f2ece1]">
               <span className="truncate">
-                Previews: {previewStatus.progress.current_title || "Scanning iTunes…"}
+                Track Previews: {previewStatus.progress.current_title || "Scanning iTunes…"}
               </span>
               <span className="shrink-0 text-[#d6a054] tabular-nums">
                 {previewStatus.progress.processed}/{previewStatus.progress.total}

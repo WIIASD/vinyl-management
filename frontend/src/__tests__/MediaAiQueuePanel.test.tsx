@@ -534,7 +534,14 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     await user.click(await within(panel).findByRole("button", { name: "Cancel" }));
     expect(cancelAiSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(within(panel).getByRole("button", { name: /Scan Missing Previews \(2\)/i }));
+    await user.click(within(panel).getByRole("button", { name: /AI Re-scan All Photos/i }));
+    await waitFor(() =>
+      expect(aiScanSpy).toHaveBeenLastCalledWith({
+        scope: "all",
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+    await user.click(within(panel).getByRole("button", { name: /Scan Missing Track Previews \(2\)/i }));
     await waitFor(() => expect(previewBackfillSpy).toHaveBeenCalledWith(false));
 
     // Bulk Cover Audit opens as modal above Settings and Escape closes it cleanly
@@ -583,13 +590,14 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     render(<App />);
 
     const panel = await screen.findByTestId("media-ai-queue-panel");
-    await user.click(within(panel).getByRole("button", { name: /^Previews/i }));
+    const filterGroup = within(panel).getByRole("group", { name: "Media and AI queue filter" });
+    await user.click(within(filterGroup).getByRole("button", { name: /^Track Previews/i }));
     const previewRow = await within(panel).findByTestId("media-preview-row-1002");
     await user.click(within(previewRow).getByRole("button", { name: "Open in Studio →" }));
 
-    // PressingStudioDrawer opens on Previews tab with queue [1002, 1003]
+    // PressingStudioDrawer opens on Track Previews tab with queue [1002, 1003]
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
+    expect(within(drawer).getByRole("tab", { name: "Track Previews" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -720,12 +728,13 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
       within(panel).getByText('No releases match "zzz-no-match".'),
     ).toBeInTheDocument();
 
-    await user.click(within(panel).getByRole("button", { name: /^Covers/i }));
+    const filterGroup = within(panel).getByRole("group", { name: "Media and AI queue filter" });
+    await user.click(within(filterGroup).getByRole("button", { name: /^Covers/i }));
     expect(
       within(panel).getByText('No releases match "zzz-no-match".'),
     ).toBeInTheDocument();
 
-    await user.click(within(panel).getByRole("button", { name: /^Previews/i }));
+    await user.click(within(filterGroup).getByRole("button", { name: /^Track Previews/i }));
     expect(
       within(panel).getByText('No releases match "zzz-no-match".'),
     ).toBeInTheDocument();

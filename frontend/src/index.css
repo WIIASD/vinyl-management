@@ -2166,6 +2166,24 @@ body.is-vinyl-dragging * {
   }
 }
 
+@keyframes studioSheetIn {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes studioSheetOut {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
 @keyframes baseDepthRecede {
   from {
     transform: scale(1);
@@ -2428,6 +2446,22 @@ body.is-vinyl-dragging * {
 .drawer-panel-exit {
   animation: drawerOut 220ms var(--ease-fluid) forwards;
 }
+.studio-drawer-enter {
+  animation: studioSheetIn 280ms var(--ease-fluid) both;
+  will-change: transform;
+}
+.studio-drawer-exit {
+  animation: studioSheetOut 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform;
+}
+@media (min-width: 1024px) {
+  .studio-drawer-enter {
+    animation: drawerIn 280ms var(--ease-fluid) both;
+  }
+  .studio-drawer-exit {
+    animation: drawerOut 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .base-depth-recede,
@@ -2453,6 +2487,8 @@ body.is-vinyl-dragging * {
   .modal-panel-exit,
   .drawer-panel-enter,
   .drawer-panel-exit,
+  .studio-drawer-enter,
+  .studio-drawer-exit,
   .gatefold-divider-enter-morph,
   .gatefold-divider-enter-soft,
   .gatefold-divider-exit,

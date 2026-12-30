@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CoverPickerModal } from "../components/CoverPickerModal";
+import { CoverPickerBody, CoverPickerModal } from "../components/CoverPickerModal";
 import { api } from "../lib/api";
 import type { CoverCandidatesResponse, ReleaseSummary } from "../types";
 
@@ -377,5 +377,106 @@ describe("CoverPickerModal", () => {
     });
     expect(onUpdated).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps standalone CoverPickerModal flat without sleeve sub-tabs", async () => {
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    render(
+      <CoverPickerModal
+        open
+        release={RELEASE}
+        onUpdated={vi.fn()}
+        onClose={vi.fn()}
+        onBackCoverChange={vi.fn()}
+        onGatefoldChange={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(screen.queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
+    expect(screen.getByTestId("back-cover-picker")).toBeInTheDocument();
+    expect(screen.getByText("Gatefold Interior")).toBeInTheDocument();
+  });
+
+  it("unifies embedded Sleeve into Front Cover | Back Cover | Gatefold sub-tabs with status dots and reset on release change", async () => {
+    const backUrl = "https://i.discogs.com/back-demo.jpg";
+    const gatefoldUrl = "https://i.discogs.com/gatefold-demo.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockImplementation(async (id) => ({
+      ...CANDIDATES,
+      release_id: id,
+    }));
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url: backUrl, thumbnail: "https://i.discogs.com/back-thumb.jpg" },
+    ]);
+    const user = userEvent.setup();
+
+    const { rerender } = render(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        backCoverImage={backUrl}
+        backCoverAutomatic
+        gatefoldImage={gatefoldUrl}
+        onUpdated={vi.fn()}
+        onBackCoverChange={vi.fn()}
+        onGatefoldChange={vi.fn()}
+      />,
+    );
+
+    const tabs = await screen.findByTestId("sleeve-sub-tabs");
+    const frontTab = within(tabs).getByRole("tab", { name: "Front Cover" });
+    const backTab = within(tabs).getByRole("tab", { name: /Back Cover/i });
+    const gatefoldTab = within(tabs).getByRole("tab", { name: /Gatefold/i });
+
+    expect(frontTab).toHaveAttribute("aria-selected", "true");
+    expect(within(backTab).getByTestId("sleeve-tab-back-dot")).toBeInTheDocument();
+    expect(within(gatefoldTab).getByTestId("sleeve-tab-gatefold-dot")).toBeInTheDocument();
+
+    // Front Cover holds preview, URL/Upload/Discogs, and Find Front Cover Online with zero Back/Gatefold interruption
+    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("https://... (JPG, PNG, WebP)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Upload Image/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Browse this pressing/i })).toBeInTheDocument();
+    expect(screen.getByText("Find Front Cover Online")).toBeInTheDocument();
+    expect(screen.queryByTestId("back-cover-picker")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gatefold Interior")).not.toBeInTheDocument();
+
+    // Switch to Back Cover
+    await user.click(backTab);
+    expect(backTab).toHaveAttribute("aria-selected", "true");
+    const backSection = screen.getByTestId("back-cover-picker");
+    expect(backSection).toBeInTheDocument();
+    expect(within(backSection).getByAltText("Current back cover")).toHaveClass("h-20", "w-20");
+    expect(within(backSection).getByText("Auto-matched (Barcode)")).toBeInTheDocument();
+    expect(within(backSection).getByRole("button", { name: /Remove Back Cover/i })).toBeInTheDocument();
+    expect(screen.queryByText("Find Front Cover Online")).not.toBeInTheDocument();
+
+    // Switch to Gatefold
+    await user.click(gatefoldTab);
+    expect(gatefoldTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Gatefold Interior")).toBeInTheDocument();
+    expect(screen.getByAltText("Current gatefold interior")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Remove Gatefold Interior/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("back-cover-picker")).not.toBeInTheDocument();
+
+    // Changing release_id resets to Front Cover and hides dots when unset
+    rerender(
+      <CoverPickerBody
+        embedded
+        release={{ ...RELEASE, release_id: 501, title: "Next Album" }}
+        backCoverImage={null}
+        gatefoldImage={null}
+        onUpdated={vi.fn()}
+        onBackCoverChange={vi.fn()}
+        onGatefoldChange={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(within(screen.getByTestId("sleeve-sub-tabs")).getByRole("tab", { name: "Front Cover" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    expect(screen.queryByTestId("sleeve-tab-back-dot")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sleeve-tab-gatefold-dot")).not.toBeInTheDocument();
   });
 });

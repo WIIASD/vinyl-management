@@ -373,8 +373,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(within(reopened).getByRole("tab", { name: "Sleeve" }));
     expect(await within(reopened).findByLabelText("Upload cover image")).toBeInTheDocument();
 
-    // Switch to Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
-    await user.click(within(reopened).getByRole("tab", { name: "Previews" }));
+    // Switch to Track Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
+    await user.click(within(reopened).getByRole("tab", { name: "Track Previews" }));
     expect(await within(reopened).findByTestId("release-preview-editor")).toBeInTheDocument();
     expect(
       within(reopened).queryByRole("button", { name: /Open Track Previews in Media & AI/i }),
@@ -545,7 +545,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     render(<App />);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
+    expect(within(drawer).getByRole("tab", { name: "Track Previews" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -754,7 +754,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    await user.click(within(drawer).getByRole("tab", { name: "Previews" }));
+    await user.click(within(drawer).getByRole("tab", { name: "Track Previews" }));
     expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
     expect(
       within(drawer).queryByRole("button", { name: /AI Find Missing|AI Find All/i }),
@@ -1440,5 +1440,144 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       /body\[data-studio-open="true"\]\[data-studio-sheet="expanded"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner\^="bottom-"\]\[data-dragging="false"\]\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/,
     );
     expect(tailwindConfigSource).toContain("!./src/__tests__/**");
+  });
+
+  it("decouples Disc Artwork Display from Discogs Photo Detection and hides AI controls + slots in Drawn Art mode", async () => {
+    stubDetailApis();
+    let currentHidden = false;
+    vi.spyOn(api, "setMediaArtHidden").mockImplementation(async (_id, hidden) => {
+      currentHidden = hidden;
+      return {
+        release_id: 901,
+        media_art: BASE_DETAIL.media_art ?? null,
+        media_art_hidden: currentHidden,
+      };
+    });
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const displayCard = within(drawer).getByTestId("studio-art-display-card");
+    const detectionCard = within(drawer).getByTestId("studio-media-action-bar");
+    expect(within(displayCard).getByText("Disc Artwork Display")).toBeInTheDocument();
+    expect(within(detectionCard).getByText("Discogs Photo Detection")).toBeInTheDocument();
+    expect(within(detectionCard).getByText("Vision AI model")).toBeInTheDocument();
+    expect(within(detectionCard).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
+    expect(within(detectionCard).getByTestId("studio-media-art-provenance")).toBeInTheDocument();
+    expect(await within(drawer).findByTestId("media-art-slots-manager")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
+
+    // Switch to Drawn Art -> hides AI controls, photo detection section, and Side Artwork Slots
+    await user.click(within(displayCard).getByRole("button", { name: "Drawn Art" }));
+    await waitFor(() =>
+      expect(within(displayCard).getByRole("button", { name: "Drawn Art" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+    expect(within(displayCard).getByTestId("studio-drawn-art-note")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-media-action-bar")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-rescan-cv-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
+  });
+
+  it("keeps disc-focus-panel rendered below stage on lg+ when Studio is open and swaps mobile sheet for compact pills", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    await screen.findByTestId("pressing-studio-drawer");
+
+    // Pull out LP 1 via swatch/stage control
+    const pullBtn = screen.getByRole("button", { name: "Highlight LP 1: Amber" });
+    await user.click(pullBtn);
+
+    const focusPanel = await screen.findByTestId("disc-focus-panel");
+    // Parent right-gatefold wrapper must remain visible on lg+ (not unconditional "hidden")
+    expect(focusPanel.parentElement?.className).toContain("lg:flex");
+    expect(focusPanel.parentElement?.className).not.toBe("hidden");
+    expect(within(focusPanel).getByRole("button", { name: /Flip to Side B/i })).toBeInTheDocument();
+    expect(within(focusPanel).getByRole("button", { name: /Put Disc Back/i })).toBeInTheDocument();
+
+    // Mobile disc tracklist sheet must NOT stack behind Studio bottom sheet; compact pills remain
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    const mobileActions = screen.getByTestId("studio-mobile-disc-actions");
+    expect(within(mobileActions).getByRole("button", { name: "Flip to Side B" })).toBeInTheDocument();
+    expect(within(mobileActions).getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
+  });
+
+  it("applies enter/exit animation classes when opening and closing PressingStudioDrawer", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(drawer).toHaveClass("studio-drawer-enter");
+    expect(drawer).not.toHaveClass("studio-drawer-exit");
+
+    // Closing starts exit animation with aria-hidden + pointer-events-none, then unmounts
+    await user.click(within(drawer).getByRole("button", { name: "Close Pressing Studio" }));
+    expect(drawer).toHaveClass("studio-drawer-exit");
+    expect(drawer).toHaveClass("pointer-events-none");
+    expect(drawer.parentElement).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
   });
 });

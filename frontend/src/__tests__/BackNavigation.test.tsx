@@ -362,7 +362,8 @@ describe("accurate back navigation", () => {
     const mediaTab = await screen.findByRole("tab", { name: /media & ai/i });
     expect(mediaTab).toHaveAttribute("aria-selected", "true");
     const panel = await screen.findByTestId("media-ai-queue-panel");
-    expect(within(panel).getByRole("button", { name: /^Previews/i })).toHaveAttribute(
+    const filterGroup = within(panel).getByRole("group", { name: "Media and AI queue filter" });
+    expect(within(filterGroup).getByRole("button", { name: /^Track Previews/i })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

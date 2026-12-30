@@ -67,6 +67,8 @@ export function CoverPickerBody({
   backCoverAutomatic = false,
   embedded = false,
 }: CoverPickerBodyProps) {
+  const showSleeveSubTabs = Boolean(embedded && (onBackCoverChange || onGatefoldChange));
+  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold">("front");
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
   const [query, setQuery] = useState("");
   const [customUrl, setCustomUrl] = useState("");
@@ -90,6 +92,7 @@ export function CoverPickerBody({
   }, []);
 
   useEffect(() => {
+    setSleeveTab("front");
     setData(null);
     setQuery("");
     setCustomUrl("");
@@ -214,15 +217,16 @@ export function CoverPickerBody({
   const currentSource = data?.current_source ?? release.cover_source ?? "discogs";
   const currentCoverUrl = data?.current_cover_url ?? release.cover_image;
   const isOverridden = currentSource !== "discogs";
+  const effectiveSleeveTab: "front" | "back" | "gatefold" = !showSleeveSubTabs
+    ? "front"
+    : sleeveTab === "back" && !onBackCoverChange
+      ? "front"
+      : sleeveTab === "gatefold" && !onGatefoldChange
+        ? "front"
+        : sleeveTab;
 
-  return (
-    <div className={embedded ? "space-y-5" : "flex-1 space-y-5 overflow-y-auto overscroll-contain p-5"}>
-      {error && (
-        <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2.5 text-xs text-[#f0b4ab]">
-          {error}
-        </div>
-      )}
-
+  const frontCoverSections = (
+    <>
       {/* Current cover + audit summary */}
       <div className="flex flex-col gap-4 border-b border-ink/[0.1] pb-5 sm:flex-row sm:items-center">
         <CoverArt
@@ -340,97 +344,150 @@ export function CoverPickerBody({
         disabled={applying !== null}
         onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
       />
+    </>
+  );
 
-      {onBackCoverChange && (
-        <div
-          data-testid="back-cover-picker"
-          className="space-y-2 border-y border-ink/[0.1] py-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-              <RotateCw className="h-3.5 w-3.5 text-accent" />
-              Back Cover
-            </span>
-            {backCoverImage && (
-              <button
-                type="button"
-                disabled={applying !== null}
-                onClick={() => saveSleevePhoto("back", null)}
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-              >
-                <X className="h-3 w-3" />
-                {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
-              </button>
-            )}
-          </div>
-          <p className="text-[11px] text-dim">
-            {backCoverImage && backCoverAutomatic
-              ? "Matched by barcode. Pick another photo to change\u00a0it."
-              : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
-          </p>
-          <div className="flex items-start gap-3">
-            {backCoverImage && (
+  const backCoverSection = onBackCoverChange && (
+    <div
+      data-testid="back-cover-picker"
+      className={
+        showSleeveSubTabs ? "space-y-3" : "space-y-2 border-y border-ink/[0.1] py-5"
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+          <RotateCw className="h-3.5 w-3.5 text-accent" />
+          Back Cover
+        </span>
+        {backCoverImage && (
+          <button
+            type="button"
+            disabled={applying !== null}
+            onClick={() => saveSleevePhoto("back", null)}
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+          >
+            <X className="h-3 w-3" />
+            {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] text-dim">
+        {backCoverImage && backCoverAutomatic
+          ? "Matched by barcode. Pick another photo to change\u00a0it."
+          : backCoverImage && showSleeveSubTabs
+            ? "Custom back cover selected. Pick another photo to change\u00a0it."
+            : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
+      </p>
+      {showSleeveSubTabs ? (
+        <div className="space-y-3">
+          {backCoverImage && (
+            <div className="flex items-center gap-3 rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5">
               <img
                 src={backCoverImage}
                 alt="Current back cover"
                 referrerPolicy="no-referrer"
-                className="h-16 w-16 shrink-0 rounded-[1.5px] bg-canvas-deep object-contain ring-1 ring-ink/10"
+                className="h-20 w-20 shrink-0 rounded-[1.5px] bg-canvas object-contain ring-1 ring-ink/10"
               />
-            )}
-            <div className="min-w-0 flex-1">
-              <DiscogsArtworkPicker
-                key={`back-${release.release_id}`}
-                releaseId={release.release_id}
-                disabled={applying !== null}
-                selected={backCoverImage}
-                browseLabel="Choose the back cover from this pressing's Discogs photos"
-                onSelect={(url) => saveSleevePhoto("back", url)}
-              />
+              <div className="min-w-0 space-y-1">
+                <span className="inline-flex items-center rounded-[2px] border border-ink/[0.14] bg-canvas px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90">
+                  {backCoverAutomatic ? "Auto-matched (Barcode)" : "Custom back cover"}
+                </span>
+                <p className="text-[11px] text-muted">
+                  Shown when you flip the sleeve over on stage.
+                </p>
+              </div>
             </div>
+          )}
+          <DiscogsArtworkPicker
+            key={`back-${release.release_id}`}
+            releaseId={release.release_id}
+            disabled={applying !== null}
+            selected={backCoverImage}
+            browseLabel="Choose the back cover from this pressing's Discogs photos"
+            onSelect={(url) => saveSleevePhoto("back", url)}
+          />
+        </div>
+      ) : (
+        <div className="flex items-start gap-3">
+          {backCoverImage && (
+            <img
+              src={backCoverImage}
+              alt="Current back cover"
+              referrerPolicy="no-referrer"
+              className="h-16 w-16 shrink-0 rounded-[1.5px] bg-canvas-deep object-contain ring-1 ring-ink/10"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <DiscogsArtworkPicker
+              key={`back-${release.release_id}`}
+              releaseId={release.release_id}
+              disabled={applying !== null}
+              selected={backCoverImage}
+              browseLabel="Choose the back cover from this pressing's Discogs photos"
+              onSelect={(url) => saveSleevePhoto("back", url)}
+            />
           </div>
         </div>
       )}
+    </div>
+  );
 
-      {onGatefoldChange && (
-        <div className="space-y-2 border-b border-ink/[0.1] pb-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-              <BookOpen className="h-3.5 w-3.5 text-accent" />
-              Gatefold Interior
-            </span>
-            {gatefoldImage && (
-              <button
-                type="button"
-                disabled={applying !== null}
-                onClick={() => saveSleevePhoto("gatefold", null)}
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-              >
-                <X className="h-3 w-3" />
-                {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
-              </button>
-            )}
-          </div>
-          <p className="text-[11px] text-dim">
-            For a gatefold sleeve, choose one photo of the full inside spread. This adds
-            Open Gatefold to the dashboard and showcase.
-          </p>
-          {gatefoldImage && (
-            <img
-              src={gatefoldImage}
-              alt="Current gatefold interior"
-              referrerPolicy="no-referrer"
-              className="h-20 max-w-full object-contain"
-            />
-          )}
-          <DiscogsArtworkPicker
-            key={`gatefold-${release.release_id}`}
-            releaseId={release.release_id}
+  const gatefoldSection = onGatefoldChange && (
+    <div className={showSleeveSubTabs ? "space-y-3" : "space-y-2 border-b border-ink/[0.1] pb-5"}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+          <BookOpen className="h-3.5 w-3.5 text-accent" />
+          Gatefold Interior
+        </span>
+        {gatefoldImage && (
+          <button
+            type="button"
             disabled={applying !== null}
-            selected={gatefoldImage}
-            browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
-            onSelect={(url) => saveSleevePhoto("gatefold", url)}
+            onClick={() => saveSleevePhoto("gatefold", null)}
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+          >
+            <X className="h-3 w-3" />
+            {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] text-dim">
+        For a gatefold sleeve, choose one photo of the full inside spread. This adds
+        Open Gatefold to the dashboard and showcase.
+      </p>
+      {gatefoldImage && (
+        <div
+          className={
+            showSleeveSubTabs
+              ? "rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5"
+              : ""
+          }
+        >
+          <img
+            src={gatefoldImage}
+            alt="Current gatefold interior"
+            referrerPolicy="no-referrer"
+            className={showSleeveSubTabs ? "max-h-36 w-full object-contain" : "h-20 max-w-full object-contain"}
           />
         </div>
+      )}
+      <DiscogsArtworkPicker
+        key={`gatefold-${release.release_id}`}
+        releaseId={release.release_id}
+        disabled={applying !== null}
+        selected={gatefoldImage}
+        browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
+        onSelect={(url) => saveSleevePhoto("gatefold", url)}
+      />
+    </div>
+  );
+
+  const onlineSearchSections = (
+    <div className={showSleeveSubTabs ? "space-y-4 border-t border-ink/[0.1] pt-5" : "space-y-5"}>
+      {showSleeveSubTabs && (
+        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-accent">
+          Find Front Cover Online
+        </h3>
       )}
 
       {/* Search bar */}
@@ -526,6 +583,110 @@ export function CoverPickerBody({
           </div>
         )}
       </div>
+    </div>
+  );
+
+  const subTabColsClass =
+    onBackCoverChange && onGatefoldChange ? "grid-cols-3" : "grid-cols-2";
+
+  return (
+    <div className={embedded ? "space-y-5" : "flex-1 space-y-5 overflow-y-auto overscroll-contain p-5"}>
+      {showSleeveSubTabs && (
+        <div
+          role="tablist"
+          aria-label="Sleeve artwork sections"
+          data-testid="sleeve-sub-tabs"
+          className={`grid ${subTabColsClass} gap-1 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-0.5`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveSleeveTab === "front"}
+            onClick={() => setSleeveTab("front")}
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+              effectiveSleeveTab === "front"
+                ? "bg-[#d6a054] font-semibold text-[#161310]"
+                : "text-[#a39686] hover:text-[#f2ece1]"
+            }`}
+          >
+            <span>Front Cover</span>
+          </button>
+          {onBackCoverChange && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveSleeveTab === "back"}
+              onClick={() => setSleeveTab("back")}
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+                effectiveSleeveTab === "back"
+                  ? "bg-[#d6a054] font-semibold text-[#161310]"
+                  : "text-[#a39686] hover:text-[#f2ece1]"
+              }`}
+            >
+              <span>Back Cover</span>
+              {backCoverImage && (
+                <span
+                  aria-label="Back cover set"
+                  data-testid="sleeve-tab-back-dot"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#85c299]"
+                />
+              )}
+            </button>
+          )}
+          {onGatefoldChange && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveSleeveTab === "gatefold"}
+              onClick={() => setSleeveTab("gatefold")}
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+                effectiveSleeveTab === "gatefold"
+                  ? "bg-[#d6a054] font-semibold text-[#161310]"
+                  : "text-[#a39686] hover:text-[#f2ece1]"
+              }`}
+            >
+              <span>Gatefold</span>
+              {gatefoldImage && (
+                <span
+                  aria-label="Gatefold set"
+                  data-testid="sleeve-tab-gatefold-dot"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#85c299]"
+                />
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2.5 text-xs text-[#f0b4ab]">
+          {error}
+        </div>
+      )}
+
+      {showSleeveSubTabs ? (
+        effectiveSleeveTab === "front" ? (
+          <div role="tabpanel" aria-label="Front Cover" className="space-y-5">
+            {frontCoverSections}
+            {onlineSearchSections}
+          </div>
+        ) : effectiveSleeveTab === "back" ? (
+          <div role="tabpanel" aria-label="Back Cover">
+            {backCoverSection}
+          </div>
+        ) : (
+          <div role="tabpanel" aria-label="Gatefold">
+            {gatefoldSection}
+          </div>
+        )
+      ) : (
+        <>
+          {frontCoverSections}
+          {backCoverSection}
+          {gatefoldSection}
+          {onlineSearchSections}
+        </>
+      )}
     </div>
   );
 }

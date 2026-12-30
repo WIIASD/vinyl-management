@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
 import type {
@@ -146,6 +147,7 @@ export function PressingStudioDrawer({
   const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
+  const { mounted, exiting } = useAnimatedMount(open, 240);
 
   useDialogFocus(open, drawerRef);
 
@@ -205,7 +207,7 @@ export function PressingStudioDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose, pendingNav]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const supportsMediaPhotos = pressing.hasDisc || pressing.unit === "Cassette";
   const supportsPressing = pressing.hasDisc || Boolean(detail?.pressing_override);
@@ -233,7 +235,7 @@ export function PressingStudioDrawer({
   const showQueueStepper = Boolean(onSelectQueueRelease && queueReleaseIds && queueIndex >= 0);
 
   const tabBtnClass = (tab: PressingStudioTab) =>
-    `inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] ${
+    `inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1.5 py-2.5 font-mono text-[9.5px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] sm:gap-1.5 sm:px-2 sm:text-[10px] sm:tracking-[0.08em] ${
       activeTab === tab
         ? "border-[#d6a054] text-[#f2ece1]"
         : "border-transparent text-[#a39686] hover:text-[#f2ece1]"
@@ -315,13 +317,18 @@ export function PressingStudioDrawer({
   const pairAiButtons = canAiScan && canAutoCropAll;
 
   const drawerNode = (
-    <div className="fixed inset-0 z-[40] pointer-events-none">
+    <div
+      aria-hidden={exiting || undefined}
+      className="fixed inset-0 z-[40] pointer-events-none"
+    >
       {/* Dismiss scrim below <header> below lg (leaves header nav clickable and stage inspectable) */}
       <button
         type="button"
         aria-label="Close Pressing Studio"
         onClick={onClose}
-        className={`pointer-events-auto fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom] duration-200 lg:hidden ${scrimBottomClass}`}
+        className={`fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom] duration-200 lg:hidden ${scrimBottomClass} ${
+          exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter pointer-events-auto"
+        }`}
       />
 
       <aside
@@ -332,7 +339,9 @@ export function PressingStudioDrawer({
         tabIndex={-1}
         data-testid="pressing-studio-drawer"
         data-sheet-expanded={sheetExpanded ? "true" : "false"}
-        className={`drawer-panel pointer-events-auto fixed inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[4px] border-t border-ink/[0.22] bg-[#1d1915] shadow-[0_-18px_46px_rgba(0,0,0,0.72)] transition-[height] duration-200 ease-out focus:outline-none lg:bottom-0 lg:left-auto lg:right-0 lg:top-[var(--app-header-h,72px)] lg:h-auto lg:w-[420px] lg:rounded-none lg:border-l lg:border-t-0 lg:border-ink/[0.15] lg:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:transition-none xl:w-[476px] ${drawerHeightClass}`}
+        className={`drawer-panel fixed inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[4px] border-t border-ink/[0.22] bg-[#1d1915] shadow-[0_-18px_46px_rgba(0,0,0,0.72)] transition-[height] duration-200 ease-out focus:outline-none lg:bottom-0 lg:left-auto lg:right-0 lg:top-[var(--app-header-h,72px)] lg:h-auto lg:w-[420px] lg:rounded-none lg:border-l lg:border-t-0 lg:border-ink/[0.15] lg:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:transition-none xl:w-[476px] ${drawerHeightClass} ${
+          exiting ? "studio-drawer-exit pointer-events-none" : "studio-drawer-enter pointer-events-auto"
+        }`}
       >
         {/* Drawer Header */}
         <div className="shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3">
@@ -575,7 +584,7 @@ export function PressingStudioDrawer({
             className={tabBtnClass("previews")}
           >
             <Music2 className="h-3 w-3 shrink-0" />
-            <span>Previews</span>
+            <span>Track Previews</span>
           </button>
         </div>
 
@@ -617,13 +626,21 @@ export function PressingStudioDrawer({
 
           {activeTab === "discs" && (
             <div role="tabpanel" aria-label="Discs & Labels" className="space-y-5">
-              {/* Unified top action bar */}
-              {(hasMediaArtState || showModelSelect || canAiScan || canAutoCropAll || canRescanCv || supportsMediaPhotos) && (
-              <div
-                data-testid="studio-media-action-bar"
-                className="space-y-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
-              >
-                {hasMediaArtState && (
+              {/* Section 1: Disc Artwork Display (decoupled from AI detection) */}
+              {hasMediaArtState && (
+                <div
+                  data-testid="studio-art-display-card"
+                  className="space-y-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
+                >
+                  <div className="space-y-0.5">
+                    <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
+                      Disc Artwork Display
+                    </h3>
+                    <p className="text-[11px] leading-snug text-[#a39686]">
+                      Show real Discogs label/disc photos on stage, or switch to procedural drawn vinyl.
+                    </p>
+                  </div>
+
                   <div
                     role="group"
                     aria-label="Disc art source"
@@ -660,103 +677,127 @@ export function PressingStudioDrawer({
                       Drawn Art
                     </button>
                   </div>
-                )}
 
-                {showModelSelect && mediaArtStatus && (
-                  <label className="block">
-                    <span className="sr-only">AI scan model</span>
-                    <select
-                      aria-label="AI scan model"
-                      disabled={anyMediaBusy}
-                      value={selectedAiModel || mediaArtStatus.ai_model}
-                      onChange={(e) => onSelectAiModel(e.target.value)}
-                      className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45"
+                  {detail?.media_art_hidden && (
+                    <p
+                      data-testid="studio-drawn-art-note"
+                      className="text-[11px] leading-snug text-[#a39686]"
                     >
-                      {mediaArtStatus.available_models.map((opt) => (
-                        <option key={opt.id} value={opt.id} className="bg-[#171310] text-[#f2ece1]">
-                          {formatModelOptionLabel(opt)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                      Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Discogs Photos to scan or crop label photos.
+                    </p>
+                  )}
+                </div>
+              )}
 
-                {(canAiScan || canAutoCropAll || canRescanCv) && (
+              {/* Section 2: Discogs Photo Detection (only when Discogs Photos are active) */}
+              {!detail?.media_art_hidden &&
+                (showModelSelect || canAiScan || canAutoCropAll || canRescanCv || supportsMediaPhotos) && (
                   <div
-                    className={
-                      pairAiButtons
-                        ? "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
-                        : "flex flex-wrap items-center gap-2"
-                    }
+                    data-testid="studio-media-action-bar"
+                    className="space-y-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
                   >
-                    {canAiScan && (
-                      <button
-                        type="button"
-                        data-testid="studio-ai-scan-button"
-                        disabled={anyMediaBusy}
-                        onClick={onAiScanMediaArt}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        {scanningMediaArt ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3 w-3" />
-                        )}
-                        {scanningMediaArt ? "Scanning…" : "AI Scan"}
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
+                        Discogs Photo Detection
+                      </h3>
+                      {activeAiBadge && (
+                        <span
+                          data-testid="studio-media-art-provenance"
+                          className="inline-flex items-center gap-1 font-mono text-[10px] text-[#e6c38d]"
+                        >
+                          <Sparkles className="h-3 w-3 shrink-0" />
+                          <span>AI Photos · {activeAiBadge}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {showModelSelect && mediaArtStatus && (
+                      <label className="block space-y-1">
+                        <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
+                          Vision AI model
+                        </span>
+                        <select
+                          aria-label="AI scan model"
+                          disabled={anyMediaBusy}
+                          value={selectedAiModel || mediaArtStatus.ai_model}
+                          onChange={(e) => onSelectAiModel(e.target.value)}
+                          className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45"
+                        >
+                          {mediaArtStatus.available_models.map((opt) => (
+                            <option key={opt.id} value={opt.id} className="bg-[#171310] text-[#f2ece1]">
+                              {formatModelOptionLabel(opt)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     )}
-                    {canAutoCropAll && (
-                      <button
-                        type="button"
-                        data-testid="studio-ai-autocrop-button"
-                        disabled={anyMediaBusy}
-                        onClick={onAiAutoCropMediaArt}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/55 bg-[#1b150f] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
+
+                    {(canAiScan || canAutoCropAll || canRescanCv) && (
+                      <div
+                        className={
+                          pairAiButtons
+                            ? "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
+                            : "flex flex-wrap items-center gap-2"
+                        }
                       >
-                        {autoCroppingMediaArt ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3 w-3" />
+                        {canAiScan && (
+                          <button
+                            type="button"
+                            data-testid="studio-ai-scan-button"
+                            disabled={anyMediaBusy}
+                            onClick={onAiScanMediaArt}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {scanningMediaArt ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            {scanningMediaArt ? "Scanning…" : "AI Scan"}
+                          </button>
                         )}
-                        {autoCroppingMediaArt ? "Cropping…" : "AI Auto-Crop All"}
-                      </button>
+                        {canAutoCropAll && (
+                          <button
+                            type="button"
+                            data-testid="studio-ai-autocrop-button"
+                            disabled={anyMediaBusy}
+                            onClick={onAiAutoCropMediaArt}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/55 bg-[#1b150f] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {autoCroppingMediaArt ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            {autoCroppingMediaArt ? "Cropping…" : "AI Auto-Crop All"}
+                          </button>
+                        )}
+                        {canRescanCv && (
+                          <button
+                            type="button"
+                            data-testid="studio-rescan-cv-button"
+                            disabled={anyMediaBusy}
+                            onClick={onRescanMediaArt}
+                            className={`${
+                              pairAiButtons ? "col-span-2 w-full sm:col-span-1 sm:w-auto" : "w-full sm:w-auto"
+                            } inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45`}
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 ${rescanningMediaArt ? "animate-spin" : ""}`}
+                            />
+                            {rescanningMediaArt ? "Re-detecting…" : "Re-detect (CV)"}
+                          </button>
+                        )}
+                      </div>
                     )}
-                    {canRescanCv && (
-                      <button
-                        type="button"
-                        data-testid="studio-rescan-cv-button"
-                        disabled={anyMediaBusy}
-                        onClick={onRescanMediaArt}
-                        className={`${
-                          pairAiButtons ? "col-span-2 w-full sm:col-span-1 sm:w-auto" : "w-full sm:w-auto"
-                        } inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45`}
-                      >
-                        <RefreshCw
-                          className={`h-3 w-3 ${rescanningMediaArt ? "animate-spin" : ""}`}
-                        />
-                        {rescanningMediaArt ? "Re-detecting…" : "Re-detect (CV)"}
-                      </button>
+
+                    {!canAiScan && !canAutoCropAll && !canRescanCv && (
+                      <p className="text-[11px] text-[#a39686]">
+                        Configure Discogs credentials to scan gallery photos for labels and discs.
+                      </p>
                     )}
                   </div>
                 )}
-
-                {activeAiBadge && (
-                  <p
-                    data-testid="studio-media-art-provenance"
-                    className="flex items-center gap-1.5 font-mono text-[10px] text-[#e6c38d]"
-                  >
-                    <Sparkles className="h-3 w-3 shrink-0" />
-                    <span>AI Photos · {activeAiBadge}</span>
-                  </p>
-                )}
-
-                {!hasMediaArtState && !canAiScan && !canRescanCv && (
-                  <p className="text-[11px] text-[#a39686]">
-                    Configure Discogs credentials to scan gallery photos for labels and discs.
-                  </p>
-                )}
-              </div>
-              )}
 
               {!detail ? (
                 <p className="py-6 text-center font-serif text-sm italic text-[#a39686]">
@@ -764,16 +805,18 @@ export function PressingStudioDrawer({
                 </p>
               ) : supportsPressing ? (
                 <>
-                  <MediaArtSlotsManager
-                    embedded
-                    releaseId={detail.release_id}
-                    refreshKey={slotsRefreshKey}
-                    llmConfigured={llmReady}
-                    aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
-                    onUpdated={onMediaArtUpdated}
-                    onToast={onToast}
-                    onError={onError}
-                  />
+                  {!detail.media_art_hidden && (
+                    <MediaArtSlotsManager
+                      embedded
+                      releaseId={detail.release_id}
+                      refreshKey={slotsRefreshKey}
+                      llmConfigured={llmReady}
+                      aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
+                      onUpdated={onMediaArtUpdated}
+                      onToast={onToast}
+                      onError={onError}
+                    />
+                  )}
                   <PressingOverrideEditor
                     key={`studio-pressing-${detail.release_id}-${detail.pressing_override?.updated_at ?? "none"}`}
                     embedded
@@ -799,7 +842,7 @@ export function PressingStudioDrawer({
           )}
 
           {activeTab === "previews" && (
-            <div role="tabpanel" aria-label="Previews">
+            <div role="tabpanel" aria-label="Track Previews">
               <ReleasePreviewEditor
                 releaseId={detail?.release_id ?? release.release_id}
                 title={release.title}
