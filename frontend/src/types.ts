@@ -75,6 +75,43 @@ export interface MediaArtStateResponse {
   media_art_hidden: boolean;
 }
 
+export type MediaArtCategory = "labels" | "discs" | "shells";
+
+export interface MediaArtSlotInfo {
+  slot: number;
+  label: string;
+  category: MediaArtCategory;
+  filename: string | null;
+  url: string | null;
+  source_url: string | null;
+  cx: number | null;
+  cy: number | null;
+  r: number | null;
+  kind: string | null;
+}
+
+export interface MediaArtSlotsResponse {
+  release_id: number;
+  media_art: MediaArt | null;
+  media_art_hidden: boolean;
+  manual: boolean;
+  slots: MediaArtSlotInfo[];
+}
+
+export interface MediaArtCropInput {
+  category: MediaArtCategory;
+  slot: number;
+  source_url: string;
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+export interface MediaArtOrderInput {
+  category: MediaArtCategory;
+  order: Array<number | null>;
+}
+
 export interface MediaArtAIModelOption {
   id: string;
   label: string;

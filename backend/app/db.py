@@ -2893,11 +2893,19 @@ class VinylStore:
             value = raw.get(key)
             art[key] = [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
         back_cover = raw.get("back_cover")
+        raw_sources = raw.get("sources")
+        sources: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_sources, dict):
+            for fname, meta in raw_sources.items():
+                if isinstance(fname, str) and isinstance(meta, dict):
+                    sources[fname] = meta
         return {
             "release_id": int(row["release_id"]),
             "source_key": str(row["source_key"]),
             "art": art,
             "back_cover": back_cover if isinstance(back_cover, str) and back_cover else None,
+            "sources": sources,
+            "manual": bool(raw.get("manual", False)),
             "updated_at": str(row["updated_at"]),
             "hidden": bool(row["hidden"]),
         }
@@ -2921,8 +2929,16 @@ class VinylStore:
         source_key: str,
         art: dict[str, list[str]],
         back_cover: str | None = None,
+        sources: dict[str, dict[str, Any]] | None = None,
+        manual: bool = False,
     ) -> None:
-        stored: dict[str, Any] = {**art, "back_cover": back_cover} if back_cover else dict(art)
+        stored: dict[str, Any] = dict(art)
+        if back_cover:
+            stored["back_cover"] = back_cover
+        if sources:
+            stored["sources"] = sources
+        if manual:
+            stored["manual"] = True
         with self.connect() as conn:
             conn.execute(
                 """

@@ -38,6 +38,7 @@ import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { MediaArtSlotsManager } from "../components/MediaArtSlotsManager";
 import { PlexListenLink } from "../components/PlexListenLink";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistLoading, TracklistView } from "../components/TracklistView";
@@ -4447,6 +4448,27 @@ export function ReleaseDetailPage({
                         </div>
                       </form>
                     </section>
+
+                    {!isSandbox && (pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
+                      <MediaArtSlotsManager
+                        releaseId={activeDetail.release_id}
+                        refreshKey={`${JSON.stringify(activeDetail.media_art ?? null)}:${String(Boolean(activeDetail.media_art_hidden))}:${activeDetail.media_art_ai_model ?? ""}`}
+                        onUpdated={(res) => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? {
+                                  ...cur,
+                                  media_art: res.media_art,
+                                  media_art_hidden: res.media_art_hidden,
+                                }
+                              : cur,
+                          );
+                          onChanged();
+                        }}
+                        onToast={showToast}
+                        onError={(msg) => setError(msg)}
+                      />
+                    )}
 
                     {(pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
                       <PressingOverrideEditor

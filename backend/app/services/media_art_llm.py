@@ -836,17 +836,25 @@ def _encode_jpeg(im: Image.Image) -> bytes:
     return buf.getvalue()
 
 
-def crop_llm_media_image_debug(
+def _clamp_circle_meta(cx_n: float, cy_n: float, r_n_min: float) -> tuple[float, float, float]:
+    return (
+        max(0.0, min(1.0, float(cx_n))),
+        max(0.0, min(1.0, float(cy_n))),
+        max(0.03, min(1.0, float(r_n_min))),
+    )
+
+
+def _crop_llm_media_image_core(
     data: bytes, kind: str
-) -> tuple[bytes, tuple[int, int, int, int], str]:
-    """Crop a Vision-LLM-classified media photo; returns (jpeg_bytes, full_res_box, method)."""
+) -> tuple[bytes, tuple[int, int, int, int], str, tuple[float, float, float]]:
+    """Crop a Vision-LLM-classified media photo; returns (jpeg, box, method, (cx, cy, r))."""
     with Image.open(io.BytesIO(data)) as raw:
         full = raw.convert("RGB")
     fw, fh = full.size
     fm = min(fw, fh)
 
     if kind in ("cassette_shell", "outer_back_cover", "back_cover"):
-        return _encode_jpeg(full), (0, 0, fw, fh), "full"
+        return _encode_jpeg(full), (0, 0, fw, fh), "full", (0.5, 0.5, 0.5)
 
     det = _det_im(data)
     dw, dh = det.size
@@ -873,13 +881,14 @@ def crop_llm_media_image_debug(
             edge_dist2=30 * 30,
         )
         if cov >= 0.45:
-            box = circle_to_box(cx / dw, cy / dh, r / dm)
-            return _encode_jpeg(full.crop(box)), box, f"lbl_ring({cov:.2f},r={r / dm:.2f})"
+            meta = _clamp_circle_meta(cx / dw, cy / dh, r / dm)
+            box = circle_to_box(*meta)
+            return _encode_jpeg(full.crop(box)), box, f"lbl_ring({cov:.2f},r={r / dm:.2f})", meta
         side = fm
         x1 = (fw - side) // 2
         y1 = (fh - side) // 2
         box = (x1, y1, x1 + side, y1 + side)
-        return _encode_jpeg(full.crop(box)), box, f"lbl_sq({cov:.2f})"
+        return _encode_jpeg(full.crop(box)), box, f"lbl_sq({cov:.2f})", (0.5, 0.5, 0.5)
 
     if kind in ("picture_disc", "optical_disc"):
         cov, r, cx, cy = _best_ring(
@@ -892,14 +901,22 @@ def crop_llm_media_image_debug(
         )
         # Polish 4: raise outer r floor when coverage is weak on dark picture discs.
         if cov >= 0.65 or (cov >= 0.45 and r >= dm * 0.42):
-            box = circle_to_box(cx / dw, cy / dh, r / dm)
-            return _encode_jpeg(full.crop(box)), box, f"outer_ring({cov:.2f},r={r / dm:.2f})"
+            meta = _clamp_circle_meta(cx / dw, cy / dh, r / dm)
+            box = circle_to_box(*meta)
+            return (
+                _encode_jpeg(full.crop(box)),
+                box,
+                f"outer_ring({cov:.2f},r={r / dm:.2f})",
+                meta,
+            )
         plain = _plain_bg_disc(det, diff_tol=10)
         if plain is not None:
-            box = circle_to_box(*plain)
-            return _encode_jpeg(full.crop(box)), box, f"plain_bg(r={plain[2]:.2f})"
-        box = circle_to_box(0.5, 0.5, 0.48)
-        return _encode_jpeg(full.crop(box)), box, f"fb_r48({cov:.2f})"
+            meta = _clamp_circle_meta(*plain)
+            box = circle_to_box(*meta)
+            return _encode_jpeg(full.crop(box)), box, f"plain_bg(r={plain[2]:.2f})", meta
+        meta = (0.5, 0.5, 0.48)
+        box = circle_to_box(*meta)
+        return _encode_jpeg(full.crop(box)), box, f"fb_r48({cov:.2f})", meta
 
     # round_vinyl_disc:
     cov, r, cx, cy = _best_ring(
@@ -935,19 +952,23 @@ def crop_llm_media_image_debug(
         )
         lcov = inner[0] if inner is not None else 0.0
         if _looks_like_closeup_not_whole_lp(det, data, cx, cy, r, lcov):
-            box = circle_to_box(cx / dw, cy / dh, r / dm)
+            meta = _clamp_circle_meta(cx / dw, cy / dh, r / dm)
+            box = circle_to_box(*meta)
             return (
                 _encode_jpeg(full.crop(box)),
                 box,
                 f"auto_cu_guard({outer_src},lc={lcov:.2f},r={r / dm:.2f})",
+                meta,
             )
         if inner is not None:
             lcov, lr, lcx, lcy = inner
-            box = circle_to_box(lcx / dw, lcy / dh, lr / dm)
+            meta = _clamp_circle_meta(lcx / dw, lcy / dh, lr / dm)
+            box = circle_to_box(*meta)
             return (
                 _encode_jpeg(full.crop(box)),
                 box,
                 f"{outer_src}->ir({lcov:.2f},r={lr / dm:.2f})",
+                meta,
             )
         # Polish 3: tighten high-contrast inner-label center drift to +/-2px around outer center.
         px = det.load()
@@ -960,11 +981,13 @@ def crop_llm_media_image_debug(
                     if g > best[0]:
                         best = (g, rr, x0, y0)
         if best[0] >= 28.0:
-            box = circle_to_box(best[2] / dw, best[3] / dh, best[1] / dm)
+            meta = _clamp_circle_meta(best[2] / dw, best[3] / dh, best[1] / dm)
+            box = circle_to_box(*meta)
             return (
                 _encode_jpeg(full.crop(box)),
                 box,
                 f"{outer_src}->hc({best[0]:.0f},r={best[1] / dm:.2f})",
+                meta,
             )
 
     # Direct centered inner-label search with min_lbl_r floor (avoids spindle glare).
@@ -977,8 +1000,9 @@ def crop_llm_media_image_debug(
         edge_dist2=32 * 32,
     )
     if dcov >= 0.55:
-        box = circle_to_box(dcx / dw, dcy / dh, dr / dm)
-        return _encode_jpeg(full.crop(box)), box, f"dir_ir({dcov:.2f},r={dr / dm:.2f})"
+        meta = _clamp_circle_meta(dcx / dw, dcy / dh, dr / dm)
+        box = circle_to_box(*meta)
+        return _encode_jpeg(full.crop(box)), box, f"dir_ir({dcov:.2f},r={dr / dm:.2f})", meta
 
     # If no outer rim exists and a huge circle fills the frame, treat as a label closeup.
     if not outer_ok:
@@ -991,18 +1015,37 @@ def crop_llm_media_image_debug(
             edge_dist2=30 * 30,
         )
         if hcov >= 0.45:
-            box = circle_to_box(hcx / dw, hcy / dh, hr / dm)
-            return _encode_jpeg(full.crop(box)), box, f"auto_lbl({hcov:.2f},r={hr / dm:.2f})"
+            meta = _clamp_circle_meta(hcx / dw, hcy / dh, hr / dm)
+            box = circle_to_box(*meta)
+            return _encode_jpeg(full.crop(box)), box, f"auto_lbl({hcov:.2f},r={hr / dm:.2f})", meta
 
     # Polish 2: center fallback crop on detected outer disc (cx, cy) when outer_ok is True.
     if outer_ok:
-        box = circle_to_box(cx / dw, cy / dh, 0.175 * (r / (0.48 * dm)))
-        return _encode_jpeg(full.crop(box)), box, f"fb175_outer({outer_src})"
-    box = circle_to_box(0.5, 0.5, 0.175)
-    return _encode_jpeg(full.crop(box)), box, f"fb175({outer_src})"
+        meta = _clamp_circle_meta(cx / dw, cy / dh, 0.175 * (r / (0.48 * dm)))
+        box = circle_to_box(*meta)
+        return _encode_jpeg(full.crop(box)), box, f"fb175_outer({outer_src})", meta
+    meta = (0.5, 0.5, 0.175)
+    box = circle_to_box(*meta)
+    return _encode_jpeg(full.crop(box)), box, f"fb175({outer_src})", meta
+
+
+def crop_llm_media_image_debug(
+    data: bytes, kind: str
+) -> tuple[bytes, tuple[int, int, int, int], str]:
+    """Crop a Vision-LLM-classified media photo; returns (jpeg_bytes, full_res_box, method)."""
+    jpeg, box, method, _meta = _crop_llm_media_image_core(data, kind)
+    return jpeg, box, method
+
+
+def crop_llm_media_image_with_meta(
+    data: bytes, kind: str
+) -> tuple[bytes, tuple[float, float, float]]:
+    """Crop a Vision-LLM-classified media photo; returns (jpeg_bytes, (cx, cy, r_min))."""
+    jpeg, _box, _method, meta = _crop_llm_media_image_core(data, kind)
+    return jpeg, meta
 
 
 def crop_llm_media_image(data: bytes, kind: str) -> bytes:
     """Crop a Vision-LLM-classified media photo and return JPEG bytes (max 640px, q=88)."""
-    jpeg, _box, _method = crop_llm_media_image_debug(data, kind)
+    jpeg, _box, _method, _meta = _crop_llm_media_image_core(data, kind)
     return jpeg

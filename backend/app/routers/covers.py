@@ -18,7 +18,11 @@ from app.models import (
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
     MediaArtAIScanResponse,
+    MediaArtCropInput,
     MediaArtInfo,
+    MediaArtOrderInput,
+    MediaArtSlotInfo,
+    MediaArtSlotsResponse,
     MediaArtStateInput,
     MediaArtStateResponse,
     MediaArtStatusResponse,
@@ -186,6 +190,80 @@ async def set_media_art_state(
         release_id=release_id,
         media_art=MediaArtInfo(**urls) if urls else None,
         media_art_hidden=hidden,
+    )
+
+
+@router.get("/{release_id}/media-art/slots", response_model=MediaArtSlotsResponse)
+async def get_media_art_slots(release_id: int, request: Request) -> MediaArtSlotsResponse:
+    """Returns expected disc/side slots along with active artwork URLs and crop provenance."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    data = request.app.state.media_art_service.get_media_art_slots(rel)
+    return MediaArtSlotsResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+    )
+
+
+@router.post("/{release_id}/media-art/crop", response_model=MediaArtSlotsResponse)
+async def apply_manual_media_art_crop(
+    release_id: int, payload: MediaArtCropInput, request: Request
+) -> MediaArtSlotsResponse:
+    """Manually crops a Discogs photo as a circle and assigns it to one disc/side slot."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    try:
+        data = await service.apply_manual_crop(
+            rel,
+            category=payload.category,
+            slot=payload.slot,
+            source_url=payload.source_url,
+            cx=payload.cx,
+            cy=payload.cy,
+            r=payload.r,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except MediaArtFetchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtSlotsResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+    )
+
+
+@router.put("/{release_id}/media-art/order", response_model=MediaArtSlotsResponse)
+async def reorder_media_art_slots(
+    release_id: int, payload: MediaArtOrderInput, request: Request
+) -> MediaArtSlotsResponse:
+    """Reorders or clears cached artwork slots in one category."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    try:
+        data = service.reorder_media_art(
+            rel,
+            category=payload.category,
+            order=payload.order,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MediaArtSlotsResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
     )
 
 

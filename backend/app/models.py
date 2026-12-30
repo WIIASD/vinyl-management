@@ -394,6 +394,44 @@ class MediaArtStateResponse(BaseModel):
     media_art_hidden: bool = False
 
 
+MediaArtCategory = Literal["labels", "discs", "shells"]
+
+
+class MediaArtSlotInfo(BaseModel):
+    slot: int
+    label: str
+    category: MediaArtCategory
+    filename: str | None = None
+    url: str | None = None
+    source_url: str | None = None
+    cx: float | None = None
+    cy: float | None = None
+    r: float | None = None
+    kind: str | None = None
+
+
+class MediaArtSlotsResponse(BaseModel):
+    release_id: int
+    media_art: MediaArtInfo | None = None
+    media_art_hidden: bool = False
+    manual: bool = False
+    slots: list[MediaArtSlotInfo] = Field(default_factory=list)
+
+
+class MediaArtCropInput(BaseModel):
+    category: MediaArtCategory
+    slot: int
+    source_url: str = Field(max_length=2048)
+    cx: float
+    cy: float
+    r: float
+
+
+class MediaArtOrderInput(BaseModel):
+    category: MediaArtCategory
+    order: list[int | None] = Field(max_length=128)
+
+
 class MediaArtAIModelOption(BaseModel):
     id: str
     label: str

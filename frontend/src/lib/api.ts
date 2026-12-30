@@ -18,6 +18,9 @@ import type {
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
+  MediaArtCropInput,
+  MediaArtOrderInput,
+  MediaArtSlotsResponse,
   MediaArtStateResponse,
   MediaArtStatusResponse,
   OrderType,
@@ -249,6 +252,18 @@ export const api = {
     request<MediaArtAIScanResponse>(`/api/covers/${releaseId}/media-art/ai-scan`, {
       method: "POST",
       body: JSON.stringify(model ? { model } : {}),
+    }),
+  getMediaArtSlots: (releaseId: number) =>
+    request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/slots`),
+  cropMediaArtSlot: (releaseId: number, payload: MediaArtCropInput) =>
+    request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/crop`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  reorderMediaArtSlots: (releaseId: number, payload: MediaArtOrderInput) =>
+    request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/order`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
     }),
   setBackCover: (releaseId: number, imageUrl: string | null) =>
     request<{ release_id: number; back_cover_image: string | null }>(

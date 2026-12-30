@@ -34,13 +34,15 @@ from app.services.discogs_client import DiscogsClient, DiscogsError
 from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.media import is_vinyl_format, release_other_medium
 from app.services.media_art_llm import (
+    MAX_DISCS,
     available_media_art_ai_models,
     build_contact_sheets,
     build_media_art_prompt,
-    crop_llm_media_image,
+    crop_llm_media_image_with_meta,
     describe_release_discs,
     format_media_art_model_short_label,
     resolve_media_art_ai_model,
+    side_letter,
     validate_llm_assignments,
 )
 
@@ -396,6 +398,87 @@ def find_disc(data: bytes) -> FoundDisc | None:
     return FoundDisc(face=(cx / w, cy / h, r / w), label=label)
 
 
+_MANUAL_SUFFIX_RE = re.compile(r":manual:[0-9a-f]{8}$")
+_MANUAL_PAD_COLOR = (17, 16, 14)  # #11100e
+_CATEGORY_PREFIX = {"labels": "label", "discs": "face", "shells": "shell"}
+
+
+def _validate_manual_circle(cx: float, cy: float, r: float) -> tuple[float, float, float]:
+    if isinstance(cx, bool) or isinstance(cy, bool) or isinstance(r, bool):
+        raise ValueError("Circle coordinates must be finite numbers")
+    try:
+        cx_f, cy_f, r_f = float(cx), float(cy), float(r)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Circle coordinates must be finite numbers") from exc
+    if not (math.isfinite(cx_f) and math.isfinite(cy_f) and math.isfinite(r_f)):
+        raise ValueError("Circle coordinates must be finite numbers")
+    if not (0.0 <= cx_f <= 1.0):
+        raise ValueError("cx must be between 0.0 and 1.0")
+    if not (0.0 <= cy_f <= 1.0):
+        raise ValueError("cy must be between 0.0 and 1.0")
+    if not (0.03 <= r_f <= 1.0):
+        raise ValueError("r must be between 0.03 and 1.0")
+    return cx_f, cy_f, r_f
+
+
+def crop_manual_circle(raw: bytes, cx: float, cy: float, r: float) -> bytes:
+    """Crop a square centered at (cx*w, cy*h) with radius r*min(w,h), padding with #11100e."""
+    cx_f, cy_f, r_f = _validate_manual_circle(cx, cy, r)
+    with Image.open(io.BytesIO(raw)) as opened:
+        im = opened.convert("RGB")
+    w, h = im.size
+    if w <= 0 or h <= 0:
+        raise ValueError("Source image has invalid dimensions")
+    px_cx = cx_f * w
+    px_cy = cy_f * h
+    px_r = r_f * min(w, h)
+    side = max(1, round(2 * px_r))
+    left = round(px_cx - px_r)
+    top = round(px_cy - px_r)
+    right = left + side
+    bottom = top + side
+    if 0 <= left and 0 <= top and right <= w and bottom <= h:
+        canvas = im.crop((left, top, right, bottom))
+    else:
+        src_l = max(0, left)
+        src_t = max(0, top)
+        src_r = min(w, right)
+        src_b = min(h, bottom)
+        canvas = Image.new("RGB", (side, side), _MANUAL_PAD_COLOR)
+        if src_r > src_l and src_b > src_t:
+            patch = im.crop((src_l, src_t, src_r, src_b))
+            canvas.paste(patch, (src_l - left, src_t - top))
+    canvas.thumbnail((SAVED_MAX_PX, SAVED_MAX_PX), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    canvas.save(out, "JPEG", quality=88, optimize=True)
+    return out.getvalue()
+
+
+def _circle_source_entry(
+    url: str,
+    circle_meta: tuple[float, float, float],
+    kind: str,
+) -> dict[str, Any]:
+    cx, cy, r = circle_meta
+    return {
+        "url": url,
+        "cx": round(max(0.0, min(1.0, float(cx))), 4),
+        "cy": round(max(0.0, min(1.0, float(cy))), 4),
+        "r": round(max(0.03, min(1.0, float(r))), 4),
+        "kind": kind,
+    }
+
+
+def _cv_circle_to_min_norm(
+    data: bytes, circle: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    """Convert CV (cx/w, cy/h, r/w) to manual-crop convention (cx/w, cy/h, r/min(w,h))."""
+    with Image.open(io.BytesIO(data)) as im:
+        w, h = im.size
+    m = min(w, h) if w > 0 and h > 0 else 1
+    return (circle[0], circle[1], circle[2] * (w / m))
+
+
 def encode_media_image(data: bytes, circle: tuple[float, float, float] | None = None) -> bytes:
     """JPEG of the photo, cropped square around the circle when one is given."""
     with Image.open(io.BytesIO(data)) as raw:
@@ -462,11 +545,15 @@ def _llm_source_key(model_id: str, gallery_hash: str) -> str:
 def parse_source_key(source_key: str) -> tuple[str | None, str | None, str | None]:
     """Parse CV or LLM source keys losslessly into (version, llm_model, gallery_hash).
 
-    Handles colons inside model IDs (e.g. "4:llm:qwen2.5vl:7b:<hash>").
+    Handles colons inside model IDs (e.g. "4:llm:qwen2.5vl:7b:<hash>") and optional
+    ":manual:<tag>" suffixes.
     """
-    if not source_key or ":" not in source_key:
+    if not source_key:
         return (None, None, None)
-    version, rest = source_key.split(":", 1)
+    base = _MANUAL_SUFFIX_RE.sub("", source_key)
+    if ":" not in base:
+        return (None, None, None)
+    version, rest = base.split(":", 1)
     if not rest.startswith("llm:"):
         return (version, None, rest) if version and rest else (None, None, None)
     body = rest[len("llm:") :]
@@ -637,21 +724,32 @@ class MediaArtService:
     async def _detect(
         self, release_id: int, kind: str, photos: list[_Photo], tag: str
     ) -> tuple[dict[str, list[str]], str | None]:
-        """The release's media art and the URL of its back-cover photo, if one is found."""
+        art, back_cover, _sources = await self._detect_with_sources(release_id, kind, photos, tag)
+        return art, back_cover
+
+    async def _detect_with_sources(
+        self, release_id: int, kind: str, photos: list[_Photo], tag: str
+    ) -> tuple[dict[str, list[str]], str | None, dict[str, dict[str, Any]]]:
+        """The release's media art, back-cover URL, and per-file crop provenance."""
         found: dict[str, list[str]] = {
             "close_ups": [],
             "record_labels": [],
             "discs": [],
             "shells": [],
         }
+        sources: dict[str, dict[str, Any]] = {}
         client = self._http_client or httpx.AsyncClient(
-            timeout=15.0, headers={"User-Agent": self._user_agent}
+            timeout=15.0,
+            headers={"User-Agent": self._user_agent},
+            follow_redirects=False,
         )
         try:
             sleeves: list[_Photo] = []
             for n, photo in enumerate(photos):
                 try:
-                    if not await self._detect_photo(release_id, kind, n, photo, tag, client, found):
+                    if not await self._detect_photo(
+                        release_id, kind, n, photo, tag, client, found, sources
+                    ):
                         sleeves.append(photo)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
                     logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
@@ -660,17 +758,22 @@ class MediaArtService:
             if self._http_client is None:
                 await client.aclose()
         if kind != "vinyl":
-            return {"labels": [], "discs": found["discs"], "shells": found["shells"]}, back_cover
-        # Vinyl sides come in pairs; a lone round photo is as likely a hype sticker as a label.
-        # Close-ups beat whole-record label crops when they cover at least as many sides.
-        if len(found["close_ups"]) >= 2 and len(found["close_ups"]) >= len(found["record_labels"]):
-            labels = found["close_ups"]
-        elif len(found["record_labels"]) >= 2:
-            labels = found["record_labels"]
+            art = {"labels": [], "discs": found["discs"], "shells": found["shells"]}
         else:
-            labels = []
-        discs = found["discs"] if len(found["discs"]) >= 2 else []
-        return {"labels": labels, "discs": discs, "shells": []}, back_cover
+            # Vinyl sides come in pairs; a lone round photo is as likely a hype sticker as a label.
+            # Close-ups beat whole-record label crops when they cover at least as many sides.
+            if len(found["close_ups"]) >= 2 and len(found["close_ups"]) >= len(
+                found["record_labels"]
+            ):
+                labels = found["close_ups"]
+            elif len(found["record_labels"]) >= 2:
+                labels = found["record_labels"]
+            else:
+                labels = []
+            discs = found["discs"] if len(found["discs"]) >= 2 else []
+            art = {"labels": labels, "discs": discs, "shells": []}
+        keep = {name for names in art.values() for name in names if name}
+        return art, back_cover, {k: v for k, v in sources.items() if k in keep}
 
     async def _find_back_cover(self, client: httpx.AsyncClient, photos: list[_Photo]) -> str | None:
         """The first sleeve-shaped photo showing a barcode, which is nearly always the back."""
@@ -696,6 +799,7 @@ class MediaArtService:
         tag: str,
         client: httpx.AsyncClient,
         found: dict[str, list[str]],
+        sources: dict[str, dict[str, Any]] | None = None,
     ) -> bool:
         """Saves the photo's disc or shell art; True when it was one."""
         if kind == "cassette":
@@ -706,7 +810,12 @@ class MediaArtService:
             if not data:
                 return False
             encoded = await asyncio.to_thread(encode_media_image, data)
-            found["shells"].append(self._save(release_id, "shell", n, encoded, tag))
+            shell_name = self._save(release_id, "shell", n, encoded, tag)
+            found["shells"].append(shell_name)
+            if sources is not None:
+                sources[shell_name] = _circle_source_entry(
+                    photo.url, (0.5, 0.5, 0.5), "cassette_shell"
+                )
             return True
         lo, hi = ROUND_PHOTO_ASPECT
         if photo.aspect is not None and not lo <= photo.aspect <= hi:
@@ -720,18 +829,36 @@ class MediaArtService:
             if kind != "vinyl" or disc.label is None:
                 return False
             label = await asyncio.to_thread(encode_media_image, data, disc.label)
-            found["record_labels"].append(self._save(release_id, "label", n, label, tag))
+            label_name = self._save(release_id, "label", n, label, tag)
+            found["record_labels"].append(label_name)
+            if sources is not None:
+                meta = await asyncio.to_thread(_cv_circle_to_min_norm, data, disc.label)
+                sources[label_name] = _circle_source_entry(photo.url, meta, "round_vinyl_disc")
             return True
         face = await asyncio.to_thread(encode_media_image, data, disc.face)
         face_name = self._save(release_id, "face", n, face, tag)
         found["discs"].append(face_name)
+        if sources is not None:
+            face_meta = await asyncio.to_thread(_cv_circle_to_min_norm, data, disc.face)
+            face_kind = (
+                "optical_disc"
+                if kind != "vinyl"
+                else ("round_label_closeup" if disc.label is None else "picture_disc")
+            )
+            sources[face_name] = _circle_source_entry(photo.url, face_meta, face_kind)
         if kind != "vinyl":
             return True
         if disc.label is None:
             found["close_ups"].append(face_name)
         else:
             label = await asyncio.to_thread(encode_media_image, data, disc.label)
-            found["record_labels"].append(self._save(release_id, "label", n, label, tag))
+            label_name = self._save(release_id, "label", n, label, tag)
+            found["record_labels"].append(label_name)
+            if sources is not None:
+                label_meta = await asyncio.to_thread(_cv_circle_to_min_norm, data, disc.label)
+                sources[label_name] = _circle_source_entry(
+                    photo.url, label_meta, "round_vinyl_disc"
+                )
         return True
 
     @property
@@ -762,6 +889,26 @@ class MediaArtService:
         model: str,
         previous_back: str | None,
     ) -> tuple[dict[str, list[str]], str | None, int, bool]:
+        art, bc, matched, bc_found, _sources = await self._detect_with_llm_with_sources(
+            release,
+            kind,
+            photos,
+            gallery_hash=gallery_hash,
+            model=model,
+            previous_back=previous_back,
+        )
+        return art, bc, matched, bc_found
+
+    async def _detect_with_llm_with_sources(
+        self,
+        release: dict[str, Any],
+        kind: str,
+        photos: list[_Photo],
+        *,
+        gallery_hash: str,
+        model: str,
+        previous_back: str | None,
+    ) -> tuple[dict[str, list[str]], str | None, int, bool, dict[str, dict[str, Any]]]:
         if self.llm_client is None or not self.llm_client.is_configured:
             raise LLMNotConfiguredError(
                 "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
@@ -771,10 +918,12 @@ class MediaArtService:
         preserved_back = previous_back if previous_back in gallery_urls else None
         discs = describe_release_discs(release.get("formats"), kind)
         if not photos or not discs:
-            return empty_media_art(), preserved_back, 0, False
+            return empty_media_art(), preserved_back, 0, False, {}
 
         client = self._http_client or httpx.AsyncClient(
-            timeout=15.0, headers={"User-Agent": self._user_agent}
+            timeout=15.0,
+            headers={"User-Agent": self._user_agent},
+            follow_redirects=False,
         )
         try:
             photos_valid: list[_Photo] = []
@@ -798,7 +947,7 @@ class MediaArtService:
                 thumbs_valid.append(thumb)
 
             if not photos_valid:
-                return empty_media_art(), preserved_back, 0, False
+                return empty_media_art(), preserved_back, 0, False, {}
 
             sheets_jpeg, tiles_meta = await asyncio.to_thread(
                 build_contact_sheets, photos_valid, thumbs_valid
@@ -836,6 +985,7 @@ class MediaArtService:
             ).hexdigest()[:8]
             disc_by_num = {int(d["disc"]): d for d in discs}
             full_cache: dict[int, bytes | None] = {}
+            sources: dict[str, dict[str, Any]] = {}
 
             async def _fetch_tile(tile_num: int) -> bytes | None:
                 if tile_num not in full_cache:
@@ -853,28 +1003,37 @@ class MediaArtService:
                         sel = entry.get(side_key)
                         if not sel:
                             continue
-                        raw = await _fetch_tile(int(sel["tile"]))
+                        tile_num = int(sel["tile"])
+                        raw = await _fetch_tile(tile_num)
                         if not raw:
                             continue
                         cat = str(sel["kind"])
+                        photo_url = photos_valid[tile_num - 1].url
                         try:
-                            cropped = await asyncio.to_thread(crop_llm_media_image, raw, cat)
+                            cropped, circle_meta = await asyncio.to_thread(
+                                crop_llm_media_image_with_meta, raw, cat
+                            )
                         except (OSError, ValueError, Image.DecompressionBombError) as exc:
                             logger.info(
                                 "Skipping unreadable full Discogs photo %s: %s",
-                                photos_valid[int(sel["tile"]) - 1].url,
+                                photo_url,
                                 exc,
                             )
                             continue
                         slot = (disc_num - 1) * 2 + side_offset
                         if cat in ("round_vinyl_disc", "round_label_closeup"):
-                            labels[slot] = self._save(release_id, "label", slot, cropped, tag)
+                            fname = self._save(release_id, "label", slot, cropped, tag)
+                            labels[slot] = fname
+                            sources[fname] = _circle_source_entry(photo_url, circle_meta, cat)
                             matched_sides += 1
                         elif cat == "picture_disc":
                             face_name = self._save(release_id, "face", slot, cropped, tag)
                             discs_out[slot] = face_name
                             if not disc_meta.get("is_picture_disc"):
                                 labels[slot] = face_name
+                            sources[face_name] = _circle_source_entry(
+                                photo_url, circle_meta, cat
+                            )
                             matched_sides += 1
                 if not any(labels):
                     labels = []
@@ -888,21 +1047,25 @@ class MediaArtService:
                     sel = entry.get("front") or entry.get("back")
                     if not sel:
                         continue
-                    raw = await _fetch_tile(int(sel["tile"]))
+                    tile_num = int(sel["tile"])
+                    raw = await _fetch_tile(tile_num)
                     if not raw:
                         continue
+                    photo_url = photos_valid[tile_num - 1].url
                     try:
-                        cropped = await asyncio.to_thread(crop_llm_media_image, raw, "optical_disc")
+                        cropped, circle_meta = await asyncio.to_thread(
+                            crop_llm_media_image_with_meta, raw, "optical_disc"
+                        )
                     except (OSError, ValueError, Image.DecompressionBombError) as exc:
                         logger.info(
                             "Skipping unreadable full Discogs photo %s: %s",
-                            photos_valid[int(sel["tile"]) - 1].url,
+                            photo_url,
                             exc,
                         )
                         continue
-                    discs_out[disc_num - 1] = self._save(
-                        release_id, "face", disc_num - 1, cropped, tag
-                    )
+                    fname = self._save(release_id, "face", disc_num - 1, cropped, tag)
+                    discs_out[disc_num - 1] = fname
+                    sources[fname] = _circle_source_entry(photo_url, circle_meta, "optical_disc")
                     matched_sides += 1
                 if not any(discs_out):
                     discs_out = []
@@ -914,28 +1077,34 @@ class MediaArtService:
                         sel = entry.get(side_key)
                         if not sel:
                             continue
-                        raw = await _fetch_tile(int(sel["tile"]))
+                        tile_num = int(sel["tile"])
+                        raw = await _fetch_tile(tile_num)
                         if not raw:
                             continue
+                        photo_url = photos_valid[tile_num - 1].url
                         try:
-                            cropped = await asyncio.to_thread(
-                                crop_llm_media_image, raw, "cassette_shell"
+                            cropped, circle_meta = await asyncio.to_thread(
+                                crop_llm_media_image_with_meta, raw, "cassette_shell"
                             )
                         except (OSError, ValueError, Image.DecompressionBombError) as exc:
                             logger.info(
                                 "Skipping unreadable full Discogs photo %s: %s",
-                                photos_valid[int(sel["tile"]) - 1].url,
+                                photo_url,
                                 exc,
                             )
                             continue
-                        shells.append(self._save(release_id, "shell", len(shells), cropped, tag))
+                        fname = self._save(release_id, "shell", len(shells), cropped, tag)
+                        shells.append(fname)
+                        sources[fname] = _circle_source_entry(
+                            photo_url, circle_meta, "cassette_shell"
+                        )
                         matched_sides += 1
                 art = {"labels": [], "discs": [], "shells": shells}
 
             bc_tile = validated["back_cover"]
             back_cover_found = bc_tile is not None
             back_cover = photos_valid[bc_tile - 1].url if bc_tile is not None else preserved_back
-            return art, back_cover, matched_sides, back_cover_found
+            return art, back_cover, matched_sides, back_cover_found, sources
         finally:
             if self._http_client is None:
                 await client.aclose()
@@ -959,9 +1128,13 @@ class MediaArtService:
             row = self.store.get_media_art(release_id)
             previous = row["art"] if row else empty_media_art()
             previous_back = row["back_cover"] if row else None
+            previous_sources = dict(row.get("sources") or {}) if row else {}
+            previous_manual = bool(row.get("manual")) if row else False
             previous_names = frozenset(n for names in previous.values() for n in names if n)
             all_present = all(self.file_path(release_id, name) for name in previous_names)
             if row and all_present:
+                if previous_manual:
+                    return False
                 row_ver, row_llm_model, row_hash = parse_source_key(row["source_key"])
                 if (
                     row_llm_model is not None
@@ -973,16 +1146,25 @@ class MediaArtService:
                         source_key=row["source_key"],
                         art=previous,
                         back_cover=previous_back,
+                        sources=previous_sources,
+                        manual=False,
                     )
                     return False
                 if row["source_key"] == source_key:
                     self.store.upsert_media_art(
-                        release_id, source_key=source_key, art=previous, back_cover=previous_back
+                        release_id,
+                        source_key=source_key,
+                        art=previous,
+                        back_cover=previous_back,
+                        sources=previous_sources,
+                        manual=False,
                     )
                     return False
             final_key = source_key
             try:
-                art, back_cover = await self._detect(release_id, kind, photos, gallery_hash[-8:])
+                art, back_cover, sources = await self._detect_with_sources(
+                    release_id, kind, photos, gallery_hash[-8:]
+                )
                 fallback_enabled = bool(
                     self.store.get_settings().get("media_art_ai_fallback", False)
                 )
@@ -994,7 +1176,13 @@ class MediaArtService:
                 ):
                     target_model = self._resolve_model(None)
                     try:
-                        llm_art, llm_back, _matched, _bc_found = await self._detect_with_llm(
+                        (
+                            llm_art,
+                            llm_back,
+                            _matched,
+                            _bc_found,
+                            llm_sources,
+                        ) = await self._detect_with_llm_with_sources(
                             release,
                             kind,
                             photos,
@@ -1002,7 +1190,7 @@ class MediaArtService:
                             model=target_model,
                             previous_back=back_cover or previous_back,
                         )
-                        art, back_cover = llm_art, llm_back
+                        art, back_cover, sources = llm_art, llm_back, llm_sources
                         final_key = _llm_source_key(target_model, gallery_hash)
                     except (LLMError, LLMNotConfiguredError, ValueError) as exc:
                         logger.warning(
@@ -1014,7 +1202,12 @@ class MediaArtService:
                 self._remove_files(release_id, keep=previous_names)
                 raise
             self.store.upsert_media_art(
-                release_id, source_key=final_key, art=art, back_cover=back_cover
+                release_id,
+                source_key=final_key,
+                art=art,
+                back_cover=back_cover,
+                sources=sources,
+                manual=False,
             )
             self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v if n))
             return (
@@ -1046,7 +1239,13 @@ class MediaArtService:
             previous_back = row["back_cover"] if row else None
             previous_names = frozenset(n for names in previous.values() for n in names if n)
             try:
-                art, back_cover, matched_sides, back_cover_found = await self._detect_with_llm(
+                (
+                    art,
+                    back_cover,
+                    matched_sides,
+                    back_cover_found,
+                    sources,
+                ) = await self._detect_with_llm_with_sources(
                     release,
                     kind,
                     photos,
@@ -1058,7 +1257,12 @@ class MediaArtService:
                 self._remove_files(release_id, keep=previous_names)
                 raise
             self.store.upsert_media_art(
-                release_id, source_key=source_key, art=art, back_cover=back_cover
+                release_id,
+                source_key=source_key,
+                art=art,
+                back_cover=back_cover,
+                sources=sources,
+                manual=False,
             )
             self.store.set_media_art_hidden(release_id, False)
             self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v if n))
@@ -1078,6 +1282,268 @@ class MediaArtService:
             "matched_sides": matched_sides,
             "back_cover_found": back_cover_found,
         }
+
+    def _slot_definitions(
+        self,
+        release: dict[str, Any],
+        row: dict[str, Any] | None,
+    ) -> list[tuple[int, str, str]]:
+        """Expected (slot_idx, display_label, active_category) entries for a release."""
+        release_id = int(release["release_id"])
+        kind = release_media_kind(release.get("formats"))
+        if kind is None:
+            return []
+        discs = describe_release_discs(release.get("formats"), kind)
+        if not discs:
+            return []
+        if kind == "optical":
+            return [(idx, f"Disc {d['disc']}", "discs") for idx, d in enumerate(discs)]
+        if kind == "cassette":
+            out: list[tuple[int, str, str]] = []
+            for d_idx, d in enumerate(discs):
+                for s_off in range(2):
+                    slot = d_idx * 2 + s_off
+                    side = side_letter(slot)
+                    out.append((slot, f"Tape {d['disc']} · Side {side}", "shells"))
+            return out
+        # vinyl: check override finish for picture disc hints, and honor existing slot files
+        override = self.store.get_pressing_override(release_id)
+        override_discs = (override or {}).get("discs") or []
+        art = (row or {}).get("art") or {}
+        labels_list = art.get("labels") or []
+        discs_list = art.get("discs") or []
+        out = []
+        for d_idx, d in enumerate(discs):
+            ov_pic = (
+                d_idx < len(override_discs)
+                and isinstance(override_discs[d_idx], dict)
+                and override_discs[d_idx].get("finish") == "picture"
+            )
+            is_pic = ov_pic or bool(d.get("is_picture_disc"))
+            for s_off in range(2):
+                slot = d_idx * 2 + s_off
+                side = side_letter(slot)
+                has_label = slot < len(labels_list) and self.file_path(
+                    release_id, labels_list[slot]
+                ) is not None
+                has_disc = slot < len(discs_list) and self.file_path(
+                    release_id, discs_list[slot]
+                ) is not None
+                if is_pic:
+                    cat = "discs" if has_disc else ("labels" if has_label else "discs")
+                else:
+                    cat = "labels" if has_label else ("discs" if has_disc else "labels")
+                out.append((slot, f"LP {d['disc']} · Side {side}", cat))
+        return out
+
+    def get_media_art_slots(self, release: dict[str, Any]) -> dict[str, Any]:
+        """Return expected side slots with active image URL and crop provenance metadata."""
+        release_id = int(release["release_id"])
+        row = self.store.get_media_art(release_id)
+        art = (row or {}).get("art") or {}
+        sources = (row or {}).get("sources") or {}
+        version = _media_art_version(row) if row else "1"
+        slots: list[dict[str, Any]] = []
+        for slot_idx, label, category in self._slot_definitions(release, row):
+            entries = art.get(category) or []
+            raw_name = entries[slot_idx] if slot_idx < len(entries) else ""
+            fname = (
+                raw_name
+                if isinstance(raw_name, str)
+                and raw_name
+                and self.file_path(release_id, raw_name) is not None
+                else None
+            )
+            url = (
+                f"/api/covers/{release_id}/media-art/{fname}?v={version}"
+                if fname is not None
+                else None
+            )
+            meta = sources.get(fname) if fname and isinstance(sources.get(fname), dict) else None
+            slots.append(
+                {
+                    "slot": slot_idx,
+                    "label": label,
+                    "category": category,
+                    "filename": fname,
+                    "url": url,
+                    "source_url": str(meta["url"])
+                    if meta and isinstance(meta.get("url"), str)
+                    else None,
+                    "cx": float(meta["cx"])
+                    if meta and isinstance(meta.get("cx"), (int, float))
+                    and not isinstance(meta.get("cx"), bool)
+                    else None,
+                    "cy": float(meta["cy"])
+                    if meta and isinstance(meta.get("cy"), (int, float))
+                    and not isinstance(meta.get("cy"), bool)
+                    else None,
+                    "r": float(meta["r"])
+                    if meta and isinstance(meta.get("r"), (int, float))
+                    and not isinstance(meta.get("r"), bool)
+                    else None,
+                    "kind": str(meta["kind"])
+                    if meta and isinstance(meta.get("kind"), str)
+                    else None,
+                }
+            )
+        urls, hidden = release_media_art_state(self.store, release_id, media_dir=self.media_dir)
+        return {
+            "release_id": release_id,
+            "media_art": urls,
+            "media_art_hidden": hidden,
+            "manual": bool(row.get("manual")) if row else False,
+            "slots": slots,
+        }
+
+    def _bumped_manual_source_key(self, row: dict[str, Any] | None, tag: str) -> str:
+        raw_key = str(row.get("source_key") or "") if row else ""
+        base_key = _MANUAL_SUFFIX_RE.sub("", raw_key)
+        if not base_key:
+            base_key = f"{DETECTOR_VERSION}:local"
+        return f"{base_key}:manual:{tag}"
+
+    async def apply_manual_crop(
+        self,
+        release: dict[str, Any],
+        *,
+        category: str,
+        slot: int,
+        source_url: str,
+        cx: float,
+        cy: float,
+        r: float,
+    ) -> dict[str, Any]:
+        """Download a Discogs photo, apply a manual circular crop, and save it to a slot."""
+        if category not in MEDIA_ART_KEYS:
+            raise ValueError(f"Invalid media art category: {category}")
+        if isinstance(slot, bool) or not isinstance(slot, int) or not (0 <= slot < 2 * MAX_DISCS):
+            raise ValueError(f"Slot index out of range: {slot}")
+        clean_url = discogs_image_url(source_url)
+        if not clean_url:
+            raise ValueError("Only public Discogs image URLs are allowed")
+        cx_f, cy_f, r_f = _validate_manual_circle(cx, cy, r)
+        release_id = int(release["release_id"])
+        release_kind = release_media_kind(release.get("formats"))
+
+        client = self._http_client or httpx.AsyncClient(
+            timeout=15.0,
+            headers={"User-Agent": self._user_agent},
+            follow_redirects=False,
+        )
+        try:
+            raw = await self._fetch(client, clean_url)
+        finally:
+            if self._http_client is None:
+                await client.aclose()
+        if not raw:
+            raise MediaArtFetchError("Could not download Discogs photo")
+
+        try:
+            cropped = await asyncio.to_thread(crop_manual_circle, raw, cx_f, cy_f, r_f)
+        except (OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("Could not decode source image") from exc
+
+        tag = hashlib.sha256(
+            f"{release_id}:{category}:{slot}:{time.time_ns()}".encode("utf-8")
+        ).hexdigest()[:8]
+        prefix = _CATEGORY_PREFIX[category]
+        kind_str = (
+            "round_label_closeup"
+            if category == "labels"
+            else (
+                "cassette_shell"
+                if category == "shells"
+                else ("picture_disc" if release_kind == "vinyl" else "optical_disc")
+            )
+        )
+
+        async with self._lock:
+            fname = self._save(release_id, prefix, slot, cropped, tag)
+            row = self.store.get_media_art(release_id)
+            previous_back = row["back_cover"] if row else None
+            art: dict[str, list[str]] = {
+                k: list((row["art"].get(k) if row else None) or []) for k in MEDIA_ART_KEYS
+            }
+            if len(art[category]) <= slot:
+                art[category].extend([""] * (slot + 1 - len(art[category])))
+            art[category][slot] = fname
+            keep = frozenset(n for names in art.values() for n in names if n)
+            old_sources = (row.get("sources") or {}) if row else {}
+            sources: dict[str, dict[str, Any]] = {
+                k: v for k, v in old_sources.items() if k in keep
+            }
+            sources[fname] = _circle_source_entry(clean_url, (cx_f, cy_f, r_f), kind_str)
+            new_source_key = self._bumped_manual_source_key(row, tag)
+            self.store.upsert_media_art(
+                release_id,
+                source_key=new_source_key,
+                art=art,
+                back_cover=previous_back,
+                sources=sources,
+                manual=True,
+            )
+            self._remove_files(release_id, keep=keep)
+
+        self._notify()
+        return self.get_media_art_slots(release)
+
+    def reorder_media_art(
+        self,
+        release: dict[str, Any],
+        *,
+        category: str,
+        order: list[int | None],
+    ) -> dict[str, Any]:
+        """Reorder or clear slots in one media art category while keeping provenance intact."""
+        if category not in MEDIA_ART_KEYS:
+            raise ValueError(f"Invalid media art category: {category}")
+        if len(order) > 2 * MAX_DISCS:
+            raise ValueError("Too many slot entries")
+        release_id = int(release["release_id"])
+        row = self.store.get_media_art(release_id)
+        art: dict[str, list[str]] = {
+            k: list((row["art"].get(k) if row else None) or []) for k in MEDIA_ART_KEYS
+        }
+        old_list = art[category]
+        expected_slots = len(self._slot_definitions(release, row))
+        max_idx = max(len(old_list), expected_slots)
+        seen: set[int] = set()
+        new_list: list[str] = []
+        for idx in order:
+            if idx is None:
+                new_list.append("")
+                continue
+            if isinstance(idx, bool) or not isinstance(idx, int):
+                raise ValueError("Order entries must be integers or null")
+            if idx < 0 or idx >= max_idx:
+                raise ValueError(f"Slot index {idx} is out of bounds")
+            if idx in seen:
+                raise ValueError(f"Duplicate slot index {idx}")
+            seen.add(idx)
+            new_list.append(old_list[idx] if idx < len(old_list) else "")
+        art[category] = new_list if any(new_list) else []
+        keep = frozenset(n for names in art.values() for n in names if n)
+        old_sources = (row.get("sources") or {}) if row else {}
+        sources: dict[str, dict[str, Any]] = {
+            k: v for k, v in old_sources.items() if k in keep
+        }
+        tag = hashlib.sha256(
+            f"{release_id}:order:{category}:{time.time_ns()}".encode("utf-8")
+        ).hexdigest()[:8]
+        new_source_key = self._bumped_manual_source_key(row, tag)
+        previous_back = row["back_cover"] if row else None
+        self.store.upsert_media_art(
+            release_id,
+            source_key=new_source_key,
+            art=art,
+            back_cover=previous_back,
+            sources=sources,
+            manual=True,
+        )
+        self._remove_files(release_id, keep=keep)
+        self._notify()
+        return self.get_media_art_slots(release)
 
     def _notify(self) -> None:
         if self._on_art_changed is not None:
