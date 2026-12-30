@@ -1068,6 +1068,25 @@
   transform: rotateY(180deg) translateZ(0.5px);
   background: var(--hero-cover-bg);
 }
+.hero-cover-thickness {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.hero-cover-thickness > .pkg-edge-right,
+.hero-cover-thickness > .pkg-spine,
+.hero-cover-thickness > .pkg-top-lid {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.hero-cover-thickness-front {
+  transform: translateZ(0px);
+}
+.hero-cover-thickness-back {
+  transform: rotateY(180deg) translateZ(0px);
+}
 .hero-cover-flip {
   position: absolute;
   top: 8px;

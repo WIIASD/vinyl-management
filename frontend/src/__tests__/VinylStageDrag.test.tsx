@@ -1352,6 +1352,83 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.getByTestId("hero-cover-flipper")).toHaveAttribute("data-cover-face", "front");
   });
 
+  it("renders separate front and back backface-culled thickness wrappers on flippable sleeves", () => {
+    const back = "https://i.discogs.com/back.jpg";
+    const boxSet = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: ["Deluxe Edition"] },
+      { name: "Vinyl", qty: "3", text: "Black", descriptions: ["LP", "Album"] },
+    ]);
+
+    // Box set with back cover: front and back wrappers with spine + top lid, front first in DOM order.
+    const boxView = render(<Harness releaseId={7101} pressing={boxSet} backCoverSrc={back} />);
+    const boxFlipper = screen.getByTestId("hero-cover-flipper");
+    const boxFront = screen.getByTestId("hero-cover-thickness-front");
+    const boxBack = screen.getByTestId("hero-cover-thickness-back");
+    expect(boxFlipper.children[0]).toBe(boxFront);
+    expect(boxFlipper.children[1]).toBe(boxBack);
+    expect(boxFlipper.querySelector(":scope > .hero-cover-clip.hero-cover-face")).not.toBeNull();
+    expect(
+      boxFlipper.querySelector(":scope > .hero-cover-clip.hero-cover-face.hero-cover-back"),
+    ).not.toBeNull();
+    expect(boxFront).toHaveClass("hero-cover-thickness", "hero-cover-thickness-front");
+    expect(boxBack).toHaveClass("hero-cover-thickness", "hero-cover-thickness-back");
+    expect(boxFront).toHaveAttribute("aria-hidden", "true");
+    expect(boxBack).toHaveAttribute("aria-hidden", "true");
+    expect(boxFront.querySelector(".pkg-spine")).not.toBeNull();
+    expect(boxFront.querySelector(".pkg-top-lid")).not.toBeNull();
+    expect(boxBack.querySelector(".pkg-spine")).not.toBeNull();
+    expect(boxBack.querySelector(".pkg-top-lid")).not.toBeNull();
+    // Existing flight-animation querySelectors resolve to the front thickness wrapper first.
+    expect(boxFlipper.querySelector(".pkg-spine")).toBe(boxFront.querySelector(".pkg-spine"));
+    expect(boxFlipper.querySelector(".pkg-top-lid")).toBe(boxFront.querySelector(".pkg-top-lid"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
+    expect(boxFlipper).toHaveAttribute("data-cover-face", "back");
+    expect(boxBack.querySelector(".pkg-spine")).not.toBeNull();
+    expect(boxBack.querySelector(".pkg-top-lid")).not.toBeNull();
+    boxView.unmount();
+
+    // 3LP sleeve with back cover: front and back wrappers with .pkg-edge-right.
+    const lp3View = render(<Harness releaseId={7102} pressing={PRESSING_3LP} backCoverSrc={back} />);
+    const lp3Flipper = screen.getByTestId("hero-cover-flipper");
+    const lp3Front = screen.getByTestId("hero-cover-thickness-front");
+    const lp3Back = screen.getByTestId("hero-cover-thickness-back");
+    expect(lp3Flipper.children[0]).toBe(lp3Front);
+    expect(lp3Flipper.children[1]).toBe(lp3Back);
+    expect(lp3Front.querySelector(".pkg-edge-right")).not.toBeNull();
+    expect(lp3Back.querySelector(".pkg-edge-right")).not.toBeNull();
+    expect(lp3Flipper.querySelector(".pkg-edge-right")).toBe(
+      lp3Front.querySelector(".pkg-edge-right"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
+    expect(lp3Flipper).toHaveAttribute("data-cover-face", "back");
+    expect(lp3Back.querySelector(".pkg-edge-right")).not.toBeNull();
+    lp3View.unmount();
+
+    // Non-flippable covers keep single thickness directly inside .hero-cover with no wrappers.
+    const staticBox = render(<Harness releaseId={7103} pressing={boxSet} backCoverSrc={null} />);
+    expect(staticBox.queryByTestId("hero-cover-flipper")).toBeNull();
+    expect(staticBox.queryByTestId("hero-cover-thickness-front")).toBeNull();
+    expect(staticBox.queryByTestId("hero-cover-thickness-back")).toBeNull();
+    expect(staticBox.container.querySelectorAll(".hero-cover .pkg-spine")).toHaveLength(1);
+    expect(staticBox.container.querySelectorAll(".hero-cover .pkg-top-lid")).toHaveLength(1);
+    staticBox.unmount();
+
+    // Cassettes never render LP/boxset thickness wrappers even when backCoverSrc is present.
+    const tapeSpec = parseVinylPressing([
+      { name: "Cassette", qty: "1", text: "", descriptions: ["Album"] },
+    ]);
+    const tape = tapeSpec.hasDisc ? tapeSpec : { ...tapeSpec, discs: [] };
+    const tapeView = render(<Harness releaseId={7104} pressing={tape} backCoverSrc={back} />);
+    expect(tapeView.getByTestId("hero-cover-flipper")).toBeInTheDocument();
+    expect(tapeView.queryByTestId("hero-cover-thickness-front")).toBeNull();
+    expect(tapeView.queryByTestId("hero-cover-thickness-back")).toBeNull();
+    expect(tapeView.container.querySelector(".pkg-edge-right")).toBeNull();
+    expect(tapeView.container.querySelector(".pkg-spine")).toBeNull();
+    expect(tapeView.container.querySelector(".pkg-top-lid")).toBeNull();
+  });
+
   it("opens only a chosen gatefold, leaving the disc in place and resetting on navigation", () => {
     const onSelect = vi.fn();
     const interior = "https://i.discogs.com/demo/spread.jpg";

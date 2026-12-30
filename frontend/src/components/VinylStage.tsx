@@ -2547,7 +2547,24 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 data-cover-face={showingBackCover ? "back" : "front"}
                 className="hero-cover-flipper"
               >
-                {!cassette && thickness}
+                {!cassette && thickness && (
+                  <>
+                    <div
+                      data-testid="hero-cover-thickness-front"
+                      className="hero-cover-thickness hero-cover-thickness-front"
+                      aria-hidden="true"
+                    >
+                      {thickness}
+                    </div>
+                    <div
+                      data-testid="hero-cover-thickness-back"
+                      className="hero-cover-thickness hero-cover-thickness-back"
+                      aria-hidden="true"
+                    >
+                      {thickness}
+                    </div>
+                  </>
+                )}
                 <div className="hero-cover-clip hero-cover-face">
                   <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
                 </div>
