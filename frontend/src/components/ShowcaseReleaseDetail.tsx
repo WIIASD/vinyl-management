@@ -184,6 +184,7 @@ interface ShowcaseReleaseDetailProps {
   onOpenAnimationEnd?: () => void;
   onCloseAnimationEnd?: () => void;
   onBack: () => void;
+  backLabel?: string;
   onDiscFocusChange?: (focused: boolean) => void;
   onSelectRelease: (releaseId: number) => void;
   onFilterSeries?: (seriesName: string) => void;
@@ -203,6 +204,7 @@ export function ShowcaseReleaseDetail({
   onOpenAnimationEnd,
   onCloseAnimationEnd,
   onBack,
+  backLabel = "Collection",
   onDiscFocusChange,
   onSelectRelease,
   onFilterSeries,
@@ -1697,7 +1699,7 @@ export function ShowcaseReleaseDetail({
                 className="inline-flex items-center gap-1.5 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Back to Collection
+                Back to {backLabel}
               </button>
 
               <div className="flex flex-wrap items-center gap-3">

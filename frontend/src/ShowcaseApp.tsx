@@ -1931,6 +1931,7 @@ export function ShowcaseApp() {
                 }
                 onCloseAnimationEnd={finishCloseRelease}
                 onBack={requestCloseRelease}
+                backLabel={activeTab === "dna" ? "Collector DNA" : "Collection"}
                 onDiscFocusChange={setDiscFocused}
                 onSelectRelease={openRelease}
                 onFilterSeries={(name) => {

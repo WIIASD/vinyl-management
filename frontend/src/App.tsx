@@ -290,7 +290,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(initialRoute.releaseId);
-  const [returnTab, setReturnTab] = useState<"collection" | "stats" | "purchases">("collection");
+  const [returnTab, setReturnTab] = useState<NavTab>("collection");
   const [collectionViewState, setCollectionViewState] = useState<CollectionViewState>(
     initialCollectionViewState,
   );
@@ -480,22 +480,37 @@ export function App() {
     [cancelPageTransition],
   );
 
+  const getReturnHash = useCallback(
+    (tab: NavTab) => {
+      if (tab === "stats") {
+        return statsSubTabRef.current === "dna"
+          ? "#/stats/dna"
+          : statsSubTabRef.current === "year"
+            ? "#/stats/year"
+            : "#/stats";
+      }
+      if (tab === "purchases") {
+        return `#/purchases/${purchasesSubTab}`;
+      }
+      if (tab === "wantlist") {
+        return "#/wantlist";
+      }
+      if (tab === "settings") {
+        return settingsSubTabRef.current && settingsSubTabRef.current !== "general"
+          ? `#/settings/${settingsSubTabRef.current}`
+          : "#/settings";
+      }
+      return "#/";
+    },
+    [purchasesSubTab],
+  );
+
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
     setPageDirection("none");
     setOverlayState("closing");
-    const targetPath =
-      returnTab === "stats"
-        ? statsSubTabRef.current === "dna"
-          ? "#/stats/dna"
-          : statsSubTabRef.current === "year"
-            ? "#/stats/year"
-            : "#/stats"
-        : returnTab === "purchases"
-          ? `#/purchases/${purchasesSubTab}`
-          : "#/";
-    setHashSilently(targetPath);
-  }, [returnTab, purchasesSubTab, setHashSilently]);
+    setHashSilently(getReturnHash(returnTab));
+  }, [returnTab, getReturnHash, setHashSilently]);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -535,7 +550,12 @@ export function App() {
 
       const next = parseHashRoute();
       if (next.releaseId !== null) {
-        setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
+        if (selectedReleaseIdRef.current === null) {
+          setReturnTab(activeTabRef.current);
+          setOverlayState("opening");
+        } else {
+          setOverlayState("open");
+        }
         setSelectedReleaseId(next.releaseId);
         return;
       }
@@ -699,17 +719,12 @@ export function App() {
   }, []);
 
   const openRelease = useCallback(
-    (releaseId: number, fromTab?: "collection" | "stats" | "purchases") => {
+    (releaseId: number, fromTab?: NavTab) => {
       const pending = pendingOriginRef.current;
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
       const resolvedReturn =
-        fromTab ??
-        (selectedReleaseIdRef.current !== null
-          ? returnTab
-          : activeTabRef.current === "stats" || activeTabRef.current === "purchases"
-            ? activeTabRef.current
-            : "collection");
+        fromTab ?? (selectedReleaseIdRef.current !== null ? returnTab : activeTabRef.current);
       if (selectedReleaseIdRef.current === null) {
         setReturnTab(resolvedReturn);
         setOverlayState("opening");
@@ -719,21 +734,11 @@ export function App() {
       if (releaseId >= 0) {
         setHashSilently(`#/release/${releaseId}`);
       } else if (window.location.hash.toLowerCase().startsWith("#/release/")) {
-        const targetPath =
-          resolvedReturn === "stats"
-            ? statsSubTabRef.current === "dna"
-              ? "#/stats/dna"
-              : statsSubTabRef.current === "year"
-                ? "#/stats/year"
-                : "#/stats"
-            : resolvedReturn === "purchases"
-              ? `#/purchases/${purchasesSubTab}`
-              : "#/";
-        setHashSilently(targetPath);
+        setHashSilently(getReturnHash(resolvedReturn));
       }
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently, returnTab, purchasesSubTab],
+    [setHashSilently, returnTab, getReturnHash],
   );
 
   const selectedSandboxDetail = useMemo(
@@ -1366,12 +1371,8 @@ export function App() {
       setFocusPlayingDiscSeq((s) => s + 1);
     } else {
       pendingOriginRef.current = null;
-      const fallbackTab =
-        selectedReleaseId !== null
-          ? returnTab
-          : activeTab === "stats" || activeTab === "purchases"
-            ? activeTab
-            : "collection";
+      const fallbackTab: NavTab =
+        selectedReleaseId !== null ? returnTab : activeTabRef.current;
       openRelease(globalPreview.meta.releaseId, fallbackTab);
     }
   };
@@ -1396,7 +1397,11 @@ export function App() {
                 : "Portfolio"
             : returnTab === "purchases"
               ? "Purchases"
-              : "Collection"
+              : returnTab === "wantlist"
+                ? "Wantlist"
+                : returnTab === "settings"
+                  ? "Settings"
+                  : "Collection"
         }
         navReleaseIds={returnTab === "collection" ? collectionNavIds : []}
         folders={facets.folders}

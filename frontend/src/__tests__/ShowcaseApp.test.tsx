@@ -2371,7 +2371,7 @@ describe("ShowcaseApp", () => {
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();
     expect(window.location.hash).toBe("#/release/301?view=list");
-    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await user.click(screen.getByRole("button", { name: /Back to Collector DNA/i }));
     await waitFor(() =>
       expect(screen.queryByTestId("layout-overlay-scroll")).not.toBeInTheDocument(),
     );
