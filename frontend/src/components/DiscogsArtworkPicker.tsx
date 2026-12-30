@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
 interface DiscogsArtworkPickerProps {
@@ -22,11 +22,9 @@ export function DiscogsArtworkPicker({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(defaultOpen);
-  const autoFetchedRef = useRef(false);
 
   useEffect(() => {
-    if (!defaultOpen || autoFetchedRef.current) return;
-    autoFetchedRef.current = true;
+    if (!defaultOpen) return undefined;
     let active = true;
     setLoading(true);
     setError(null);

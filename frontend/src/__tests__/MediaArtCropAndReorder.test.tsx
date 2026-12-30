@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -208,11 +209,13 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     ]);
 
     render(
-      <MediaArtSlotsManager
-        releaseId={700}
-        refreshKey="initial"
-        onUpdated={vi.fn()}
-      />,
+      <StrictMode>
+        <MediaArtSlotsManager
+          releaseId={700}
+          refreshKey="initial"
+          onUpdated={vi.fn()}
+        />
+      </StrictMode>,
     );
 
     await userEvent.click(await screen.findByLabelText("Adjust circle for LP 2 · Side C"));
