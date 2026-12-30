@@ -37,6 +37,7 @@ import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PlexListenLink } from "../components/PlexListenLink";
+import { sanitizePressingDiscsForSave } from "../components/PressingOverrideEditor";
 import {
   PressingStudioDrawer,
   type PressingStudioTab,
@@ -253,10 +254,10 @@ interface ReleaseDetailPageProps {
   onRemoveSandboxItem?: (releaseId: number) => void;
   initialStudioTab?: PressingStudioTab | "audio" | null;
   onStudioTabConsumed?: () => void;
+  studioCloseSeq?: number;
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
   onOpenMediaAiQueue?: (section?: StudioQueueSection) => void;
-  onStudioOpenChange?: (open: boolean) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -303,10 +304,10 @@ export function ReleaseDetailPage({
   onRemoveSandboxItem,
   initialStudioTab = null,
   onStudioTabConsumed,
+  studioCloseSeq = 0,
   queueReleaseIds,
   onSelectQueueRelease,
   onOpenMediaAiQueue,
-  onStudioOpenChange,
 }: ReleaseDetailPageProps) {
   const isSandbox = Boolean(sandboxDetail && sandboxDetail.release_id === releaseId);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
@@ -589,9 +590,14 @@ export function ReleaseDetailPage({
     }
   }, [initialStudioTab, isSandbox, onStudioTabConsumed]);
 
+  const prevStudioCloseSeqRef = useRef(studioCloseSeq);
+
   useEffect(() => {
-    onStudioOpenChange?.(studioOpen && !isSandbox);
-  }, [studioOpen, isSandbox, onStudioOpenChange]);
+    if (prevStudioCloseSeqRef.current !== studioCloseSeq) {
+      prevStudioCloseSeqRef.current = studioCloseSeq;
+      setStudioOpen(false);
+    }
+  }, [studioCloseSeq]);
 
   useEffect(() => {
     if (prevReleaseIdForStudioRef.current !== releaseId) {
@@ -2395,6 +2401,32 @@ export function ReleaseDetailPage({
     [releaseId],
   );
 
+  const handleSaveDraftPressing = useCallback(async (): Promise<boolean> => {
+    if (!activeDetail || !activeDraftPressing) return true;
+    setError(null);
+    try {
+      const cleanDiscs = sanitizePressingDiscsForSave(activeDraftPressing.discs);
+      const res = await api.upsertPressingOverride(activeDetail.release_id, {
+        packaging: activeDraftPressing.packaging,
+        discs: cleanDiscs,
+      });
+      if (res.override) {
+        setDetail((cur) =>
+          cur && cur.release_id === activeDetail.release_id
+            ? { ...cur, pressing_override: res.override }
+            : cur,
+        );
+      }
+      setDraftPressingOverride(null);
+      onChanged();
+      showToast("Pressing override saved");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save pressing override");
+      return false;
+    }
+  }, [activeDetail, activeDraftPressing, onChanged, showToast]);
+
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
 
@@ -2695,15 +2727,17 @@ export function ReleaseDetailPage({
 
       <div
         className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
-          studioOpen && !isSandbox ? "md:pr-[424px] lg:pr-[476px]" : ""
+          studioOpen && !isSandbox ? "lg:pr-[420px] xl:pr-[476px]" : ""
         } ${
           sheetOpen ? "min-h-0 flex-1" : ""
         } ${
           chromeCollapsed
             ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
-            : sheetOpen
-              ? "px-4 pb-5 pt-4 sm:px-8 sm:pt-6 lg:pb-14"
-              : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
+            : studioOpen && !isSandbox
+              ? "px-4 pb-[59dvh] pt-4 sm:px-8 sm:pt-6 lg:pb-14"
+              : sheetOpen
+                ? "px-4 pb-5 pt-4 sm:px-8 sm:pt-6 lg:pb-14"
+                : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
         } ${pageExitClass}`}
       >
         {/* Editorial Top Action Bar (stays stationary across sibling switches, collapses in disc-focus mode) */}
@@ -2906,6 +2940,14 @@ export function ReleaseDetailPage({
                         <Sparkles className="h-3 w-3" />
                         Studio
                       </button>
+                      {activeDraftPressing && !studioOpen && (
+                        <span
+                          data-testid="stage-draft-pill"
+                          className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                        >
+                          Draft
+                        </span>
+                      )}
                       {heroItem.cover_audit?.status === "flagged" ? (
                         <span
                           data-testid="stage-status-pill"
@@ -4539,7 +4581,8 @@ export function ReleaseDetailPage({
                         className="flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(246,241,232,0.12)] pt-5"
                       >
                         <p className="text-xs text-[rgba(246,241,232,0.72)]">
-                          Cover art, side labels, AI cropping, and vinyl pressing colors now live in{" "}
+                          Manage Sleeve art, Discs &amp; Labels, pressing colors, and Track
+                          Previews in{" "}
                           <strong className="font-medium text-[#f6f1e8]">Pressing Studio</strong>.
                         </p>
                         <button
@@ -4736,6 +4779,7 @@ export function ReleaseDetailPage({
           }}
           draftPressing={activeDraftPressing}
           onDraftPressingChange={handleDraftPressingChange}
+          onSaveDraftPressing={handleSaveDraftPressing}
           onPressingSaved={(record) => {
             if (!activeDetail) return;
             setDetail((cur) =>

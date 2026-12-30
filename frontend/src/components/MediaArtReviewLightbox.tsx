@@ -8,8 +8,9 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import type { MediaArtAIReviewItem } from "../types";
 
 interface MediaArtReviewLightboxProps {
@@ -62,6 +63,9 @@ export function MediaArtReviewLightbox({
 
   const [activeIndex, setActiveIndex] = useState(() => clampIndex(initialIndex, slides.length));
   const [cropShape, setCropShape] = useState<"circle" | "square">("circle");
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogFocus(true, dialogRef);
 
   useEffect(() => {
     setActiveIndex(clampIndex(initialIndex, slides.length));
@@ -127,12 +131,14 @@ export function MediaArtReviewLightbox({
       className="fixed inset-0 z-[56] flex items-center justify-center bg-[#0b0907]/90 p-3 sm:p-5"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Preview ${item.title}`}
+        tabIndex={-1}
         data-testid="ai-review-lightbox"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.16] bg-[#14100c] shadow-[0_24px_60px_rgba(0,0,0,0.75)] sm:max-h-[calc(100dvh-2.5rem)]"
+        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.16] bg-[#14100c] shadow-[0_24px_60px_rgba(0,0,0,0.75)] focus:outline-none sm:max-h-[calc(100dvh-2.5rem)]"
       >
         {/* Header */}
         <div className="border-b border-ink/[0.1] px-3.5 py-3 sm:px-5 sm:py-3.5">

@@ -1967,6 +1967,17 @@ body.is-vinyl-dragging * {
   contain: layout style paint;
   isolation: isolate;
 }
+@media (min-width: 1024px) {
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="bottom-right"][data-dragging="false"] {
+    margin-right: 420px;
+    transition: margin-right 220ms var(--ease-fluid);
+  }
+}
+@media (min-width: 1280px) {
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="bottom-right"][data-dragging="false"] {
+    margin-right: 476px;
+  }
+}
 
 .drawer-scroll {
   overscroll-behavior: contain;

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -39,8 +40,10 @@ export function CoverAuditModal({
   const [pickerItem, setPickerItem] = useState<ReleaseSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stopRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useBodyScrollLock(open);
+  useDialogFocus(open && !pickerItem, dialogRef);
   const { mounted, exiting } = useAnimatedMount(open, 150);
 
   useEffect(() => {
@@ -184,10 +187,12 @@ export function CoverAuditModal({
       }`}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Cover Art Studio"
-        className={`drawer-panel flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
+        aria-label="Bulk Cover Audit"
+        tabIndex={-1}
+        className={`drawer-panel flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] focus:outline-none ${
           exiting ? "modal-panel-exit" : "modal-panel-enter"
         }`}
       >
@@ -196,7 +201,7 @@ export function CoverAuditModal({
           <div>
             <h3 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
               <ImagePlus className="h-4 w-4 text-accent" />
-              Cover Art Studio
+              Bulk Cover Audit
             </h3>
             <p className="mt-0.5 text-xs text-muted">
               Audit Discogs covers, scan iTunes/Deezer/Master, and upgrade side-by-side.
@@ -205,7 +210,7 @@ export function CoverAuditModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Cover Art Studio"
+            aria-label="Close Bulk Cover Audit"
             className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
           >
             <X className="h-4 w-4" />

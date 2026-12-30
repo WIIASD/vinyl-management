@@ -800,30 +800,42 @@ export function ReleasePreviewEditor({
           </p>
         </div>
         <div
-          className={`flex min-w-0 max-w-full flex-wrap items-center ${
-            compact ? "gap-1.5" : "shrink-0 gap-2"
-          }`}
+          className={
+            compact
+              ? effectiveLlmConfigured
+                ? "grid w-full grid-cols-2 gap-1.5"
+                : "flex min-w-0 max-w-full flex-wrap items-center gap-1.5"
+              : "flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2"
+          }
         >
-          <button
-            type="button"
-            disabled={isUnavailable || busyAction !== null || aiStarting || Boolean(aiAssist?.running)}
-            title={isUnavailable ? "Marked Not on Apple Music — click Restore first" : undefined}
-            onClick={handleStartAIAssist}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 bg-accent/12 px-2.5 py-1.5 font-mono text-[10.5px] text-accent transition hover:bg-accent/22 disabled:opacity-40"
-          >
-            {aiStarting || (aiAssist?.running && aiAssist.release_id === releaseId) ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Sparkles className="h-3 w-3" />
-            )}
-            {applyMode === "merge" ? "AI Find Missing" : "AI Find All"}
-          </button>
+          {effectiveLlmConfigured && (
+            <button
+              type="button"
+              disabled={
+                isUnavailable || busyAction !== null || aiStarting || Boolean(aiAssist?.running)
+              }
+              title={isUnavailable ? "Marked Not on Apple Music — click Restore first" : undefined}
+              onClick={handleStartAIAssist}
+              className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-accent/55 bg-accent/12 font-mono text-accent transition hover:bg-accent/22 disabled:opacity-40 ${
+                compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
+              }`}
+            >
+              {aiStarting || (aiAssist?.running && aiAssist.release_id === releaseId) ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              {applyMode === "merge" ? "AI Find Missing" : "AI Find All"}
+            </button>
+          )}
           <button
             type="button"
             disabled={isUnavailable || busyAction !== null || Boolean(aiAssist?.running)}
             title={isUnavailable ? "Marked Not on Apple Music — click Restore first" : undefined}
             onClick={handleResolveAuto}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-ink/90 transition hover:border-accent/55 hover:text-accent disabled:opacity-40"
+            className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-ink/[0.16] font-mono text-ink/90 transition hover:border-accent/55 hover:text-accent disabled:opacity-40 ${
+              compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
+            }`}
           >
             <RefreshCw className={`h-3 w-3 ${busyAction === "auto" ? "animate-spin" : ""}`} />
             Re-run Auto
@@ -832,7 +844,9 @@ export function ReleasePreviewEditor({
             type="button"
             disabled={busyAction !== null || Boolean(aiAssist?.running)}
             onClick={() => handleToggleUnavailable(selectedStatus !== "unavailable")}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:border-ink/[0.34] hover:text-ink disabled:opacity-40"
+            className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-ink/[0.16] font-mono text-muted transition hover:border-ink/[0.34] hover:text-ink disabled:opacity-40 ${
+              compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
+            }`}
           >
             {selectedStatus === "unavailable" ? (
               <>
@@ -850,7 +864,9 @@ export function ReleasePreviewEditor({
             type="button"
             disabled={busyAction !== null || Boolean(aiAssist?.running)}
             onClick={handleClear}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.14] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
+            className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-ink/[0.14] font-mono text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40 ${
+              compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
+            }`}
           >
             <Trash2 className="h-3 w-3" />
             Clear

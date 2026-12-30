@@ -289,3 +289,34 @@ it("keeps the Discogs photo grid inside a separate scroll wrapper with square im
     expect(img).toHaveClass("absolute", "inset-0", "h-full", "w-full", "object-contain");
   }
 });
+
+it("hides redundant Side artwork dropdown when hideSidePhotoPicker is true and exposes inline mode toggles", async () => {
+  const user = userEvent.setup();
+  const onDraftChange = vi.fn();
+  render(
+    <PressingOverrideEditor
+      releaseId={42}
+      embedded
+      hideSidePhotoPicker
+      formats={[{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }]}
+      savedOverride={null}
+      draftOverride={null}
+      onDraftChange={onDraftChange}
+      onSaved={vi.fn()}
+      onReset={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+
+  expect(screen.queryByRole("combobox", { name: /Side artwork/i })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Side Art Slots/i)).not.toBeInTheDocument();
+  expect(screen.getByText(/Side Artwork Slots/i)).toBeInTheDocument();
+
+  const sideBGroup = screen.getByRole("group", { name: "LP 1 Side B artwork mode" });
+  const fullBtn = sideBGroup.querySelector('button:nth-of-type(2)') as HTMLButtonElement;
+  expect(fullBtn).toHaveTextContent("Full Disc");
+  await user.click(fullBtn);
+  expect(fullBtn).toHaveAttribute("aria-pressed", "true");
+  expect(onDraftChange).toHaveBeenCalled();
+  expect(onDraftChange.mock.lastCall?.[0].discs[0].back_art_mode).toBe("full");
+});

@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import type {
   MediaArtAutofitResponse,
   MediaArtAutofitTarget,
@@ -72,7 +73,10 @@ export function MediaArtCircleCropModal({
   const [imgError, setImgError] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragMode | null>(null);
+
+  useDialogFocus(true, dialogRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -285,11 +289,13 @@ export function MediaArtCircleCropModal({
       className="fixed inset-0 z-[55] flex items-center justify-center bg-black/80 p-3 sm:p-5"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="media-art-crop-title"
+        tabIndex={-1}
         data-testid="media-art-crop-modal"
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] text-[#f6f1e8]"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] text-[#f6f1e8] focus:outline-none"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.12)] px-4 py-3 sm:px-5">
           <div className="min-w-0">

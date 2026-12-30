@@ -299,6 +299,8 @@ export function App() {
   const [initialStudioTab, setInitialStudioTab] = useState<PressingStudioTab | null>(
     initialRoute.studioTab,
   );
+  const [studioCloseSeq, setStudioCloseSeq] = useState(0);
+  const hashHadStudioParamRef = useRef<boolean>(Boolean(initialRoute.studioTab));
   const [mediaQueueSection, setMediaQueueSection] = useState<StudioQueueSection>(
     initialRoute.mediaQueueSection ?? "attention",
   );
@@ -559,6 +561,8 @@ export function App() {
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
+    hashHadStudioParamRef.current = false;
+    setStudioQueueIds([]);
     setPageDirection("none");
     setOverlayState("closing");
     setHashSilently(getReturnHash(returnTab));
@@ -566,6 +570,8 @@ export function App() {
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
+    hashHadStudioParamRef.current = false;
+    setStudioQueueIds([]);
     setDiscFocused(false);
     setSelectedReleaseId(null);
     setOverlayState("closed");
@@ -602,6 +608,14 @@ export function App() {
 
       const next = parseHashRoute();
       if (next.releaseId !== null) {
+        const sameRelease = selectedReleaseIdRef.current === next.releaseId;
+        if (sameRelease && hashHadStudioParamRef.current && !next.studioTab) {
+          setStudioCloseSeq((s) => s + 1);
+        }
+        if (!next.studioTab && !sameRelease) {
+          setStudioQueueIds([]);
+        }
+        hashHadStudioParamRef.current = Boolean(next.studioTab);
         if (selectedReleaseIdRef.current === null) {
           setReturnTab(activeTabRef.current);
           setOverlayState("opening");
@@ -612,6 +626,8 @@ export function App() {
         setSelectedReleaseId(next.releaseId);
         return;
       }
+      hashHadStudioParamRef.current = false;
+      setStudioQueueIds([]);
       if (
         selectedReleaseIdRef.current === null &&
         next.tab === activeTabRef.current &&
@@ -687,6 +703,8 @@ export function App() {
     (subTab: StatsSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      hashHadStudioParamRef.current = false;
+      setStudioQueueIds([]);
       updatePeerTabDirection("stats");
       const hash =
         subTab === "dna"
@@ -707,6 +725,8 @@ export function App() {
     (subTab: PurchasesSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      hashHadStudioParamRef.current = false;
+      setStudioQueueIds([]);
       updatePeerTabDirection("purchases");
       setHashSilently(`#/purchases/${subTab}`);
       setOverlayState("closed");
@@ -721,6 +741,8 @@ export function App() {
     (subTab: SettingsSubTab) => {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      hashHadStudioParamRef.current = false;
+      setStudioQueueIds([]);
       updatePeerTabDirection("settings");
       setHashSilently(subTab === "general" ? "#/settings" : `#/settings/${subTab}`);
       setOverlayState("closed");
@@ -752,6 +774,8 @@ export function App() {
       }
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      hashHadStudioParamRef.current = false;
+      setStudioQueueIds([]);
       updatePeerTabDirection(tab);
       setOverlayState("closed");
       setHashSilently(tab === "collection" ? "#/" : `#/${tab}`);
@@ -788,12 +812,14 @@ export function App() {
         setOverlayState("open");
       }
       if (releaseId >= 0) {
+        hashHadStudioParamRef.current = Boolean(studioTabOverride);
         setHashSilently(
           studioTabOverride
             ? `#/release/${releaseId}?studio=${studioTabOverride}`
             : `#/release/${releaseId}`,
         );
       } else if (window.location.hash.toLowerCase().startsWith("#/release/")) {
+        hashHadStudioParamRef.current = false;
         setHashSilently(getReturnHash(resolvedReturn));
       }
       setSelectedReleaseId(releaseId);
@@ -935,6 +961,7 @@ export function App() {
       if (typeof window !== "undefined" && window.innerWidth < 640) {
         setSandboxDrawerOpen(false);
       }
+      setStudioQueueIds([]);
       openRelease(releaseId, "collection");
     },
     [openRelease],
@@ -1340,19 +1367,31 @@ export function App() {
   );
   const handleOpenSettings = useCallback(() => navigate("settings"), [navigate]);
   const handleSelectCollectionRelease = useCallback(
-    (id: number) => openRelease(id, "collection"),
+    (id: number) => {
+      setStudioQueueIds([]);
+      openRelease(id, "collection");
+    },
     [openRelease],
   );
   const handleSelectStatsRelease = useCallback(
-    (id: number) => openRelease(id, "stats"),
+    (id: number) => {
+      setStudioQueueIds([]);
+      openRelease(id, "stats");
+    },
     [openRelease],
   );
   const handleSelectPurchasesRelease = useCallback(
-    (id: number) => openRelease(id, "purchases"),
+    (id: number) => {
+      setStudioQueueIds([]);
+      openRelease(id, "purchases");
+    },
     [openRelease],
   );
   const handleSelectDetailRelease = useCallback(
-    (id: number) => openRelease(id, returnTab),
+    (id: number) => {
+      setStudioQueueIds([]);
+      openRelease(id, returnTab);
+    },
     [openRelease, returnTab],
   );
   const handleConsumeWantlistFocus = useCallback(() => setWantlistFocusReleaseId(null), []);
@@ -1457,6 +1496,7 @@ export function App() {
       pendingOriginRef.current = null;
       const fallbackTab: NavTab =
         selectedReleaseId !== null ? returnTab : activeTabRef.current;
+      setStudioQueueIds([]);
       openRelease(globalPreview.meta.releaseId, fallbackTab);
     }
   };
@@ -1508,6 +1548,7 @@ export function App() {
         onRemoveSandboxItem={handleRemoveSandboxItem}
         initialStudioTab={initialStudioTab}
         onStudioTabConsumed={handleConsumeStudioTab}
+        studioCloseSeq={studioCloseSeq}
         queueReleaseIds={studioQueueIds}
         onSelectQueueRelease={handleSelectQueueRelease}
         onOpenMediaAiQueue={handleOpenMediaAiQueue}
@@ -1746,7 +1787,7 @@ export function App() {
         aria-label="Restock and tracked low notifications"
         aria-live="polite"
         data-testid="restock-toast-stack"
-        className="fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] left-4 right-4 z-[35] flex max-w-[390px] flex-col gap-2 sm:right-auto"
+        className="fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] left-4 right-4 z-[60] flex max-w-[390px] flex-col gap-2 sm:right-auto"
       >
         {restockToasts.map((alert) => {
           const isNewLow = alert.alert_type === "new_low";

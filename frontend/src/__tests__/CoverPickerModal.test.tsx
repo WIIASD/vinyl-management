@@ -242,7 +242,7 @@ describe("CoverPickerModal", () => {
 
     // Custom search (placed below Custom URL & Upload for quick access)
     const searchInput = screen.getByPlaceholderText("Search iTunes, Deezer & vinyl stores...");
-    const customUrlInput = screen.getByPlaceholderText("https://... (JPEG, PNG, or WebP, max 10 MB)");
+    const customUrlInput = screen.getByPlaceholderText("https://... (JPG, PNG, WebP)");
     expect(
       customUrlInput.compareDocumentPosition(searchInput) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

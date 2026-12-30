@@ -539,10 +539,10 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
 
     // Bulk Cover Audit opens as modal above Settings and Escape closes it cleanly
     await user.click(within(panel).getByRole("button", { name: "Bulk Cover Audit" }));
-    expect(await screen.findByRole("dialog", { name: "Cover Art Studio" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Bulk Cover Audit" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Cover Art Studio" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("dialog", { name: "Bulk Cover Audit" })).not.toBeInTheDocument(),
     );
     expect(screen.getByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
@@ -585,7 +585,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     const panel = await screen.findByTestId("media-ai-queue-panel");
     await user.click(within(panel).getByRole("button", { name: /^Previews/i }));
     const previewRow = await within(panel).findByTestId("media-preview-row-1002");
-    await user.click(within(previewRow).getByRole("button", { name: "Customize →" }));
+    await user.click(within(previewRow).getByRole("button", { name: "Open in Studio →" }));
 
     // PressingStudioDrawer opens on Previews tab with queue [1002, 1003]
     const drawer = await screen.findByTestId("pressing-studio-drawer");
@@ -608,16 +608,89 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/settings/media"));
     expect(await screen.findByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
-    // Opening via Customize → and clicking Back to Settings also returns directly to #/settings/media
+    // Opening via Open in Studio → and clicking Back to Settings also returns directly to #/settings/media
     const panelAgain = await screen.findByTestId("media-ai-queue-panel");
     await user.click(within(panelAgain).getByRole("button", { name: /^Covers/i }));
     await user.click(
       within(await within(panelAgain).findByTestId("media-cover-row-1001")).getByRole("button", {
-        name: "Customize →",
+        name: "Open in Studio →",
       }),
     );
     expect(await screen.findByTestId("pressing-studio-drawer")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to Settings" }));
     await waitFor(() => expect(window.location.hash).toBe("#/settings/media"));
+  });
+
+  it("excludes hidden AI items from Needs Attention and clears stale queue IDs on unrelated navigation", async () => {
+    mockAppApis();
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      ...AI_REVIEW,
+      hidden_count: 1,
+      items: [
+        {
+          ...AI_REVIEW.items[0],
+          matched_sides: 1,
+          expected_sides: 2,
+          hidden: false,
+        },
+        {
+          ...AI_REVIEW.items[0],
+          release_id: 1002,
+          title: "Harbor Geometry",
+          artists: ["Artist 1002"],
+          matched_sides: 2,
+          expected_sides: 2,
+          hidden: false,
+        },
+        {
+          ...AI_REVIEW.items[2], // empty, no flagged cover; with hidden:true and no preview issue it leaves Needs Attention
+          release_id: 1004,
+          title: "Hidden Drawn Record",
+          hidden: true,
+        },
+      ],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      releases: [
+        {
+          ...(PREVIEW_STATUS.releases ?? [])[0],
+          matched_tracks: 1,
+          track_count: 2,
+          status: "partial",
+        },
+      ],
+    });
+    window.history.replaceState({}, "", "/#/settings/media");
+    const user = userEvent.setup();
+    render(<App />);
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    expect(await within(panel).findByTestId("media-queue-row-1001")).toBeInTheDocument();
+    // 1004 is hidden and has no cover/preview issue, so it must NOT stay in Needs Attention
+    expect(within(panel).queryByTestId("media-queue-row-1004")).not.toBeInTheDocument();
+
+    // AI Photos tab still shows warning tint on partial Previews chip
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    const row1001 = await within(panel).findByTestId("ai-review-item-1001");
+    expect(within(row1001).getByText("Previews: 1/2")).toHaveClass("border-[#d6a054]/45");
+
+    // Seed studioQueueIds by opening from queue, then navigate via top-nav to Collection and open a release directly
+    await user.click(within(row1001).getByRole("button", { name: "Open in Studio →" }));
+    expect(await screen.findByTestId("studio-queue-stepper")).toBeInTheDocument();
+
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+    await user.click(within(nav).getByRole("button", { name: "Collection" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+
+    // Open release directly from Collection -> Studio must NOT show stale queue stepper
+    await user.click(await screen.findByText("Nocturne Echoes"));
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(drawer).queryByTestId("studio-queue-stepper")).not.toBeInTheDocument();
   });
 });

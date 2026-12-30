@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Crop, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, ChevronUp, Crop, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type {
@@ -48,6 +48,11 @@ export function MediaArtSlotsManager({
   const [swapSource, setSwapSource] = useState<MediaArtSlotInfo | null>(null);
   const [editingSlot, setEditingSlot] = useState<MediaArtSlotInfo | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [slotsExpanded, setSlotsExpanded] = useState(true);
+
+  useEffect(() => {
+    setSlotsExpanded(true);
+  }, [releaseId]);
 
   useEffect(() => {
     const fn = api.getMediaArtSlots;
@@ -188,9 +193,12 @@ export function MediaArtSlotsManager({
     slots.some((s) => s.category === "labels") &&
     slots.some((s) => s.category === "discs");
 
-  const slotBtnSize = embedded
-    ? "h-[30px] w-[30px] md:h-8 md:w-8 lg:h-9 lg:w-9"
-    : "h-7 w-7";
+  const denseGrid = embedded && slots.length >= 6;
+  const slotBtnSize = denseGrid
+    ? "h-6 w-6 sm:h-[22px] sm:w-[22px] xl:h-[25px] xl:w-[25px]"
+    : embedded
+      ? "h-[30px] w-[30px] md:h-8 md:w-8 lg:h-9 lg:w-9"
+      : "h-7 w-7";
 
   return (
     <section
@@ -199,9 +207,29 @@ export function MediaArtSlotsManager({
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-            Side Artwork Slots
-          </h2>
+          {denseGrid ? (
+            <button
+              type="button"
+              data-testid="media-art-slots-collapse-toggle"
+              aria-expanded={slotsExpanded}
+              onClick={() => setSlotsExpanded((v) => !v)}
+              className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)] transition hover:text-[#f6f1e8]"
+            >
+              <span>Side Artwork Slots</span>
+              <span className="rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] px-1.5 py-px text-[9px] text-[#e6c38d] tabular-nums">
+                {slots.length}
+              </span>
+              {slotsExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+          ) : (
+            <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+              Side Artwork Slots
+            </h2>
+          )}
           {data?.manual && (
             <span
               data-testid="media-art-manual-badge"
@@ -262,7 +290,16 @@ export function MediaArtSlotsManager({
         </div>
       </div>
 
-      <div className={embedded ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2.5 sm:grid-cols-4"}>
+      {(!denseGrid || slotsExpanded) && (
+      <div
+        className={
+          denseGrid
+            ? "grid grid-cols-2 gap-1.5 sm:grid-cols-3"
+            : embedded
+              ? "grid grid-cols-2 gap-2"
+              : "grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+        }
+      >
         {slots.map((slot) => {
           const leftSibling = findSibling(slot, -1);
           const rightSibling = findSibling(slot, 1);
@@ -285,7 +322,7 @@ export function MediaArtSlotsManager({
                 }
               }}
               className={`flex flex-col items-center rounded-[2px] border transition ${
-                embedded ? "px-1 py-2.5 lg:px-1.5 lg:py-3" : "p-2"
+                denseGrid ? "px-1 py-2" : embedded ? "px-1 py-2.5 lg:px-1.5 lg:py-3" : "p-2"
               } ${
                 isSwapSource
                   ? "border-[#d6a054] bg-[#1b150f] ring-1 ring-[#d6a054]"
@@ -294,7 +331,11 @@ export function MediaArtSlotsManager({
                     : "border-[rgba(246,241,232,0.16)] bg-[#14100c]/95"
               } ${isSwapIncompatible ? "opacity-45" : ""}`}
             >
-              <div className="relative h-16 w-16 overflow-hidden rounded-full border border-[rgba(246,241,232,0.2)] bg-[#11100e]">
+              <div
+                className={`relative overflow-hidden rounded-full border border-[rgba(246,241,232,0.2)] bg-[#11100e] ${
+                  denseGrid ? "h-12 w-12" : "h-16 w-16"
+                }`}
+              >
                 {slot.url ? (
                   <img
                     src={slot.url}
@@ -309,8 +350,8 @@ export function MediaArtSlotsManager({
                 )}
               </div>
 
-              <div className="mt-2 flex max-w-full items-center gap-1">
-                <span className="truncate font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)]">
+              <div className={`${denseGrid ? "mt-1.5" : "mt-2"} flex max-w-full items-center gap-1`}>
+                <span className={`truncate font-mono uppercase tracking-[0.05em] text-[rgba(246,241,232,0.82)] ${denseGrid ? "text-[9px]" : "text-[9.5px]"}`}>
                   {slot.label}
                 </span>
                 {hasMixedVinylCategories && slot.category === "discs" && (
@@ -321,9 +362,7 @@ export function MediaArtSlotsManager({
               </div>
 
               <div
-                className={`mt-2 flex w-full items-center justify-center ${
-                  embedded ? "flex-nowrap gap-[3px] lg:gap-1" : "flex-wrap gap-1"
-                }`}
+                className={`${denseGrid ? "mt-1.5 flex-nowrap gap-[2px]" : embedded ? "mt-2 flex-nowrap gap-[3px] lg:gap-1" : "mt-2 flex-wrap gap-1"} flex w-full items-center justify-center`}
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
@@ -394,6 +433,7 @@ export function MediaArtSlotsManager({
           );
         })}
       </div>
+      )}
 
       {localError && (
         <p role="alert" className="mt-2.5 text-xs text-[#d98276]">

@@ -612,4 +612,355 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("release-preview-editor")).not.toBeInTheDocument();
   });
+
+  it("deduplicates AI model label, toggles sheet expand, and guards unsaved DRAFT changes on queue stepping", async () => {
+    stubDetailApis();
+    const saveSpy = vi.spyOn(api, "upsertPressingOverride").mockResolvedValue({
+      release_id: 901,
+      override: {
+        release_id: 901,
+        packaging: "2lp",
+        discs: [
+          {
+            label: "Amber",
+            finish: "solid",
+            base: "#151619",
+            secondary: "#2a2d33",
+            tertiary: null,
+            label_color: null,
+            front_image: null,
+            back_image: null,
+            single_sided: false,
+            front_art_mode: null,
+            back_art_mode: null,
+          },
+        ],
+        updated_at: "2026-12-30T10:00:00Z",
+      },
+    });
+    const onSelectQueueRelease = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        queueReleaseIds={[900, 901, 902]}
+        onSelectQueueRelease={onSelectQueueRelease}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    // Model option deduplicated: no "(3.5 Flash-Lite)" duplicate suffix
+    const modelSelect = await within(drawer).findByLabelText("AI scan model");
+    expect(modelSelect.querySelector("option")?.textContent).toBe("Gemini 3.5 Flash-Lite");
+
+    // Sheet expand / compact toggle
+    const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
+    expect(drawer).toHaveAttribute("data-sheet-expanded", "false");
+    await user.click(expandBtn);
+    expect(drawer).toHaveAttribute("data-sheet-expanded", "true");
+    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
+
+    // Dirty the pressing override draft
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Stepping Next triggers unsaved confirmation banner instead of silently discarding
+    const stepper = within(drawer).getByTestId("studio-queue-stepper");
+    await user.click(within(stepper).getByRole("button", { name: "Next queued record" }));
+    const banner = await within(drawer).findByTestId("studio-unsaved-banner");
+    expect(onSelectQueueRelease).not.toHaveBeenCalled();
+
+    // Cancel keeps draft and stays put
+    await user.click(within(banner).getByRole("button", { name: "Cancel" }));
+    expect(within(drawer).queryByTestId("studio-unsaved-banner")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Save & Continue persists draft (even while switched to Sleeve tab!) and advances
+    await user.click(within(drawer).getByRole("tab", { name: "Sleeve" }));
+    await user.click(within(stepper).getByRole("button", { name: "Next queued record" }));
+    const bannerAgain = await within(drawer).findByTestId("studio-unsaved-banner");
+    await user.click(within(bannerAgain).getByRole("button", { name: "Save & Continue" }));
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onSelectQueueRelease).toHaveBeenCalledWith(902, "sleeve"));
+
+    // Discard & Continue clears draft and advances without saving
+    await user.click(within(drawer).getByRole("tab", { name: "Discs & Labels" }));
+    await user.click(within(drawer).getByRole("button", { name: "3LP" }));
+    await user.click(within(stepper).getByRole("button", { name: "Previous queued record" }));
+    const discardBanner = await within(drawer).findByTestId("studio-unsaved-banner");
+    await user.click(within(discardBanner).getByRole("button", { name: "Discard & Continue" }));
+    expect(onSelectQueueRelease).toHaveBeenLastCalledWith(900, "discs");
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(within(drawer).queryByTestId("studio-draft-pill")).not.toBeInTheDocument();
+  });
+
+  it("hides AI Find Missing in Previews tab when llm_configured is false", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      llm_configured: false,
+    });
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await user.click(within(drawer).getByRole("tab", { name: "Previews" }));
+    expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
+    expect(
+      within(drawer).queryByRole("button", { name: /AI Find Missing|AI Find All/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("closes PressingStudioDrawer when ?studio= is stripped from the hash on the same releaseId", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+      auth_enabled: false,
+      authenticated: true,
+      username: null,
+      auth_method: null,
+      password_login_enabled: false,
+      read_only: false,
+      csrf_token: null,
+      archive_title: "Synthetic Archive",
+    });
+    vi.spyOn(api, "getCollection").mockResolvedValue({
+      items: [BASE_DETAIL],
+      facets: {
+        genres: [],
+        styles: [],
+        retailers: [],
+        formats: [],
+        artists: [],
+        series: [],
+        folders: [{ folder_id: 1, name: "All", count: 1 }],
+        fields: [],
+      },
+      total: 1,
+      price_floor_usd: 2,
+    });
+    vi.spyOn(api, "getStats").mockResolvedValue({
+      total_records: 1,
+      records_with_purchase: 0,
+      records_missing_purchase: 1,
+      records_missing_purchase_date: 0,
+      total_cost_usd: 0,
+      fallback_value_usd: 38,
+      realtime_listings_usd: 38,
+      traded_cost_usd: 0,
+      traded_market_usd: 0,
+      traded_gain_usd: 0,
+      traded_gain_pct: 0,
+      discogs_min_usd: null,
+      discogs_median_usd: null,
+      discogs_max_usd: null,
+      discogs_value_date: null,
+      avg_cost_usd: 0,
+      avg_value_usd: 38,
+      preorders_count: 0,
+      preorders_spend_usd: 0,
+      unassigned_count: 0,
+      unassigned_spend_usd: 0,
+      price_floor_usd: 2,
+      winners: [],
+      losers: [],
+      series: [],
+      by_style: [],
+      by_genre: [],
+      by_year: [],
+      by_decade: [],
+      by_retailer: [],
+      by_format: [],
+      acquisitions_by_month: [],
+      acquisitions_confirmed_by_month: [],
+      flatline_start: null,
+      flatline_end: null,
+    });
+    vi.spyOn(api, "getInbox").mockResolvedValue([]);
+    vi.spyOn(api, "getPreorders").mockResolvedValue([]);
+    vi.spyOn(api, "getUnassigned").mockResolvedValue([]);
+    vi.spyOn(api, "getRetailers").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlist").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
+      progress: {
+        running: false,
+        current: 0,
+        total: 0,
+        silent: false,
+        started_at: null,
+        message: "",
+      },
+      monitor_active: false,
+      discogs_configured: true,
+      unacknowledged_alerts: 0,
+      high_priority_count: 0,
+      normal_priority_count: 0,
+      paused_priority_count: 0,
+      priced_count: 0,
+      total_count: 0,
+      last_checked_at: null,
+    });
+    vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
+    vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+
+    window.history.replaceState({}, "", "/#/release/901?studio=discs");
+    render(<App />);
+
+    expect(await screen.findByTestId("pressing-studio-drawer")).toBeInTheDocument();
+
+    // Simulate Browser Back stripping ?studio= on the same releaseId
+    window.history.replaceState({}, "", "/#/release/901");
+    fireEvent(window, new HashChangeEvent("hashchange"));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("keeps live model pill bound to saved settings until Save Settings and deduplicates keyless copy", async () => {
+    vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+      enabled: false,
+      bundle_synced: false,
+      record_count: 0,
+      cover_count: 0,
+      last_exported_at: null,
+      last_error: null,
+    });
+    vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      available_models: [
+        ...READY_STATUS.available_models,
+        {
+          id: "openai/gpt-5-mini",
+          label: "GPT-5 Mini",
+          short_label: "GPT-5 Mini",
+          tier: "alt",
+          hint: "Alternative",
+        },
+      ],
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      total_releases: 1,
+      matched_releases: 1,
+      partial_releases: 0,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      total_tracks: 2,
+      matched_tracks: 2,
+      progress: {
+        running: false,
+        processed: 0,
+        total: 0,
+        matched_releases: 0,
+        partial_releases: 0,
+        unmatched_releases: 0,
+        current_title: null,
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      unmatched: [],
+      releases: [],
+    });
+    vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+      bot_configured: false,
+      chat_configured: false,
+      ready: false,
+      enabled: false,
+      chat_id_source: "none",
+      chat_id_masked: null,
+      thread_id_source: "none",
+      effective_thread_id: null,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <SettingsPage
+        syncStatus={{
+          ...BASE_SYNC_STATUS,
+          settings: { ...BASE_SETTINGS, media_art_ai_model: "google/gemini-3.5-flash-lite" },
+        }}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
+      />,
+    );
+
+    const modelSelect = await screen.findByLabelText("Default Vision AI model");
+    await user.selectOptions(modelSelect, "openai/gpt-5-mini");
+    expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
+    expect(screen.getByTestId("media-queue-model-pill")).not.toHaveTextContent("GPT-5 Mini");
+    expect(screen.getByRole("button", { name: "Discard" })).toHaveClass("uppercase");
+    unmount();
+
+    // Keyless mode has single callout in Defaults, no redundant "Keyless Mode" badge
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      llm_configured: false,
+    });
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
+      />,
+    );
+    const defaults = await screen.findByTestId("settings-media-defaults-section");
+    expect(within(defaults).queryByText("Keyless Mode")).not.toBeInTheDocument();
+    expect(within(defaults).getByText(/Set/i)).toHaveTextContent("LLM_API_KEY");
+    expect(screen.getByTestId("media-bulk-scan-bar")).not.toHaveTextContent("LLM_API_KEY");
+  });
 });

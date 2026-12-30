@@ -50,6 +50,27 @@ function normalizeHex(raw: string | null | undefined, fallback: string): string 
   return HEX_RE.test(cleaned) ? cleaned : fallback;
 }
 
+export function sanitizePressingDiscsForSave(
+  discs: PressingDiscOverride[],
+): PressingDiscOverride[] {
+  return discs.slice(0, MAX_PRESSING_DISCS).map((d) => {
+    const opt = FINISH_OPTION_MAP[d.finish];
+    return {
+      label: d.label.trim().slice(0, 120),
+      finish: d.finish,
+      base: normalizeHex(d.base, "#151619"),
+      secondary: normalizeHex(d.secondary, "#2a2d33"),
+      tertiary: opt.showTertiary && d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
+      label_color: d.label_color ? normalizeHex(d.label_color, "#c89648") : null,
+      front_image: d.front_image ?? null,
+      back_image: d.back_image ?? null,
+      single_sided: Boolean(d.single_sided),
+      front_art_mode: d.front_art_mode ?? null,
+      back_art_mode: d.back_art_mode ?? null,
+    };
+  });
+}
+
 function seedFromDiscogs(formats: FormatInfo[]): PressingDiscOverride[] {
   const parsed = parseVinylPressing(formats);
   return parsed.discs
@@ -283,24 +304,7 @@ export function PressingOverrideEditor({
     onError(null);
     try {
       const cur = latestRef.current;
-      const cleanDiscs: PressingDiscOverride[] = cur.discs
-        .slice(0, MAX_PRESSING_DISCS)
-        .map((d) => {
-        const opt = FINISH_OPTION_MAP[d.finish];
-        return {
-          label: d.label.trim().slice(0, 120),
-          finish: d.finish,
-          base: normalizeHex(d.base, "#151619"),
-          secondary: normalizeHex(d.secondary, "#2a2d33"),
-          tertiary: opt.showTertiary && d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
-          label_color: d.label_color ? normalizeHex(d.label_color, "#c89648") : null,
-          front_image: d.front_image ?? null,
-          back_image: d.back_image ?? null,
-          single_sided: Boolean(d.single_sided),
-          front_art_mode: d.front_art_mode ?? null,
-          back_art_mode: d.back_art_mode ?? null,
-        };
-      });
+      const cleanDiscs = sanitizePressingDiscsForSave(cur.discs);
       const res = await api.upsertPressingOverride(releaseId, {
         packaging: cur.packaging,
         discs: cleanDiscs,
@@ -485,97 +489,95 @@ export function PressingOverrideEditor({
           </div>
         </div>
 
-        <div className="space-y-2 text-xs">
-          <label className="block">
-            Side artwork
-            <select
-              className={inputCls}
-              disabled={busy}
-              value={artSide}
-              onChange={(event) => setArtSide(Number(event.target.value))}
+        {!hideSidePhotoPicker && (
+          <div className="space-y-2 text-xs">
+            <label className="block">
+              Side artwork
+              <select
+                className={inputCls}
+                disabled={busy}
+                value={artSide}
+                onChange={(event) => setArtSide(Number(event.target.value))}
+              >
+                {discs.flatMap((disc, idx) => {
+                  const labels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
+                  const label = discLabelFor(idx);
+                  return [
+                    <option key={idx * 2} value={idx * 2}>
+                      {label} · {labels.front}{disc.front_image ? " (custom)" : ""}
+                    </option>,
+                    <option key={idx * 2 + 1} value={idx * 2 + 1}>
+                      {label} · {labels.back}{disc.back_image ? " (custom)" : ""}
+                    </option>,
+                  ];
+                })}
+              </select>
+            </label>
+            <div
+              role="group"
+              aria-label="Side artwork display mode"
+              className="flex flex-wrap items-center gap-1"
             >
-              {discs.flatMap((disc, idx) => {
-                const labels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
-                const label = discLabelFor(idx);
-                return [
-                  <option key={idx * 2} value={idx * 2}>
-                    {label} · {labels.front}{disc.front_image ? " (custom)" : ""}
-                  </option>,
-                  <option key={idx * 2 + 1} value={idx * 2 + 1}>
-                    {label} · {labels.back}{disc.back_image ? " (custom)" : ""}
-                  </option>,
-                ];
+              {artModeOptions.map((opt) => {
+                const selected = effectiveArtMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={busy}
+                    onClick={() => {
+                      if (opt.value === "blank") {
+                        updateDisc(artDisc, { [artModeField]: "blank", [artField]: null });
+                      } else if (opt.value === "full") {
+                        updateDisc(artDisc, {
+                          [artModeField]: artDiscObj?.finish === "picture" ? null : "full",
+                        });
+                      } else {
+                        updateDisc(artDisc, { [artModeField]: "label" });
+                      }
+                    }}
+                    className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
+                      selected
+                        ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                        : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
               })}
-            </select>
-          </label>
-          <div
-            role="group"
-            aria-label="Side artwork display mode"
-            className="flex flex-wrap items-center gap-1"
-          >
-            {artModeOptions.map((opt) => {
-              const selected = effectiveArtMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={busy}
-                  onClick={() => {
-                    if (opt.value === "blank") {
-                      updateDisc(artDisc, { [artModeField]: "blank", [artField]: null });
-                    } else if (opt.value === "full") {
-                      updateDisc(artDisc, {
-                        [artModeField]: artDiscObj?.finish === "picture" ? null : "full",
-                      });
-                    } else {
-                      updateDisc(artDisc, { [artModeField]: "label" });
-                    }
-                  }}
-                  className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
-                    selected
-                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
-                      : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-dim">
-            {hideSidePhotoPicker
-              ? "Pick, swap, or crop side photos in Side Art Slots above."
-              : effectiveArtMode === "blank"
+            </div>
+            <p className="text-dim">
+              {effectiveArtMode === "blank"
                 ? "Shows a blank, unlabelled surface with no auto-detected artwork."
                 : effectiveArtMode === "full"
                   ? "Choose a full-disc photo for this side (ideal for etched backs or picture discs). Saved artwork is visible in the public showcase."
                   : "Choose a center label photo for this side. Saved artwork is visible in the public showcase."}
-          </p>
-          {selectedArt && (
-            <div className="flex items-center gap-2">
-              <img
-                src={selectedArt}
-                referrerPolicy="no-referrer"
-                className="h-14 w-14 rounded-full object-cover"
-                alt="Selected artwork"
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  updateDisc(artDisc, {
-                    [artField]: null,
-                    ...(currentArtMode === "full" ? { [artModeField]: null } : {}),
-                  })
-                }
-                className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
-              >
-                {hideSidePhotoPicker ? "Remove custom URL" : "Remove side artwork"}
-              </button>
-            </div>
-          )}
-          {!hideSidePhotoPicker && (
+            </p>
+            {selectedArt && (
+              <div className="flex items-center gap-2">
+                <img
+                  src={selectedArt}
+                  referrerPolicy="no-referrer"
+                  className="h-14 w-14 rounded-full object-cover"
+                  alt="Selected artwork"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    updateDisc(artDisc, {
+                      [artField]: null,
+                      ...(currentArtMode === "full" ? { [artModeField]: null } : {}),
+                    })
+                  }
+                  className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
+                >
+                  Remove side artwork
+                </button>
+              </div>
+            )}
             <DiscogsArtworkPicker
               key={releaseId}
               releaseId={releaseId}
@@ -595,8 +597,8 @@ export function PressingOverrideEditor({
                 }
               }}
             />
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Per-Disc Rows */}
         {totalDiscPages > 1 && (
@@ -796,6 +798,130 @@ export function PressingOverrideEditor({
                         Single-sided (blank / etched back)
                       </button>
                     </div>
+
+                    {hideSidePhotoPicker && (() => {
+                      const sideLabels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
+                      const rowModes: Array<{ value: VinylSideArtMode; label: string }> =
+                        disc.finish === "picture"
+                          ? [
+                              { value: "full", label: "Full Disc" },
+                              { value: "blank", label: "Blank" },
+                            ]
+                          : [
+                              { value: "label", label: "Label" },
+                              { value: "full", label: "Full Disc" },
+                              { value: "blank", label: "Blank" },
+                            ];
+                      const sideConfigs = [
+                        {
+                          isBack: false,
+                          name: sideLabels.front,
+                          modeField: "front_art_mode" as const,
+                          imgField: "front_image" as const,
+                          rawMode: disc.front_art_mode ?? null,
+                          imgUrl: disc.front_image ?? null,
+                        },
+                        {
+                          isBack: true,
+                          name: sideLabels.back,
+                          modeField: "back_art_mode" as const,
+                          imgField: "back_image" as const,
+                          rawMode: disc.back_art_mode ?? null,
+                          imgUrl: disc.back_image ?? null,
+                        },
+                      ];
+                      return (
+                        <div className="space-y-1.5 rounded-[2px] border border-[rgba(242,236,225,0.08)] bg-[#1d1915]/60 px-2.5 py-2">
+                          <p className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#796d5e]">
+                            Artwork mode · pick photos in Side Artwork Slots above
+                          </p>
+                          {sideConfigs.map((sc) => {
+                            const eff: VinylSideArtMode =
+                              sc.rawMode === "blank" ||
+                              (sc.isBack &&
+                                Boolean(disc.single_sided) &&
+                                !sc.imgUrl &&
+                                sc.rawMode == null)
+                                ? "blank"
+                                : sc.rawMode === "full" || disc.finish === "picture"
+                                  ? "full"
+                                  : "label";
+                            return (
+                              <div
+                                key={`${idx}-${sc.modeField}`}
+                                className="flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <span className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
+                                  {sc.name}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <div
+                                    role="group"
+                                    aria-label={`LP ${idx + 1} ${sc.name} artwork mode`}
+                                    className="inline-flex overflow-hidden rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f]"
+                                  >
+                                    {rowModes.map((opt, oi) => {
+                                      const sel = eff === opt.value;
+                                      return (
+                                        <button
+                                          key={opt.value}
+                                          type="button"
+                                          aria-pressed={sel}
+                                          disabled={busy}
+                                          onClick={() => {
+                                            setArtSide(idx * 2 + (sc.isBack ? 1 : 0));
+                                            if (opt.value === "blank") {
+                                              updateDisc(idx, {
+                                                [sc.modeField]: "blank",
+                                                [sc.imgField]: null,
+                                              });
+                                            } else if (opt.value === "full") {
+                                              updateDisc(idx, {
+                                                [sc.modeField]:
+                                                  disc.finish === "picture" ? null : "full",
+                                              });
+                                            } else {
+                                              updateDisc(idx, { [sc.modeField]: "label" });
+                                            }
+                                          }}
+                                          className={`px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.05em] transition disabled:opacity-40 ${
+                                            oi > 0 ? "border-l border-[rgba(242,236,225,0.1)]" : ""
+                                          } ${
+                                            sel
+                                              ? "bg-[#d6a054]/22 font-semibold text-[#f2ece1]"
+                                              : "text-[#a39686] hover:text-[#f2ece1]"
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {sc.imgUrl && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      aria-label={`Clear LP ${idx + 1} ${sc.name} custom URL`}
+                                      onClick={() =>
+                                        updateDisc(idx, {
+                                          [sc.imgField]: null,
+                                          ...(sc.rawMode === "full"
+                                            ? { [sc.modeField]: null }
+                                            : {}),
+                                        })
+                                      }
+                                      className="rounded-[2px] border border-[rgba(242,236,225,0.14)] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:opacity-40"
+                                    >
+                                      Clear URL
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                     {/* Active color slot pickers */}
                     <div className="flex flex-wrap items-center gap-2">

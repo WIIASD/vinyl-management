@@ -133,6 +133,10 @@ export function SettingsPage({
   const [discordError, setDiscordError] = useState<string | null>(null);
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
   const [showAllRuns, setShowAllRuns] = useState(false);
+  const [tabOverflow, setTabOverflow] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -411,18 +415,32 @@ export function SettingsPage({
   useEffect(() => {
     const container = subTabPillRef.current;
     if (!container) return;
-    const ensureActiveVisible = () => {
-      if (container.scrollWidth <= container.clientWidth) return;
-      const activeBtn = container.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (!activeBtn) return;
-      const targetLeft =
-        activeBtn.offsetLeft - (container.clientWidth - activeBtn.offsetWidth) / 2;
-      container.scrollLeft = Math.max(
-        0,
-        Math.min(targetLeft, container.scrollWidth - container.clientWidth),
+    const syncOverflow = () => {
+      const maxLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+      const nextLeft = container.scrollLeft > 2;
+      const nextRight = maxLeft > 2 && container.scrollLeft < maxLeft - 2;
+      setTabOverflow((cur) =>
+        cur.left === nextLeft && cur.right === nextRight
+          ? cur
+          : { left: nextLeft, right: nextRight },
       );
     };
+    const ensureActiveVisible = () => {
+      if (container.scrollWidth > container.clientWidth) {
+        const activeBtn = container.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (activeBtn) {
+          const targetLeft =
+            activeBtn.offsetLeft - (container.clientWidth - activeBtn.offsetWidth) / 2;
+          container.scrollLeft = Math.max(
+            0,
+            Math.min(targetLeft, container.scrollWidth - container.clientWidth),
+          );
+        }
+      }
+      syncOverflow();
+    };
     ensureActiveVisible();
+    container.addEventListener("scroll", syncOverflow, { passive: true });
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver === "function") {
       observer = new ResizeObserver(ensureActiveVisible);
@@ -430,6 +448,7 @@ export function SettingsPage({
     }
     window.addEventListener("resize", ensureActiveVisible);
     return () => {
+      container.removeEventListener("scroll", syncOverflow);
       observer?.disconnect();
       window.removeEventListener("resize", ensureActiveVisible);
     };
@@ -451,12 +470,25 @@ export function SettingsPage({
     <div className="space-y-5 pb-8 sm:space-y-7">
       {/* Sub-tab bar */}
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-ink/[0.12]">
-        <div
-          ref={subTabPillRef}
-          role="tablist"
-          aria-label="Settings sections"
-          className="relative flex min-w-0 max-w-full flex-1 items-center gap-2.5 overflow-x-auto [scrollbar-width:none] sm:gap-6 [&::-webkit-scrollbar]:hidden"
-        >
+        <div className="relative min-w-0 max-w-full flex-1">
+          {tabOverflow.left && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 z-20 w-7 bg-gradient-to-r from-[#171411] to-transparent"
+            />
+          )}
+          {tabOverflow.right && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 z-20 w-7 bg-gradient-to-l from-[#171411] to-transparent"
+            />
+          )}
+          <div
+            ref={subTabPillRef}
+            role="tablist"
+            aria-label="Settings sections"
+            className="relative flex min-w-0 max-w-full items-center gap-2.5 overflow-x-auto [scrollbar-width:none] sm:gap-6 [&::-webkit-scrollbar]:hidden"
+          >
           {subTabPill.width > 0 && (
             <span
               aria-hidden="true"
@@ -570,6 +602,7 @@ export function SettingsPage({
               />
             )}
           </button>
+          </div>
         </div>
 
         {toast && (
@@ -1542,13 +1575,9 @@ export function SettingsPage({
                   <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
                     Defaults
                   </h2>
-                  {mediaArtStatus?.llm_configured ? (
+                  {mediaArtStatus?.llm_configured && (
                     <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
                       AI Ready
-                    </span>
-                  ) : (
-                    <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-muted">
-                      Keyless Mode
                     </span>
                   )}
                 </div>
@@ -1639,7 +1668,7 @@ export function SettingsPage({
             initialSection={initialMediaQueueSection}
             items={items}
             discogsConfigured={Boolean(syncStatus?.discogs_configured)}
-            defaultAiModel={form?.media_art_ai_model ?? null}
+            defaultAiModel={savedForm?.media_art_ai_model ?? null}
             onOpenRecordStudio={onOpenRecordStudio}
             onChanged={onChanged}
           />
@@ -1926,7 +1955,7 @@ export function SettingsPage({
                 type="button"
                 disabled={saving}
                 onClick={handleDiscard}
-                className="rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-ink/90 transition hover:border-ink/40 hover:text-ink disabled:opacity-40"
+                className="rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.05em] text-ink/90 transition hover:border-ink/40 hover:text-ink disabled:opacity-40"
               >
                 Discard
               </button>

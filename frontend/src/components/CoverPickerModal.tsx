@@ -320,7 +320,7 @@ export function CoverPickerBody({
             type="url"
             value={customUrl}
             onChange={(e) => setCustomUrl(e.target.value)}
-            placeholder="https://... (JPEG, PNG, or WebP, max 10 MB)"
+            placeholder="https://... (JPG, PNG, WebP)"
             className="min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
           />
           <button
@@ -365,7 +365,7 @@ export function CoverPickerBody({
           </div>
           <p className="text-[11px] text-dim">
             {backCoverImage && backCoverAutomatic
-              ? "Found automatically: this Discogs photo shows the barcode. Pick another to change it."
+              ? "Matched by barcode. Pick another photo to change\u00a0it."
               : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
           </p>
           <div className="flex items-start gap-3">

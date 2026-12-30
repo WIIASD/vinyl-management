@@ -2421,11 +2421,19 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const readout =
     activeDiscIdx === -1
       ? totalPages > 1
-        ? `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd} · Click or drag any disc out to inspect`
+        ? suppressHint
+          ? `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd}`
+          : `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd} · Click or drag any disc out to inspect`
         : pressing.discs.length === 1
-          ? `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
-          : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
-      : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
+          ? suppressHint
+            ? `${discName(pressing, 0)} · ${pressing.discs[0].label}`
+            : `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
+          : suppressHint
+            ? `${pressing.discs.length} Discs`
+            : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
+      : suppressHint
+        ? `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""}`
+        : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
     <div
@@ -2759,7 +2767,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   );
                 })}
               </div>
-              <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
+              <div
+                className={`min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] transition-opacity ${
+                  suppressHint ? "text-[rgba(246,241,232,0.44)]" : "text-[rgba(246,241,232,0.62)]"
+                }`}
+              >
                 {readout}
               </div>
             </div>
