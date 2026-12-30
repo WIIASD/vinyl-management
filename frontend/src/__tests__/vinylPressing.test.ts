@@ -1397,6 +1397,72 @@ describe("vinylPressing", () => {
     const tape = resolveVinylPressing([fmt("Cassette", "1", ["Album"])], null, art);
     expect(tape.shellImages).toEqual(["/shell-a.jpg", "/shell-b.jpg"]);
     expect(resolveVinylPressing(bundle, null, null)).toEqual(parseVinylPressing(bundle));
+
+    // Mixed standard + picture disc with full pools (6 each) keeps every disc on its own index.
+    const mixed = [
+      { name: "Vinyl", qty: "1", text: "Red", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Red/White Split", descriptions: ["LP", "Picture Disc"] },
+      { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
+    ];
+    expect(
+      sides(
+        resolveVinylPressing(mixed, null, {
+          labels: ["/l0.jpg", "/l1.jpg", "/l2.jpg", "/l3.jpg", "/l4.jpg", "/l5.jpg"],
+          discs: ["/d0.jpg", "/d1.jpg", "/d2.jpg", "/d3.jpg", "/d4.jpg", "/d5.jpg"],
+          shells: [],
+        }),
+      ),
+    ).toEqual([
+      [expect.any(String), "/l0.jpg", "/l1.jpg"],
+      [expect.any(String), "/d2.jpg", "/d3.jpg"],
+      [expect.any(String), "/l4.jpg", "/l5.jpg"],
+    ]);
+
+    // Mixed release with picture-only art.discs and sparse art.labels uses separate counters.
+    expect(
+      sides(
+        resolveVinylPressing(mixed, null, {
+          labels: ["/red-a.jpg", "/red-b.jpg", "/white-a.jpg", "/white-b.jpg"],
+          discs: ["/pic-a.jpg", "/pic-b.jpg"],
+          shells: [],
+        }),
+      ),
+    ).toEqual([
+      [expect.any(String), "/red-a.jpg", "/red-b.jpg"],
+      [expect.any(String), "/pic-a.jpg", "/pic-b.jpg"],
+      [expect.any(String), "/white-a.jpg", "/white-b.jpg"],
+    ]);
+
+    // Full labels (6) with partial discs (4) still maps the third LP to its own labels (4, 5).
+    expect(
+      sides(
+        resolveVinylPressing(mixed, null, {
+          labels: ["/r-a.jpg", "/r-b.jpg", "/p-a.jpg", "/p-b.jpg", "/w-a.jpg", "/w-b.jpg"],
+          discs: ["/df0.jpg", "/df1.jpg", "/df2.jpg", "/df3.jpg"],
+          shells: [],
+        }),
+      ),
+    ).toEqual([
+      [expect.any(String), "/r-a.jpg", "/r-b.jpg"],
+      [expect.any(String), "/df0.jpg", "/df1.jpg"],
+      [expect.any(String), "/w-a.jpg", "/w-b.jpg"],
+    ]);
+
+    // Sparse empty-string slots normalize cleanly to undefined; empty override falls back to media art.
+    expect(
+      sides(
+        resolveVinylPressing(
+          [fmt("Vinyl", "1", ["LP"])],
+          {
+            release_id: 2,
+            packaging: null,
+            discs: [{ label: "Clear", finish: "translucent", base: "#c4c9cf", secondary: "#f0f2f5", front_image: "" }],
+            updated_at: "",
+          },
+          { labels: ["/only-a.jpg", ""], discs: [], shells: [] },
+        ),
+      ),
+    ).toEqual([["Clear", "/only-a.jpg", undefined]]);
   });
 
   it("supports mega-box sets up to 64 discs with bijective and doubled side labels", () => {

@@ -37,9 +37,9 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "3"
+DETECTOR_VERSION = "4"
 REFRESH_AFTER = timedelta(days=30)
-MAX_PHOTOS = 16
+MAX_PHOTOS = 24
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 SAVED_MAX_PX = 640
 OPTICAL_MEDIA = frozenset({"CD", "SACD", "DVD", "Blu-ray", "MiniDisc"})
@@ -70,9 +70,9 @@ def media_art_enabled(store: VinylStore) -> bool:
 
 @dataclass(frozen=True)
 class FoundDisc:
-    """A disc in a photo, and the label at its centre if one shows, as (cx/w, cy/h, r/w)."""
+    """A disc in a photo (or None for a label-only fallback) and its label, as (cx/w, cy/h, r/w)."""
 
-    face: tuple[float, float, float]
+    face: tuple[float, float, float] | None
     label: tuple[float, float, float] | None
 
 
@@ -119,6 +119,78 @@ def _best_ring(
     return best
 
 
+def _quadrant_hits(
+    px: Any, size: tuple[int, int], cx: float, cy: float, r: int
+) -> list[int]:
+    """Counts ring-edge hits in each of the four 90-degree quadrants around (cx, cy)."""
+    w, h = size
+    counts = [0, 0, 0, 0]
+    for k, (c, s) in enumerate(zip(_COS, _SIN, strict=True)):
+        xi, yi = cx + (r - 2) * c, cy + (r - 2) * s
+        xo, yo = cx + (r + 2) * c, cy + (r + 2) * s
+        if not (0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h):
+            continue
+        a = px[int(xi), int(yi)]
+        b = px[int(xo), int(yo)]
+        if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > _EDGE_DIST2:
+            counts[k // (_ANGLES // 4)] += 1
+    return counts
+
+
+def _ring_edge_density(
+    px: Any, size: tuple[int, int], cx: float, cy: float, radii: tuple[float, ...]
+) -> float:
+    """Share of radial samples across the given radii that cross a sharp colour edge."""
+    w, h = size
+    hits = total = 0
+    for rr in radii:
+        for c, s in zip(_COS, _SIN, strict=True):
+            xi, yi = cx + (rr - 1.5) * c, cy + (rr - 1.5) * s
+            xo, yo = cx + (rr + 1.5) * c, cy + (rr + 1.5) * s
+            if not (0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h):
+                continue
+            total += 1
+            a = px[int(xi), int(yi)]
+            b = px[int(xo), int(yo)]
+            if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > _EDGE_DIST2:
+                hits += 1
+    return hits / total if total else 1.0
+
+
+def _ring_std(px: Any, size: tuple[int, int], cx: float, cy: float, r: float) -> float:
+    """RGB spread of pixels around radius r, or -1.0 when too much of the ring lies off-frame."""
+    w, h = size
+    samples = []
+    for c, s in zip(_COS, _SIN, strict=True):
+        x, y = cx + r * c, cy + r * s
+        if 0 <= x < w and 0 <= y < h:
+            samples.append(px[int(x), int(y)])
+    if len(samples) < 10:
+        return -1.0
+    means = [sum(p[i] for p in samples) / len(samples) for i in range(3)]
+    variance = sum(sum((p[i] - means[i]) ** 2 for i in range(3)) for p in samples) / len(samples)
+    return math.sqrt(variance)
+
+
+def _corner_edge_density(px: Any, size: tuple[int, int]) -> float:
+    """Share of pixels in the four 8x8 corner patches with a sharp step to a neighbour."""
+    w, h = size
+    if w < 14 or h < 14:
+        return 1.0
+    hits = total = 0
+    for bx, by in ((2, 2), (w - 11, 2), (2, h - 11), (w - 11, h - 11)):
+        for y in range(by, by + 8):
+            for x in range(bx, bx + 8):
+                total += 1
+                a, b, d = px[x, y], px[x + 2, y], px[x, y + 2]
+                if (
+                    (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > _EDGE_DIST2
+                    or (a[0] - d[0]) ** 2 + (a[1] - d[1]) ** 2 + (a[2] - d[2]) ** 2 > _EDGE_DIST2
+                ):
+                    hits += 1
+    return hits / total if total else 1.0
+
+
 def _plain_background_disc(im: Image.Image) -> tuple[int, float, float] | None:
     """A centred disc on a flat background whose edge is too faint for the ring test."""
     w, h = im.size
@@ -126,7 +198,7 @@ def _plain_background_disc(im: Image.Image) -> tuple[int, float, float] | None:
     px = im.load()
     corners = [px[x, y] for x, y in ((1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2))]
     bg = tuple(sorted(c[i] for c in corners)[1] for i in range(3))
-    if any(max(abs(c[i] - bg[i]) for i in range(3)) > 18 for c in corners):
+    if any(max(abs(c[i] - bg[i]) for i in range(3)) > 30 for c in corners):
         return None
     cx, cy = w / 2, h / 2
     radii: list[float] = []
@@ -144,38 +216,140 @@ def _plain_background_disc(im: Image.Image) -> tuple[int, float, float] | None:
         radii.append(r)
     core = sorted(radii)[6:-6]
     mean = sum(core) / len(core)
-    if mean < m * 0.42 or (core[-1] - core[0]) / mean > 0.08:
+    if mean < m * 0.37 or (core[-1] - core[0]) / mean > 0.08:
         return None
     return round(mean), cx, cy
 
 
 def _distinct_edge(im: Image.Image, cx: float, cy: float, r: int) -> bool:
-    """True when the ring stands out: busy pages have edges just inside it too."""
+    """True when the ring stands out: a thin inner border passes, busy pages don't."""
     px = im.load()
-    inside = max(_ring_coverage(px, im.size, cx, cy, int(r * k)) for k in (0.9, 0.87, 0.84))
-    return inside < 0.3
+    inside = sorted(_ring_coverage(px, im.size, cx, cy, int(r * k)) for k in (0.9, 0.87, 0.84))
+    return inside[1] < 0.3
+
+
+def _calm_disc_exterior(im: Image.Image, cx: float, cy: float, r: int) -> bool:
+    """True for a camera-lit disc on a calm surface even when artwork reaches near the rim."""
+    px = im.load()
+    if min(_quadrant_hits(px, im.size, cx, cy, r)) < 8:
+        return False
+    ext_ed = _ring_edge_density(px, im.size, cx, cy, (r + 3, r + 5, r + 7))
+    return ext_ed < 0.20 and _corner_edge_density(px, im.size) < 0.08
+
+
+def _find_closeup_ring(im: Image.Image) -> tuple[int, float, float] | None:
+    """A tight centred label framed inside coloured vinyl or a plain border (r = 0.35..0.44 * m)."""
+    w, h = im.size
+    m = min(w, h)
+    cov, r, cx, cy = _best_ring(im, (w / 2, h / 2), (m * 0.35, m * 0.44), max(2, int(m * 0.06)), 2)
+    if cov < 0.88:
+        return None
+    px = im.load()
+    if min(_quadrant_hits(px, im.size, cx, cy, r)) < 12:
+        return None
+    inside = max(_ring_coverage(px, im.size, cx, cy, int(r * k)) for k in (0.87, 0.84, 0.8))
+    if inside >= 0.25:
+        return None
+    ext_ed = _ring_edge_density(px, im.size, cx, cy, (r + 3, r + 5, r + 7))
+    ext_std = _ring_std(px, im.size, cx, cy, r * 1.07)
+    if ext_ed >= 0.10 or (ext_std >= 0 and ext_std >= 45.0):
+        return None
+    return r, cx, cy
 
 
 def _plain_grooves(im: Image.Image, cx: float, cy: float, r: int, label_r: int) -> bool:
     """True when the band between label and rim is bare vinyl rather than printed label paper."""
     px = im.load()
+    radii = tuple(r * k for k in (0.5, 0.58, 0.66, 0.74, 0.82, 0.9) if r * k > label_r * 1.15)
+    return bool(radii) and _ring_edge_density(px, im.size, cx, cy, radii) < 0.05
+
+
+def _filled_label_edge(
+    im: Image.Image,
+    cx: float,
+    cy: float,
+    r: int,
+    lcx: float,
+    lcy: float,
+    lr: int,
+    *,
+    max_groove_density: float,
+) -> bool:
+    """True when an inner ring separates a distinct filled paper label from calmer vinyl grooves."""
+    px = im.load()
     w, h = im.size
-    hits = total = 0
-    for k in (0.5, 0.58, 0.66, 0.74, 0.82, 0.9):
-        rr = r * k
-        if rr <= label_r * 1.15:
-            continue
-        for c, s in zip(_COS, _SIN, strict=True):
-            xi, yi = cx + (rr - 1.5) * c, cy + (rr - 1.5) * s
-            xo, yo = cx + (rr + 1.5) * c, cy + (rr + 1.5) * s
-            if not (0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h):
-                continue
-            total += 1
-            a = px[int(xi), int(yi)]
-            b = px[int(xo), int(yo)]
+    step_hits = valid = 0
+    in_cols: list[tuple[int, int, int]] = []
+    out_cols: list[tuple[int, int, int]] = []
+    for c, s in zip(_COS, _SIN, strict=True):
+        xi, yi = lcx + max(1, lr - 4) * c, lcy + max(1, lr - 4) * s
+        xo, yo = lcx + (lr + 4) * c, lcy + (lr + 4) * s
+        if 0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h:
+            valid += 1
+            a, b = px[int(xi), int(yi)], px[int(xo), int(yo)]
             if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > _EDGE_DIST2:
-                hits += 1
-    return total > 0 and hits / total < 0.05
+                step_hits += 1
+        x1, y1 = lcx + lr * 0.72 * c, lcy + lr * 0.72 * s
+        x2, y2 = lcx + lr * 1.25 * c, lcy + lr * 1.25 * s
+        if 0 <= x1 < w and 0 <= y1 < h:
+            in_cols.append(px[int(x1), int(y1)])
+        if 0 <= x2 < w and 0 <= y2 < h:
+            out_cols.append(px[int(x2), int(y2)])
+    if valid < _ANGLES * 0.9 or step_hits / valid < 0.60 or not in_cols or not out_cols:
+        return False
+    med_in = tuple(sorted(v[i] for v in in_cols)[len(in_cols) // 2] for i in range(3))
+    med_out = tuple(sorted(v[i] for v in out_cols)[len(out_cols) // 2] for i in range(3))
+    io_dist2 = sum((med_in[i] - med_out[i]) ** 2 for i in range(3))
+    if io_dist2 < 60 * 60:
+        return False
+    radii = tuple(r * k for k in (0.5, 0.58, 0.66, 0.74, 0.82, 0.9) if r * k > lr * 1.15)
+    return bool(radii) and _ring_edge_density(px, im.size, cx, cy, radii) < max_groove_density
+
+
+def _find_inner_label(
+    im: Image.Image, cx: float, cy: float, r: int
+) -> tuple[float, float, float] | None:
+    """Finds a centred vinyl label inside a whole-disc photo (12-inch first, then 7-inch)."""
+    w, h = im.size
+    m = min(w, h)
+    span = max(2, int(m * 0.02))
+    # Search 12"/10" label proportions before 7" so splatter/artwork rings can't mask the label.
+    lcov, lr, lcx, lcy = _best_ring(im, (cx, cy), (r * 0.28, r * 0.42), span, 1)
+    if (
+        lcov >= 0.85
+        or (lcov >= 0.6 and _plain_grooves(im, cx, cy, r, lr))
+        or (
+            lcov >= 0.70
+            and lr >= r * 0.30
+            and _filled_label_edge(im, cx, cy, r, lcx, lcy, lr, max_groove_density=0.22)
+        )
+    ):
+        return (lcx / w, lcy / h, lr / w)
+    lcov7, lr7, lcx7, lcy7 = _best_ring(im, (cx, cy), (r * 0.42, r * 0.56), span, 1)
+    if (lcov7 >= 0.6 and _plain_grooves(im, cx, cy, r, lr7)) or (
+        lcov7 >= 0.85
+        and _filled_label_edge(im, cx, cy, r, lcx7, lcy7, lr7, max_groove_density=0.12)
+    ):
+        return (lcx7 / w, lcy7 / h, lr7 / w)
+    return None
+
+
+def _find_centered_label_fallback(im: Image.Image) -> tuple[float, float, float] | None:
+    """Direct centred label search for low-contrast whole LPs whose outer rim vanishes."""
+    w, h = im.size
+    m = min(w, h)
+    cov, lr, lcx, lcy = _best_ring(
+        im, (w / 2, h / 2), (m * 0.14, m * 0.20), max(2, int(m * 0.05)), 1
+    )
+    if cov < 0.88:
+        return None
+    px = im.load()
+    if min(_quadrant_hits(px, im.size, lcx, lcy, lr)) < 13:
+        return None
+    band = tuple(lr * k for k in (1.35, 1.6, 1.85, 2.1))
+    if _ring_edge_density(px, im.size, lcx, lcy, band) >= 0.12:
+        return None
+    return (lcx / w, lcy / h, lr / w)
 
 
 def find_disc(data: bytes) -> FoundDisc | None:
@@ -187,17 +361,24 @@ def find_disc(data: bytes) -> FoundDisc | None:
         return None
     cov, r, cx, cy = _best_ring(im, (w / 2, h / 2), (m * 0.44, m * 0.5), max(2, int(m * 0.08)), 2)
     # Picture discs printed right up to the rim look busy just inside it, like a page would.
-    if cov < 0.6 or (cov < _CLEAR_EDGE and not _distinct_edge(im, cx, cy, r)):
+    outer_ok = cov >= _CLEAR_EDGE or (
+        cov >= 0.6 and _distinct_edge(im, cx, cy, r)
+    ) or (
+        cov >= 0.65 and _calm_disc_exterior(im, cx, cy, r)
+    )
+    if not outer_ok:
+        closeup = _find_closeup_ring(im)
+        if closeup is not None:
+            cr, ccx, ccy = closeup
+            return FoundDisc(face=(ccx / w, ccy / h, cr / w), label=None)
         plain = _plain_background_disc(im)
         if plain is None:
-            return None
+            fallback_label = _find_centered_label_fallback(im)
+            if fallback_label is None:
+                return None
+            return FoundDisc(face=None, label=fallback_label)
         r, cx, cy = plain
-    lcov, lr, lcx, lcy = _best_ring(im, (cx, cy), (r * 0.28, r * 0.42), max(2, int(m * 0.02)), 1)
-    # A dark label on dark vinyl shows a faint ring; bare grooves around it still mark a record.
-    if lcov >= 0.85 or (lcov >= 0.6 and _plain_grooves(im, cx, cy, r, lr)):
-        label = (lcx / w, lcy / h, lr / w)
-    else:
-        label = None
+    label = _find_inner_label(im, cx, cy, r)
     return FoundDisc(face=(cx / w, cy / h, r / w), label=label)
 
 
@@ -378,11 +559,13 @@ class MediaArtService:
         if kind != "vinyl":
             return {"labels": [], "discs": found["discs"], "shells": found["shells"]}, back_cover
         # Vinyl sides come in pairs; a lone round photo is as likely a hype sticker as a label.
-        # Label close-ups beat labels cut out of whole-record photos.
-        labels = next(
-            (labels for labels in (found["close_ups"], found["record_labels"]) if len(labels) >= 2),
-            [],
-        )
+        # Close-ups beat whole-record label crops when they cover at least as many sides.
+        if len(found["close_ups"]) >= 2 and len(found["close_ups"]) >= len(found["record_labels"]):
+            labels = found["close_ups"]
+        elif len(found["record_labels"]) >= 2:
+            labels = found["record_labels"]
+        else:
+            labels = []
         discs = found["discs"] if len(found["discs"]) >= 2 else []
         return {"labels": labels, "discs": discs, "shells": []}, back_cover
 
@@ -430,6 +613,12 @@ class MediaArtService:
         data = await self._fetch(client, photo.url) if disc else None
         if disc is None or data is None:
             return False
+        if disc.face is None:
+            if kind != "vinyl" or disc.label is None:
+                return False
+            label = await asyncio.to_thread(encode_media_image, data, disc.label)
+            found["record_labels"].append(self._save(release_id, "label", n, label, tag))
+            return True
         face = await asyncio.to_thread(encode_media_image, data, disc.face)
         face_name = self._save(release_id, "face", n, face, tag)
         found["discs"].append(face_name)

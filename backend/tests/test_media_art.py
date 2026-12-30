@@ -14,7 +14,13 @@ from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
 from app.services.barcode import find_barcode
-from app.services.media_art import MediaArtFetchError, MediaArtService, find_disc
+from app.services.media_art import (
+    DETECTOR_VERSION,
+    MAX_PHOTOS,
+    MediaArtFetchError,
+    MediaArtService,
+    find_disc,
+)
 from app.services.showcase_exporter import ShowcaseExporter, build_showcase_payload
 
 
@@ -189,6 +195,243 @@ def test_find_disc_handles_picture_discs_and_faint_labels():
     _dots(draw, c, r, (0.62, 0.74), "#f5f0e6")
     close_up = find_disc(_jpeg(im))
     assert close_up is not None and close_up.label is None
+
+
+def _framed_closeup(radius: float = 0.38, gradient: int = 24, size: int = 300) -> bytes:
+    """A tight centred black label surrounded by a shaded coloured-vinyl frame."""
+    im = Image.new("RGB", (size, size))
+    draw = ImageDraw.Draw(im)
+    for y in range(size):
+        r_ch = max(0, min(255, 195 - y * gradient // size))
+        draw.line((0, y, size, y), (r_ch, 16, 20))
+    c = size / 2
+    lr = size * radius
+    draw.ellipse((c - lr, c - lr, c + lr, c + lr), "#141416")
+    draw.ellipse((c - 7, c - 7, c + 7, c + 7), "#b01014")
+    return _jpeg(im)
+
+
+def _inner_border_closeup(size: int = 300) -> bytes:
+    """A label close-up with a shadowed rim arc (cov ~ 0.86) and a thin border at ~0.90*r."""
+    im, draw = _shaded_table(size)
+    c, r = size / 2, size * 0.48
+    draw.ellipse((c - r, c - r, c + r, c + r), "#23252a")
+    # Paint a matching dark surface behind the top rim so contrast drops on ~15% of the circle.
+    draw.pieslice((c - r - 12, c - r - 12, c + r + 12, c + r + 12), 242, 298, "#2b2d32")
+    draw.ellipse((c - r, c - r, c + r, c + r), "#23252a")
+    # Partial thin pale border at 0.92*r: cov ~ 0.44 blocks v3's max() check, not v4's median().
+    br = r * 0.92
+    draw.arc((c - br, c - br, c + br, c + br), 20, 180, "#e6e1d8", width=2)
+    draw.ellipse((c - 8, c - 8, c + 8, c + 8), "#d8d4cc")
+    return _jpeg(im)
+
+
+def _splatter_record(size: int = 300) -> bytes:
+    """A whole splatter disc with a distinct filled centre paper label."""
+    im = Image.new("RGB", (size, size), "#4a4845")
+    draw = ImageDraw.Draw(im)
+    c, r = size / 2, size * 0.48
+    draw.ellipse((c - r, c - r, c + r, c + r), "#ede8df")
+    lr = r * 0.35
+    draw.ellipse((c - lr, c - lr, c + lr, c + lr), "#8f1d22")
+    rng = random.Random(21)
+    # Radial splatter streaks break label edge (lcov ~0.75); light speckles keep gdens ~0.08-0.18.
+    for deg in (18, 86, 154, 222, 290):
+        ang = math.radians(deg)
+        x0, y0 = c + lr * 0.75 * math.cos(ang), c + lr * 0.75 * math.sin(ang)
+        x1, y1 = c + lr * 1.24 * math.cos(ang), c + lr * 1.24 * math.sin(ang)
+        draw.line((x0, y0, x1, y1), fill="#8f1d22", width=22)
+    for _ in range(44):
+        ang = rng.uniform(0, 2 * math.pi)
+        dist = rng.uniform(r * 0.50, r * 0.94)
+        x, y = c + dist * math.cos(ang), c + dist * math.sin(ang)
+        rad = rng.uniform(3.0, 5.5)
+        draw.ellipse((x - rad, y - rad, x + rad, y + rad), "#8f1d22")
+    draw.ellipse((c - 6, c - 6, c + 6, c + 6), "#e6e3dc")
+    return _jpeg(im)
+
+
+def _white_on_white_lp(size: int = 300) -> bytes:
+    """A white LP over a white sleeve: outer rim vanishes, only the dark centre label shows."""
+    im = Image.new("RGB", (size, size), "#e9e6de")
+    draw = ImageDraw.Draw(im)
+    c = size / 2
+    draw.ellipse((c - size * 0.48, c - size * 0.48, c + size * 0.48, c + size * 0.48), "#e5e2da")
+    lr = size * 0.172
+    draw.ellipse((c - lr, c - lr, c + lr, c + lr), "#8a2224")
+    draw.ellipse((c - 6, c - 6, c + 6, c + 6), "#e5e2da")
+    return _jpeg(im)
+
+
+def _seven_inch_record(size: int = 300) -> bytes:
+    """A 7-inch single whose centre label spans roughly half the disc radius."""
+    im = Image.new("RGB", (size, size), "#dcd8d0")
+    draw = ImageDraw.Draw(im)
+    c, r = size / 2, size * 0.48
+    draw.ellipse((c - r, c - r, c + r, c + r), "#141416")
+    lr = r * 0.52
+    draw.ellipse((c - lr, c - lr, c + lr, c + lr), "#c88d2c")
+    draw.ellipse((c - 10, c - 10, c + 10, c + 10), "#dcd8d0")
+    return _jpeg(im)
+
+
+def _camera_lit_picture_disc(size: int = 300) -> bytes:
+    """A picture disc photographed on a calm table with uneven lighting and artwork near the rim."""
+    im = Image.new("RGB", (size, size), "#24211d")
+    draw = ImageDraw.Draw(im)
+    c, r = size / 2, size * 0.47
+    draw.ellipse((c - r, c - r, c + r, c + r), "#b53330")
+    _dots(draw, c, r, (0.76, 0.85), "#f0e2c8")
+    # Darken two modest rim arcs so outer cov sits ~0.78 while every quadrant stays >= 8 hits.
+    draw.pieslice((c - r, c - r, c + r, c + r), 205, 245, "#2b2723")
+    draw.pieslice((c - r, c - r, c + r, c + r), 20, 58, "#2b2723")
+    return _jpeg(im)
+
+
+def _plain_bg_label_with_gradient(size: int = 300) -> bytes:
+    """A faint pale label on a gently shaded background (corner spread ~24, ring cov < 0.60)."""
+    im = Image.new("RGB", (size, size))
+    draw = ImageDraw.Draw(im)
+    for y in range(size):
+        v = 198 - y * 24 // size
+        draw.line((0, y, size, y), (v, v, v - 2))
+    c, r = size / 2, size * 0.48
+    draw.ellipse((c - r, c - r, c + r, c + r), "#d0cdc6")
+    draw.ellipse((c - 6, c - 6, c + 6, c + 6), "#a8a59e")
+    return _jpeg(im)
+
+
+def _small_centered_illustration(radius: float = 0.33, size: int = 300) -> bytes:
+    """A smaller round illustration centered on a pure white sleeve."""
+    im = Image.new("RGB", (size, size), "#ffffff")
+    draw = ImageDraw.Draw(im)
+    c, r = size / 2, size * radius
+    draw.ellipse((c - r, c - r, c + r, c + r), "#1a1a1c")
+    _dots(draw, c, r, (0.55, 0.78), "#e8e8ea")
+    return _jpeg(im)
+
+
+def _busy_cover_with_sticker(size: int = 300) -> bytes:
+    """A rectangular sleeve cover with busy corners and a round hype sticker."""
+    rng = random.Random(42)
+    im = Image.new("RGB", (size, size), "#283244")
+    draw = ImageDraw.Draw(im)
+    for _ in range(180):
+        x, y = rng.randrange(size), rng.randrange(size)
+        col = rng.choice(("#f0e6d2", "#c0392b", "#f39c12", "#111827"))
+        draw.rectangle((x, y, x + rng.randrange(12, 36), y + rng.randrange(8, 28)), col)
+    c, r = size * 0.5, size * 0.44
+    draw.arc((c - r, c - r, c + r, c + r), 20, 260, "#f5f0e6", 5)
+    # Round barcode/hype sticker in the corner
+    draw.ellipse((195, 195, 275, 275), "#f5f0e6")
+    for x in range(210, 260, 5):
+        draw.line((x, 222, x, 250), "#111111", width=2)
+    return _jpeg(im)
+
+
+def _rectangular_barcode_sticker(size: int = 300) -> bytes:
+    """A rectangular retail hype/barcode sticker filling a sleeve corner."""
+    im = Image.new("RGB", (size, size), "#3b3a36")
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((35, 70, 265, 230), "#f3efe6")
+    for x in range(60, 240, 6):
+        draw.rectangle((x, 145, x + 2, 210), "#141416")
+    draw.rectangle((60, 92, 240, 128), "#a82d31")
+    return _jpeg(im)
+
+
+def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
+    assert DETECTOR_VERSION == "4"
+    assert MAX_PHOTOS == 24
+
+    # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
+    framed = find_disc(_framed_closeup(radius=0.38, gradient=24))
+    assert framed is not None and framed.face is not None and framed.label is None
+    assert 0.35 <= framed.face[2] <= 0.41
+
+    # 2. Label close-up with a thin concentric printed border inside the rim passes.
+    bordered = find_disc(_inner_border_closeup())
+    assert bordered is not None and bordered.face is not None and bordered.label is None
+    assert abs(bordered.face[2] - 0.48) < 0.03
+
+    # 3. Pale label on a gently shaded plain background (corner spread ~25) passes.
+    plain_grad = find_disc(_plain_bg_label_with_gradient())
+    assert plain_grad is not None and plain_grad.face is not None and plain_grad.label is None
+
+    # 4. Splatter whole disc keeps its centre label instead of becoming a close-up.
+    splatter = find_disc(_splatter_record())
+    assert splatter is not None and splatter.face is not None and splatter.label is not None
+    assert abs(splatter.label[2] - 0.17) < 0.03
+
+    # 5. White-on-white LP returns a label-only fallback without fabricating an outer face.
+    white_lp = find_disc(_white_on_white_lp())
+    assert white_lp is not None and white_lp.face is None and white_lp.label is not None
+    assert abs(white_lp.label[2] - 0.172) < 0.03
+
+    # 6. 7-inch single detects its larger centre label ratio (~0.52 * r).
+    seven = find_disc(_seven_inch_record())
+    assert seven is not None and seven.face is not None and seven.label is not None
+    assert abs(seven.label[2] - 0.48 * 0.52) < 0.04
+
+    # 7. Camera-lit picture disc on a calm surface passes despite artwork near the rim.
+    pic_cam = find_disc(_camera_lit_picture_disc())
+    assert pic_cam is not None and pic_cam.face is not None
+
+    # Negative guards: sleeve cover, busy page, barcode sticker, smaller r=0.33 illustration.
+    assert find_disc(_cover()) is None
+    assert find_disc(_busy_page()) is None
+    assert find_disc(_busy_cover_with_sticker()) is None
+    assert find_disc(_rectangular_barcode_sticker()) is None
+    assert find_disc(_small_centered_illustration(radius=0.33)) is None
+
+
+async def test_media_art_v4_label_only_fallback_and_pool_precedence(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "Vinyl", 2: "CD"})
+    gallery = _Gallery(
+        {
+            1: [
+                _photo("red-a"),
+                _photo("red-b"),
+                _photo("splatter-a"),
+                _photo("splatter-b"),
+                _photo("white-a"),
+                _photo("white-b"),
+                _photo("stray-close"),
+            ],
+            2: [_photo("white-cd")],
+        }
+    )
+    files = {
+        "red-a": _record(label=True),
+        "red-b": _record(label=True),
+        "splatter-a": _splatter_record(),
+        "splatter-b": _splatter_record(),
+        "white-a": _white_on_white_lp(),
+        "white-b": _white_on_white_lp(),
+        "stray-close": _record(label=False),
+        "white-cd": _white_on_white_lp(),
+    }
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        assert await service.backfill() == 1
+        art = store.get_media_art(1)["art"]
+        # Genuine record_labels (6) beat a stray close_up (1); white LPs save labels without faces.
+        assert _untagged(art["labels"]) == [f"rel_1_label_{n}.jpg" for n in range(6)]
+        assert _untagged(art["discs"]) == [
+            "rel_1_face_0.jpg",
+            "rel_1_face_1.jpg",
+            "rel_1_face_2.jpg",
+            "rel_1_face_3.jpg",
+            "rel_1_face_6.jpg",
+        ]
+        # Optical discs ignore the vinyl-only inner-label fallback.
+        assert store.get_media_art(2)["art"] == {"labels": [], "discs": [], "shells": []}
 
 
 class _Gallery:

@@ -1121,13 +1121,19 @@ export function resolveVinylPressing(
 
 /**
  * Fills the sides an override leaves blank with label, disc and shell photos found on Discogs:
- * LP n gets labels 2n and 2n+1 (picture discs get whole-disc faces), CD n gets disc face n, and
- * tapes get their shell photos. CDs packed with vinyl are skipped, as their photos can't be told
- * apart from the labels.
+ * non-picture LPs read from `art.labels`, picture discs from `art.discs` (indexed by overall
+ * vinyl position when that pool holds a pair for every vinyl disc, or by its own counter when
+ * sparse), CDs get disc face n, and tapes get their shell photos. CDs packed with vinyl are
+ * skipped, as their photos can't be told apart from the labels.
  */
 function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPressingSpec {
   if (!art) return spec;
+  const totalVinylDiscs = spec.discs.filter((disc) => !disc.medium && !disc.optical).length;
+  const fullDiscs = art.discs.length >= 2 * totalVinylDiscs;
+  const fullLabels = art.labels.length >= 2 * totalVinylDiscs;
   let vinylIdx = 0;
+  let nonPicIdx = 0;
+  let picIdx = 0;
   let opticalIdx = 0;
   const discs = spec.discs.map((disc) => {
     if (disc.medium) return disc;
@@ -1135,16 +1141,23 @@ function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPres
     let back: string | undefined;
     if (disc.optical) {
       front = art.discs[opticalIdx++];
+    } else if (disc.finish === "picture") {
+      const i = fullDiscs ? vinylIdx : picIdx;
+      front = art.discs[2 * i] || undefined;
+      back = art.discs[2 * i + 1] || undefined;
+      picIdx += 1;
+      vinylIdx += 1;
     } else {
-      const pool = disc.finish === "picture" ? art.discs : art.labels;
-      const i = vinylIdx++;
-      front = pool[2 * i];
-      back = pool[2 * i + 1];
+      const i = fullLabels ? vinylIdx : nonPicIdx;
+      front = art.labels[2 * i] || undefined;
+      back = art.labels[2 * i + 1] || undefined;
+      nonPicIdx += 1;
+      vinylIdx += 1;
     }
     return {
       ...disc,
-      frontImage: disc.frontImage ?? front,
-      backImage: disc.backImage ?? back,
+      frontImage: disc.frontImage || front || undefined,
+      backImage: disc.backImage || back || undefined,
     };
   });
   return {
