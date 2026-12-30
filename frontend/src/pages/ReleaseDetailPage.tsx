@@ -3065,7 +3065,7 @@ export function ReleaseDetailPage({
                         }`}
                       >
                         <Sparkles className="h-3 w-3" />
-                        Studio
+                        Pressing Studio
                       </button>
                       {activeDraftPressing && !studioOpen && (
                         <span
