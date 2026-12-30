@@ -203,7 +203,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
 
   it("opens photo picker automatically when a slot has no provenance", async () => {
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
-    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+    const getImagesSpy = vi.spyOn(api, "getReleaseImages").mockResolvedValue([
       { url: "https://i.discogs.com/picked.jpg", thumbnail: "https://i.discogs.com/picked_t.jpg" },
     ]);
 
@@ -217,15 +217,76 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
 
     await userEvent.click(await screen.findByLabelText("Adjust circle for LP 2 · Side C"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Browse this pressing's Discogs photos" }),
-    ).toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Browse this pressing's Discogs photos" }),
+    // defaultOpen fetches and displays photos automatically with no extra click
+    await waitFor(() => expect(getImagesSpy).toHaveBeenCalledWith(700));
+    expect(await screen.findByAltText("Discogs photo 1")).toBeInTheDocument();
+    // Legacy crop with url but no source_url renders current crop preview + hint
+    expect(screen.getByAltText("Current crop for LP 2 · Side C")).toBeInTheDocument();
+    expect(screen.getByTestId("crop-legacy-hint")).toHaveTextContent(
+      "Current crop · pick original photo below to re-crop",
     );
-    await userEvent.click(await screen.findByAltText("Discogs photo 1"));
+
+    await userEvent.click(screen.getByAltText("Discogs photo 1"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeEnabled();
+  });
+
+  it("hides preview spindle dot when a slot has neither source_url nor existing crop", async () => {
+    const emptySlotResponse: MediaArtSlotsResponse = {
+      ...BASE_SLOTS,
+      slots: [
+        {
+          slot: 0,
+          label: "LP 1 · Side A",
+          category: "labels",
+          filename: null,
+          url: null,
+          source_url: null,
+          cx: null,
+          cy: null,
+          r: null,
+          kind: null,
+        },
+      ],
+    };
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(emptySlotResponse);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([]);
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="empty-slot"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.getByText("No photo")).toBeInTheDocument();
+    expect(screen.queryByTestId("crop-preview-spindle")).not.toBeInTheDocument();
+  });
+
+  it("runs free CV re-detect from header button and updates live state", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, manual: true });
+    const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: false,
+    });
+    const onUpdated = vi.fn();
+    const onToast = vi.fn();
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="rescan"
+        onUpdated={onUpdated}
+        onToast={onToast}
+      />,
+    );
+
+    await userEvent.click(await screen.findByTestId("media-art-rescan-cv"));
+    await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(700));
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+    expect(onToast).toHaveBeenCalledWith("CV re-detect found 4 sides");
+    expect(screen.queryByTestId("media-art-manual-badge")).not.toBeInTheDocument();
   });
 
   it("hides AI Auto-Fit when llmConfigured is false", async () => {

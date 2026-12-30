@@ -449,28 +449,55 @@ export function MediaArtCircleCropModal({
                   className="relative h-40 w-40 overflow-hidden rounded-full border border-[rgba(246,241,232,0.22)] bg-[#11100e]"
                 >
                   {sourceUrl ? (
-                    <img
-                      src={sourceUrl}
-                      referrerPolicy="no-referrer"
-                      alt={`Circular crop preview for ${slot.label}`}
-                      draggable={false}
-                      style={previewStyle}
-                      className="pointer-events-none absolute max-w-none select-none"
-                    />
+                    <>
+                      <img
+                        src={sourceUrl}
+                        referrerPolicy="no-referrer"
+                        alt={`Circular crop preview for ${slot.label}`}
+                        draggable={false}
+                        style={previewStyle}
+                        className="pointer-events-none absolute max-w-none select-none"
+                      />
+                      {/* Tiny spindle dot reference */}
+                      <span
+                        data-testid="crop-preview-spindle"
+                        className="pointer-events-none absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(246,241,232,0.4)] bg-[#11100e]"
+                      />
+                    </>
+                  ) : slot.url ? (
+                    <>
+                      <img
+                        src={slot.url}
+                        alt={`Current crop for ${slot.label}`}
+                        draggable={false}
+                        className="pointer-events-none h-full w-full object-cover select-none"
+                      />
+                      <span
+                        data-testid="crop-preview-spindle"
+                        className="pointer-events-none absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(246,241,232,0.4)] bg-[#11100e]"
+                      />
+                    </>
                   ) : (
                     <div className="flex h-full w-full items-center justify-center font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.38)]">
                       No photo
                     </div>
                   )}
-                  {/* Tiny spindle dot reference */}
-                  <span className="pointer-events-none absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(246,241,232,0.4)] bg-[#11100e]" />
                 </div>
-                <p
-                  data-testid="crop-numeric-readout"
-                  className="mt-3 font-mono text-[10px] tabular-nums text-[rgba(246,241,232,0.68)]"
-                >
-                  cx {cx.toFixed(3)} · cy {cy.toFixed(3)} · r {r.toFixed(3)}
-                </p>
+                {!sourceUrl && slot.url ? (
+                  <p
+                    data-testid="crop-legacy-hint"
+                    className="mt-3 text-center font-mono text-[9.5px] leading-snug text-[rgba(246,241,232,0.62)]"
+                  >
+                    Current crop · pick original photo below to re-crop
+                  </p>
+                ) : (
+                  <p
+                    data-testid="crop-numeric-readout"
+                    className="mt-3 font-mono text-[10px] tabular-nums text-[rgba(246,241,232,0.68)]"
+                  >
+                    cx {cx.toFixed(3)} · cy {cy.toFixed(3)} · r {r.toFixed(3)}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-3 rounded-[2px] border border-[rgba(246,241,232,0.12)] bg-[#0f0c09] p-3.5">
@@ -666,6 +693,7 @@ export function MediaArtCircleCropModal({
                   selected={sourceUrl || null}
                   onSelect={handleSelectPhoto}
                   browseLabel="Browse this pressing's Discogs photos"
+                  defaultOpen={!initialSource}
                 />
               </div>
             )}

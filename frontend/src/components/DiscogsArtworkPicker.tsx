@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 
 interface DiscogsArtworkPickerProps {
@@ -7,16 +7,46 @@ interface DiscogsArtworkPickerProps {
   onSelect: (url: string) => void;
   selected?: string | null;
   browseLabel?: string;
+  defaultOpen?: boolean;
 }
 
 export function DiscogsArtworkPicker({
-  releaseId, disabled, onSelect, selected,
+  releaseId,
+  disabled,
+  onSelect,
+  selected,
   browseLabel = "Browse this pressing's Discogs photos",
+  defaultOpen = false,
 }: DiscogsArtworkPickerProps) {
   const [photos, setPhotos] = useState<Awaited<ReturnType<typeof api.getReleaseImages>>>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const autoFetchedRef = useRef(false);
+
+  useEffect(() => {
+    if (!defaultOpen || autoFetchedRef.current) return;
+    autoFetchedRef.current = true;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    api
+      .getReleaseImages(releaseId)
+      .then((res) => {
+        if (active) setPhotos(res);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Could not load Discogs photos");
+        setOpen(false);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [defaultOpen, releaseId]);
 
   const toggle = async () => {
     setOpen(!open);

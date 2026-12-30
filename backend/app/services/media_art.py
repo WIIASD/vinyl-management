@@ -608,16 +608,29 @@ def is_media_art_incomplete(
         expected = 2 * len(discs)
         has_sparse = "" in labels or "" in disc_files
         if has_sparse:
-            covered = sum(
-                1
-                for i in range(expected)
-                if (i < len(labels) and _file_present(release_id, labels[i], media_dir))
-                or (i < len(disc_files) and _file_present(release_id, disc_files[i], media_dir))
-            )
+            covered = 0
+            for d_idx, disc in enumerate(discs):
+                is_pic = bool(disc.get("is_picture_disc"))
+                for s_off in (0, 1):
+                    slot = d_idx * 2 + s_off
+                    has_lbl = slot < len(labels) and _file_present(
+                        release_id, labels[slot], media_dir
+                    )
+                    has_dsc = slot < len(disc_files) and _file_present(
+                        release_id, disc_files[slot], media_dir
+                    )
+                    if (is_pic and (has_dsc or has_lbl)) or (not is_pic and has_lbl):
+                        covered += 1
             return covered < expected
+        pic_sides = sum(2 for disc in discs if disc.get("is_picture_disc"))
+        non_pic_sides = expected - pic_sides
         valid_labels = sum(1 for n in labels if _file_present(release_id, n, media_dir))
         valid_discs = sum(1 for n in disc_files if _file_present(release_id, n, media_dir))
-        return max(valid_labels, valid_discs) < expected
+        if non_pic_sides == 0:
+            return max(valid_discs, valid_labels) < expected
+        if pic_sides == 0:
+            return valid_labels < expected
+        return valid_labels < non_pic_sides or valid_discs < pic_sides
     if kind == "optical":
         valid_discs = sum(1 for n in disc_files if _file_present(release_id, n, media_dir))
         return valid_discs < len(discs)
@@ -1337,7 +1350,7 @@ class MediaArtService:
                 if is_pic:
                     cat = "discs" if has_disc else ("labels" if has_label else "discs")
                 else:
-                    cat = "labels" if has_label else ("discs" if has_disc else "labels")
+                    cat = "labels"
                 out.append((slot, f"LP {d['disc']} · Side {side}", cat))
         return out
 
@@ -1547,6 +1560,51 @@ class MediaArtService:
             manual=True,
         )
         self._remove_files(release_id, keep=keep)
+        self._notify()
+        return self.get_media_art_slots(release)
+
+    async def rescan_release(self, release: dict[str, Any]) -> dict[str, Any]:
+        """Force a fresh local CV detection for one release, recording full sources provenance."""
+        release_id = int(release["release_id"])
+        kind = release_media_kind(release.get("formats"))
+        if kind is None:
+            raise ValueError("Release has no supported physical media formats")
+        async with self._lock:
+            details = await self.discogs_client.get_release(release_id)
+            photos = _release_photos(details)
+            gallery_hash = _gallery_hash(kind, photos)
+            source_key = f"{DETECTOR_VERSION}:{gallery_hash}"
+            tag = hashlib.sha256(
+                f"{gallery_hash}:cv:{time.time_ns()}".encode("utf-8")
+            ).hexdigest()[:8]
+            row = self.store.get_media_art(release_id)
+            previous = row["art"] if row else empty_media_art()
+            previous_back = row["back_cover"] if row else None
+            previous_names = frozenset(n for names in previous.values() for n in names if n)
+            gallery_urls = {p.url for p in photos}
+            try:
+                art, back_cover, sources = await self._detect_with_sources(
+                    release_id, kind, photos, tag
+                )
+            except BaseException:
+                self._remove_files(release_id, keep=previous_names)
+                raise
+            final_back = (
+                back_cover
+                if back_cover is not None
+                else (previous_back if previous_back in gallery_urls else None)
+            )
+            self.store.upsert_media_art(
+                release_id,
+                source_key=source_key,
+                art=art,
+                back_cover=final_back,
+                sources=sources,
+                manual=False,
+            )
+            self._remove_files(
+                release_id, keep=frozenset(n for v in art.values() for n in v if n)
+            )
         self._notify()
         return self.get_media_art_slots(release)
 

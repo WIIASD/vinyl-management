@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Crop, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Crop, RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type {
@@ -41,6 +41,7 @@ export function MediaArtSlotsManager({
   const [data, setData] = useState<MediaArtSlotsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [rescanning, setRescanning] = useState(false);
   const [swapSource, setSwapSource] = useState<MediaArtSlotInfo | null>(null);
   const [editingSlot, setEditingSlot] = useState<MediaArtSlotInfo | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -77,7 +78,7 @@ export function MediaArtSlotsManager({
     order: Array<number | null>,
     toastMsg: string,
   ) => {
-    if (saving) return;
+    if (saving || rescanning) return;
     setSaving(true);
     setLocalError(null);
     onError?.(null);
@@ -93,6 +94,27 @@ export function MediaArtSlotsManager({
       onError?.(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRescan = async () => {
+    if (saving || rescanning) return;
+    setRescanning(true);
+    setLocalError(null);
+    onError?.(null);
+    try {
+      const res = await api.rescanMediaArt(releaseId);
+      setData(res);
+      setSwapSource(null);
+      onUpdated(res);
+      const count = res.slots.filter((s) => Boolean(s.url)).length;
+      onToast?.(`CV re-detect found ${count} ${count === 1 ? "side" : "sides"}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "CV re-detect failed";
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setRescanning(false);
     }
   };
 
@@ -152,20 +174,32 @@ export function MediaArtSlotsManager({
             </span>
           )}
         </div>
-        {swapSource && (
-          <div className="flex items-center gap-2 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1">
-            <span className="font-mono text-[10px] text-[#e6c38d]">
-              Tap another side to swap with {swapSource.label}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSwapSource(null)}
-              className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.75)] underline underline-offset-2 hover:text-[#f6f1e8]"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {swapSource && (
+            <div className="flex items-center gap-2 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1">
+              <span className="font-mono text-[10px] text-[#e6c38d]">
+                Tap another side to swap with {swapSource.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSwapSource(null)}
+                className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.75)] underline underline-offset-2 hover:text-[#f6f1e8]"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="media-art-rescan-cv"
+            disabled={saving || rescanning}
+            onClick={() => void handleRescan()}
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[#14100c]/90 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <RefreshCw className={`h-3 w-3 ${rescanning ? "animate-spin" : ""}`} />
+            {rescanning ? "Re-detecting…" : "Re-detect (CV)"}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -232,7 +266,7 @@ export function MediaArtSlotsManager({
                   type="button"
                   title="Move left"
                   aria-label={`Move ${slot.label} left`}
-                  disabled={saving || !leftSibling}
+                  disabled={saving || rescanning || !leftSibling}
                   onClick={() => leftSibling && handleSwapPair(slot, leftSibling)}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
                 >
@@ -242,7 +276,7 @@ export function MediaArtSlotsManager({
                   type="button"
                   title="Move right"
                   aria-label={`Move ${slot.label} right`}
-                  disabled={saving || !rightSibling}
+                  disabled={saving || rescanning || !rightSibling}
                   onClick={() => rightSibling && handleSwapPair(slot, rightSibling)}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
                 >
@@ -253,7 +287,7 @@ export function MediaArtSlotsManager({
                   title={isSwapSource ? "Cancel swap" : "Swap with another side"}
                   aria-label={`Swap ${slot.label}`}
                   aria-pressed={isSwapSource}
-                  disabled={saving}
+                  disabled={saving || rescanning}
                   onClick={() => {
                     if (isSwapSource) {
                       setSwapSource(null);
@@ -275,7 +309,7 @@ export function MediaArtSlotsManager({
                   type="button"
                   title="Adjust circle crop"
                   aria-label={`Adjust circle for ${slot.label}`}
-                  disabled={saving}
+                  disabled={saving || rescanning}
                   onClick={() => setEditingSlot(slot)}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
                 >
@@ -285,7 +319,7 @@ export function MediaArtSlotsManager({
                   type="button"
                   title="Clear slot"
                   aria-label={`Clear ${slot.label}`}
-                  disabled={saving || !slot.url}
+                  disabled={saving || rescanning || !slot.url}
                   onClick={() => handleClear(slot)}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30"
                 >

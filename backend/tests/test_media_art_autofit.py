@@ -297,3 +297,120 @@ def test_ai_autofit_endpoint_modes_guards_and_non_destructive(tmp_path: Any) -> 
             json={"source_url": sharp_url, "target": "label"},
         )
         assert r4.status_code == 503
+
+
+def test_non_pic_vinyl_slot_category_incomplete_and_cv_rescan(tmp_path: Any) -> None:
+    from pathlib import Path
+
+    from app.services.media_art import is_media_art_incomplete
+
+    settings = _make_settings(tmp_path)
+    store = VinylStore(settings.db_path)
+    media_dir = Path(settings.data_dir) / "covers" / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+
+    # 6LP colored-vinyl box set with 8 labels + 12 whole discs (like pre-PR-#220 state)
+    store.upsert_release(
+        {
+            "instance_id": 600,
+            "release_id": 600,
+            "folder_id": 1,
+            "title": "Six LP Colored Box",
+            "artists": ["Synthetic Ensemble"],
+            "genres": [],
+            "styles": [],
+            "labels": [],
+            "formats": [{"name": "Vinyl", "qty": "6", "text": "Blue", "descriptions": ["LP"]}],
+            "synced_at": "2026-12-01T00:00:00Z",
+        }
+    )
+    rel = store.get_release_by_id(600)
+    assert rel is not None
+
+    label_names = [f"rel_600_label_{i}_aaaaaaaa.jpg" for i in range(8)]
+    disc_names = [f"rel_600_face_{i}_bbbbbbbb.jpg" for i in range(12)]
+    for name in [*label_names, *disc_names]:
+        (media_dir / name).write_bytes(_flat_photo((64, 64)))
+
+    store.upsert_media_art(
+        600,
+        source_key="4:oldhash",
+        art={"labels": label_names, "discs": disc_names, "shells": []},
+        manual=True,
+    )
+
+    # Incomplete check must NOT treat 12 whole discs as complete for non-picture vinyl!
+    assert (
+        is_media_art_incomplete(
+            rel,
+            {"labels": label_names, "discs": disc_names, "shells": []},
+            media_dir=media_dir,
+        )
+        is True
+    )
+
+    photo_a = _vinyl_photo(size=(400, 400), center=(0.5, 0.5), label_r_frac=0.18)
+    photo_b = _vinyl_photo(size=(400, 400), center=(0.5, 0.5), label_r_frac=0.18)
+    url_a = "https://i.discogs.com/rescan_a.jpg"
+    url_b = "https://i.discogs.com/rescan_b.jpg"
+
+    class _StubDiscogs:
+        is_configured = True
+
+        async def get_release(self, release_id: int) -> dict[str, Any]:
+            assert release_id == 600
+            return {
+                "images": [
+                    {
+                        "type": "secondary",
+                        "uri": url_a,
+                        "uri150": url_a,
+                        "width": 400,
+                        "height": 400,
+                    },
+                    {
+                        "type": "secondary",
+                        "uri": url_b,
+                        "uri150": url_b,
+                        "width": 400,
+                        "height": 400,
+                    },
+                ]
+            }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if str(req.url) in (url_a, url_b):
+            return httpx.Response(200, content=photo_a if str(req.url) == url_a else photo_b)
+        return httpx.Response(404)
+
+    app = create_app(
+        settings=settings,
+        store=store,
+        discogs_client=_StubDiscogs(),  # type: ignore[arg-type]
+    )
+    app.state.media_art_service._http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    app.state.media_art_service._photo_pause = 0
+
+    with TestClient(app) as client:
+        # Even slots 8..11 (missing labels, present discs) must stay category == "labels"!
+        slots_before = client.get("/api/covers/600/media-art/slots").json()
+        assert len(slots_before["slots"]) == 12
+        assert all(s["category"] == "labels" for s in slots_before["slots"])
+        assert slots_before["slots"][8]["filename"] is None
+        assert slots_before["slots"][8]["url"] is None
+        assert slots_before["manual"] is True
+
+        # POST /rescan forces fresh CV detection, clears manual lock, records sources, cleans files
+        rescan = client.post("/api/covers/600/media-art/rescan")
+        assert rescan.status_code == 200
+        data = rescan.json()
+        assert data["manual"] is False
+        assert data["slots"][0]["source_url"] in (url_a, url_b)
+        assert data["slots"][1]["source_url"] in (url_a, url_b)
+        assert not (media_dir / label_names[0]).exists()
+        assert not (media_dir / disc_names[0]).exists()
+
+        # Unknown release -> 404
+        assert client.post("/api/covers/99999/media-art/rescan").status_code == 404

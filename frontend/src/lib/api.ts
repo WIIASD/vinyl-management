@@ -272,6 +272,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  rescanMediaArt: (releaseId: number) =>
+    request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/rescan`, {
+      method: "POST",
+    }),
   setBackCover: (releaseId: number, imageUrl: string | null) =>
     request<{ release_id: number; back_cover_image: string | null }>(
       `/api/covers/${releaseId}/back`,

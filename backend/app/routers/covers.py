@@ -196,6 +196,31 @@ async def set_media_art_state(
     )
 
 
+@router.post("/{release_id}/media-art/rescan", response_model=MediaArtSlotsResponse)
+async def rescan_release_media_art(
+    release_id: int, request: Request
+) -> MediaArtSlotsResponse:
+    """Forces a fresh free CV detection pass for one release, bypassing cache and manual lock."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    if not request.app.state.discogs_client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs is not configured")
+    try:
+        data = await request.app.state.media_art_service.rescan_release(rel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (DiscogsError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtSlotsResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+    )
+
+
 @router.post("/{release_id}/media-art/ai-autofit", response_model=MediaArtAutofitResponse)
 async def ai_autofit_media_art_circle(
     release_id: int, payload: MediaArtAutofitInput, request: Request
