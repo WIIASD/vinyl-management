@@ -805,7 +805,8 @@ def _looks_like_closeup_not_whole_lp(
     lcov: float,
 ) -> bool:
     """Guard against mistaking a tight label close-up (e.g. pressing ring) for a whole LP."""
-    if r < min(det.size) * 0.45 or lcov >= 0.85:
+    dm = min(det.size)
+    if r < dm * 0.41 or lcov >= 0.85:
         return False
     # Import lazily to avoid circular imports with app.services.media_art.
     from app.services.media_art import _ring_edge_density, find_disc
@@ -815,14 +816,16 @@ def _looks_like_closeup_not_whole_lp(
         return False
     radii = (0.55 * r, 0.65 * r, 0.75 * r, 0.85 * r)
     outer_density = _ring_edge_density(det.load(), det.size, cx, cy, radii)
-    if (
-        fd is not None
-        and fd.face is not None
-        and fd.face[2] >= 0.45
-        and outer_density >= 0.05
-    ):
-        return True
-    return outer_density >= 0.10
+    if r >= dm * 0.45:
+        if (
+            fd is not None
+            and fd.face is not None
+            and fd.face[2] >= 0.45
+            and outer_density >= 0.05
+        ):
+            return True
+        return outer_density >= 0.10
+    return outer_density >= 0.11
 
 
 def _encode_jpeg(im: Image.Image) -> bytes:

@@ -1469,6 +1469,33 @@ def test_closeup_guard_and_prompt_guidance():
     assert not ml_method.startswith("auto_cu_guard("), f"unexpected guard: {ml_method}"
     assert (ml_box[2] - ml_box[0]) <= int(size * 0.45)
 
+    # r=0.43 high-density label close-up (outer_density >= 0.11, pressing ring r=0.16)
+    cu43 = Image.new("RGB", (size, size), "#16171a")
+    d43 = ImageDraw.Draw(cu43)
+    r_outer43 = int(size * 0.43)
+    d43.ellipse((c - r_outer43, c - r_outer43, c + r_outer43, c + r_outer43), fill="#e8ddc4")
+    d43.arc((c - r_press, c - r_press, c + r_press, c + r_press), 20, 280, fill="#2c241b", width=5)
+    d43.arc((c - r_press, c - r_press, c + r_press, c + r_press), 280, 20, fill="#d2c6b0", width=3)
+    for k in (0.24, 0.30, 0.36):
+        for n in range(36):
+            a = 2 * math.pi * n / 36
+            x, y = c + size * k * math.cos(a), c + size * k * math.sin(a)
+            d43.ellipse((x - 5, y - 5, x + 5, y + 5), fill="#1f2328")
+    d43.ellipse((c - 18, c - 18, c + 18, c + 18), fill="#16171a")
+    _jb4, cu43_box, cu43_method = crop_llm_media_image_debug(_jpeg(cu43), "round_vinyl_disc")
+    assert cu43_method.startswith("auto_cu_guard("), f"unexpected method: {cu43_method}"
+    assert (cu43_box[2] - cu43_box[0]) >= int(size * 0.80)
+
+    # r=0.43 bare whole LP (outer_density < 0.05) still crops inner label
+    lp43 = Image.new("RGB", (size, size), "#e6e3dc")
+    d_lp43 = ImageDraw.Draw(lp43)
+    r_lp43_l = int(size * 0.15)
+    d_lp43.ellipse((c - r_outer43, c - r_outer43, c + r_outer43, c + r_outer43), fill="#111111")
+    d_lp43.ellipse((c - r_lp43_l, c - r_lp43_l, c + r_lp43_l, c + r_lp43_l), fill="#c0392b")
+    _jb5, lp43_box, lp43_method = crop_llm_media_image_debug(_jpeg(lp43), "round_vinyl_disc")
+    assert not lp43_method.startswith("auto_cu_guard("), f"unexpected guard: {lp43_method}"
+    assert (lp43_box[2] - lp43_box[0]) <= int(size * 0.45)
+
 
 def test_ai_review_endpoint_and_detail_ai_model_field(tmp_path: Path):
     store = _store_with(
