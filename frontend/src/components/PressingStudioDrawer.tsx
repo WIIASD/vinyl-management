@@ -207,17 +207,40 @@ export function PressingStudioDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose, pendingNav]);
 
+  const isVinyl = pressing.isVinyl;
+  const isOptical = pressing.hasDisc && !pressing.isVinyl;
+  const isCassette = !pressing.hasDisc && pressing.unit === "Cassette";
+  const supportsMediaPhotos = pressing.hasDisc || isCassette;
+  const supportsPressing = isVinyl || Boolean(detail?.pressing_override);
+  const hasMediaTab = supportsMediaPhotos || supportsPressing;
+  const resolvedTab: PressingStudioTab =
+    activeTab === "discs" && !hasMediaTab ? "sleeve" : activeTab;
+  const sleeveTabLabel = isVinyl ? "Sleeve" : "Cover";
+  const mediaTabLabel = isVinyl
+    ? "Discs & Labels"
+    : isOptical
+      ? "Disc Art"
+      : isCassette
+        ? "Cassette Art"
+        : "Pressing";
+
+  useEffect(() => {
+    if (detail && activeTab === "discs" && !hasMediaTab) {
+      setActiveTab("sleeve");
+    }
+  }, [detail, activeTab, hasMediaTab]);
+
   if (!mounted) return null;
 
-  const supportsMediaPhotos = pressing.hasDisc || pressing.unit === "Cassette";
-  const supportsPressing = pressing.hasDisc || Boolean(detail?.pressing_override);
-  const hasMediaArtState = Boolean(detail && (detail.media_art || detail.media_art_hidden));
+  const hasMediaArtState = Boolean(
+    detail && supportsMediaPhotos && (detail.media_art || detail.media_art_hidden),
+  );
   const llmReady = Boolean(mediaArtStatus?.llm_configured);
   const canAiScan = Boolean(
     detail && discogsConfigured && llmReady && mediaArtStatus?.enabled && supportsMediaPhotos,
   );
   const canAutoCropAll = Boolean(
-    detail && llmReady && detail.media_art && !detail.media_art_hidden,
+    detail && llmReady && pressing.hasDisc && detail.media_art && !detail.media_art_hidden,
   );
   const canRescanCv = Boolean(detail && discogsConfigured && supportsMediaPhotos);
   const showModelSelect = Boolean(detail && llmReady && discogsConfigured && supportsMediaPhotos);
@@ -236,7 +259,7 @@ export function PressingStudioDrawer({
 
   const tabBtnClass = (tab: PressingStudioTab) =>
     `inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1.5 py-2.5 font-mono text-[9.5px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] sm:gap-1.5 sm:px-2 sm:text-[10px] sm:tracking-[0.08em] ${
-      activeTab === tab
+      resolvedTab === tab
         ? "border-[#d6a054] text-[#f2ece1]"
         : "border-transparent text-[#a39686] hover:text-[#f2ece1]"
     }`;
@@ -252,18 +275,18 @@ export function PressingStudioDrawer({
   const requestQueueStep = (nextId: number) => {
     if (!onSelectQueueRelease) return;
     if (draftPressing) {
-      setPendingNav({ kind: "queue-step", releaseId: nextId, tab: activeTab });
+      setPendingNav({ kind: "queue-step", releaseId: nextId, tab: resolvedTab });
       return;
     }
-    onSelectQueueRelease(nextId, activeTab);
+    onSelectQueueRelease(nextId, resolvedTab);
   };
 
   const requestOpenQueue = () => {
     if (!onOpenMediaAiQueue) return;
     const section: StudioQueueSection =
-      activeTab === "sleeve"
+      resolvedTab === "sleeve"
         ? "covers"
-        : activeTab === "discs"
+        : resolvedTab === "discs"
           ? "photos"
           : "previews";
     if (draftPressing) {
@@ -324,7 +347,7 @@ export function PressingStudioDrawer({
       {/* Dismiss scrim below <header> below lg (leaves header nav clickable and stage inspectable) */}
       <button
         type="button"
-        aria-label="Close Pressing Studio"
+        aria-label="Close Release Studio"
         onClick={onClose}
         className={`fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom] duration-200 lg:hidden ${scrimBottomClass} ${
           exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter pointer-events-auto"
@@ -335,7 +358,7 @@ export function PressingStudioDrawer({
         ref={drawerRef}
         role="dialog"
         aria-modal="false"
-        aria-label="Pressing Studio"
+        aria-label="Release Studio"
         tabIndex={-1}
         data-testid="pressing-studio-drawer"
         data-sheet-expanded={sheetExpanded ? "true" : "false"}
@@ -351,7 +374,7 @@ export function PressingStudioDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
                     <Sparkles className="h-3 w-3" />
-                    Pressing Studio
+                    Release Studio
                   </span>
                   {draftPressing && (
                     <span
@@ -401,7 +424,7 @@ export function PressingStudioDrawer({
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close Pressing Studio"
+                    aria-label="Close Release Studio"
                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
                   >
                     <X className="h-4 w-4" />
@@ -415,7 +438,7 @@ export function PressingStudioDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#d6a054]">
                     <Sparkles className="h-3 w-3" />
-                    Pressing Studio
+                    Release Studio
                   </span>
                   {draftPressing && (
                     <span
@@ -452,7 +475,7 @@ export function PressingStudioDrawer({
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close Pressing Studio"
+                  aria-label="Close Release Studio"
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.14] text-[#a39686] transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
                 >
                   <X className="h-4 w-4" />
@@ -553,33 +576,35 @@ export function PressingStudioDrawer({
         {/* Sub-tabs */}
         <div
           role="tablist"
-          aria-label="Pressing Studio sections"
+          aria-label="Release Studio sections"
           className="flex shrink-0 border-b border-ink/[0.12] bg-[#191512] px-2"
         >
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "sleeve"}
+            aria-selected={resolvedTab === "sleeve"}
             onClick={() => setActiveTab("sleeve")}
             className={tabBtnClass("sleeve")}
           >
             <ImageIcon className="h-3 w-3 shrink-0" />
-            <span>Sleeve</span>
+            <span>{sleeveTabLabel}</span>
           </button>
+          {hasMediaTab && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resolvedTab === "discs"}
+              onClick={() => setActiveTab("discs")}
+              className={tabBtnClass("discs")}
+            >
+              <Disc3 className="h-3 w-3 shrink-0" />
+              <span>{mediaTabLabel}</span>
+            </button>
+          )}
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "discs"}
-            onClick={() => setActiveTab("discs")}
-            className={tabBtnClass("discs")}
-          >
-            <Disc3 className="h-3 w-3 shrink-0" />
-            <span>Discs &amp; Labels</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "previews"}
+            aria-selected={resolvedTab === "previews"}
             onClick={() => setActiveTab("previews")}
             className={tabBtnClass("previews")}
           >
@@ -609,8 +634,8 @@ export function PressingStudioDrawer({
 
         {/* Scrollable Content */}
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))]">
-          {activeTab === "sleeve" && (
-            <div role="tabpanel" aria-label="Sleeve">
+          {resolvedTab === "sleeve" && (
+            <div role="tabpanel" aria-label={sleeveTabLabel}>
               <CoverPickerBody
                 embedded
                 release={detail ?? release}
@@ -618,15 +643,21 @@ export function PressingStudioDrawer({
                 backCoverAutomatic={detail?.back_cover_automatic ?? false}
                 gatefoldImage={detail?.gatefold_image ?? null}
                 onUpdated={onCoverUpdated}
-                onBackCoverChange={onBackCoverChange}
-                onGatefoldChange={onGatefoldChange}
+                onBackCoverChange={
+                  supportsMediaPhotos || Boolean(detail?.back_cover_image)
+                    ? onBackCoverChange
+                    : undefined
+                }
+                onGatefoldChange={
+                  isVinyl || Boolean(detail?.gatefold_image) ? onGatefoldChange : undefined
+                }
               />
             </div>
           )}
 
-          {activeTab === "discs" && (
-            <div role="tabpanel" aria-label="Discs & Labels" className="space-y-5">
-              {/* Section 1: Disc Artwork Display (decoupled from AI detection) */}
+          {resolvedTab === "discs" && hasMediaTab && (
+            <div role="tabpanel" aria-label={mediaTabLabel} className="space-y-5">
+              {/* Section 1: Artwork Display (decoupled from AI detection) */}
               {hasMediaArtState && (
                 <div
                   data-testid="studio-art-display-card"
@@ -634,16 +665,20 @@ export function PressingStudioDrawer({
                 >
                   <div className="space-y-0.5">
                     <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-                      Disc Artwork Display
+                      {isCassette ? "Shell Artwork Display" : "Disc Artwork Display"}
                     </h3>
                     <p className="text-[11px] leading-snug text-[#a39686]">
-                      Show real Discogs label/disc photos on stage, or switch to procedural drawn vinyl.
+                      {isCassette
+                        ? "Show real Discogs cassette shell photos on stage, or switch to procedural drawn cassette."
+                        : isOptical
+                          ? "Show real Discogs disc face photos on stage, or switch to procedural drawn disc."
+                          : "Show real Discogs label & disc photos on stage, or switch to procedural drawn vinyl."}
                     </p>
                   </div>
 
                   <div
                     role="group"
-                    aria-label="Disc art source"
+                    aria-label={isCassette ? "Shell art source" : "Disc art source"}
                     className="grid grid-cols-2 gap-1 rounded-[2px] border border-ink/[0.12] bg-[#1d1915] p-0.5"
                   >
                     <button
@@ -683,7 +718,15 @@ export function PressingStudioDrawer({
                       data-testid="studio-drawn-art-note"
                       className="text-[11px] leading-snug text-[#a39686]"
                     >
-                      Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Discogs Photos to scan or crop label photos.
+                      {supportsPressing && isVinyl
+                        ? "Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Discogs Photos to scan or crop label photos."
+                        : supportsPressing
+                          ? "Using procedural drawn art. Adjust the legacy pressing override below, or switch to Discogs Photos to scan photos."
+                          : isCassette
+                            ? "Using procedural drawn cassette art. Switch to Discogs Photos to scan shell photos."
+                            : isOptical
+                              ? "Using procedural drawn disc art. Switch to Discogs Photos to scan or crop disc face photos."
+                              : "Using procedural drawn art. Switch to Discogs Photos to show scanned artwork."}
                     </p>
                   )}
                 </div>
@@ -793,7 +836,11 @@ export function PressingStudioDrawer({
 
                     {!canAiScan && !canAutoCropAll && !canRescanCv && (
                       <p className="text-[11px] text-[#a39686]">
-                        Configure Discogs credentials to scan gallery photos for labels and discs.
+                        {isCassette
+                          ? "Configure Discogs credentials to scan gallery photos for cassette shells."
+                          : isOptical
+                            ? "Configure Discogs credentials to scan gallery photos for disc artwork."
+                            : "Configure Discogs credentials to scan gallery photos for labels and discs."}
                       </p>
                     )}
                   </div>
@@ -803,9 +850,9 @@ export function PressingStudioDrawer({
                 <p className="py-6 text-center font-serif text-sm italic text-[#a39686]">
                   Loading release details…
                 </p>
-              ) : supportsPressing ? (
+              ) : supportsMediaPhotos || supportsPressing ? (
                 <>
-                  {!detail.media_art_hidden && (
+                  {supportsMediaPhotos && !detail.media_art_hidden && (
                     <MediaArtSlotsManager
                       embedded
                       releaseId={detail.release_id}
@@ -817,31 +864,33 @@ export function PressingStudioDrawer({
                       onError={onError}
                     />
                   )}
-                  <PressingOverrideEditor
-                    key={`studio-pressing-${detail.release_id}-${detail.pressing_override?.updated_at ?? "none"}`}
-                    embedded
-                    hideSidePhotoPicker={Boolean(pressing.hasDisc)}
-                    releaseId={detail.release_id}
-                    formats={detail.formats}
-                    coverSrc={coverSrc}
-                    savedOverride={detail.pressing_override ?? null}
-                    draftOverride={draftPressing}
-                    onDraftChange={onDraftPressingChange}
-                    onSaved={onPressingSaved}
-                    onReset={onPressingReset}
-                    onError={onError}
-                  />
+                  {supportsPressing && (
+                    <PressingOverrideEditor
+                      key={`studio-pressing-${detail.release_id}-${detail.pressing_override?.updated_at ?? "none"}`}
+                      embedded
+                      hideSidePhotoPicker={Boolean(pressing.hasDisc)}
+                      releaseId={detail.release_id}
+                      formats={detail.formats}
+                      coverSrc={coverSrc}
+                      savedOverride={detail.pressing_override ?? null}
+                      draftOverride={draftPressing}
+                      onDraftChange={onDraftPressingChange}
+                      onSaved={onPressingSaved}
+                      onReset={onPressingReset}
+                      onError={onError}
+                    />
+                  )}
                 </>
               ) : (
                 <div className="rounded-[2px] border border-dashed border-ink/[0.16] p-4 text-xs text-[#a39686]">
                   Physical disc and vinyl appearance controls aren&apos;t available for this format.
-                  Switch to <strong className="text-[#f2ece1]">Sleeve</strong> to manage cover art.
+                  Switch to <strong className="text-[#f2ece1]">Cover</strong> to manage cover art.
                 </div>
               )}
             </div>
           )}
 
-          {activeTab === "previews" && (
+          {resolvedTab === "previews" && (
             <div role="tabpanel" aria-label="Track Previews">
               <ReleasePreviewEditor
                 releaseId={detail?.release_id ?? release.release_id}

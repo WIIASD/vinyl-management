@@ -192,6 +192,11 @@ export function MediaArtSlotsManager({
   const hasMixedVinylCategories =
     slots.some((s) => s.category === "labels") &&
     slots.some((s) => s.category === "discs");
+  const slotsHeading = slots.every((s) => s.category === "shells")
+    ? "Shell Artwork Slots"
+    : slots.every((s) => s.category === "discs" && !s.label.startsWith("LP "))
+      ? "Disc Artwork Slots"
+      : "Side Artwork Slots";
 
   const denseGrid = embedded && slots.length >= 6;
   const slotBtnSize = denseGrid
@@ -215,7 +220,7 @@ export function MediaArtSlotsManager({
               onClick={() => setSlotsExpanded((v) => !v)}
               className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)] transition hover:text-[#f6f1e8]"
             >
-              <span>Side Artwork Slots</span>
+              <span>{slotsHeading}</span>
               <span className="rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] px-1.5 py-px text-[9px] text-[#e6c38d] tabular-nums">
                 {slots.length}
               </span>
@@ -227,7 +232,7 @@ export function MediaArtSlotsManager({
             </button>
           ) : (
             <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-              Side Artwork Slots
+              {slotsHeading}
             </h2>
           )}
           {data?.manual && (
@@ -312,6 +317,7 @@ export function MediaArtSlotsManager({
           const isSwapIncompatible =
             swapSource !== null && swapSource.category !== slot.category;
 
+          const isShell = slot.category === "shells";
           return (
             <div
               key={`${slot.category}-${slot.slot}`}
@@ -332,8 +338,10 @@ export function MediaArtSlotsManager({
               } ${isSwapIncompatible ? "opacity-45" : ""}`}
             >
               <div
-                className={`relative overflow-hidden rounded-full border border-[rgba(246,241,232,0.2)] bg-[#11100e] ${
-                  denseGrid ? "h-12 w-12" : "h-16 w-16"
+                className={`relative overflow-hidden border border-[rgba(246,241,232,0.2)] bg-[#11100e] ${
+                  isShell
+                    ? "h-11 w-[70px] rounded-[2px]"
+                    : `rounded-full ${denseGrid ? "h-12 w-12" : "h-16 w-16"}`
                 }`}
               >
                 {slot.url ? (
@@ -408,16 +416,18 @@ export function MediaArtSlotsManager({
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" />
                 </button>
-                <button
-                  type="button"
-                  title="Adjust circle crop"
-                  aria-label={`Adjust circle for ${slot.label}`}
-                  disabled={busy}
-                  onClick={() => setEditingSlot(slot)}
-                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
-                >
-                  <Crop className="h-3.5 w-3.5" />
-                </button>
+                {!isShell && (
+                  <button
+                    type="button"
+                    title="Adjust circle crop"
+                    aria-label={`Adjust circle for ${slot.label}`}
+                    disabled={busy}
+                    onClick={() => setEditingSlot(slot)}
+                    className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   title="Clear slot"

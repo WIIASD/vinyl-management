@@ -1994,7 +1994,7 @@ export function SettingsPage({
       <ConfirmDialog
         open={pendingStudioNav !== null}
         title="Discard unsaved settings?"
-        description={`You have unsaved changes in ${dirtyGroups.join(", ")}. Opening Pressing Studio will discard them.`}
+        description={`You have unsaved changes in ${dirtyGroups.join(", ")}. Opening Release Studio will discard them.`}
         confirmLabel="Discard & Open Studio"
         danger={false}
         onConfirm={() => {

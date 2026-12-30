@@ -527,7 +527,7 @@ export function MediaAiQueuePanel({
           </h2>
           <p className="mt-0.5 text-xs text-muted">
             Scan missing photos, covers, or track previews, then jump straight into any record&apos;s
-            Pressing Studio.
+            Release Studio.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

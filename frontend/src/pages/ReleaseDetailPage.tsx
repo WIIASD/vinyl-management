@@ -3055,7 +3055,13 @@ export function ReleaseDetailPage({
                         data-testid="open-pressing-studio-button"
                         disabled={!activeDetail}
                         onClick={() => {
-                          setStudioTab("discs");
+                          const defaultTab: PressingStudioTab =
+                            !pressing.hasDisc &&
+                            pressing.unit !== "Cassette" &&
+                            !activeDetail?.pressing_override
+                              ? "sleeve"
+                              : "discs";
+                          setStudioTab(defaultTab);
                           setStudioOpenWithFlip(true);
                         }}
                         className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
@@ -3065,7 +3071,7 @@ export function ReleaseDetailPage({
                         }`}
                       >
                         <Sparkles className="h-3 w-3" />
-                        Pressing Studio
+                        Release Studio
                       </button>
                       {activeDraftPressing && !studioOpen && (
                         <span
@@ -4753,19 +4759,30 @@ export function ReleaseDetailPage({
                         className="flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(246,241,232,0.12)] pt-5"
                       >
                         <p className="text-xs text-[rgba(246,241,232,0.72)]">
-                          Manage Sleeve art, Discs &amp; Labels, pressing colors, and Track
-                          Previews in{" "}
-                          <strong className="font-medium text-[#f6f1e8]">Pressing Studio</strong>.
+                          {pressing.isVinyl
+                            ? "Manage cover & sleeve art, discs & labels, pressing finishes, and track previews in "
+                            : pressing.hasDisc
+                              ? "Manage cover art, disc artwork, and track previews in "
+                              : pressing.unit === "Cassette"
+                                ? "Manage cover art, cassette shell photos, and track previews in "
+                                : "Manage cover art and track previews in "}
+                          <strong className="font-medium text-[#f6f1e8]">Release Studio</strong>.
                         </p>
                         <button
                           type="button"
                           onClick={() => {
-                            setStudioTab("discs");
+                            const defaultTab: PressingStudioTab =
+                              !pressing.hasDisc &&
+                              pressing.unit !== "Cassette" &&
+                              !activeDetail?.pressing_override
+                                ? "sleeve"
+                                : "discs";
+                            setStudioTab(defaultTab);
                             setStudioOpenWithFlip(true);
                           }}
                           className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8]"
                         >
-                          Open Pressing Studio
+                          Open Release Studio
                           <ArrowRight className="h-3 w-3" />
                         </button>
                       </section>

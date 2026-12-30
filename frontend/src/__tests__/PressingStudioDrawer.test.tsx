@@ -348,7 +348,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(screen.queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
     const callout = await screen.findByTestId("manage-studio-callout");
-    await user.click(within(callout).getByRole("button", { name: /Open Pressing Studio/i }));
+    await user.click(within(callout).getByRole("button", { name: /Open Release Studio/i }));
 
     // Drawer opens on Discs & Labels with queue stepper + Media & AI Queue button
     const drawer = await screen.findByTestId("pressing-studio-drawer");
@@ -1269,7 +1269,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     const inlineQueueBtn = within(drawer).getByTestId("studio-open-queue-btn");
     expect(within(drawer).queryByTestId("studio-queue-stepper")).not.toBeInTheDocument();
-    expect(inlineQueueBtn.parentElement).toHaveTextContent("Pressing Studio");
+    expect(inlineQueueBtn.parentElement).toHaveTextContent("Release Studio");
     unmount();
 
     render(
@@ -1298,7 +1298,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const stepper = within(drawer2).getByTestId("studio-queue-stepper");
     const stepperQueueBtn = within(drawer2).getByTestId("studio-open-queue-btn");
     expect(stepper.parentElement).toContainElement(stepperQueueBtn);
-    expect(stepper.parentElement).not.toHaveTextContent("Pressing Studio");
+    expect(stepper.parentElement).not.toHaveTextContent("Release Studio");
   });
 
   it("confirms before discarding unsaved pressing draft on top-nav tab click in App", async () => {
@@ -1572,12 +1572,308 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(drawer).not.toHaveClass("studio-drawer-exit");
 
     // Closing starts exit animation with aria-hidden + pointer-events-none, then unmounts
-    await user.click(within(drawer).getByRole("button", { name: "Close Pressing Studio" }));
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
     expect(drawer).toHaveClass("studio-drawer-exit");
     expect(drawer).toHaveClass("pointer-events-none");
     expect(drawer.parentElement).toHaveAttribute("aria-hidden", "true");
     await waitFor(() =>
       expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
     );
+  });
+
+  it("adapts Release Studio for CD/Optical releases with Disc Art tab, Back Cover only, Disc Artwork Slots, and no vinyl editor unless overridden", async () => {
+    const cdDetail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 902,
+      title: "Glass Signal CD",
+      formats: [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      media_art: {
+        labels: [],
+        discs: ["/api/covers/902/media-art/disc_1.jpg?v=1"],
+        shells: [],
+      },
+      media_art_hidden: false,
+      pressing_override: null,
+    };
+    const cdSlots: MediaArtSlotsResponse = {
+      release_id: 902,
+      media_art: cdDetail.media_art!,
+      media_art_hidden: false,
+      manual: false,
+      slots: [
+        {
+          slot: 0,
+          label: "CD 1",
+          category: "discs",
+          filename: "disc_1.jpg",
+          url: "/api/covers/902/media-art/disc_1.jpg?v=1",
+          source_url: "https://i.discogs.com/disc_1.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.45,
+          kind: "disc_face",
+        },
+      ],
+    };
+    stubDetailApis();
+    vi.spyOn(api, "getRelease").mockResolvedValue(cdDetail);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(cdSlots);
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={902}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    expect(studioBtn).toHaveTextContent("Release Studio");
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(drawer).toHaveAttribute("aria-label", "Release Studio");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Disc Art" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+
+    // Disc Artwork Display + AI Auto-Crop All + Disc Artwork Slots, NO vinyl PressingOverrideEditor
+    expect(within(drawer).getByText("Disc Artwork Display")).toBeInTheDocument();
+    expect(within(drawer).getByText(/disc face photos on stage/i)).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
+    const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
+    expect(within(slotsMgr).getByText("Disc Artwork Slots")).toBeInTheDocument();
+    expect(within(slotsMgr).getByRole("button", { name: "Adjust circle for CD 1" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+
+    // Cover tab has Front Cover + Back Cover, NO Gatefold
+    await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
+    const subTabs = within(drawer).getByTestId("sleeve-sub-tabs");
+    expect(within(subTabs).getByRole("tab", { name: "Front Cover" })).toBeInTheDocument();
+    expect(within(subTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
+    expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
+
+    // Manage & Ledger callout uses CD-specific copy
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const callout = await screen.findByTestId("manage-studio-callout");
+    expect(callout).toHaveTextContent(
+      /Manage cover art, disc artwork, and track previews in Release Studio\./i,
+    );
+  });
+
+  it("adapts Release Studio for Cassette releases with Shell Artwork Slots, rectangular previews, no Crop/Auto-Crop, and no vinyl editor", async () => {
+    const cassetteDetail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 903,
+      title: "Synthetic Tape",
+      formats: [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }],
+      media_art: {
+        labels: [],
+        discs: [],
+        shells: [
+          "/api/covers/903/media-art/shell_a.jpg?v=1",
+          "/api/covers/903/media-art/shell_b.jpg?v=1",
+        ],
+      },
+      media_art_hidden: false,
+      pressing_override: null,
+    };
+    const cassetteSlots: MediaArtSlotsResponse = {
+      release_id: 903,
+      media_art: cassetteDetail.media_art!,
+      media_art_hidden: false,
+      manual: false,
+      slots: [
+        {
+          slot: 0,
+          label: "Side A",
+          category: "shells",
+          filename: "shell_a.jpg",
+          url: "/api/covers/903/media-art/shell_a.jpg?v=1",
+          source_url: "https://i.discogs.com/shell_a.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.5,
+          kind: "cassette_shell",
+        },
+        {
+          slot: 1,
+          label: "Side B",
+          category: "shells",
+          filename: "shell_b.jpg",
+          url: "/api/covers/903/media-art/shell_b.jpg?v=1",
+          source_url: "https://i.discogs.com/shell_b.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.5,
+          kind: "cassette_shell",
+        },
+      ],
+    };
+    stubDetailApis();
+    vi.spyOn(api, "getRelease").mockResolvedValue(cassetteDetail);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(cassetteSlots);
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={903}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Cassette Art" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+
+    // Shell Artwork Display + AI Scan + CV re-detect, NO circular AI Auto-Crop All
+    expect(within(drawer).getByText("Shell Artwork Display")).toBeInTheDocument();
+    expect(within(drawer).getByRole("group", { name: "Shell art source" })).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
+
+    // Shell Artwork Slots rendered rectangularly without circular Crop button
+    const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
+    expect(within(slotsMgr).getByText("Shell Artwork Slots")).toBeInTheDocument();
+    const slot0 = within(slotsMgr).getByTestId("media-art-slot-0");
+    const thumbWrapper = within(slot0).getByRole("img", { name: "Side A" }).parentElement;
+    expect(thumbWrapper?.className).toContain("h-11");
+    expect(thumbWrapper?.className).toContain("w-[70px]");
+    expect(thumbWrapper?.className).toContain("rounded-[2px]");
+    expect(thumbWrapper?.className).not.toContain("rounded-full");
+    expect(within(slot0).queryByRole("button", { name: /Adjust circle/i })).not.toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Move Side A left" })).toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Move Side A right" })).toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Swap Side A" })).toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Clear Side A" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+
+    // Cover tab has Front Cover + Back Cover, NO Gatefold
+    await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
+    const subTabs = within(drawer).getByTestId("sleeve-sub-tabs");
+    expect(within(subTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
+    expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
+
+    // Manage & Ledger callout uses Cassette-specific copy
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const callout = await screen.findByTestId("manage-studio-callout");
+    expect(callout).toHaveTextContent(
+      /Manage cover art, cassette shell photos, and track previews in Release Studio\./i,
+    );
+  });
+
+  it("adapts Release Studio for Digital releases with Cover | Track Previews only, no sub-tab bar, and deep-link fallback", async () => {
+    const digitalDetail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 904,
+      title: "Midnight Download",
+      formats: [{ name: "File", qty: "1", text: "FLAC", descriptions: ["Album"] }],
+      media_art: null,
+      media_art_hidden: false,
+      back_cover_image: null,
+      gatefold_image: null,
+      pressing_override: null,
+    };
+    stubDetailApis();
+    vi.spyOn(api, "getRelease").mockResolvedValue(digitalDetail);
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <ReleaseDetailPage
+        releaseId={904}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(2);
+    expect(within(tablist).getByRole("tab", { name: "Cover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(tablist).queryByRole("tab", { name: /Discs|Disc Art|Cassette Art/i })).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
+    expect(within(drawer).getByRole("tabpanel", { name: "Cover" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(await screen.findByTestId("manage-studio-callout")).toHaveTextContent(
+      /Manage cover art and track previews in Release Studio\./i,
+    );
+    unmount();
+
+    // Deep link ?studio=discs also lands gracefully on Cover
+    render(
+      <ReleaseDetailPage
+        releaseId={904}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        initialStudioTab="discs"
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const deepDrawer = await screen.findByTestId("pressing-studio-drawer");
+    const deepTablist = within(deepDrawer).getByRole("tablist", {
+      name: "Release Studio sections",
+    });
+    expect(within(deepTablist).getAllByRole("tab")).toHaveLength(2);
+    expect(within(deepTablist).getByRole("tab", { name: "Cover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(deepDrawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
   });
 });

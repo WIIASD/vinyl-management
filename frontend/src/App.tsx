@@ -1873,7 +1873,7 @@ export function App() {
     <ConfirmDialog
       open={pendingTopNav !== null}
       title="Discard unsaved pressing changes?"
-      description="You have unsaved pressing override changes in Pressing Studio. Leaving this release will discard them."
+      description="You have unsaved pressing override changes in Release Studio. Leaving this release will discard them."
       confirmLabel="Discard & Leave"
       danger={false}
       onConfirm={handleConfirmPendingTopNav}

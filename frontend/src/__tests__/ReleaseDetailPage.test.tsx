@@ -78,6 +78,7 @@ describe("ReleaseDetailPage", () => {
 
   it.each([
     ["a vinyl LP", DETAIL.formats, null, true],
+    ["a CD", [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }], null, false],
     ["a cassette", [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }], null, false],
     [
       "a cassette with a saved override, so it can still be reset",
@@ -85,7 +86,7 @@ describe("ReleaseDetailPage", () => {
       { release_id: 500, packaging: null, discs: [], updated_at: "2026-10-01T00:00:00Z" },
       true,
     ],
-  ])("offers the pressing editor in Pressing Studio only where it applies: %s", async (_label, formats, override, shown) => {
+  ])("offers the pressing editor in Release Studio only where it applies: %s", async (_label, formats, override, shown) => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) =>

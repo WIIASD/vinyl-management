@@ -100,6 +100,15 @@ export function CoverPickerBody({
     void loadCandidates(release.release_id);
   }, [release.release_id, loadCandidates]);
 
+  useEffect(() => {
+    if (
+      (sleeveTab === "back" && !onBackCoverChange) ||
+      (sleeveTab === "gatefold" && !onGatefoldChange)
+    ) {
+      setSleeveTab("front");
+    }
+  }, [sleeveTab, onBackCoverChange, onGatefoldChange]);
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     void loadCandidates(release.release_id, query.trim());
