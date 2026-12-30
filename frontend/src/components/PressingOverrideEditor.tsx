@@ -135,6 +135,11 @@ interface PressingOverrideEditorProps {
   draftOverride: PressingOverrideRecord | null;
   embedded?: boolean;
   hideSidePhotoPicker?: boolean;
+  onSaveLocalOverride?: (payload: {
+    packaging: VinylPackagingType | null;
+    discs: PressingDiscOverride[];
+  }) => PressingOverrideRecord | Promise<PressingOverrideRecord>;
+  onResetLocalOverride?: () => void | Promise<void>;
   onDraftChange: (draft: PressingOverrideRecord | null) => void;
   onSaved: (record: PressingOverrideRecord) => void;
   onReset: () => void;
@@ -149,6 +154,8 @@ export function PressingOverrideEditor({
   draftOverride,
   embedded = false,
   hideSidePhotoPicker = false,
+  onSaveLocalOverride,
+  onResetLocalOverride,
   onDraftChange,
   onSaved,
   onReset,
@@ -305,18 +312,25 @@ export function PressingOverrideEditor({
     try {
       const cur = latestRef.current;
       const cleanDiscs = sanitizePressingDiscsForSave(cur.discs);
-      const res = await api.upsertPressingOverride(releaseId, {
-        packaging: cur.packaging,
-        discs: cleanDiscs,
-      });
-      if (res.override) {
-        const nextDiscs = res.override.discs.map(cloneDisc);
-        const nextPkg = res.override.packaging ?? null;
+      const savedRecord = onSaveLocalOverride
+        ? await onSaveLocalOverride({
+            packaging: cur.packaging,
+            discs: cleanDiscs,
+          })
+        : (
+            await api.upsertPressingOverride(releaseId, {
+              packaging: cur.packaging,
+              discs: cleanDiscs,
+            })
+          ).override;
+      if (savedRecord) {
+        const nextDiscs = savedRecord.discs.map(cloneDisc);
+        const nextPkg = savedRecord.packaging ?? null;
         latestRef.current = { packaging: nextPkg, discs: nextDiscs };
         setPackaging(nextPkg);
         setDiscs(nextDiscs);
         setIsDirty(false);
-        onSaved(res.override);
+        onSaved(savedRecord);
       }
     } catch (err) {
       onError(err instanceof Error ? err.message : "Failed to save pressing override");
@@ -339,7 +353,11 @@ export function PressingOverrideEditor({
     }
     setResetting(true);
     try {
-      await api.deletePressingOverride(releaseId);
+      if (onResetLocalOverride) {
+        await onResetLocalOverride();
+      } else {
+        await api.deletePressingOverride(releaseId);
+      }
       const seeded = seedFromDiscogs(formats);
       latestRef.current = { packaging: null, discs: seeded };
       setPackaging(null);
@@ -1186,7 +1204,7 @@ export function PressingOverrideEditor({
             className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.18)] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            {resetting ? "Resetting..." : "Reset to Discogs"}
+            {resetting ? "Resetting..." : onResetLocalOverride ? "Reset to Default" : "Reset to Discogs"}
           </button>
           <button
             type="button"

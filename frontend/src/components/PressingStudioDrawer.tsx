@@ -1,4 +1,6 @@
 import {
+  BookOpen,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -6,10 +8,14 @@ import {
   Disc3,
   Image as ImageIcon,
   LayoutList,
+  Link2,
   Loader2,
   Music2,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,12 +24,17 @@ import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
 import type {
+  MediaArt,
+  MediaArtCategory,
   MediaArtSlotsResponse,
   MediaArtStatusResponse,
+  PressingDiscOverride,
   PressingOverrideRecord,
   ReleaseDetail,
   ReleaseSummary,
+  VinylPackagingType,
 } from "../types";
+import { CoverArt } from "./CoverArt";
 import { CoverPickerBody } from "./CoverPickerModal";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
 import { PressingOverrideEditor } from "./PressingOverrideEditor";
@@ -77,6 +88,20 @@ export interface PressingStudioDrawerProps {
   error?: string | null;
   onToast: (msg: string) => void;
   onError: (msg: string | null) => void;
+  sandboxMode?: boolean;
+  onSaveLocalOverride?: (payload: {
+    packaging: VinylPackagingType | null;
+    discs: PressingDiscOverride[];
+  }) => PressingOverrideRecord | Promise<PressingOverrideRecord>;
+  onResetLocalOverride?: () => void | Promise<void>;
+  onSandboxFrontCoverChange?: (
+    url: string | null,
+    source?: "custom_url" | "custom_upload",
+  ) => void;
+  onSandboxBackCoverChange?: (url: string | null) => void;
+  onSandboxGatefoldChange?: (url: string | null) => void;
+  onSandboxUploadFile?: (file: File) => Promise<string>;
+  onSandboxMediaArtChange?: (art: MediaArt | null) => void;
 }
 
 type PendingStudioNav =
@@ -100,6 +125,807 @@ function formatModelOptionLabel(opt: { label: string; short_label: string }): st
     return label;
   }
   return `${label} (${short})`;
+}
+
+const MAX_LOCAL_UPLOAD_BYTES = 10 * 1024 * 1024;
+const SAFE_IMAGE_URL_RE = /^(?:https?:\/\/|data:image\/)/i;
+
+function isValidLocalImageUrl(raw: string): boolean {
+  return SAFE_IMAGE_URL_RE.test(raw.trim());
+}
+
+function updateMediaArtPool(
+  current: MediaArt | null | undefined,
+  category: MediaArtCategory,
+  index: number,
+  url: string | null,
+): MediaArt | null {
+  const next: MediaArt = {
+    labels: [...(current?.labels ?? [])],
+    discs: [...(current?.discs ?? [])],
+    shells: [...(current?.shells ?? [])],
+  };
+  const arr = next[category];
+  if (url) {
+    while (arr.length <= index) arr.push("");
+    arr[index] = url;
+  } else if (index < arr.length) {
+    arr[index] = "";
+  }
+  while (arr.length > 0 && !arr[arr.length - 1]) {
+    arr.pop();
+  }
+  if (next.labels.length === 0 && next.discs.length === 0 && next.shells.length === 0) {
+    return null;
+  }
+  return next;
+}
+
+interface LocalArtSlotOption {
+  key: string;
+  category: MediaArtCategory;
+  index: number;
+  label: string;
+  url: string | null;
+}
+
+function buildLocalArtSlots(
+  pressing: VinylPressingSpec,
+  mediaArt: MediaArt | null | undefined,
+  isVinyl: boolean,
+  isOptical: boolean,
+  isCassette: boolean,
+): LocalArtSlotOption[] {
+  if (isCassette) {
+    const count = Math.max(2, mediaArt?.shells.length ?? 0);
+    return Array.from({ length: count }, (_, i) => ({
+      key: `shells:${i}`,
+      category: "shells" as const,
+      index: i,
+      label: `Shell ${String.fromCharCode(65 + i)}`,
+      url: mediaArt?.shells[i] || null,
+    }));
+  }
+  if (isOptical) {
+    const discCount = Math.max(1, pressing.discs.filter((d) => !d.medium).length);
+    return Array.from({ length: discCount }, (_, i) => ({
+      key: `discs:${i}`,
+      category: "discs" as const,
+      index: i,
+      label: `${pressing.unit} ${i + 1}`,
+      url: mediaArt?.discs[i] || null,
+    }));
+  }
+  if (isVinyl) {
+    const vinylDiscs = pressing.discs.filter((d) => !d.medium && !d.optical);
+    const slots: LocalArtSlotOption[] = [];
+    vinylDiscs.forEach((disc, i) => {
+      const category: MediaArtCategory = disc.finish === "picture" ? "discs" : "labels";
+      const pool = category === "discs" ? mediaArt?.discs : mediaArt?.labels;
+      const sideA = 2 * i < 26 ? `Side ${String.fromCharCode(65 + 2 * i)}` : "Front";
+      const sideB = 2 * i + 1 < 26 ? `Side ${String.fromCharCode(65 + 2 * i + 1)}` : "Back";
+      slots.push({
+        key: `${category}:${2 * i}`,
+        category,
+        index: 2 * i,
+        label: `LP ${i + 1} · ${sideA}`,
+        url: pool?.[2 * i] || null,
+      });
+      slots.push({
+        key: `${category}:${2 * i + 1}`,
+        category,
+        index: 2 * i + 1,
+        label: `LP ${i + 1} · ${sideB}`,
+        url: pool?.[2 * i + 1] || null,
+      });
+    });
+    return slots;
+  }
+  return [];
+}
+
+function SandboxCoverEditor({
+  release,
+  detail,
+  showBack,
+  showGatefold,
+  onFrontCoverChange,
+  onBackCoverChange,
+  onGatefoldChange,
+  onUploadFile,
+  onError,
+}: {
+  release: ReleaseSummary;
+  detail: ReleaseDetail | null;
+  showBack: boolean;
+  showGatefold: boolean;
+  onFrontCoverChange?: (url: string | null, source?: "custom_url" | "custom_upload") => void;
+  onBackCoverChange?: (url: string | null) => void;
+  onGatefoldChange?: (url: string | null) => void;
+  onUploadFile?: (file: File) => Promise<string>;
+  onError: (msg: string | null) => void;
+}) {
+  const showSleeveSubTabs = showBack || showGatefold;
+  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold">("front");
+  const [frontUrl, setFrontUrl] = useState("");
+  const [backUrl, setBackUrl] = useState("");
+  const [gatefoldUrl, setGatefoldUrl] = useState("");
+  const [uploading, setUploading] = useState<string | null>(null);
+  const frontFileRef = useRef<HTMLInputElement | null>(null);
+  const backFileRef = useRef<HTMLInputElement | null>(null);
+  const gatefoldFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSleeveTab("front");
+    setFrontUrl("");
+    setBackUrl("");
+    setGatefoldUrl("");
+  }, [release.release_id]);
+
+  useEffect(() => {
+    if ((sleeveTab === "back" && !showBack) || (sleeveTab === "gatefold" && !showGatefold)) {
+      setSleeveTab("front");
+    }
+  }, [sleeveTab, showBack, showGatefold]);
+
+  const effectiveTab: "front" | "back" | "gatefold" = !showSleeveSubTabs
+    ? "front"
+    : sleeveTab === "back" && !showBack
+      ? "front"
+      : sleeveTab === "gatefold" && !showGatefold
+        ? "front"
+        : sleeveTab;
+
+  const frontImage = detail?.cover_image ?? release.cover_image ?? null;
+  const backImage = detail?.back_cover_image ?? null;
+  const gatefoldImage = detail?.gatefold_image ?? null;
+  const discogsCover = detail?.discogs_cover_image ?? null;
+  const coverSource = detail?.cover_source ?? release.cover_source ?? "discogs";
+  const sourceBadge =
+    coverSource === "custom_upload"
+      ? "Local Upload"
+      : coverSource === "custom_url"
+        ? "Custom URL"
+        : "Sandbox Default";
+
+  const applyUrl = (
+    e: React.FormEvent,
+    raw: string,
+    onApply: (url: string) => void,
+    clearInput: () => void,
+  ) => {
+    e.preventDefault();
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (!isValidLocalImageUrl(trimmed)) {
+      onError("Enter an https://, http://, or data:image/ URL.");
+      return;
+    }
+    onError(null);
+    onApply(trimmed);
+    clearInput();
+  };
+
+  const handleUpload = async (
+    kind: "front" | "back" | "gatefold",
+    e: React.ChangeEvent<HTMLInputElement>,
+    onApply: (dataUrl: string) => void,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !onUploadFile) return;
+    if (file.size > MAX_LOCAL_UPLOAD_BYTES) {
+      onError("Image exceeds maximum allowed size (10 MB).");
+      return;
+    }
+    setUploading(kind);
+    onError(null);
+    try {
+      const dataUrl = await onUploadFile(file);
+      onApply(dataUrl);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not read image file.");
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const subTabColsClass = showBack && showGatefold ? "grid-cols-3" : "grid-cols-2";
+  const inputCls =
+    "min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-[#15120f] px-3 py-1.5 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
+
+  return (
+    <div data-testid="sandbox-cover-editor" className="space-y-4">
+      {showSleeveSubTabs && (
+        <div
+          role="tablist"
+          aria-label="Sleeve artwork sections"
+          data-testid="sleeve-sub-tabs"
+          className={`grid ${subTabColsClass} gap-1 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-0.5`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === "front"}
+            onClick={() => setSleeveTab("front")}
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+              effectiveTab === "front"
+                ? "bg-[#d6a054] font-semibold text-[#161310]"
+                : "text-[#a39686] hover:text-[#f2ece1]"
+            }`}
+          >
+            <span>Front Cover</span>
+          </button>
+          {showBack && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === "back"}
+              onClick={() => setSleeveTab("back")}
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+                effectiveTab === "back"
+                  ? "bg-[#d6a054] font-semibold text-[#161310]"
+                  : "text-[#a39686] hover:text-[#f2ece1]"
+              }`}
+            >
+              <span>Back Cover</span>
+              {backImage && (
+                <span
+                  aria-label="Back cover set"
+                  data-testid="sleeve-tab-back-dot"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#85c299]"
+                />
+              )}
+            </button>
+          )}
+          {showGatefold && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === "gatefold"}
+              onClick={() => setSleeveTab("gatefold")}
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+                effectiveTab === "gatefold"
+                  ? "bg-[#d6a054] font-semibold text-[#161310]"
+                  : "text-[#a39686] hover:text-[#f2ece1]"
+              }`}
+            >
+              <span>Gatefold</span>
+              {gatefoldImage && (
+                <span
+                  aria-label="Gatefold set"
+                  data-testid="sleeve-tab-gatefold-dot"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#85c299]"
+                />
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      {effectiveTab === "front" && (
+        <div role="tabpanel" aria-label="Front Cover" className="space-y-4">
+          <div className="flex items-center gap-3.5 border-b border-ink/[0.1] pb-4">
+            <CoverArt
+              src={frontImage}
+              title={release.title}
+              className="h-24 w-24 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.05em]">
+                <span className="rounded-[2px] border border-ink/[0.14] bg-[#15120f] px-2 py-0.5 text-[#f2ece1]">
+                  {sourceBadge}
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-[#a39686]">
+                Changes save only in this browser&apos;s sandbox storage. Online cover search and
+                Discogs gallery browsing apply only to synced releases.
+              </p>
+              {(frontImage || coverSource !== "discogs") && onFrontCoverChange && (
+                <button
+                  type="button"
+                  disabled={uploading !== null}
+                  onClick={() => onFrontCoverChange(null)}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#f0b4ab] disabled:opacity-45"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {discogsCover ? "Reset to Discogs" : "Remove Cover"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) =>
+              applyUrl(
+                e,
+                frontUrl,
+                (url) => onFrontCoverChange?.(url, "custom_url"),
+                () => setFrontUrl(""),
+              )
+            }
+            className="space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={`sandbox-front-url-${release.release_id}`}
+                className="flex items-center gap-1.5 text-xs font-medium text-[#f2ece1]"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
+                Paste Image URL
+              </label>
+              {onUploadFile && (
+                <>
+                  <input
+                    ref={frontFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    aria-label="Upload front cover image"
+                    onChange={(e) =>
+                      void handleUpload("front", e, (dataUrl) =>
+                        onFrontCoverChange?.(dataUrl, "custom_upload"),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading !== null}
+                    onClick={() => frontFileRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2 py-0.5 text-[11px] font-medium text-[#e6c38d] transition hover:bg-[#d6a054]/20 disabled:opacity-45"
+                  >
+                    <Upload className="h-2.5 w-2.5" />
+                    {uploading === "front" ? "Reading…" : "Upload Image"}
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <input
+                id={`sandbox-front-url-${release.release_id}`}
+                type="text"
+                inputMode="url"
+                value={frontUrl}
+                onChange={(e) => setFrontUrl(e.target.value)}
+                placeholder="https://... or data:image/..."
+                className={inputCls}
+              />
+              <button
+                type="submit"
+                disabled={uploading !== null || !frontUrl.trim()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Apply URL
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {effectiveTab === "back" && showBack && (
+        <div role="tabpanel" aria-label="Back Cover" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[#f2ece1]">
+              <RotateCw className="h-3.5 w-3.5 text-[#d6a054]" />
+              Back Cover
+            </span>
+            {backImage && onBackCoverChange && (
+              <button
+                type="button"
+                disabled={uploading !== null}
+                onClick={() => onBackCoverChange(null)}
+                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#f0b4ab] disabled:opacity-45"
+              >
+                <X className="h-3 w-3" />
+                Remove Back Cover
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] leading-snug text-[#a39686]">
+            Set a local image URL or upload to preview flipping this sandbox sleeve over on stage.
+          </p>
+          {backImage && (
+            <div className="flex items-center gap-3 rounded-[2px] border border-ink/[0.1] bg-[#15120f] p-2.5">
+              <img
+                src={backImage}
+                alt="Sandbox back cover"
+                referrerPolicy="no-referrer"
+                className="h-20 w-20 shrink-0 rounded-[1.5px] bg-[#1d1915] object-contain ring-1 ring-ink/10"
+              />
+              <span className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-[#f2ece1]">
+                Custom back cover
+              </span>
+            </div>
+          )}
+          <form
+            onSubmit={(e) =>
+              applyUrl(e, backUrl, (url) => onBackCoverChange?.(url), () => setBackUrl(""))
+            }
+            className="space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={`sandbox-back-url-${release.release_id}`}
+                className="flex items-center gap-1.5 text-xs font-medium text-[#f2ece1]"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
+                Paste Image URL
+              </label>
+              {onUploadFile && (
+                <>
+                  <input
+                    ref={backFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    aria-label="Upload back cover image"
+                    onChange={(e) =>
+                      void handleUpload("back", e, (dataUrl) => onBackCoverChange?.(dataUrl))
+                    }
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading !== null}
+                    onClick={() => backFileRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2 py-0.5 text-[11px] font-medium text-[#e6c38d] transition hover:bg-[#d6a054]/20 disabled:opacity-45"
+                  >
+                    <Upload className="h-2.5 w-2.5" />
+                    {uploading === "back" ? "Reading…" : "Upload Image"}
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <input
+                id={`sandbox-back-url-${release.release_id}`}
+                type="text"
+                inputMode="url"
+                value={backUrl}
+                onChange={(e) => setBackUrl(e.target.value)}
+                placeholder="https://... or data:image/..."
+                className={inputCls}
+              />
+              <button
+                type="submit"
+                disabled={uploading !== null || !backUrl.trim()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Apply URL
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {effectiveTab === "gatefold" && showGatefold && (
+        <div role="tabpanel" aria-label="Gatefold" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[#f2ece1]">
+              <BookOpen className="h-3.5 w-3.5 text-[#d6a054]" />
+              Gatefold Interior
+            </span>
+            {gatefoldImage && onGatefoldChange && (
+              <button
+                type="button"
+                disabled={uploading !== null}
+                onClick={() => onGatefoldChange(null)}
+                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#f0b4ab] disabled:opacity-45"
+              >
+                <X className="h-3 w-3" />
+                Remove Gatefold Interior
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] leading-snug text-[#a39686]">
+            Set a local spread image URL or upload to preview Open Gatefold on this sandbox sleeve.
+          </p>
+          {gatefoldImage && (
+            <div className="rounded-[2px] border border-ink/[0.1] bg-[#15120f] p-2.5">
+              <img
+                src={gatefoldImage}
+                alt="Sandbox gatefold interior"
+                referrerPolicy="no-referrer"
+                className="max-h-36 w-full object-contain"
+              />
+            </div>
+          )}
+          <form
+            onSubmit={(e) =>
+              applyUrl(
+                e,
+                gatefoldUrl,
+                (url) => onGatefoldChange?.(url),
+                () => setGatefoldUrl(""),
+              )
+            }
+            className="space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={`sandbox-gatefold-url-${release.release_id}`}
+                className="flex items-center gap-1.5 text-xs font-medium text-[#f2ece1]"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
+                Paste Image URL
+              </label>
+              {onUploadFile && (
+                <>
+                  <input
+                    ref={gatefoldFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    aria-label="Upload gatefold image"
+                    onChange={(e) =>
+                      void handleUpload("gatefold", e, (dataUrl) => onGatefoldChange?.(dataUrl))
+                    }
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading !== null}
+                    onClick={() => gatefoldFileRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2 py-0.5 text-[11px] font-medium text-[#e6c38d] transition hover:bg-[#d6a054]/20 disabled:opacity-45"
+                  >
+                    <Upload className="h-2.5 w-2.5" />
+                    {uploading === "gatefold" ? "Reading…" : "Upload Image"}
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <input
+                id={`sandbox-gatefold-url-${release.release_id}`}
+                type="text"
+                inputMode="url"
+                value={gatefoldUrl}
+                onChange={(e) => setGatefoldUrl(e.target.value)}
+                placeholder="https://... or data:image/..."
+                className={inputCls}
+              />
+              <button
+                type="submit"
+                disabled={uploading !== null || !gatefoldUrl.trim()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Apply URL
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SandboxLocalMediaArtCard({
+  releaseId,
+  pressing,
+  mediaArt,
+  isVinyl,
+  isOptical,
+  isCassette,
+  onMediaArtChange,
+  onUploadFile,
+  onError,
+}: {
+  releaseId: number;
+  pressing: VinylPressingSpec;
+  mediaArt: MediaArt | null | undefined;
+  isVinyl: boolean;
+  isOptical: boolean;
+  isCassette: boolean;
+  onMediaArtChange?: (art: MediaArt | null) => void;
+  onUploadFile?: (file: File) => Promise<string>;
+  onError: (msg: string | null) => void;
+}) {
+  const slots = buildLocalArtSlots(pressing, mediaArt, isVinyl, isOptical, isCassette);
+  const [selectedKey, setSelectedKey] = useState<string>(slots[0]?.key ?? "");
+  const [urlInput, setUrlInput] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSelectedKey(slots[0]?.key ?? "");
+    setUrlInput("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseId]);
+
+  const activeSlot = slots.find((s) => s.key === selectedKey) ?? slots[0];
+  if (!activeSlot) return null;
+
+  const populatedSlots = slots.filter((s) => Boolean(s.url));
+  const heading = isCassette
+    ? "Local Shell Artwork Preview"
+    : isOptical
+      ? "Local Disc Artwork Preview"
+      : "Local Label Artwork Preview";
+
+  const applySlotUrl = (url: string) => {
+    const next = updateMediaArtPool(mediaArt, activeSlot.category, activeSlot.index, url);
+    onMediaArtChange?.(next);
+  };
+
+  const handleApply = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = urlInput.trim();
+    if (!trimmed) return;
+    if (!isValidLocalImageUrl(trimmed)) {
+      onError("Enter an https://, http://, or data:image/ URL.");
+      return;
+    }
+    onError(null);
+    applySlotUrl(trimmed);
+    setUrlInput("");
+  };
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !onUploadFile) return;
+    if (file.size > MAX_LOCAL_UPLOAD_BYTES) {
+      onError("Image exceeds maximum allowed size (10 MB).");
+      return;
+    }
+    setUploading(true);
+    onError(null);
+    try {
+      const dataUrl = await onUploadFile(file);
+      applySlotUrl(dataUrl);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not read image file.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div
+      data-testid="sandbox-local-media-art"
+      className="space-y-3 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
+          {heading}
+        </h3>
+        {populatedSlots.length > 0 && onMediaArtChange && (
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => onMediaArtChange(null)}
+            className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#f0b4ab] disabled:opacity-45"
+          >
+            Clear all
+          </button>
+        )}
+      </div>
+
+      <p className="text-[11px] leading-snug text-[#a39686]">
+        Discogs gallery scans and Vision AI apply only to synced library releases. Preview mock{" "}
+        {isCassette ? "shell" : isOptical ? "disc face" : "label"} photos locally below.
+      </p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Artwork slot</span>
+          <select
+            aria-label="Local artwork slot"
+            value={activeSlot.key}
+            onChange={(e) => setSelectedKey(e.target.value)}
+            className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none"
+          >
+            {slots.map((s) => (
+              <option key={s.key} value={s.key} className="bg-[#171310] text-[#f2ece1]">
+                {s.label}
+                {s.url ? " (set)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        {activeSlot.url && onMediaArtChange && (
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() =>
+              onMediaArtChange(
+                updateMediaArtPool(mediaArt, activeSlot.category, activeSlot.index, null),
+              )
+            }
+            className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#f0b4ab] disabled:opacity-45"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <form onSubmit={handleApply} className="space-y-2">
+        <div className="flex gap-2">
+          <input
+            type="text"
+            inputMode="url"
+            aria-label={`Local artwork URL for ${activeSlot.label}`}
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            placeholder="https://... or data:image/..."
+            className="min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={uploading || !urlInput.trim()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+          >
+            Apply URL
+          </button>
+        </div>
+        {onUploadFile && (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              aria-label="Upload local preview artwork"
+              onChange={(e) => void handleUpload(e)}
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.05em] text-[#e6c38d] transition hover:bg-[#d6a054]/20 disabled:opacity-45"
+            >
+              <Upload className="h-3 w-3" />
+              {uploading ? "Reading…" : `Upload ${activeSlot.label}`}
+            </button>
+          </>
+        )}
+      </form>
+
+      {populatedSlots.length > 0 && (
+        <div className="flex flex-wrap gap-2 border-t border-ink/[0.1] pt-2.5">
+          {populatedSlots.map((slot) => (
+            <div
+              key={slot.key}
+              className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-[#1d1915] px-2 py-1.5"
+            >
+              <div
+                className={
+                  isCassette
+                    ? "h-8 w-12 shrink-0 overflow-hidden rounded-[2px] bg-[#15120f] ring-1 ring-ink/10"
+                    : "h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[#15120f] ring-1 ring-ink/10"
+                }
+              >
+                <img
+                  src={slot.url ?? ""}
+                  alt={slot.label}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#f2ece1]">
+                {slot.label}
+              </span>
+              {onMediaArtChange && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${slot.label}`}
+                  onClick={() =>
+                    onMediaArtChange(
+                      updateMediaArtPool(mediaArt, slot.category, slot.index, null),
+                    )
+                  }
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-[#a39686] transition hover:text-[#f0b4ab]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function PressingStudioDrawer({
@@ -139,6 +965,14 @@ export function PressingStudioDrawer({
   error = null,
   onToast,
   onError,
+  sandboxMode = false,
+  onSaveLocalOverride,
+  onResetLocalOverride,
+  onSandboxFrontCoverChange,
+  onSandboxBackCoverChange,
+  onSandboxGatefoldChange,
+  onSandboxUploadFile,
+  onSandboxMediaArtChange,
 }: PressingStudioDrawerProps) {
   const [activeTab, setActiveTab] = useState<PressingStudioTab>(() =>
     normalizePressingStudioTab(initialTab),
@@ -368,7 +1202,7 @@ export function PressingStudioDrawer({
       >
         {/* Drawer Header */}
         <div className="shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3">
-          {!showQueueStepper && onOpenMediaAiQueue ? (
+          {!sandboxMode && !showQueueStepper && onOpenMediaAiQueue ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -376,6 +1210,14 @@ export function PressingStudioDrawer({
                     <Sparkles className="h-3 w-3" />
                     Release Studio
                   </span>
+                  {sandboxMode && (
+                    <span
+                      data-testid="studio-sandbox-pill"
+                      className="rounded-[2px] border border-[#d6a054]/55 bg-[#d6a054]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#d6a054]"
+                    >
+                      Sandbox · Local Only
+                    </span>
+                  )}
                   {draftPressing && (
                     <span
                       data-testid="studio-draft-pill"
@@ -440,6 +1282,14 @@ export function PressingStudioDrawer({
                     <Sparkles className="h-3 w-3" />
                     Release Studio
                   </span>
+                  {sandboxMode && (
+                    <span
+                      data-testid="studio-sandbox-pill"
+                      className="rounded-[2px] border border-[#d6a054]/55 bg-[#d6a054]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#d6a054]"
+                    >
+                      Sandbox · Local Only
+                    </span>
+                  )}
                   {draftPressing && (
                     <span
                       data-testid="studio-draft-pill"
@@ -526,7 +1376,7 @@ export function PressingStudioDrawer({
             </div>
           )}
 
-          {showQueueStepper && queueReleaseIds && onSelectQueueRelease && (
+          {!sandboxMode && showQueueStepper && queueReleaseIds && onSelectQueueRelease && (
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-ink/[0.08] pt-2">
               <div
                 data-testid="studio-queue-stepper"
@@ -636,22 +1486,36 @@ export function PressingStudioDrawer({
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))]">
           {resolvedTab === "sleeve" && (
             <div role="tabpanel" aria-label={sleeveTabLabel}>
-              <CoverPickerBody
-                embedded
-                release={detail ?? release}
-                backCoverImage={detail?.back_cover_image ?? null}
-                backCoverAutomatic={detail?.back_cover_automatic ?? false}
-                gatefoldImage={detail?.gatefold_image ?? null}
-                onUpdated={onCoverUpdated}
-                onBackCoverChange={
-                  supportsMediaPhotos || Boolean(detail?.back_cover_image)
-                    ? onBackCoverChange
-                    : undefined
-                }
-                onGatefoldChange={
-                  isVinyl || Boolean(detail?.gatefold_image) ? onGatefoldChange : undefined
-                }
-              />
+              {sandboxMode ? (
+                <SandboxCoverEditor
+                  release={release}
+                  detail={detail}
+                  showBack={supportsMediaPhotos || Boolean(detail?.back_cover_image)}
+                  showGatefold={isVinyl || Boolean(detail?.gatefold_image)}
+                  onFrontCoverChange={onSandboxFrontCoverChange}
+                  onBackCoverChange={onSandboxBackCoverChange}
+                  onGatefoldChange={onSandboxGatefoldChange}
+                  onUploadFile={onSandboxUploadFile}
+                  onError={onError}
+                />
+              ) : (
+                <CoverPickerBody
+                  embedded
+                  release={detail ?? release}
+                  backCoverImage={detail?.back_cover_image ?? null}
+                  backCoverAutomatic={detail?.back_cover_automatic ?? false}
+                  gatefoldImage={detail?.gatefold_image ?? null}
+                  onUpdated={onCoverUpdated}
+                  onBackCoverChange={
+                    supportsMediaPhotos || Boolean(detail?.back_cover_image)
+                      ? onBackCoverChange
+                      : undefined
+                  }
+                  onGatefoldChange={
+                    isVinyl || Boolean(detail?.gatefold_image) ? onGatefoldChange : undefined
+                  }
+                />
+              )}
             </div>
           )}
 
@@ -668,11 +1532,17 @@ export function PressingStudioDrawer({
                       {isCassette ? "Shell Artwork Display" : "Disc Artwork Display"}
                     </h3>
                     <p className="text-[11px] leading-snug text-[#a39686]">
-                      {isCassette
-                        ? "Show real Discogs cassette shell photos on stage, or switch to procedural drawn cassette."
-                        : isOptical
-                          ? "Show real Discogs disc face photos on stage, or switch to procedural drawn disc."
-                          : "Show real Discogs label & disc photos on stage, or switch to procedural drawn vinyl."}
+                      {sandboxMode
+                        ? isCassette
+                          ? "Preview local cassette shell photos on stage, or switch to procedural drawn cassette."
+                          : isOptical
+                            ? "Preview local disc face photos on stage, or switch to procedural drawn disc."
+                            : "Preview local label & disc photos on stage, or switch to procedural drawn vinyl."
+                        : isCassette
+                          ? "Show real Discogs cassette shell photos on stage, or switch to procedural drawn cassette."
+                          : isOptical
+                            ? "Show real Discogs disc face photos on stage, or switch to procedural drawn disc."
+                            : "Show real Discogs label & disc photos on stage, or switch to procedural drawn vinyl."}
                     </p>
                   </div>
 
@@ -694,7 +1564,7 @@ export function PressingStudioDrawer({
                           : "text-[#a39686] hover:text-[#f2ece1]"
                       }`}
                     >
-                      Discogs Photos
+                      {sandboxMode ? "Custom Photos" : "Discogs Photos"}
                     </button>
                     <button
                       type="button"
@@ -718,22 +1588,31 @@ export function PressingStudioDrawer({
                       data-testid="studio-drawn-art-note"
                       className="text-[11px] leading-snug text-[#a39686]"
                     >
-                      {supportsPressing && isVinyl
-                        ? "Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Discogs Photos to scan or crop label photos."
-                        : supportsPressing
-                          ? "Using procedural drawn art. Adjust the legacy pressing override below, or switch to Discogs Photos to scan photos."
+                      {sandboxMode
+                        ? supportsPressing && isVinyl
+                          ? "Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Custom Photos to preview local images."
                           : isCassette
-                            ? "Using procedural drawn cassette art. Switch to Discogs Photos to scan shell photos."
+                            ? "Using procedural drawn cassette art. Switch to Custom Photos to preview local shell images."
                             : isOptical
-                              ? "Using procedural drawn disc art. Switch to Discogs Photos to scan or crop disc face photos."
-                              : "Using procedural drawn art. Switch to Discogs Photos to show scanned artwork."}
+                              ? "Using procedural drawn disc art. Switch to Custom Photos to preview local disc face images."
+                              : "Using procedural drawn art. Switch to Custom Photos to show local preview images."
+                        : supportsPressing && isVinyl
+                          ? "Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Discogs Photos to scan or crop label photos."
+                          : supportsPressing
+                            ? "Using procedural drawn art. Adjust the legacy pressing override below, or switch to Discogs Photos to scan photos."
+                            : isCassette
+                              ? "Using procedural drawn cassette art. Switch to Discogs Photos to scan shell photos."
+                              : isOptical
+                                ? "Using procedural drawn disc art. Switch to Discogs Photos to scan or crop disc face photos."
+                                : "Using procedural drawn art. Switch to Discogs Photos to show scanned artwork."}
                     </p>
                   )}
                 </div>
               )}
 
-              {/* Section 2: Discogs Photo Detection (only when Discogs Photos are active) */}
-              {!detail?.media_art_hidden &&
+              {/* Section 2: Discogs Photo Detection (only for synced releases when photos are active) */}
+              {!sandboxMode &&
+                !detail?.media_art_hidden &&
                 (showModelSelect || canAiScan || canAutoCropAll || canRescanCv || supportsMediaPhotos) && (
                   <div
                     data-testid="studio-media-action-bar"
@@ -853,27 +1732,43 @@ export function PressingStudioDrawer({
               ) : supportsMediaPhotos || supportsPressing ? (
                 <>
                   {supportsMediaPhotos && !detail.media_art_hidden && (
-                    <MediaArtSlotsManager
-                      embedded
-                      releaseId={detail.release_id}
-                      refreshKey={slotsRefreshKey}
-                      llmConfigured={llmReady}
-                      aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
-                      onUpdated={onMediaArtUpdated}
-                      onToast={onToast}
-                      onError={onError}
-                    />
+                    sandboxMode ? (
+                      <SandboxLocalMediaArtCard
+                        releaseId={detail.release_id}
+                        pressing={pressing}
+                        mediaArt={detail.media_art}
+                        isVinyl={isVinyl}
+                        isOptical={isOptical}
+                        isCassette={isCassette}
+                        onMediaArtChange={onSandboxMediaArtChange}
+                        onUploadFile={onSandboxUploadFile}
+                        onError={onError}
+                      />
+                    ) : (
+                      <MediaArtSlotsManager
+                        embedded
+                        releaseId={detail.release_id}
+                        refreshKey={slotsRefreshKey}
+                        llmConfigured={llmReady}
+                        aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
+                        onUpdated={onMediaArtUpdated}
+                        onToast={onToast}
+                        onError={onError}
+                      />
+                    )
                   )}
                   {supportsPressing && (
                     <PressingOverrideEditor
                       key={`studio-pressing-${detail.release_id}-${detail.pressing_override?.updated_at ?? "none"}`}
                       embedded
-                      hideSidePhotoPicker={Boolean(pressing.hasDisc)}
+                      hideSidePhotoPicker={Boolean(pressing.hasDisc || sandboxMode)}
                       releaseId={detail.release_id}
                       formats={detail.formats}
                       coverSrc={coverSrc}
                       savedOverride={detail.pressing_override ?? null}
                       draftOverride={draftPressing}
+                      onSaveLocalOverride={sandboxMode ? onSaveLocalOverride : undefined}
+                      onResetLocalOverride={sandboxMode ? onResetLocalOverride : undefined}
                       onDraftChange={onDraftPressingChange}
                       onSaved={onPressingSaved}
                       onReset={onPressingReset}
@@ -892,16 +1787,49 @@ export function PressingStudioDrawer({
 
           {resolvedTab === "previews" && (
             <div role="tabpanel" aria-label="Track Previews">
-              <ReleasePreviewEditor
-                releaseId={detail?.release_id ?? release.release_id}
-                title={release.title}
-                artists={release.artists}
-                llmConfigured={mediaArtStatus ? mediaArtStatus.llm_configured : undefined}
-                compact
-                onChanged={onPreviewsChanged}
-                onToast={onToast}
-                onError={onError}
-              />
+              {sandboxMode ? (
+                (() => {
+                  const tracks = (detail?.tracklist ?? []).filter((t) => t.type !== "heading");
+                  const playableCount = tracks.filter((t) =>
+                    Boolean(t.preview_url || t.plex_stream_url),
+                  ).length;
+                  return (
+                    <div
+                      data-testid="sandbox-previews-summary"
+                      className="space-y-3 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
+                          Track Previews
+                        </h3>
+                        <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d]">
+                          Local Only
+                        </span>
+                      </div>
+                      <p className="font-mono text-xs tabular-nums text-[#f2ece1]">
+                        {tracks.length === 0
+                          ? "No tracks on this sandbox release."
+                          : `${playableCount} / ${tracks.length} tracks carry playable preview URLs`}
+                      </p>
+                      <p className="text-[11px] leading-snug text-[#a39686]">
+                        Apple Music and AI preview matching require a synced Discogs release.
+                        Cloned sandbox items retain any preview URLs copied from the source record.
+                      </p>
+                    </div>
+                  );
+                })()
+              ) : (
+                <ReleasePreviewEditor
+                  releaseId={detail?.release_id ?? release.release_id}
+                  title={release.title}
+                  artists={release.artists}
+                  llmConfigured={mediaArtStatus ? mediaArtStatus.llm_configured : undefined}
+                  compact
+                  onChanged={onPreviewsChanged}
+                  onToast={onToast}
+                  onError={onError}
+                />
+              )}
             </div>
           )}
         </div>

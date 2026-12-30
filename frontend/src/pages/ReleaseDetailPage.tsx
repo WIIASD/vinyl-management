@@ -77,6 +77,7 @@ import {
   DEFAULT_ROOM_THEME_COLOR,
 } from "../lib/releaseGradient";
 import { findReleaseCardInSafeViewport } from "../lib/transitionOrigin";
+import { downscaleImageFileToDataUrl } from "../lib/sandbox";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import {
@@ -107,13 +108,16 @@ import type {
   CoverPaletteInfo,
   FieldInfo,
   FolderInfo,
+  MediaArt,
   MediaArtStatusResponse,
+  PressingDiscOverride,
   PressingOverrideRecord,
   ReleaseDetail,
   ReleaseSummary,
   ReleaseTransitionOrigin,
   SeriesMediaType,
   TrackItem,
+  VinylPackagingType,
 } from "../types";
 
 const LIFTED_COVER_SHADOW =
@@ -251,6 +255,7 @@ interface ReleaseDetailPageProps {
   focusPlayingDiscSeq?: number;
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
   sandboxDetail?: ReleaseDetail | null;
+  onUpdateSandboxItem?: (releaseId: number, patch: Partial<ReleaseDetail>) => void;
   onRemoveSandboxItem?: (releaseId: number) => void;
   initialStudioTab?: PressingStudioTab | "audio" | null;
   onStudioTabConsumed?: () => void;
@@ -302,6 +307,7 @@ export function ReleaseDetailPage({
   focusPlayingDiscSeq,
   onPlayingDiscFocusedChange,
   sandboxDetail = null,
+  onUpdateSandboxItem,
   onRemoveSandboxItem,
   initialStudioTab = null,
   onStudioTabConsumed,
@@ -474,7 +480,7 @@ export function ReleaseDetailPage({
       ? draftPressingOverride
       : null;
 
-  const hasPressingDraft = Boolean(activeDraftPressing && !isSandbox);
+  const hasPressingDraft = Boolean(activeDraftPressing);
 
   useEffect(() => {
     onPressingDraftChange?.(hasPressingDraft);
@@ -491,9 +497,15 @@ export function ReleaseDetailPage({
       resolveVinylPressing(
         heroItem?.formats ?? [],
         activeDraftPressing ?? heroItem?.pressing_override ?? null,
-        activeDetail?.media_art,
+        activeDetail?.media_art_hidden ? null : activeDetail?.media_art,
       ),
-    [heroItem?.formats, activeDraftPressing, heroItem?.pressing_override, activeDetail?.media_art],
+    [
+      heroItem?.formats,
+      activeDraftPressing,
+      heroItem?.pressing_override,
+      activeDetail?.media_art_hidden,
+      activeDetail?.media_art,
+    ],
   );
   const phys = PKG_PHYSICS[pressing.packaging];
   const physRef = useRef(phys);
@@ -579,7 +591,7 @@ export function ReleaseDetailPage({
   const [attachedReceiptPrompt, setAttachedReceiptPrompt] =
     useState<AttachedReceiptPrompt | null>(null);
   const [applyingReceiptPrompt, setApplyingReceiptPrompt] = useState(false);
-  const [studioOpen, setStudioOpen] = useState<boolean>(() => Boolean(initialStudioTab && !isSandbox));
+  const [studioOpen, setStudioOpen] = useState<boolean>(() => Boolean(initialStudioTab));
   const studioOpenRef = useRef(studioOpen);
   studioOpenRef.current = studioOpen;
   const [studioTab, setStudioTab] = useState<PressingStudioTab>(() =>
@@ -625,12 +637,12 @@ export function ReleaseDetailPage({
   const [slotsRefreshSeq, setSlotsRefreshSeq] = useState(0);
 
   useEffect(() => {
-    if (initialStudioTab && !isSandbox) {
+    if (initialStudioTab) {
       setStudioTab(initialStudioTab === "audio" ? "previews" : initialStudioTab);
       setStudioOpenWithFlip(true);
       onStudioTabConsumed?.();
     }
-  }, [initialStudioTab, isSandbox, onStudioTabConsumed, setStudioOpenWithFlip]);
+  }, [initialStudioTab, onStudioTabConsumed, setStudioOpenWithFlip]);
 
   const prevStudioCloseSeqRef = useRef(studioCloseSeq);
 
@@ -2101,16 +2113,53 @@ export function ReleaseDetailPage({
     }
   };
 
+  const persistSandboxPatch = useCallback(
+    (patch: Partial<ReleaseDetail>) => {
+      if (!activeDetail) return;
+      const targetId = activeDetail.release_id;
+      setDetail((cur) => (cur && cur.release_id === targetId ? { ...cur, ...patch } : cur));
+      onUpdateSandboxItem?.(targetId, patch);
+    },
+    [activeDetail, onUpdateSandboxItem],
+  );
+
+  const handleSaveLocalPressing = useCallback(
+    (payload: {
+      packaging: VinylPackagingType | null;
+      discs: PressingDiscOverride[];
+    }): PressingOverrideRecord => {
+      const targetId = activeDetail?.release_id ?? releaseId;
+      const record: PressingOverrideRecord = {
+        release_id: targetId,
+        packaging: payload.packaging,
+        discs: payload.discs,
+        updated_at: new Date().toISOString(),
+      };
+      persistSandboxPatch({ pressing_override: record });
+      return record;
+    },
+    [activeDetail?.release_id, releaseId, persistSandboxPatch],
+  );
+
+  const handleResetLocalPressing = useCallback(() => {
+    persistSandboxPatch({ pressing_override: null });
+  }, [persistSandboxPatch]);
+
   const handleToggleMediaArt = async () => {
     if (!activeDetail || savingMediaArt) return;
-    const releaseId = activeDetail.release_id;
+    const targetReleaseId = activeDetail.release_id;
     const hide = !activeDetail.media_art_hidden;
+    if (isSandbox) {
+      persistSandboxPatch({ media_art_hidden: hide });
+      showToast(hide ? "Using drawn art" : "Using custom photos");
+      return;
+    }
     setSavingMediaArt(true);
     setError(null);
     try {
-      const res = await api.setMediaArtHidden(releaseId, hide);
+      const res = await api.setMediaArtHidden(targetReleaseId, hide);
       setDetail((cur) =>
-        cur && cur.release_id === releaseId
+        cur && cur.release_id === targetReleaseId
           ? { ...cur, media_art: res.media_art, media_art_hidden: res.media_art_hidden }
           : cur,
       );
@@ -2503,8 +2552,20 @@ export function ReleaseDetailPage({
   const handleSaveDraftPressing = useCallback(async (): Promise<boolean> => {
     if (!activeDetail || !activeDraftPressing) return true;
     setError(null);
+    const cleanDiscs = sanitizePressingDiscsForSave(activeDraftPressing.discs);
+    if (isSandbox) {
+      const record: PressingOverrideRecord = {
+        release_id: activeDetail.release_id,
+        packaging: activeDraftPressing.packaging,
+        discs: cleanDiscs,
+        updated_at: new Date().toISOString(),
+      };
+      persistSandboxPatch({ pressing_override: record });
+      setDraftPressingOverride(null);
+      showToast("Sandbox pressing saved");
+      return true;
+    }
     try {
-      const cleanDiscs = sanitizePressingDiscsForSave(activeDraftPressing.discs);
       const res = await api.upsertPressingOverride(activeDetail.release_id, {
         packaging: activeDraftPressing.packaging,
         discs: cleanDiscs,
@@ -2524,7 +2585,7 @@ export function ReleaseDetailPage({
       setError(err instanceof Error ? err.message : "Failed to save pressing override");
       return false;
     }
-  }, [activeDetail, activeDraftPressing, onChanged, showToast]);
+  }, [activeDetail, activeDraftPressing, isSandbox, persistSandboxPatch, onChanged, showToast]);
 
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
@@ -2849,15 +2910,15 @@ export function ReleaseDetailPage({
 
       <div
         className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col ${
-          studioOpen && !isSandbox ? "lg:pr-[420px] xl:pr-[476px]" : ""
+          studioOpen ? "lg:pr-[420px] xl:pr-[476px]" : ""
         } ${
           sheetOpen ? "min-h-0 flex-1" : ""
         } ${
           chromeCollapsed
-            ? studioOpen && !isSandbox
+            ? studioOpen
               ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[59dvh] sm:px-8 sm:pt-6 lg:pb-14"
               : "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
-            : studioOpen && !isSandbox
+            : studioOpen
               ? "px-4 pb-[59dvh] pt-4 sm:px-8 sm:pt-6 lg:pb-14"
               : sheetOpen
                 ? "px-4 pb-5 pt-4 sm:px-8 sm:pt-6 lg:pb-14"
@@ -2969,7 +3030,7 @@ export function ReleaseDetailPage({
           </div>
         </div>
 
-        {error && !(studioOpen && !isSandbox) && (
+        {error && !studioOpen && (
           <div
             role="alert"
             className="mb-4 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-4 py-3 text-xs text-[#f6f1e8]"
@@ -2988,10 +3049,10 @@ export function ReleaseDetailPage({
           <div
             className={
               sheetOpen
-                ? studioOpen && !isSandbox
+                ? studioOpen
                   ? "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:justify-start"
                   : "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:grid lg:grid-cols-[47%_53%] lg:items-stretch lg:justify-start lg:gap-0"
-                : studioOpen && !isSandbox
+                : studioOpen
                   ? "grid flex-1 grid-cols-1 gap-6"
                   : "grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0"
             }
@@ -3000,7 +3061,7 @@ export function ReleaseDetailPage({
             <div
               ref={stageColumnRef}
               className={`flex flex-col items-center justify-start ${
-                studioOpen && !isSandbox
+                studioOpen
                   ? sheetOpen
                     ? "shrink-0 gap-0 pt-0 lg:gap-3"
                     : "gap-4 pt-2"
@@ -3035,7 +3096,7 @@ export function ReleaseDetailPage({
                 animateMetaClass={metaAnimClass}
                 focusedMode={sheetOpen}
                 isPlayingPreview={previewAudio.isPlaying}
-                suppressHint={studioOpen && !isSandbox}
+                suppressHint={studioOpen}
                 onPortalFlightChange={handlePortalFlightChange}
               />
 
@@ -3045,43 +3106,43 @@ export function ReleaseDetailPage({
                 className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
-                  {!isSandbox && (
-                    <div
-                      aria-hidden={hideOverviewForFocus || undefined}
-                      className={`flex flex-wrap items-center gap-2 ${metaAnimClass}`}
+                  <div
+                    aria-hidden={hideOverviewForFocus || undefined}
+                    className={`flex flex-wrap items-center gap-2 ${metaAnimClass}`}
+                  >
+                    <button
+                      type="button"
+                      data-testid="open-pressing-studio-button"
+                      disabled={!activeDetail}
+                      onClick={() => {
+                        const defaultTab: PressingStudioTab =
+                          !pressing.hasDisc &&
+                          pressing.unit !== "Cassette" &&
+                          !activeDetail?.pressing_override
+                            ? "sleeve"
+                            : "discs";
+                        setStudioTab(defaultTab);
+                        setStudioOpenWithFlip(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                        studioOpen
+                          ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
+                          : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
+                      }`}
                     >
-                      <button
-                        type="button"
-                        data-testid="open-pressing-studio-button"
-                        disabled={!activeDetail}
-                        onClick={() => {
-                          const defaultTab: PressingStudioTab =
-                            !pressing.hasDisc &&
-                            pressing.unit !== "Cassette" &&
-                            !activeDetail?.pressing_override
-                              ? "sleeve"
-                              : "discs";
-                          setStudioTab(defaultTab);
-                          setStudioOpenWithFlip(true);
-                        }}
-                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                          studioOpen
-                            ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
-                            : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
-                        }`}
+                      <Sparkles className="h-3 w-3" />
+                      Release Studio
+                    </button>
+                    {activeDraftPressing && !studioOpen && (
+                      <span
+                        data-testid="stage-draft-pill"
+                        className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
                       >
-                        <Sparkles className="h-3 w-3" />
-                        Release Studio
-                      </button>
-                      {activeDraftPressing && !studioOpen && (
-                        <span
-                          data-testid="stage-draft-pill"
-                          className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
-                        >
-                          Draft
-                        </span>
-                      )}
-                      {heroItem.cover_audit?.status === "flagged" ? (
+                        Draft
+                      </span>
+                    )}
+                    {!isSandbox &&
+                      (heroItem.cover_audit?.status === "flagged" ? (
                         <span
                           data-testid="stage-status-pill"
                           className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]"
@@ -3102,23 +3163,22 @@ export function ReleaseDetailPage({
                             mediaArtStatus?.available_models,
                           )}
                         </span>
-                      ) : (heroItem.pressing_override ||
-                          (heroItem.cover_source && heroItem.cover_source !== "discogs")) ? (
+                      ) : heroItem.pressing_override ||
+                        (heroItem.cover_source && heroItem.cover_source !== "discogs") ? (
                         <span
                           data-testid="stage-status-pill"
                           className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
                         >
                           Custom
                         </span>
-                      ) : null}
-                    </div>
-                  )}
+                      ) : null)}
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* Mobile / portrait-tablet coupled tracklist card directly beneath the foreground vinyl */}
-            {sheetOpen && activeDetail && shownDisc && !(studioOpen && !isSandbox) && (
+            {sheetOpen && activeDetail && shownDisc && !studioOpen && (
               <div
                 ref={mobileSheetRef}
                 role="region"
@@ -3236,7 +3296,7 @@ export function ReleaseDetailPage({
             )}
 
             {/* Compact inline Flip / Put Back pills below stage when Studio sheet is open on < lg */}
-            {sheetOpen && activeDetail && shownDisc && studioOpen && !isSandbox && isDiscFocused && (
+            {sheetOpen && activeDetail && shownDisc && studioOpen && isDiscFocused && (
               <div
                 data-testid="studio-mobile-disc-actions"
                 className="flex flex-wrap items-center justify-center gap-2 lg:hidden"
@@ -3275,7 +3335,7 @@ export function ReleaseDetailPage({
             <div
               ref={rightGatefoldRef}
               className={
-                studioOpen && !isSandbox
+                studioOpen
                   ? hideOverviewForFocus
                     ? "hidden lg:relative lg:flex lg:w-full lg:flex-col lg:border-t lg:border-[rgba(246,241,232,0.12)] lg:pt-5"
                     : "relative flex flex-col border-t border-[rgba(246,241,232,0.12)] pt-6"
@@ -3289,7 +3349,7 @@ export function ReleaseDetailPage({
                 aria-hidden="true"
                 data-testid="gatefold-divider"
                 className={`gatefold-divider pointer-events-none absolute bottom-0 left-0 top-0 hidden w-px bg-[rgba(246,241,232,0.14)] ${
-                  studioOpen && !isSandbox ? "" : "lg:block"
+                  studioOpen ? "" : "lg:block"
                 } ${dividerAnimClass}`}
               />
               {isDiscFocused && activeDetail && shownDisc && (
@@ -4931,7 +4991,7 @@ export function ReleaseDetailPage({
         )}
       </div>
 
-      {heroItem && !isSandbox && (
+      {heroItem && (
         <PressingStudioDrawer
           open={studioOpen}
           initialTab={studioTab}
@@ -4940,10 +5000,10 @@ export function ReleaseDetailPage({
           detail={activeDetail}
           coverSrc={coverSrc}
           pressing={pressing}
-          mediaArtStatus={mediaArtStatus}
+          mediaArtStatus={isSandbox ? null : mediaArtStatus}
           selectedAiModel={selectedAiModel}
           onSelectAiModel={setSelectedAiModel}
-          discogsConfigured={discogsConfigured}
+          discogsConfigured={isSandbox ? false : discogsConfigured}
           savingMediaArt={savingMediaArt}
           scanningMediaArt={scanningMediaArt}
           autoCroppingMediaArt={autoCroppingMediaArt}
@@ -4977,6 +5037,10 @@ export function ReleaseDetailPage({
                 : cur,
             );
             setDraftPressingOverride(null);
+            if (isSandbox) {
+              showToast("Sandbox pressing saved");
+              return;
+            }
             onChanged();
             showToast("Pressing override saved");
           }}
@@ -4988,10 +5052,15 @@ export function ReleaseDetailPage({
                 : cur,
             );
             setDraftPressingOverride(null);
+            if (isSandbox) {
+              showToast("Reset sandbox pressing");
+              return;
+            }
             onChanged();
             showToast("Reset to Discogs metadata");
           }}
           onCoverUpdated={() => {
+            if (isSandbox) return;
             if (activeDetail) {
               api
                 .getRelease(activeDetail.release_id)
@@ -5015,6 +5084,11 @@ export function ReleaseDetailPage({
             showToast("Cover updated");
           }}
           onGatefoldChange={(url) => {
+            if (isSandbox) {
+              persistSandboxPatch({ gatefold_image: url });
+              showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
+              return;
+            }
             const changedId = activeDetail?.release_id;
             setDetail((cur) =>
               cur && cur.release_id === changedId ? { ...cur, gatefold_image: url } : cur,
@@ -5022,6 +5096,11 @@ export function ReleaseDetailPage({
             showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
           }}
           onBackCoverChange={(url) => {
+            if (isSandbox) {
+              persistSandboxPatch({ back_cover_image: url, back_cover_automatic: false });
+              showToast(url ? "Sandbox back cover saved" : "Sandbox back cover removed");
+              return;
+            }
             const changedId = activeDetail?.release_id;
             setDetail((cur) =>
               cur && cur.release_id === changedId
@@ -5031,7 +5110,7 @@ export function ReleaseDetailPage({
             showToast(url ? "Back cover saved" : "Back cover removed");
           }}
           onPreviewsChanged={() => {
-            if (!activeDetail) return;
+            if (isSandbox || !activeDetail) return;
             const changedId = activeDetail.release_id;
             api
               .getRelease(changedId)
@@ -5041,13 +5120,66 @@ export function ReleaseDetailPage({
               .catch(() => {});
             onChanged();
           }}
-          queueReleaseIds={queueReleaseIds}
-          onSelectQueueRelease={onSelectQueueRelease}
+          queueReleaseIds={isSandbox ? undefined : queueReleaseIds}
+          onSelectQueueRelease={isSandbox ? undefined : onSelectQueueRelease}
           onOpenMediaAiQueue={
-            onOpenMediaAiQueue
+            !isSandbox && onOpenMediaAiQueue
               ? (section) => {
                   setStudioOpenWithFlip(false);
                   onOpenMediaAiQueue(section);
+                }
+              : undefined
+          }
+          sandboxMode={isSandbox}
+          onSaveLocalOverride={isSandbox ? handleSaveLocalPressing : undefined}
+          onResetLocalOverride={isSandbox ? handleResetLocalPressing : undefined}
+          onSandboxFrontCoverChange={
+            isSandbox
+              ? (url, source) => {
+                  if (!activeDetail) return;
+                  if (url === null) {
+                    const restored = activeDetail.discogs_cover_image ?? null;
+                    persistSandboxPatch({
+                      cover_image: restored,
+                      thumb: restored,
+                      cover_source: "discogs",
+                    });
+                    showToast(restored ? "Reset to Discogs cover" : "Cover removed");
+                  } else {
+                    persistSandboxPatch({
+                      cover_image: url,
+                      thumb: url,
+                      cover_source: source ?? "custom_url",
+                    });
+                    showToast("Sandbox cover updated");
+                  }
+                }
+              : undefined
+          }
+          onSandboxBackCoverChange={
+            isSandbox
+              ? (url) => {
+                  persistSandboxPatch({ back_cover_image: url, back_cover_automatic: false });
+                  showToast(url ? "Sandbox back cover saved" : "Sandbox back cover removed");
+                }
+              : undefined
+          }
+          onSandboxGatefoldChange={
+            isSandbox
+              ? (url) => {
+                  persistSandboxPatch({ gatefold_image: url });
+                  showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
+                }
+              : undefined
+          }
+          onSandboxUploadFile={
+            isSandbox ? (file) => downscaleImageFileToDataUrl(file, 640) : undefined
+          }
+          onSandboxMediaArtChange={
+            isSandbox
+              ? (art: MediaArt | null) => {
+                  persistSandboxPatch({ media_art: art, media_art_hidden: false });
+                  showToast(art ? "Local preview artwork updated" : "Local preview artwork cleared");
                 }
               : undefined
           }

@@ -66,6 +66,7 @@ export interface SandboxState {
   mode: SandboxShelfMode;
   activePresets: SandboxPresetId[];
   hiddenPresetIds?: number[];
+  presetOverrides?: Record<string, Partial<SandboxRelease>>;
   customItems: SandboxRelease[];
   nextId: number;
 }
@@ -397,6 +398,18 @@ export function loadSandboxState(): SandboxState {
           ),
         )
       : [];
+    const presetOverrides: Record<string, Partial<SandboxRelease>> = {};
+    if (
+      parsed.presetOverrides &&
+      typeof parsed.presetOverrides === "object" &&
+      !Array.isArray(parsed.presetOverrides)
+    ) {
+      for (const [key, val] of Object.entries(parsed.presetOverrides)) {
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+          presetOverrides[key] = val as Partial<SandboxRelease>;
+        }
+      }
+    }
     const nextId =
       typeof parsed.nextId === "number" && Number.isFinite(parsed.nextId) && parsed.nextId <= -1001
         ? Math.trunc(parsed.nextId)
@@ -406,6 +419,7 @@ export function loadSandboxState(): SandboxState {
       mode,
       activePresets: Array.from(new Set(activePresets)),
       ...(hiddenPresetIds.length > 0 ? { hiddenPresetIds } : {}),
+      ...(Object.keys(presetOverrides).length > 0 ? { presetOverrides } : {}),
       customItems,
       nextId,
     };
@@ -1596,12 +1610,47 @@ export function cloneReleaseToSandboxFormats(
   });
 }
 
+export function patchSandboxRelease(
+  state: SandboxState,
+  releaseId: number,
+  patch: Partial<SandboxRelease>,
+): SandboxState {
+  if (releaseId >= 0) return state;
+  const inCustom = state.customItems.some((item) => item.release_id === releaseId);
+  if (inCustom) {
+    return {
+      ...state,
+      customItems: state.customItems.map((item) =>
+        item.release_id === releaseId
+          ? { ...item, ...patch, release_id: item.release_id, instance_id: item.instance_id }
+          : item,
+      ),
+    };
+  }
+  const key = String(releaseId);
+  const prevOverride = state.presetOverrides?.[key] ?? {};
+  return {
+    ...state,
+    presetOverrides: {
+      ...(state.presetOverrides ?? {}),
+      [key]: { ...prevOverride, ...patch },
+    },
+  };
+}
+
 export function getActiveSandboxReleases(state: SandboxState): SandboxRelease[] {
   if (!state.enabled) return [];
   const hidden = new Set(state.hiddenPresetIds ?? []);
+  const overrides = state.presetOverrides ?? {};
   const presetItems = state.activePresets
     .flatMap((presetId) => buildPresetReleases(presetId))
-    .filter((item) => !hidden.has(item.release_id));
+    .filter((item) => !hidden.has(item.release_id))
+    .map((item) => {
+      const override = overrides[String(item.release_id)];
+      return override
+        ? { ...item, ...override, release_id: item.release_id, instance_id: item.instance_id }
+        : item;
+    });
   return [...state.customItems, ...presetItems];
 }
 

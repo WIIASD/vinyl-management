@@ -15,8 +15,10 @@ import {
   loadSandboxState,
   mergeSandboxFacets,
   parseDiscogsRefHint,
+  patchSandboxRelease,
   SANDBOX_STORAGE_KEY,
   saveSandboxState,
+  type SandboxState,
 } from "../lib/sandbox";
 import { TracklistView } from "../components/TracklistView";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
@@ -1088,5 +1090,355 @@ describe("sync button", () => {
 
     expect((await screen.findAllByText("Celeste Piano Collections")).length).toBeGreaterThan(0);
     expect(screen.queryByText(/already running/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("sandbox Release Studio", () => {
+  it("patches custom items and presetOverrides, persists in localStorage, and merges cleanly", () => {
+    const presetItem = buildPresetReleases("mixed")[0]; // -101
+    const customItem = createCustomSandboxRelease(
+      {
+        medium: "vinyl_12",
+        discCount: 1,
+        finish: "black",
+        baseColor: "#151619",
+        secondaryColor: "#2a2d33",
+        title: "Custom Test LP",
+        artist: "Tester",
+        year: 2025,
+        coverStyle: "amber_sun",
+      },
+      -1001,
+    );
+    let state: SandboxState = {
+      enabled: true,
+      mode: "append",
+      activePresets: ["mixed"],
+      customItems: [customItem],
+      nextId: -1002,
+    };
+
+    state = patchSandboxRelease(state, presetItem.release_id, {
+      back_cover_image: "https://img.example/back-preset.jpg",
+      back_cover_automatic: false,
+    });
+    state = patchSandboxRelease(state, customItem.release_id, {
+      cover_image: "https://img.example/custom-front.jpg",
+      thumb: "https://img.example/custom-front.jpg",
+      cover_source: "custom_url",
+    });
+    saveSandboxState(state);
+
+    const reloaded = loadSandboxState();
+    expect(reloaded.presetOverrides?.[String(presetItem.release_id)]?.back_cover_image).toBe(
+      "https://img.example/back-preset.jpg",
+    );
+    const active = getActiveSandboxReleases(reloaded);
+    expect(active.find((r) => r.release_id === presetItem.release_id)?.back_cover_image).toBe(
+      "https://img.example/back-preset.jpg",
+    );
+    expect(active.find((r) => r.release_id === customItem.release_id)?.cover_image).toBe(
+      "https://img.example/custom-front.jpg",
+    );
+  });
+
+  it("opens Release Studio on sandbox vinyl with zero /api calls, edits/persists/resets pressing & covers & local label art", async () => {
+    mockAppApis();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const user = userEvent.setup();
+    saveSandboxState({
+      enabled: true,
+      mode: "replace",
+      activePresets: ["mixed"],
+      customItems: [],
+      nextId: -1001,
+    });
+
+    const { unmount } = render(<App />);
+    const card = await screen.findByText("Amber Signal Sessions");
+    fetchSpy.mockClear();
+
+    await user.click(card);
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    expect(studioBtn).toBeEnabled();
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(drawer).getByTestId("studio-sandbox-pill")).toHaveTextContent(
+      /Sandbox · Local Only/i,
+    );
+    expect(within(drawer).queryByTestId("studio-open-queue-btn")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("sandbox-local-media-art")).toBeInTheDocument();
+
+    // Edit pressing finish and save to localStorage (presetOverrides)
+    const finishSelect = within(drawer).getByLabelText("LP 1 finish");
+    await user.selectOptions(finishSelect, "swirl");
+    await user.click(within(drawer).getByRole("button", { name: /save pressing override/i }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.pressing_override?.discs[0]?.finish).toBe(
+        "swirl",
+      ),
+    );
+
+    // Add local label photo and toggle Drawn Art <-> Custom Photos
+    const artInput = within(drawer).getByLabelText("Local artwork URL for LP 1 · Side A");
+    await user.type(artInput, "https://img.example/label-a.png");
+    await user.click(
+      within(within(drawer).getByTestId("sandbox-local-media-art")).getByRole("button", {
+        name: /apply url/i,
+      }),
+    );
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.media_art?.labels).toEqual([
+        "https://img.example/label-a.png",
+      ]),
+    );
+    const displayCard = await within(drawer).findByTestId("studio-art-display-card");
+    await user.click(within(displayCard).getByRole("button", { name: "Drawn Art" }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.media_art_hidden).toBe(true),
+    );
+    await user.click(within(displayCard).getByRole("button", { name: "Custom Photos" }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.media_art_hidden).toBe(false),
+    );
+
+    // Edit Front / Back / Gatefold cover URLs
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    await user.click(within(tablist).getByRole("tab", { name: "Sleeve" }));
+    const subTabs = within(drawer).getByTestId("sleeve-sub-tabs");
+    await user.type(
+      within(drawer).getByLabelText("Paste Image URL"),
+      "https://img.example/front-vinyl.jpg",
+    );
+    await user.click(within(drawer).getByRole("button", { name: /apply url/i }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.cover_image).toBe(
+        "https://img.example/front-vinyl.jpg",
+      ),
+    );
+    await user.click(within(subTabs).getByRole("tab", { name: "Back Cover" }));
+    await user.type(
+      within(drawer).getByLabelText("Paste Image URL"),
+      "https://img.example/back-vinyl.jpg",
+    );
+    await user.click(within(drawer).getByRole("button", { name: /apply url/i }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.back_cover_image).toBe(
+        "https://img.example/back-vinyl.jpg",
+      ),
+    );
+    await user.click(within(subTabs).getByRole("tab", { name: "Gatefold" }));
+    await user.type(
+      within(drawer).getByLabelText("Paste Image URL"),
+      "https://img.example/gatefold-vinyl.jpg",
+    );
+    await user.click(within(drawer).getByRole("button", { name: /apply url/i }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.gatefold_image).toBe(
+        "https://img.example/gatefold-vinyl.jpg",
+      ),
+    );
+
+    // Track Previews shows local summary with zero preview API calls
+    await user.click(within(tablist).getByRole("tab", { name: "Track Previews" }));
+    const previewSummary = await within(drawer).findByTestId("sandbox-previews-summary");
+    expect(previewSummary).toHaveTextContent("0 / 6 tracks carry playable preview URLs");
+
+    // Re-mount App to confirm persistence across reload, then reset pressing override
+    unmount();
+    render(<App />);
+    await user.click(await screen.findByText("Amber Signal Sessions"));
+    await user.click(await screen.findByTestId("open-pressing-studio-button"));
+    const reloadedDrawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(reloadedDrawer).getByLabelText("LP 1 finish")).toHaveValue("swirl");
+    await user.click(within(reloadedDrawer).getByRole("button", { name: /reset to default/i }));
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.pressing_override).toBeNull(),
+    );
+
+    // Clear mock label art
+    await user.click(
+      within(within(reloadedDrawer).getByTestId("sandbox-local-media-art")).getByRole("button", {
+        name: "Clear all",
+      }),
+    );
+    await waitFor(() =>
+      expect(loadSandboxState().presetOverrides?.["-101"]?.media_art).toBeNull(),
+    );
+
+    // Verify no /api/ call fired while opening/editing sandbox vinyl after initial collection load
+    const apiUrls = fetchSpy.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.includes("/api/"));
+    const postLoadStudioCalls = apiUrls.filter(
+      (url) =>
+        url.includes("/covers/") ||
+        url.includes("/pressing") ||
+        url.includes("/previews/") ||
+        url.includes("/media-art") ||
+        url.includes("/releases/-101"),
+    );
+    expect(postLoadStudioCalls).toEqual([]);
+  });
+
+  it("adapts Release Studio tabs cleanly for sandbox CD, Cassette, and Digital with zero /api calls", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const mixed = buildPresetReleases("mixed");
+    const cdItem = mixed.find((r) => r.release_id === -104)!;
+    const cassetteItem = mixed.find((r) => r.release_id === -107)!;
+    const digitalItem = mixed.find((r) => r.release_id === -108)!;
+    const user = userEvent.setup();
+
+    // CD: Cover | Disc Art | Track Previews + local disc photo
+    const onUpdateCd = vi.fn();
+    const { unmount: unmountCd } = render(
+      <ReleaseDetailPage
+        releaseId={cdItem.release_id}
+        initialSummary={cdItem}
+        backLabel="Collection"
+        folders={BASE_FACETS.folders}
+        fields={BASE_FACETS.fields}
+        retailers={BASE_FACETS.retailers}
+        fxRates={BASE_SETTINGS.fx_rates}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        sandboxDetail={cdItem}
+        onUpdateSandboxItem={onUpdateCd}
+      />,
+    );
+    await user.click(await screen.findByTestId("open-pressing-studio-button"));
+    const cdDrawer = await screen.findByTestId("pressing-studio-drawer");
+    const cdTablist = within(cdDrawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(cdTablist).getByRole("tab", { name: "Disc Art" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(cdDrawer).getByTestId("sandbox-local-media-art")).toHaveTextContent(
+      /Local Disc Artwork Preview/i,
+    );
+    await user.type(
+      within(cdDrawer).getByLabelText("Local artwork URL for CD 1"),
+      "https://img.example/cd-face.png",
+    );
+    await user.click(
+      within(within(cdDrawer).getByTestId("sandbox-local-media-art")).getByRole("button", {
+        name: /apply url/i,
+      }),
+    );
+    expect(onUpdateCd).toHaveBeenCalledWith(cdItem.release_id, {
+      media_art: { labels: [], discs: ["https://img.example/cd-face.png"], shells: [] },
+      media_art_hidden: false,
+    });
+    unmountCd();
+
+    // Cassette: Cover | Cassette Art | Track Previews + no Gatefold + local shell photo
+    const onUpdateCassette = vi.fn();
+    const { unmount: unmountCass } = render(
+      <ReleaseDetailPage
+        releaseId={cassetteItem.release_id}
+        initialSummary={cassetteItem}
+        backLabel="Collection"
+        folders={BASE_FACETS.folders}
+        fields={BASE_FACETS.fields}
+        retailers={BASE_FACETS.retailers}
+        fxRates={BASE_SETTINGS.fx_rates}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        sandboxDetail={cassetteItem}
+        onUpdateSandboxItem={onUpdateCassette}
+      />,
+    );
+    await user.click(await screen.findByTestId("open-pressing-studio-button"));
+    const cassDrawer = await screen.findByTestId("pressing-studio-drawer");
+    const cassTablist = within(cassDrawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(cassTablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
+    expect(within(cassTablist).getByRole("tab", { name: "Cassette Art" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(cassTablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    await user.type(
+      within(cassDrawer).getByLabelText("Local artwork URL for Shell A"),
+      "https://img.example/shell-a.png",
+    );
+    await user.click(
+      within(within(cassDrawer).getByTestId("sandbox-local-media-art")).getByRole("button", {
+        name: /apply url/i,
+      }),
+    );
+    expect(onUpdateCassette).toHaveBeenCalledWith(cassetteItem.release_id, {
+      media_art: { labels: [], discs: [], shells: ["https://img.example/shell-a.png"] },
+      media_art_hidden: false,
+    });
+    await user.click(within(cassTablist).getByRole("tab", { name: "Cover" }));
+    const cassSubTabs = within(cassDrawer).getByTestId("sleeve-sub-tabs");
+    expect(within(cassSubTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
+    expect(within(cassSubTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
+    unmountCass();
+
+    // Digital: opens directly to Cover, Cover | Track Previews only, no sub-tab bar
+    render(
+      <ReleaseDetailPage
+        releaseId={digitalItem.release_id}
+        initialSummary={digitalItem}
+        backLabel="Collection"
+        folders={BASE_FACETS.folders}
+        fields={BASE_FACETS.fields}
+        retailers={BASE_FACETS.retailers}
+        fxRates={BASE_SETTINGS.fx_rates}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        sandboxDetail={digitalItem}
+        onUpdateSandboxItem={vi.fn()}
+      />,
+    );
+    await user.click(await screen.findByTestId("open-pressing-studio-button"));
+    const digDrawer = await screen.findByTestId("pressing-studio-drawer");
+    const digTablist = within(digDrawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(digTablist).getAllByRole("tab")).toHaveLength(2);
+    expect(within(digTablist).getByRole("tab", { name: "Cover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(digTablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(digDrawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
+    await user.click(within(digTablist).getByRole("tab", { name: "Track Previews" }));
+    expect(within(digDrawer).getByTestId("sandbox-previews-summary")).toBeInTheDocument();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("prunes presetOverrides when toggling a preset pack off and clears on Reset", async () => {
+    mockAppApis();
+    const user = userEvent.setup();
+    saveSandboxState({
+      enabled: true,
+      mode: "replace",
+      activePresets: ["mixed"],
+      presetOverrides: {
+        "-101": { back_cover_image: "https://img.example/back.jpg" },
+      },
+      customItems: [],
+      nextId: -1001,
+    });
+    render(<App />);
+
+    await user.click(
+      within(await screen.findByTestId("sandbox-top-banner")).getByRole("button", {
+        name: /sandbox drawer/i,
+      }),
+    );
+    const drawer = await screen.findByTestId("sandbox-drawer");
+    await user.click(within(drawer).getByRole("button", { name: /mixed media pack/i }));
+    await waitFor(() => expect(loadSandboxState().presetOverrides).toBeUndefined());
   });
 });

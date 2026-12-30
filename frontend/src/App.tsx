@@ -21,6 +21,7 @@ import {
   getActiveSandboxReleases,
   hasDevUrlFlag,
   mergeSandboxFacets,
+  patchSandboxRelease,
   resolveInitialSandboxState,
   type SandboxPresetId,
   type SandboxRelease,
@@ -61,6 +62,7 @@ import type {
   PortfolioStats,
   PreorderRecord,
   PurchasesSubTab,
+  ReleaseDetail,
   ReleaseSummary,
   ReleaseTransitionOrigin,
   SettingsSubTab,
@@ -964,14 +966,30 @@ export function App() {
       updateSandboxState((prev) => {
         const exists = prev.activePresets.includes(presetId);
         const nextHidden = (prev.hiddenPresetIds ?? []).filter((id) => !packIdSet.has(id));
+        const nextOverrides = { ...(prev.presetOverrides ?? {}) };
+        if (exists) {
+          for (const id of packIdSet) {
+            delete nextOverrides[String(id)];
+          }
+        }
         return {
           ...prev,
           activePresets: exists
             ? prev.activePresets.filter((p) => p !== presetId)
             : [...prev.activePresets, presetId],
           ...(nextHidden.length > 0 ? { hiddenPresetIds: nextHidden } : { hiddenPresetIds: [] }),
+          ...(Object.keys(nextOverrides).length > 0
+            ? { presetOverrides: nextOverrides }
+            : { presetOverrides: undefined }),
         };
       });
+    },
+    [updateSandboxState],
+  );
+
+  const handleUpdateSandboxItem = useCallback(
+    (releaseId: number, patch: Partial<ReleaseDetail>) => {
+      updateSandboxState((prev) => patchSandboxRelease(prev, releaseId, patch));
     },
     [updateSandboxState],
   );
@@ -1005,12 +1023,21 @@ export function App() {
           const nextHidden = allHidden
             ? Array.from(nextHiddenSet).filter((id) => !packIdSet.has(id))
             : Array.from(nextHiddenSet);
+          const nextOverrides = { ...(prev.presetOverrides ?? {}) };
+          if (allHidden) {
+            for (const id of packIdSet) {
+              delete nextOverrides[String(id)];
+            }
+          }
           return {
             ...prev,
             activePresets: allHidden
               ? prev.activePresets.filter((p) => p !== presetId)
               : prev.activePresets,
             hiddenPresetIds: nextHidden,
+            ...(Object.keys(nextOverrides).length > 0
+              ? { presetOverrides: nextOverrides }
+              : { presetOverrides: undefined }),
           };
         });
       } else {
@@ -1633,6 +1660,7 @@ export function App() {
         focusPlayingDiscSeq={focusPlayingDiscSeq}
         onPlayingDiscFocusedChange={setPlayingDiscFocused}
         sandboxDetail={selectedSandboxDetail}
+        onUpdateSandboxItem={handleUpdateSandboxItem}
         onRemoveSandboxItem={handleRemoveSandboxItem}
         initialStudioTab={initialStudioTab}
         onStudioTabConsumed={handleConsumeStudioTab}
