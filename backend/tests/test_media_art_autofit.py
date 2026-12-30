@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import io
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+
+from app.config import Settings
+from app.db import VinylStore
+from app.main import create_app
+from app.services.llm_client import LLMError
+from app.services.media_art_llm import (
+    build_circle_autofit_prompt,
+    encode_autofit_jpeg,
+    parse_circle_autofit_box,
+    snap_circle_to_edge,
+)
+
+
+def _jpeg(im: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
+
+
+def _vinyl_photo(
+    *,
+    size: tuple[int, int] = (800, 1000),
+    center: tuple[float, float] = (0.52, 0.48),
+    label_r_frac: float = 0.24,
+) -> bytes:
+    """Crisp synthetic portrait vinyl photo for normalization & edge-snap verification."""
+    w, h = size
+    m = min(w, h)
+    im = Image.new("RGB", (w, h), "#1b1917")
+    draw = ImageDraw.Draw(im)
+    cx, cy = center[0] * w, center[1] * h
+    outer_r = m * 0.46
+    label_r = m * label_r_frac
+    draw.ellipse((cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r), fill="#121214")
+    draw.ellipse((cx - label_r, cy - label_r, cx + label_r, cy + label_r), fill="#d9c6a3")
+    draw.ellipse((cx - 10, cy - 10, cx + 10, cy + 10), fill="#1b1917")
+    return _jpeg(im)
+
+
+def _flat_photo(size: tuple[int, int] = (600, 600)) -> bytes:
+    """Low-contrast uniform image where constrained edge snap should report cov < 0.55."""
+    return _jpeg(Image.new("RGB", size, "#2a2725"))
+
+
+def _make_settings(tmp_path: PathLike) -> Settings:
+    from pathlib import Path
+
+    root = Path(tmp_path)
+    return Settings(
+        data_dir=root,
+        db_path=root / "test.db",
+        static_dir=root / "nonexistent",
+        discogs_token="tok",
+        discogs_username="demo",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+
+
+PathLike = Any
+
+
+def _seed_release(store: VinylStore, release_id: int) -> None:
+    store.upsert_release(
+        {
+            "instance_id": release_id,
+            "release_id": release_id,
+            "folder_id": 1,
+            "title": "Synthetic Box",
+            "artists": ["Demo Quartet"],
+            "genres": [],
+            "styles": [],
+            "labels": [],
+            "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+            "synced_at": "2026-12-01T00:00:00Z",
+        }
+    )
+
+
+class _StubLLM:
+    def __init__(self, responses: list[Any], *, configured: bool = True) -> None:
+        self._responses = list(responses)
+        self.configured = configured
+        self.default_model = "google/gemini-3.5-flash-lite"
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def is_configured(self) -> bool:
+        return self.configured
+
+    async def chat_json(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int = 300,
+        temperature: float = 0.0,
+        model: str | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        self.calls.append(
+            {
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "model": model,
+            }
+        )
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item, {"total_tokens": 50}
+
+
+def test_build_circle_autofit_prompt_and_encode_jpeg() -> None:
+    lp_prompt = build_circle_autofit_prompt("label")
+    assert "CENTER LABEL" in lp_prompt
+    assert "box_2d" in lp_prompt
+
+    disc_prompt = build_circle_autofit_prompt("disc")
+    assert "FULL circular picture disc" in disc_prompt
+
+    with pytest.raises(ValueError):
+        build_circle_autofit_prompt("sleeve")
+
+    raw = _vinyl_photo(size=(800, 1000))
+    thumb, orig_w, orig_h = encode_autofit_jpeg(raw, max_px=512, quality=85)
+    assert (orig_w, orig_h) == (800, 1000)
+    with Image.open(io.BytesIO(thumb)) as im:
+        assert max(im.size) == 512
+
+
+def test_parse_circle_autofit_box_flat_nested_and_portrait_normalization() -> None:
+    # Portrait 800x1000: label centered at (0.52, 0.48), radius = 0.24 * 800 = 192px
+    # xmin/xmax: (416 +- 192) / 800 * 1000 = [280, 760]
+    # ymin/ymax: (480 +- 192) / 1000 * 1000 = [288, 672]
+    cx, cy, r, conf, note = parse_circle_autofit_box(
+        {"box_2d": [288, 280, 672, 760], "confidence": 0.92, "note": "clear rim"},
+        800,
+        1000,
+    )
+    assert abs(cx - 0.52) < 0.002
+    assert abs(cy - 0.48) < 0.002
+    assert abs(r - 0.24) < 0.002
+    assert conf == 0.92
+    assert note == "clear rim"
+
+    # Single-nested [[ymin, xmin, ymax, xmax]] unwraps cleanly + reversed coords sorted + note cap
+    cx2, cy2, r2, conf2, note2 = parse_circle_autofit_box(
+        {"box_2d": [[672, 760, 288, 280]], "confidence": 1.8, "note": "x" * 250},
+        800,
+        1000,
+    )
+    assert (cx2, cy2, r2) == (cx, cy, r)
+    assert conf2 == 1.0
+    assert len(note2) == 200
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"box_2d": [100, 100, 100, 300]},  # zero height
+        {"box_2d": [100, 100, 110, 110]},  # r < 0.03
+        {"box_2d": [0, 0, 1000, 1000]},  # on square 800x800 -> ok, tested on extreme below
+        {"box_2d": [100, 100, 250, 900]},  # aspect > 1.75
+        {"box_2d": [True, 100, 500, 500]},
+        {"box_2d": [[[100, 100, 500, 500]]]},  # double-nested rejected
+    ],
+)
+def test_parse_circle_autofit_box_rejects_degenerate(payload: dict[str, Any]) -> None:
+    # For the full-frame case, use 1000x500 so r = (1000+500)/4 / 500 = 0.75; test r>0.95 explicitly
+    if payload.get("box_2d") == [0, 0, 1000, 1000]:
+        with pytest.raises(ValueError, match="unusable crop box"):
+            parse_circle_autofit_box({"box_2d": [0, 0, 1000, 1000]}, 1000, 400)
+        return
+    with pytest.raises(ValueError, match="unusable crop box"):
+        parse_circle_autofit_box(payload, 800, 800)
+
+
+def test_snap_circle_to_edge_high_and_low_contrast() -> None:
+    sharp = _vinyl_photo(size=(800, 1000), center=(0.52, 0.48), label_r_frac=0.24)
+    # Slightly perturbed initial circle snaps tightly to the true label edge!
+    snapped = snap_circle_to_edge(sharp, 0.50, 0.49, 0.23, min_cov=0.55)
+    assert snapped["snapped"] is True
+    assert snapped["cov"] >= 0.55
+    assert abs(snapped["cx"] - 0.52) < 0.03
+    assert abs(snapped["cy"] - 0.48) < 0.03
+    assert abs(snapped["r"] - 0.24) < 0.03
+
+    flat = _flat_photo()
+    low = snap_circle_to_edge(flat, 0.5, 0.5, 0.3, min_cov=0.55)
+    assert low["snapped"] is False
+    assert low["cov"] < 0.55
+
+
+def test_ai_autofit_endpoint_modes_guards_and_non_destructive(tmp_path: Any) -> None:
+    settings = _make_settings(tmp_path)
+    store = VinylStore(settings.db_path)
+    _seed_release(store, 300)
+
+    sharp_url = "https://i.discogs.com/sharp.jpg"
+    flat_url = "https://i.discogs.com/flat.jpg"
+    assets = {
+        sharp_url: _vinyl_photo(size=(800, 1000), center=(0.52, 0.48), label_r_frac=0.24),
+        flat_url: _flat_photo(),
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        data = assets.get(str(req.url))
+        if data is None:
+            return httpx.Response(404)
+        return httpx.Response(200, content=data)
+
+    llm = _StubLLM(
+        [
+            {"box_2d": [[300, 270, 680, 730]], "confidence": 0.91, "note": "centered label"},
+            {"box_2d": [200, 200, 800, 800], "confidence": 0.6, "note": "low contrast"},
+            LLMError("upstream boom"),
+        ]
+    )
+    app = create_app(settings=settings, store=store, llm_client=llm)  # type: ignore[arg-type]
+    app.state.media_art_service._http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    app.state.media_art_service._photo_pause = 0
+
+    with TestClient(app) as client:
+        # 404 unknown release
+        assert (
+            client.post(
+                "/api/covers/99999/media-art/ai-autofit",
+                json={"source_url": sharp_url, "target": "label"},
+            ).status_code
+            == 404
+        )
+        # 400 SSRF guard
+        assert (
+            client.post(
+                "/api/covers/300/media-art/ai-autofit",
+                json={"source_url": "https://evil.example/x.jpg", "target": "label"},
+            ).status_code
+            == 400
+        )
+        # 400 invalid target
+        assert (
+            client.post(
+                "/api/covers/300/media-art/ai-autofit",
+                json={"source_url": sharp_url, "target": "jacket"},
+            ).status_code
+            == 400
+        )
+        # 200 high-contrast -> snapped recommended & non-destructive (no DB write / no files)
+        r1 = client.post(
+            "/api/covers/300/media-art/ai-autofit",
+            json={"source_url": sharp_url, "target": "label"},
+        )
+        assert r1.status_code == 200
+        b1 = r1.json()
+        assert b1["recommended"] == "snapped"
+        assert b1["snapped"] is not None
+        assert b1["edge_coverage"] >= 0.55
+        assert b1["model_short_label"] == "3.5 Flash-Lite"
+        assert b1["note"] == "centered label"
+        assert llm.calls[0]["max_tokens"] == 300
+        assert store.get_media_art(300) is None
+
+        # 200 low-contrast -> snapped is None & recommended == "raw"
+        r2 = client.post(
+            "/api/covers/300/media-art/ai-autofit",
+            json={"source_url": flat_url, "target": "disc"},
+        )
+        assert r2.status_code == 200
+        b2 = r2.json()
+        assert b2["snapped"] is None
+        assert b2["recommended"] == "raw"
+
+        # 502 on LLMError
+        r3 = client.post(
+            "/api/covers/300/media-art/ai-autofit",
+            json={"source_url": sharp_url, "target": "label"},
+        )
+        assert r3.status_code == 502
+
+        # 503 when LLM unconfigured
+        llm.configured = False
+        r4 = client.post(
+            "/api/covers/300/media-art/ai-autofit",
+            json={"source_url": sharp_url, "target": "label"},
+        )
+        assert r4.status_code == 503

@@ -112,6 +112,33 @@ export interface MediaArtOrderInput {
   order: Array<number | null>;
 }
 
+export type MediaArtAutofitTarget = "label" | "disc";
+
+export interface MediaArtCircleCoords {
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+export interface MediaArtAutofitInput {
+  source_url: string;
+  target: MediaArtAutofitTarget;
+  model?: string;
+}
+
+export interface MediaArtAutofitResponse {
+  source_url: string;
+  target: MediaArtAutofitTarget;
+  model_used: string;
+  model_short_label: string;
+  raw: MediaArtCircleCoords;
+  snapped: MediaArtCircleCoords | null;
+  recommended: "snapped" | "raw";
+  edge_coverage: number;
+  confidence: number;
+  note: string;
+}
+
 export interface MediaArtAIModelOption {
   id: string;
   label: string;

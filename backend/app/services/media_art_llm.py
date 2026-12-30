@@ -1049,3 +1049,155 @@ def crop_llm_media_image(data: bytes, kind: str) -> bytes:
     """Crop a Vision-LLM-classified media photo and return JPEG bytes (max 640px, q=88)."""
     jpeg, _box, _method, _meta = _crop_llm_media_image_core(data, kind)
     return jpeg
+
+
+def build_circle_autofit_prompt(target: str) -> str:
+    """Build the 1-pass Vision LLM prompt returning a normalized 0..1000 bounding box."""
+    if target == "label":
+        subject = (
+            "the circular printed CENTER LABEL of the vinyl record "
+            "(NOT the outer vinyl grooves, NOT the black/colored/clear vinyl edge, and NOT an "
+            "inner logo or pressing ring — capture the full circular paper label right up to its "
+            "outer boundary including all rim text and artwork)"
+        )
+    elif target == "disc":
+        subject = (
+            "the FULL circular picture disc edge-to-edge "
+            "(NOT an inner mask/artwork circle or inner contour — capture the entire outer round "
+            "edge of the disc itself)"
+        )
+    else:
+        raise ValueError(f"Unsupported autofit target: {target}")
+    return (
+        f"Locate {subject} in this photograph.\n"
+        "Return a tight square-ish bounding box in normalized 0..1000 coordinates "
+        "(0=top/left, 1000=bottom/right).\n"
+        "Respond with a single strict JSON object only (no markdown fences):\n"
+        '{"box_2d": [ymin, xmin, ymax, xmax], "confidence": 0.0, "note": "short reason"}'
+    )
+
+
+def encode_autofit_jpeg(
+    raw_bytes: bytes,
+    max_px: int = 512,
+    quality: int = 85,
+) -> tuple[bytes, int, int]:
+    """Encode an RGB thumbnail JPEG for Vision LLM autofit; returns (jpeg, orig_w, orig_h)."""
+    with Image.open(io.BytesIO(raw_bytes)) as opened:
+        im = opened.convert("RGB")
+        orig_w, orig_h = im.size
+        if orig_w <= 0 or orig_h <= 0:
+            raise ValueError("Source image has invalid dimensions")
+        im.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=quality, optimize=True)
+    return buf.getvalue(), orig_w, orig_h
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def parse_circle_autofit_box(
+    parsed: dict[str, Any],
+    fw: int,
+    fh: int,
+) -> tuple[float, float, float, float, str]:
+    """Parse flat or single-nested box_2d into (cx, cy, r_min, confidence, note)."""
+    if not isinstance(parsed, dict) or fw <= 0 or fh <= 0:
+        raise ValueError("AI returned an unusable crop box; adjust manually")
+    box = parsed.get("box_2d")
+    # Unwrap single-nested [[ymin, xmin, ymax, xmax]] returned intermittently by Gemini Flash-Lite.
+    if isinstance(box, list) and len(box) == 1 and isinstance(box[0], list):
+        box = box[0]
+    if not isinstance(box, list) or len(box) != 4 or not all(_is_finite_number(v) for v in box):
+        raise ValueError("AI returned an unusable crop box; adjust manually")
+
+    y0 = max(0.0, min(1000.0, float(box[0])))
+    x0 = max(0.0, min(1000.0, float(box[1])))
+    y1 = max(0.0, min(1000.0, float(box[2])))
+    x1 = max(0.0, min(1000.0, float(box[3])))
+    ymin, ymax = sorted((y0, y1))
+    xmin, xmax = sorted((x0, x1))
+
+    bw_px = (xmax - xmin) / 1000.0 * fw
+    bh_px = (ymax - ymin) / 1000.0 * fh
+    if bw_px <= 0.0 or bh_px <= 0.0:
+        raise ValueError("AI returned an unusable crop box; adjust manually")
+    if max(bw_px, bh_px) / min(bw_px, bh_px) > 1.75:
+        raise ValueError("AI returned an unusable crop box; adjust manually")
+
+    cx_px = (xmin + xmax) / 2000.0 * fw
+    cy_px = (ymin + ymax) / 2000.0 * fh
+    r_px = (bw_px + bh_px) / 4.0
+    cx = cx_px / fw
+    cy = cy_px / fh
+    r = r_px / min(fw, fh)
+    if r < 0.03 or r > 0.95:
+        raise ValueError("AI returned an unusable crop box; adjust manually")
+
+    raw_conf = parsed.get("confidence")
+    confidence = max(0.0, min(1.0, float(raw_conf))) if _is_finite_number(raw_conf) else 0.0
+    raw_note = parsed.get("note")
+    note = raw_note.strip()[:200] if isinstance(raw_note, str) else ""
+    return (
+        round(cx, 4),
+        round(cy, 4),
+        round(r, 4),
+        round(confidence, 3),
+        note,
+    )
+
+
+def snap_circle_to_edge(
+    raw_bytes: bytes,
+    cx_norm: float,
+    cy_norm: float,
+    r_norm: float,
+    *,
+    min_cov: float = 0.55,
+) -> dict[str, Any]:
+    """Refine a rough AI circle via a constrained ring search around its perimeter."""
+    with Image.open(io.BytesIO(raw_bytes)) as opened:
+        fw, fh = opened.size
+    det = _det_im(raw_bytes)
+    dw, dh = det.size
+    if fw <= 0 or fh <= 0 or dw <= 0 or dh <= 0:
+        return {
+            "snapped": False,
+            "cov": 0.0,
+            "cx": round(cx_norm, 4),
+            "cy": round(cy_norm, 4),
+            "r": round(r_norm, 4),
+        }
+
+    sx = dw / fw
+    sy = dh / fh
+    sm = (sx + sy) / 2.0
+    min_f = min(fw, fh)
+    cx_d = cx_norm * fw * sx
+    cy_d = cy_norm * fh * sy
+    r_d = r_norm * min_f * sm
+
+    span = max(2, min(8, round(r_d * 0.10)))
+    lo_r = max(4, round(r_d * 0.88))
+    hi_r = max(lo_r + 1, round(r_d * 1.12))
+    cov, sr, scx, scy = _best_ring(
+        det,
+        (cx_d, cy_d),
+        (lo_r, hi_r),
+        span,
+        1,
+        edge_dist2=32 * 32,
+    )
+
+    out_cx = max(0.0, min(1.0, (scx / sx) / fw))
+    out_cy = max(0.0, min(1.0, (scy / sy) / fh))
+    out_r = max(0.03, min(1.0, (sr / sm) / min_f))
+    return {
+        "snapped": cov >= min_cov,
+        "cov": round(float(cov), 3),
+        "cx": round(out_cx, 4),
+        "cy": round(out_cy, 4),
+        "r": round(out_r, 4),
+    }

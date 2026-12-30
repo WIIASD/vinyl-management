@@ -11,6 +11,8 @@ import { MediaArtCircleCropModal } from "./MediaArtCircleCropModal";
 interface MediaArtSlotsManagerProps {
   releaseId: number;
   refreshKey: string;
+  llmConfigured?: boolean;
+  aiModel?: string | null;
   onUpdated: (res: MediaArtSlotsResponse) => void;
   onToast?: (msg: string) => void;
   onError?: (msg: string | null) => void;
@@ -30,6 +32,8 @@ function buildCategoryOrder(
 export function MediaArtSlotsManager({
   releaseId,
   refreshKey,
+  llmConfigured = false,
+  aiModel = null,
   onUpdated,
   onToast,
   onError,
@@ -303,6 +307,8 @@ export function MediaArtSlotsManager({
         <MediaArtCircleCropModal
           releaseId={releaseId}
           slot={editingSlot}
+          llmConfigured={llmConfigured}
+          aiModel={aiModel}
           onClose={() => setEditingSlot(null)}
           onApplied={(res) => {
             setData(res);

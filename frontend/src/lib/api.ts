@@ -18,6 +18,8 @@ import type {
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
+  MediaArtAutofitInput,
+  MediaArtAutofitResponse,
   MediaArtCropInput,
   MediaArtOrderInput,
   MediaArtSlotsResponse,
@@ -263,6 +265,11 @@ export const api = {
   reorderMediaArtSlots: (releaseId: number, payload: MediaArtOrderInput) =>
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/order`, {
       method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  aiAutofitMediaArt: (releaseId: number, payload: MediaArtAutofitInput) =>
+    request<MediaArtAutofitResponse>(`/api/covers/${releaseId}/media-art/ai-autofit`, {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
   setBackCover: (releaseId: number, imageUrl: string | null) =>

@@ -18,6 +18,9 @@ from app.models import (
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
     MediaArtAIScanResponse,
+    MediaArtAutofitInput,
+    MediaArtAutofitResponse,
+    MediaArtCircleCoords,
     MediaArtCropInput,
     MediaArtInfo,
     MediaArtOrderInput,
@@ -190,6 +193,42 @@ async def set_media_art_state(
         release_id=release_id,
         media_art=MediaArtInfo(**urls) if urls else None,
         media_art_hidden=hidden,
+    )
+
+
+@router.post("/{release_id}/media-art/ai-autofit", response_model=MediaArtAutofitResponse)
+async def ai_autofit_media_art_circle(
+    release_id: int, payload: MediaArtAutofitInput, request: Request
+) -> MediaArtAutofitResponse:
+    """Runs a non-destructive 1-pass Vision LLM circle fit plus constrained edge snap."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    try:
+        result = await service.ai_autofit_circle(
+            rel,
+            source_url=payload.source_url,
+            target=payload.target,
+            model=payload.model,
+        )
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LLMError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtAutofitResponse(
+        source_url=result["source_url"],
+        target=result["target"],
+        model_used=result["model_used"],
+        model_short_label=result["model_short_label"],
+        raw=MediaArtCircleCoords(**result["raw"]),
+        snapped=MediaArtCircleCoords(**result["snapped"]) if result["snapped"] else None,
+        recommended=result["recommended"],
+        edge_coverage=result["edge_coverage"],
+        confidence=result["confidence"],
+        note=result["note"],
     )
 
 

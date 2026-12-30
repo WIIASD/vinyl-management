@@ -227,4 +227,154 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     await userEvent.click(await screen.findByAltText("Discogs photo 1"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeEnabled();
   });
+
+  it("hides AI Auto-Fit when llmConfigured is false", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="no-llm"
+        llmConfigured={false}
+        onUpdated={vi.fn()}
+      />,
+    );
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.queryByTestId("crop-ai-autofit-panel")).not.toBeInTheDocument();
+  });
+
+  it("runs AI Auto-Fit, defaults target from slot category, toggles Edge Snap vs Raw AI, and applies", async () => {
+    const discSlots: MediaArtSlotsResponse = {
+      ...BASE_SLOTS,
+      slots: [
+        {
+          ...BASE_SLOTS.slots[0],
+          category: "discs",
+        },
+        BASE_SLOTS.slots[1],
+      ],
+    };
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(discSlots);
+    const autofitSpy = vi.spyOn(api, "aiAutofitMediaArt").mockResolvedValueOnce({
+      source_url: "https://i.discogs.com/side_a.jpg",
+      target: "disc",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      raw: { cx: 0.51, cy: 0.49, r: 0.46 },
+      snapped: { cx: 0.52, cy: 0.48, r: 0.45 },
+      recommended: "snapped",
+      edge_coverage: 0.86,
+      confidence: 0.94,
+      note: "Full disc rim detected",
+    });
+    const cropSpy = vi.spyOn(api, "cropMediaArtSlot").mockResolvedValue({
+      ...discSlots,
+      manual: true,
+    });
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="llm-disc"
+        llmConfigured
+        aiModel="google/gemini-3.5-flash-lite"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    // Disc slot defaults target to Full Disc
+    expect(screen.getByRole("button", { name: "Full Disc" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await userEvent.click(screen.getByTestId("crop-ai-autofit-button"));
+    await waitFor(() =>
+      expect(autofitSpy).toHaveBeenCalledWith(700, {
+        source_url: "https://i.discogs.com/side_a.jpg",
+        target: "disc",
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+
+    // Recommended snapped circle applied immediately
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.520 · cy 0.480 · r 0.450",
+    );
+    expect(screen.getByTestId("crop-autofit-mode-snapped")).toHaveTextContent("Edge Snap · 86%");
+    expect(screen.getByTestId("crop-autofit-model-badge")).toHaveTextContent("3.5 Flash-Lite");
+
+    // Toggle to Raw AI -> instant switch with zero extra API calls
+    await userEvent.click(screen.getByTestId("crop-autofit-mode-raw"));
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.510 · cy 0.490 · r 0.460",
+    );
+    expect(autofitSpy).toHaveBeenCalledTimes(1);
+
+    // Manual slider adjustment clears active AI pill while keeping toggle clickable
+    fireEvent.change(screen.getByLabelText("Circle Size"), { target: { value: "0.44" } });
+    expect(screen.getByTestId("crop-autofit-mode-raw")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("crop-autofit-mode-snapped")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    // Click Edge Snap pill to jump right back and Apply Crop
+    await userEvent.click(screen.getByTestId("crop-autofit-mode-snapped"));
+    await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
+    await waitFor(() =>
+      expect(cropSpy).toHaveBeenCalledWith(700, {
+        category: "discs",
+        slot: 0,
+        source_url: "https://i.discogs.com/side_a.jpg",
+        cx: 0.52,
+        cy: 0.48,
+        r: 0.45,
+      }),
+    );
+  });
+
+  it("handles snapped: null low-contrast AI Auto-Fit results gracefully", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const autofitSpy = vi.spyOn(api, "aiAutofitMediaArt").mockResolvedValue({
+      source_url: "https://i.discogs.com/side_a.jpg",
+      target: "label",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      raw: { cx: 0.49, cy: 0.51, r: 0.22 },
+      snapped: null,
+      recommended: "raw",
+      edge_coverage: 0.34,
+      confidence: 0.72,
+      note: "Dark label on dark vinyl",
+    });
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="llm-low"
+        llmConfigured
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.getByRole("button", { name: "Center Label" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await userEvent.click(screen.getByTestId("crop-ai-autofit-button"));
+    await waitFor(() =>
+      expect(autofitSpy).toHaveBeenCalledWith(700, {
+        source_url: "https://i.discogs.com/side_a.jpg",
+        target: "label",
+      }),
+    );
+    expect(await screen.findByTestId("crop-autofit-low-contrast")).toHaveTextContent(
+      "Raw AI (low edge contrast)",
+    );
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.490 · cy 0.510 · r 0.220",
+    );
+  });
 });

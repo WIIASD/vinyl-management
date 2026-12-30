@@ -36,13 +36,17 @@ from app.services.media import is_vinyl_format, release_other_medium
 from app.services.media_art_llm import (
     MAX_DISCS,
     available_media_art_ai_models,
+    build_circle_autofit_prompt,
     build_contact_sheets,
     build_media_art_prompt,
     crop_llm_media_image_with_meta,
     describe_release_discs,
+    encode_autofit_jpeg,
     format_media_art_model_short_label,
+    parse_circle_autofit_box,
     resolve_media_art_ai_model,
     side_letter,
+    snap_circle_to_edge,
     validate_llm_assignments,
 )
 
@@ -1545,6 +1549,84 @@ class MediaArtService:
         self._remove_files(release_id, keep=keep)
         self._notify()
         return self.get_media_art_slots(release)
+
+    async def ai_autofit_circle(
+        self,
+        release: dict[str, Any],
+        *,
+        source_url: str,
+        target: str = "label",
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a non-destructive 1-pass Vision LLM circle autofit + constrained edge snap."""
+        if not self.llm_configured or self.llm_client is None:
+            raise LLMNotConfiguredError(
+                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
+            )
+        if target not in ("label", "disc"):
+            raise ValueError(f"Unsupported autofit target: {target}")
+        clean_url = discogs_image_url(source_url)
+        if not clean_url:
+            raise ValueError("Only public Discogs image URLs are allowed")
+        target_model = self._resolve_model(model)
+
+        client = self._http_client or httpx.AsyncClient(
+            timeout=15.0,
+            headers={"User-Agent": self._user_agent},
+            follow_redirects=False,
+        )
+        try:
+            raw = await self._fetch(client, clean_url)
+        finally:
+            if self._http_client is None:
+                await client.aclose()
+        if not raw:
+            raise MediaArtFetchError("Could not download Discogs photo")
+
+        try:
+            thumb_jpeg, fw, fh = await asyncio.to_thread(
+                encode_autofit_jpeg, raw, 512, 85
+            )
+        except (OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("Could not decode source image") from exc
+
+        prompt = build_circle_autofit_prompt(target)
+        b64 = base64.b64encode(thumb_jpeg).decode("ascii")
+        parsed, _usage = await self.llm_client.chat_json(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                        },
+                    ],
+                }
+            ],
+            model=target_model,
+            max_tokens=300,
+            temperature=0.0,
+        )
+        raw_cx, raw_cy, raw_r, confidence, note = parse_circle_autofit_box(parsed, fw, fh)
+        snap = await asyncio.to_thread(snap_circle_to_edge, raw, raw_cx, raw_cy, raw_r)
+        return {
+            "source_url": clean_url,
+            "target": target,
+            "model_used": target_model,
+            "model_short_label": format_media_art_model_short_label(target_model),
+            "raw": {"cx": raw_cx, "cy": raw_cy, "r": raw_r},
+            "snapped": (
+                {"cx": snap["cx"], "cy": snap["cy"], "r": snap["r"]}
+                if snap["snapped"]
+                else None
+            ),
+            "recommended": "snapped" if snap["snapped"] else "raw",
+            "edge_coverage": snap["cov"],
+            "confidence": confidence,
+            "note": note,
+        }
 
     def _notify(self) -> None:
         if self._on_art_changed is not None:

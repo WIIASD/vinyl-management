@@ -4453,6 +4453,8 @@ export function ReleaseDetailPage({
                       <MediaArtSlotsManager
                         releaseId={activeDetail.release_id}
                         refreshKey={`${JSON.stringify(activeDetail.media_art ?? null)}:${String(Boolean(activeDetail.media_art_hidden))}:${activeDetail.media_art_ai_model ?? ""}`}
+                        llmConfigured={Boolean(mediaArtStatus?.llm_configured)}
+                        aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
                         onUpdated={(res) => {
                           setDetail((cur) =>
                             cur && cur.release_id === activeDetail.release_id

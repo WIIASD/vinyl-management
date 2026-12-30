@@ -1,13 +1,28 @@
-import { ChevronDown, ChevronUp, Crosshair, Loader2, RotateCcw, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import type { MediaArtSlotInfo, MediaArtSlotsResponse } from "../types";
+import type {
+  MediaArtAutofitResponse,
+  MediaArtAutofitTarget,
+  MediaArtSlotInfo,
+  MediaArtSlotsResponse,
+} from "../types";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
 interface MediaArtCircleCropModalProps {
   releaseId: number;
   slot: MediaArtSlotInfo;
+  llmConfigured?: boolean;
+  aiModel?: string | null;
   onClose: () => void;
   onApplied: (res: MediaArtSlotsResponse) => void;
 }
@@ -29,6 +44,8 @@ function clamp(value: number, lo: number, hi: number): number {
 export function MediaArtCircleCropModal({
   releaseId,
   slot,
+  llmConfigured = false,
+  aiModel = null,
   onClose,
   onApplied,
 }: MediaArtCircleCropModalProps) {
@@ -44,6 +61,12 @@ export function MediaArtCircleCropModal({
   const [natSize, setNatSize] = useState<{ w: number; h: number } | null>(null);
   const [dispWidth, setDispWidth] = useState(320);
   const [pickerOpen, setPickerOpen] = useState(!initialSource);
+  const [autofitTarget, setAutofitTarget] = useState<MediaArtAutofitTarget>(
+    slot.category === "discs" ? "disc" : "label",
+  );
+  const [autofitting, setAutofitting] = useState(false);
+  const [autofitResult, setAutofitResult] = useState<MediaArtAutofitResponse | null>(null);
+  const [autofitMode, setAutofitMode] = useState<"snapped" | "raw" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
@@ -89,8 +112,37 @@ export function MediaArtCircleCropModal({
     setCy(DEFAULT_CY);
     setR(DEFAULT_R);
     setNatSize(null);
+    setAutofitResult(null);
+    setAutofitMode(null);
     setImgError(null);
     setError(null);
+  };
+
+  const applyAutofitMode = (mode: "snapped" | "raw", res: MediaArtAutofitResponse) => {
+    const coords = mode === "snapped" && res.snapped ? res.snapped : res.raw;
+    setCx(clamp(coords.cx, 0, 1));
+    setCy(clamp(coords.cy, 0, 1));
+    setR(clamp(coords.r, MIN_R, MAX_R));
+    setAutofitMode(mode === "snapped" && res.snapped ? "snapped" : "raw");
+  };
+
+  const handleAiAutofit = async () => {
+    if (!sourceUrl || autofitting || submitting) return;
+    setAutofitting(true);
+    setError(null);
+    try {
+      const res = await api.aiAutofitMediaArt(releaseId, {
+        source_url: sourceUrl,
+        target: autofitTarget,
+        ...(aiModel ? { model: aiModel } : {}),
+      });
+      setAutofitResult(res);
+      applyAutofitMode(res.recommended, res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI Auto-Fit failed");
+    } finally {
+      setAutofitting(false);
+    }
   };
 
   const natW = natSize?.w ?? 1000;
@@ -169,6 +221,7 @@ export function MediaArtCircleCropModal({
       const nextR = Math.hypot(nx - pxCx, ny - pxCy) / minDim;
       setR(clamp(nextR, MIN_R, MAX_R));
     }
+    setAutofitMode(null);
   };
 
   const endDrag = (e: React.PointerEvent<SVGElement>) => {
@@ -227,7 +280,7 @@ export function MediaArtCircleCropModal({
     <div
       data-testid="media-art-crop-modal-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
+        if (e.target === e.currentTarget && !submitting && !autofitting) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5"
     >
@@ -433,8 +486,11 @@ export function MediaArtCircleCropModal({
                     max={MAX_R}
                     step={0.005}
                     value={r}
-                    disabled={!sourceUrl || submitting}
-                    onChange={(e) => setR(clamp(Number(e.target.value), MIN_R, MAX_R))}
+                    disabled={!sourceUrl || submitting || autofitting}
+                    onChange={(e) => {
+                      setR(clamp(Number(e.target.value), MIN_R, MAX_R));
+                      setAutofitMode(null);
+                    }}
                     className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[rgba(246,241,232,0.18)] accent-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
                   />
                 </label>
@@ -442,10 +498,11 @@ export function MediaArtCircleCropModal({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={!sourceUrl || submitting}
+                    disabled={!sourceUrl || submitting || autofitting}
                     onClick={() => {
                       setCx(DEFAULT_CX);
                       setCy(DEFAULT_CY);
+                      setAutofitMode(null);
                     }}
                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:opacity-45"
                   >
@@ -454,11 +511,12 @@ export function MediaArtCircleCropModal({
                   </button>
                   <button
                     type="button"
-                    disabled={!sourceUrl || submitting}
+                    disabled={!sourceUrl || submitting || autofitting}
                     onClick={() => {
                       setCx(initialCx);
                       setCy(initialCy);
                       setR(initialR);
+                      setAutofitMode(null);
                     }}
                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:opacity-45"
                   >
@@ -467,6 +525,121 @@ export function MediaArtCircleCropModal({
                   </button>
                 </div>
               </div>
+
+              {llmConfigured && (
+                <div
+                  data-testid="crop-ai-autofit-panel"
+                  className="space-y-2.5 rounded-[2px] border border-[#d6a054]/30 bg-[#0f0c09] p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[#e6c38d]">
+                      <Sparkles className="h-3 w-3" />
+                      AI Auto-Fit
+                    </span>
+                    {autofitResult && (
+                      <span
+                        data-testid="crop-autofit-model-badge"
+                        className="rounded-[2px] border border-[#d6a054]/40 bg-[#14100c] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.05em] text-[#e6c38d]"
+                      >
+                        {autofitResult.model_short_label}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { value: "label", label: "Center Label" },
+                        { value: "disc", label: "Full Disc" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={autofitTarget === opt.value}
+                        disabled={autofitting || submitting}
+                        onClick={() => setAutofitTarget(opt.value)}
+                        className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:opacity-45 ${
+                          autofitTarget === opt.value
+                            ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f6f1e8]"
+                            : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.68)] hover:border-[#d6a054]/50 hover:text-[#f6f1e8]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="crop-ai-autofit-button"
+                    disabled={!sourceUrl || autofitting || submitting}
+                    onClick={() => void handleAiAutofit()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-[#d6a054]/60 bg-[#1b150f] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {autofitting ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    {autofitting ? "Fitting..." : "AI Auto-Fit"}
+                  </button>
+
+                  {autofitResult && (
+                    <div className="space-y-1.5 pt-0.5">
+                      {autofitResult.snapped ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="crop-autofit-mode-snapped"
+                            aria-pressed={autofitMode === "snapped"}
+                            onClick={() => applyAutofitMode("snapped", autofitResult)}
+                            className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                              autofitMode === "snapped"
+                                ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
+                                : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.78)] hover:border-[#d6a054]/60"
+                            }`}
+                          >
+                            Edge Snap · {Math.round(autofitResult.edge_coverage * 100)}%
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="crop-autofit-mode-raw"
+                            aria-pressed={autofitMode === "raw"}
+                            onClick={() => applyAutofitMode("raw", autofitResult)}
+                            className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                              autofitMode === "raw"
+                                ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
+                                : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.78)] hover:border-[#d6a054]/60"
+                            }`}
+                          >
+                            Raw AI
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="crop-autofit-low-contrast"
+                          aria-pressed={autofitMode === "raw"}
+                          onClick={() => applyAutofitMode("raw", autofitResult)}
+                          className={`inline-flex rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                            autofitMode === "raw"
+                              ? "border-[#d6a054]/70 bg-[#d6a054]/18 text-[#e6c38d]"
+                              : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.72)] hover:border-[#d6a054]/60"
+                          }`}
+                        >
+                          Raw AI (low edge contrast)
+                        </button>
+                      )}
+                      {autofitResult.note && (
+                        <p className="text-[11px] leading-snug text-[rgba(246,241,232,0.62)]">
+                          {autofitResult.note}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -519,7 +692,7 @@ export function MediaArtCircleCropModal({
           </button>
           <button
             type="button"
-            disabled={!sourceUrl || submitting}
+            disabled={!sourceUrl || submitting || autofitting}
             onClick={() => void handleApply()}
             className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-45"
           >
