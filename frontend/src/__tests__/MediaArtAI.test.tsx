@@ -123,14 +123,15 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       />,
     );
 
-    const control = await screen.findByTestId("stage-ai-scan-control");
-    expect(control).toBeInTheDocument();
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await userEvent.click(studioBtn);
 
-    const modelSelect = screen.getByLabelText("AI scan model");
+    const modelSelect = await screen.findByLabelText("AI scan model");
     expect(modelSelect).toHaveValue("google/gemini-3.5-flash-lite");
     await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
 
-    await userEvent.click(screen.getByRole("button", { name: "AI Scan Photos" }));
+    await userEvent.click(screen.getByTestId("studio-ai-scan-button"));
     await waitFor(() =>
       expect(scanSpy).toHaveBeenCalledWith(500, "google/gemini-2.5-flash-lite"),
     );
@@ -138,6 +139,9 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       await screen.findByText(/AI scan found 1 side \+ back cover \(2\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
+      "AI · 2.5 Flash-Lite",
+    );
+    expect(await screen.findByTestId("studio-media-art-provenance")).toHaveTextContent(
       "AI Photos · 2.5 Flash-Lite",
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -172,7 +176,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       />,
     );
     const badge = await screen.findByTestId("stage-media-art-ai-badge");
-    expect(badge).toHaveTextContent("AI Photos · 3.5 Flash-Lite");
+    expect(badge).toHaveTextContent("AI · 3.5 Flash-Lite");
     expect(badge).toHaveAttribute(
       "title",
       "Discogs photos matched by google/gemini-3.5-flash-lite",
@@ -224,7 +228,8 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       />,
     );
     expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
-    expect(screen.queryByTestId("stage-ai-scan-control")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
+    expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
     unmount();
 
     vi.spyOn(api, "getRelease").mockResolvedValue({
@@ -247,6 +252,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       />,
     );
     expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
-    expect(screen.queryByTestId("stage-ai-scan-control")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
+    expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
   });
 });

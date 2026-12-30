@@ -580,8 +580,12 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       />,
     );
 
-    const btn = await screen.findByTestId("stage-ai-autocrop-button");
-    expect(btn).toHaveTextContent("AI Auto-Crop");
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await userEvent.click(studioBtn);
+
+    const btn = await screen.findByTestId("studio-ai-autocrop-button");
+    expect(btn).toHaveTextContent("AI Auto-Crop All");
     await userEvent.click(btn);
     await waitFor(() =>
       expect(autofitAllSpy).toHaveBeenCalledWith(700, {

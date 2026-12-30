@@ -85,7 +85,7 @@ describe("ReleaseDetailPage", () => {
       { release_id: 500, packaging: null, discs: [], updated_at: "2026-10-01T00:00:00Z" },
       true,
     ],
-  ])("offers the pressing editor in Manage & Ledger only where it applies: %s", async (_label, formats, override, shown) => {
+  ])("offers the pressing editor in Pressing Studio only where it applies: %s", async (_label, formats, override, shown) => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) =>
@@ -110,7 +110,10 @@ describe("ReleaseDetailPage", () => {
       />,
     );
     expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    await screen.findByTestId("pressing-studio-drawer");
     expect(screen.queryByTestId("pressing-override-editor") !== null).toBe(shown);
   });
 
@@ -147,15 +150,23 @@ describe("ReleaseDetailPage", () => {
       />,
     );
 
-    await user.click(await screen.findByRole("button", { name: "Use Drawn Art" }));
-    expect(await screen.findByRole("button", { name: "Use Discogs Photos" })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/covers/500/media-art",
-      expect.objectContaining({ method: "PUT", body: JSON.stringify({ hidden: true }) }),
-    );
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
 
-    await user.click(screen.getByRole("button", { name: "Use Discogs Photos" }));
-    expect(await screen.findByRole("button", { name: "Use Drawn Art" })).toBeInTheDocument();
+    const drawnBtn = await screen.findByRole("button", { name: "Drawn Art" });
+    await user.click(drawnBtn);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/covers/500/media-art",
+        expect.objectContaining({ method: "PUT", body: JSON.stringify({ hidden: true }) }),
+      ),
+    );
+    await waitFor(() => expect(drawnBtn).toHaveAttribute("aria-pressed", "true"));
+
+    const photosBtn = screen.getByRole("button", { name: "Discogs Photos" });
+    await user.click(photosBtn);
+    await waitFor(() => expect(photosBtn).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("loads release detail, fetches dynamic cover palette gradient, and falls back gracefully without backdrop blur", async () => {
@@ -713,7 +724,7 @@ describe("ReleaseDetailPage", () => {
     const loadingList = screen.getByTestId("tracklist-loading");
     expect(within(loadingList).getByText("Undine")).toBeInTheDocument();
     expect(within(loadingList).getByRole("status")).toHaveTextContent("Loading track details…");
-    expect(screen.getByRole("button", { name: /Change Cover/i })).toBeDisabled();
+    expect(screen.getByTestId("open-pressing-studio-button")).toBeDisabled();
 
     resolveDetail(new Response(JSON.stringify(DETAIL), { status: 200 }));
 
@@ -723,7 +734,7 @@ describe("ReleaseDetailPage", () => {
       const heroBg = screen.getByTestId("release-hero-gradient");
       expect(heroBg.style.backgroundImage).toContain("#1e4b6b");
     });
-    expect(screen.getByRole("button", { name: /Change Cover/i })).toBeEnabled();
+    expect(screen.getByTestId("open-pressing-studio-button")).toBeEnabled();
     expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
   });
 

@@ -199,8 +199,10 @@ describe("SettingsPage navigation and sticky save bar", () => {
     expect(screen.getByRole("tabpanel", { name: "Wantlist & Alerts" })).toBeInTheDocument();
     expect(screen.getByText(/Wantlist Price Monitor/i)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: /track previews/i }));
-    expect(screen.getByRole("tabpanel", { name: "Track Previews" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /media & ai/i }));
+    expect(screen.getByRole("tabpanel", { name: "Media & AI" })).toBeInTheDocument();
+    expect(screen.getByTestId("media-ai-kpi-strip")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /track previews/i }));
     expect(await screen.findByText(/Track Previews \(Apple Music\)/i)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
@@ -449,7 +451,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
     await userEvent.type(resetInput, "Midnight Wax");
     expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
 
-    await userEvent.click(screen.getByRole("tab", { name: /track previews/i }));
+    await userEvent.click(screen.getByRole("tab", { name: /media & ai/i }));
     expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /save settings/i }));
 
@@ -497,6 +499,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
+        activeSubTab="media"
       />,
     );
     const panel = await screen.findByTestId("media-art-ai-panel");
@@ -587,6 +590,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
+        activeSubTab="media"
       />,
     );
 
@@ -599,7 +603,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
 
     await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
     await waitFor(() => expect(aiStatusSpy).toHaveBeenCalledWith("google/gemini-2.5-flash-lite"));
-    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("Media & AI");
 
     await userEvent.click(screen.getByRole("button", { name: /AI Scan Missing \(4\)/i }));
     await waitFor(() =>
@@ -725,6 +729,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
+        activeSubTab="media"
       />,
     );
 
@@ -739,6 +744,9 @@ describe("SettingsPage navigation and sticky save bar", () => {
     expect(
       screen.getByAltText("Nocturne Echoes cropped side 1"),
     ).toHaveAttribute("src", "/api/covers/1001/media-art/rel_1001_label_0_abcd1234.jpg?v=abc");
+
+    const customizeLink = within(panel).getByRole("link", { name: "Customize →" });
+    expect(customizeLink).toHaveAttribute("href", "#/release/1001?studio=discs");
 
     const rowDiscogsLink = within(panel).getByRole("link", { name: "Discogs" });
     expect(rowDiscogsLink).toHaveAttribute("href", "https://www.discogs.com/release/1001");
@@ -850,6 +858,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
+        activeSubTab="media"
       />,
     );
 

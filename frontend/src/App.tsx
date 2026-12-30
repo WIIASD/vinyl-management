@@ -11,6 +11,7 @@ import {
   readSavedPuckDocked,
   writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
+import type { MediaHubSection, PressingStudioTab } from "./components/PressingStudioDrawer";
 import { api, ApiError, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
@@ -92,18 +93,27 @@ const DEFAULT_FX_RATES: Record<string, number> = {
   GBP: 1.27,
 };
 
+function parseStudioTabParam(rawQuery: string | undefined): PressingStudioTab | null {
+  if (!rawQuery) return null;
+  const params = new URLSearchParams(rawQuery);
+  const val = params.get("studio")?.toLowerCase();
+  if (val === "sleeve" || val === "discs" || val === "audio") {
+    return val;
+  }
+  return null;
+}
+
 function parseHashRoute(): {
   tab: NavTab;
   purchasesSubTab: PurchasesSubTab;
   statsSubTab: StatsSubTab;
   settingsSubTab: SettingsSubTab | null;
   releaseId: number | null;
+  studioTab: PressingStudioTab | null;
 } {
-  const parts = window.location.hash
-    .replace(/^#\/?/, "")
-    .split("?")[0]
-    .toLowerCase()
-    .split("/");
+  const rawHash = window.location.hash.replace(/^#\/?/, "");
+  const [pathPart, queryPart] = rawHash.split("?");
+  const parts = pathPart.toLowerCase().split("/");
   const head = parts[0] || "";
   const sub = parts[1] || "";
 
@@ -116,6 +126,7 @@ function parseHashRoute(): {
         statsSubTab: "portfolio",
         settingsSubTab: null,
         releaseId: parsed,
+        studioTab: parseStudioTabParam(queryPart),
       };
     }
   }
@@ -126,6 +137,7 @@ function parseHashRoute(): {
       statsSubTab: "dna",
       settingsSubTab: null,
       releaseId: null,
+      studioTab: null,
     };
   }
   if (head === "stats" || head === "portfolio") {
@@ -136,6 +148,7 @@ function parseHashRoute(): {
         statsSubTab: "dna",
         settingsSubTab: null,
         releaseId: null,
+        studioTab: null,
       };
     }
     if (sub === "year" || sub === "year-in-review" || sub === "year-in-vinyl") {
@@ -145,6 +158,7 @@ function parseHashRoute(): {
         statsSubTab: "year",
         settingsSubTab: null,
         releaseId: null,
+        studioTab: null,
       };
     }
     return {
@@ -153,6 +167,7 @@ function parseHashRoute(): {
       statsSubTab: "portfolio",
       settingsSubTab: null,
       releaseId: null,
+      studioTab: null,
     };
   }
   if (head === "wantlist") {
@@ -162,6 +177,7 @@ function parseHashRoute(): {
       statsSubTab: "portfolio",
       settingsSubTab: null,
       releaseId: null,
+      studioTab: null,
     };
   }
   if (head === "settings") {
@@ -177,8 +193,8 @@ function parseHashRoute(): {
       sub === "notifications"
     ) {
       settingsSubTab = "alerts";
-    } else if (sub === "previews" || sub === "audio") {
-      settingsSubTab = "previews";
+    } else if (sub === "media" || sub === "previews" || sub === "audio") {
+      settingsSubTab = "media";
     } else if (sub === "integrations" || sub === "setup" || sub === "ai") {
       settingsSubTab = "integrations";
     }
@@ -188,6 +204,7 @@ function parseHashRoute(): {
       statsSubTab: "portfolio",
       settingsSubTab,
       releaseId: null,
+      studioTab: null,
     };
   }
   if (head === "preorders") {
@@ -197,6 +214,7 @@ function parseHashRoute(): {
       statsSubTab: "portfolio",
       settingsSubTab: null,
       releaseId: null,
+      studioTab: null,
     };
   }
   if (head === "inbox") {
@@ -206,6 +224,7 @@ function parseHashRoute(): {
       statsSubTab: "portfolio",
       settingsSubTab: null,
       releaseId: null,
+      studioTab: null,
     };
   }
   if (head === "purchases") {
@@ -216,6 +235,7 @@ function parseHashRoute(): {
         statsSubTab: "portfolio",
         settingsSubTab: null,
         releaseId: null,
+        studioTab: null,
       };
     }
     if (sub === "triage" || sub === "inbox" || sub === "dates") {
@@ -225,6 +245,7 @@ function parseHashRoute(): {
         statsSubTab: "portfolio",
         settingsSubTab: null,
         releaseId: null,
+        studioTab: null,
       };
     }
     return {
@@ -233,6 +254,7 @@ function parseHashRoute(): {
       statsSubTab: "portfolio",
       settingsSubTab: null,
       releaseId: null,
+      studioTab: null,
     };
   }
   return {
@@ -241,6 +263,7 @@ function parseHashRoute(): {
     statsSubTab: "portfolio",
     settingsSubTab: null,
     releaseId: null,
+    studioTab: null,
   };
 }
 
@@ -251,6 +274,10 @@ export function App() {
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab | null>(
     initialRoute.settingsSubTab,
   );
+  const [initialStudioTab, setInitialStudioTab] = useState<PressingStudioTab | null>(
+    initialRoute.studioTab,
+  );
+  const [initialMediaSection, setInitialMediaSection] = useState<MediaHubSection | null>(null);
   const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
     initialRoute.purchasesSubTab,
   );
@@ -556,6 +583,7 @@ export function App() {
         } else {
           setOverlayState("open");
         }
+        setInitialStudioTab(next.studioTab);
         setSelectedReleaseId(next.releaseId);
         return;
       }
@@ -1254,6 +1282,27 @@ export function App() {
     void handleTriggerSync("light");
   }, [handleTriggerSync]);
 
+  const handleConsumeStudioTab = useCallback(() => setInitialStudioTab(null), []);
+  const handleConsumeMediaSection = useCallback(() => setInitialMediaSection(null), []);
+  const handleOpenSettingsMedia = useCallback(
+    (section: MediaHubSection = "photos") => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      setDiscFocused(false);
+      setInitialStudioTab(null);
+      setInitialMediaSection(section);
+      setPageDirection("none");
+      setOverlayState("closed");
+      setSelectedReleaseId(null);
+      setActiveTab("settings");
+      setSettingsSubTab("media");
+      setHashSilently("#/settings/media");
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    },
+    [setHashSilently],
+  );
   const handleOpenSettings = useCallback(() => navigate("settings"), [navigate]);
   const handleSelectCollectionRelease = useCallback(
     (id: number) => openRelease(id, "collection"),
@@ -1422,6 +1471,9 @@ export function App() {
         onPlayingDiscFocusedChange={setPlayingDiscFocused}
         sandboxDetail={selectedSandboxDetail}
         onRemoveSandboxItem={handleRemoveSandboxItem}
+        initialStudioTab={initialStudioTab}
+        onStudioTabConsumed={handleConsumeStudioTab}
+        onOpenSettingsMedia={handleOpenSettingsMedia}
       />
     ) : null;
 
@@ -1602,11 +1654,15 @@ export function App() {
             <SettingsPage
               syncStatus={syncStatus}
               runs={syncRuns}
+              items={items}
+              onChanged={loadAll}
               onTriggerSync={handleTriggerSync}
               onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
               onSettingsSaved={handleSettingsSaved}
               activeSubTab={settingsSubTab}
               onSelectSubTab={navigateSettingsSubTab}
+              initialMediaSection={initialMediaSection}
+              onMediaSectionConsumed={handleConsumeMediaSection}
               sandboxEnabled={sandboxState.enabled}
               sandboxCount={sandboxReleases.length}
               onToggleSandbox={handleToggleSandbox}

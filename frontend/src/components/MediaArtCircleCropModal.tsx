@@ -282,7 +282,7 @@ export function MediaArtCircleCropModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting && !autofitting) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5"
+      className="fixed inset-0 z-[55] flex items-center justify-center bg-black/80 p-3 sm:p-5"
     >
       <div
         role="dialog"

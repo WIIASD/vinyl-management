@@ -16,7 +16,7 @@ export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
 export type PurchasesSubTab = "receipts" | "orders" | "triage";
 export type StatsSubTab = "portfolio" | "dna" | "year";
-export type SettingsSubTab = "general" | "sync" | "alerts" | "previews" | "integrations";
+export type SettingsSubTab = "general" | "sync" | "alerts" | "media" | "integrations";
 
 export type VinylPackagingType = "1lp" | "2lp" | "3lp" | "boxset";
 export type VinylSideArtMode = "label" | "full" | "blank";

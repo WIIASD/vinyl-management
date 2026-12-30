@@ -13,6 +13,7 @@ interface MediaArtSlotsManagerProps {
   refreshKey: string;
   llmConfigured?: boolean;
   aiModel?: string | null;
+  embedded?: boolean;
   onUpdated: (res: MediaArtSlotsResponse) => void;
   onToast?: (msg: string) => void;
   onError?: (msg: string | null) => void;
@@ -34,6 +35,7 @@ export function MediaArtSlotsManager({
   refreshKey,
   llmConfigured = false,
   aiModel = null,
+  embedded = false,
   onUpdated,
   onToast,
   onError,
@@ -186,10 +188,14 @@ export function MediaArtSlotsManager({
     slots.some((s) => s.category === "labels") &&
     slots.some((s) => s.category === "discs");
 
+  const slotBtnSize = embedded
+    ? "h-[30px] w-[30px] md:h-8 md:w-8 lg:h-9 lg:w-9"
+    : "h-7 w-7";
+
   return (
     <section
       data-testid="media-art-slots-manager"
-      className="border-t border-[rgba(246,241,232,0.12)] pt-6"
+      className={embedded ? "" : "border-t border-[rgba(246,241,232,0.12)] pt-6"}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -225,7 +231,7 @@ export function MediaArtSlotsManager({
               </button>
             </div>
           )}
-          {llmConfigured && (
+          {!embedded && llmConfigured && (
             <button
               type="button"
               data-testid="media-art-autofit-all"
@@ -241,20 +247,22 @@ export function MediaArtSlotsManager({
               {autoCropping ? "Auto-Cropping…" : "AI Auto-Crop All"}
             </button>
           )}
-          <button
-            type="button"
-            data-testid="media-art-rescan-cv"
-            disabled={busy}
-            onClick={() => void handleRescan()}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[#14100c]/90 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <RefreshCw className={`h-3 w-3 ${rescanning ? "animate-spin" : ""}`} />
-            {rescanning ? "Re-detecting…" : "Re-detect (CV)"}
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              data-testid="media-art-rescan-cv"
+              disabled={busy}
+              onClick={() => void handleRescan()}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[#14100c]/90 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <RefreshCw className={`h-3 w-3 ${rescanning ? "animate-spin" : ""}`} />
+              {rescanning ? "Re-detecting…" : "Re-detect (CV)"}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+      <div className={embedded ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2.5 sm:grid-cols-4"}>
         {slots.map((slot) => {
           const leftSibling = findSibling(slot, -1);
           const rightSibling = findSibling(slot, 1);
@@ -276,7 +284,9 @@ export function MediaArtSlotsManager({
                   handleSwapPair(swapSource, slot);
                 }
               }}
-              className={`flex flex-col items-center rounded-[2px] border p-2 transition ${
+              className={`flex flex-col items-center rounded-[2px] border transition ${
+                embedded ? "px-1 py-2.5 lg:px-1.5 lg:py-3" : "p-2"
+              } ${
                 isSwapSource
                   ? "border-[#d6a054] bg-[#1b150f] ring-1 ring-[#d6a054]"
                   : isSwapTarget
@@ -311,7 +321,9 @@ export function MediaArtSlotsManager({
               </div>
 
               <div
-                className="mt-2 flex w-full flex-wrap items-center justify-center gap-1"
+                className={`mt-2 flex w-full items-center justify-center ${
+                  embedded ? "flex-nowrap gap-[3px] lg:gap-1" : "flex-wrap gap-1"
+                }`}
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
@@ -320,9 +332,9 @@ export function MediaArtSlotsManager({
                   aria-label={`Move ${slot.label} left`}
                   disabled={busy || !leftSibling}
                   onClick={() => leftSibling && handleSwapPair(slot, leftSibling)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <ArrowLeft className="h-3 w-3" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -330,9 +342,9 @@ export function MediaArtSlotsManager({
                   aria-label={`Move ${slot.label} right`}
                   disabled={busy || !rightSibling}
                   onClick={() => rightSibling && handleSwapPair(slot, rightSibling)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <ArrowRight className="h-3 w-3" />
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -349,13 +361,13 @@ export function MediaArtSlotsManager({
                       setSwapSource(slot);
                     }
                   }}
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-30 ${
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-30 ${
                     isSwapSource
                       ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
                       : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] hover:border-[#d6a054]/60 hover:text-[#f6f1e8]"
                   }`}
                 >
-                  <ArrowLeftRight className="h-3 w-3" />
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -363,9 +375,9 @@ export function MediaArtSlotsManager({
                   aria-label={`Adjust circle for ${slot.label}`}
                   disabled={busy}
                   onClick={() => setEditingSlot(slot)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <Crop className="h-3 w-3" />
+                  <Crop className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -373,9 +385,9 @@ export function MediaArtSlotsManager({
                   aria-label={`Clear ${slot.label}`}
                   disabled={busy || !slot.url}
                   onClick={() => handleClear(slot)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>

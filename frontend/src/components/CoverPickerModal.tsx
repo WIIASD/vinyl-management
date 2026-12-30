@@ -8,6 +8,21 @@ import type { CoverCandidate, CoverCandidatesResponse, ReleaseSummary } from "..
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
+export interface CoverPickerBodyProps {
+  release: ReleaseSummary;
+  onUpdated: () => void;
+  onClose?: () => void;
+  onGatefoldChange?: (url: string | null) => void;
+  gatefoldImage?: string | null;
+  /** With this, the picker also selects the Discogs photo shown when the cover is flipped over. */
+  onBackCoverChange?: (url: string | null) => void;
+  backCoverImage?: string | null;
+  /** The back cover was found by its barcode rather than picked. */
+  backCoverAutomatic?: boolean;
+  /** Tighter spacing and 2-column grid for inline drawer rendering. */
+  embedded?: boolean;
+}
+
 interface CoverPickerModalProps {
   open: boolean;
   release: ReleaseSummary | null;
@@ -41,8 +56,7 @@ function issueLabel(issue: string, w: number | null, h: number | null): string {
   return issue;
 }
 
-export function CoverPickerModal({
-  open,
+export function CoverPickerBody({
   release,
   onUpdated,
   onClose,
@@ -51,7 +65,8 @@ export function CoverPickerModal({
   onBackCoverChange,
   backCoverImage = null,
   backCoverAutomatic = false,
-}: CoverPickerModalProps) {
+  embedded = false,
+}: CoverPickerBodyProps) {
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
   const [query, setQuery] = useState("");
   const [customUrl, setCustomUrl] = useState("");
@@ -59,13 +74,6 @@ export function CoverPickerModal({
   const [applying, setApplying] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useBodyScrollLock(open);
-  const activeOpen = open && Boolean(release);
-  const { mounted, exiting } = useAnimatedMount(activeOpen, 150);
-  const lastReleaseRef = useRef<ReleaseSummary | null>(release);
-  if (release) lastReleaseRef.current = release;
-  const displayRelease = release ?? lastReleaseRef.current;
 
   const loadCandidates = useCallback(async (releaseId: number, q?: string) => {
     setLoading(true);
@@ -82,39 +90,16 @@ export function CoverPickerModal({
   }, []);
 
   useEffect(() => {
-    if (!open || !release) return;
+    setData(null);
     setQuery("");
     setCustomUrl("");
+    setError(null);
     void loadCandidates(release.release_id);
-  }, [open, release, loadCandidates]);
-
-  useEffect(() => {
-    if (!mounted) {
-      setData(null);
-      setQuery("");
-      setCustomUrl("");
-      setError(null);
-      lastReleaseRef.current = null;
-    }
-  }, [mounted]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
-
-  if (!mounted || !displayRelease) return null;
+  }, [release.release_id, loadCandidates]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    void loadCandidates(displayRelease.release_id, query.trim());
+    void loadCandidates(release.release_id, query.trim());
   };
 
   const handleApplyCandidate = async (cand: {
@@ -124,12 +109,16 @@ export function CoverPickerModal({
     setApplying(cand.source_url);
     setError(null);
     try {
-      await api.applyCover(displayRelease.release_id, {
+      await api.applyCover(release.release_id, {
         source: cand.source,
         source_url: cand.source_url,
       });
       onUpdated();
-      onClose();
+      if (onClose) {
+        onClose();
+      } else {
+        void loadCandidates(release.release_id, query.trim() || undefined);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to apply cover");
     } finally {
@@ -167,12 +156,16 @@ export function CoverPickerModal({
         reader.onerror = () => reject(new Error("Could not read image file"));
         reader.readAsDataURL(file);
       });
-      await api.uploadCover(displayRelease.release_id, {
+      await api.uploadCover(release.release_id, {
         image_data_url: imageDataUrl,
         filename: file.name,
       });
       onUpdated();
-      onClose();
+      if (onClose) {
+        onClose();
+      } else {
+        void loadCandidates(release.release_id, query.trim() || undefined);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to upload cover image");
     } finally {
@@ -184,9 +177,13 @@ export function CoverPickerModal({
     setApplying("reset");
     setError(null);
     try {
-      await api.resetCover(displayRelease.release_id);
+      await api.resetCover(release.release_id);
       onUpdated();
-      onClose();
+      if (onClose) {
+        onClose();
+      } else {
+        void loadCandidates(release.release_id, query.trim() || undefined);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reset cover");
     } finally {
@@ -199,13 +196,13 @@ export function CoverPickerModal({
     setError(null);
     try {
       if (kind === "gatefold") {
-        const res = await api.setGatefold(displayRelease.release_id, url);
+        const res = await api.setGatefold(release.release_id, url);
         onGatefoldChange?.(res.gatefold_image);
       } else {
-        const res = await api.setBackCover(displayRelease.release_id, url);
+        const res = await api.setBackCover(release.release_id, url);
         onBackCoverChange?.(res.back_cover_image);
       }
-      onClose();
+      onClose?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save sleeve photo");
     } finally {
@@ -213,10 +210,363 @@ export function CoverPickerModal({
     }
   };
 
-  const audit = data?.audit ?? displayRelease.cover_audit ?? null;
-  const currentSource = data?.current_source ?? displayRelease.cover_source ?? "discogs";
-  const currentCoverUrl = data?.current_cover_url ?? displayRelease.cover_image;
+  const audit = data?.audit ?? release.cover_audit ?? null;
+  const currentSource = data?.current_source ?? release.cover_source ?? "discogs";
+  const currentCoverUrl = data?.current_cover_url ?? release.cover_image;
   const isOverridden = currentSource !== "discogs";
+
+  return (
+    <div className={embedded ? "space-y-5" : "flex-1 space-y-5 overflow-y-auto overscroll-contain p-5"}>
+      {error && (
+        <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2.5 text-xs text-[#f0b4ab]">
+          {error}
+        </div>
+      )}
+
+      {/* Current cover + audit summary */}
+      <div className="flex flex-col gap-4 border-b border-ink/[0.1] pb-5 sm:flex-row sm:items-center">
+        <CoverArt
+          src={currentCoverUrl}
+          title={release.title}
+          className="h-24 w-24 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
+        />
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.04em]">
+            <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 text-ink/90">
+              Active: {sourceLabel(currentSource)}
+            </span>
+            {audit?.issues.map((issue) => (
+              <span
+                key={issue}
+                className="rounded-[2px] border border-accent/40 bg-accent/10 px-2 py-0.5 text-accent"
+              >
+                {issueLabel(issue, audit.discogs_width, audit.discogs_height)}
+              </span>
+            ))}
+            {audit?.likely_vinyl_exclusive && (
+              <span
+                title={audit.vinyl_exclusive_reasons.join(" · ")}
+                className="rounded-[2px] border border-[#89b4c4]/40 bg-[#89b4c4]/10 px-2 py-0.5 text-[#89b4c4]"
+              >
+                Vinyl-exclusive clue
+              </span>
+            )}
+          </div>
+          {audit?.likely_vinyl_exclusive && (
+            <p className="text-[11px] text-muted">
+              Check artwork carefully before replacing:{" "}
+              {audit.vinyl_exclusive_reasons.join(", ")}.
+            </p>
+          )}
+          {isOverridden && (
+            <button
+              type="button"
+              disabled={applying !== null}
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+            >
+              <RotateCcw className="h-3 w-3" />
+              {applying === "reset" ? "Resetting..." : "Reset to Discogs"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Custom URL & Local Upload */}
+      <form
+        onSubmit={handleApplyCustomUrl}
+        className="space-y-2 border-b border-ink/[0.1] pb-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-1.5 text-xs font-medium text-ink">
+            <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
+            Paste Custom Image URL
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              aria-label="Upload cover image"
+              onChange={handleFileChange}
+            />
+            <button
+              type="button"
+              disabled={applying !== null}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent transition hover:bg-accent/20 disabled:opacity-40"
+            >
+              <Upload className="h-2.5 w-2.5" />
+              {applying === "custom_upload" ? "Uploading..." : "Upload Image"}
+            </button>
+            <a
+              href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+                `${query.trim() || `${release.title} ${release.artists[0] ?? ""}`.trim()} vinyl`,
+              )}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
+            >
+              Google Images <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          </div>
+        </div>
+        <p className="text-[11px] text-dim">
+          Auto-upgrades eBay, Shopify, Amazon &amp; Spotify thumbnails to HD.
+        </p>
+        <div className="flex gap-2">
+          <input
+            type="url"
+            value={customUrl}
+            onChange={(e) => setCustomUrl(e.target.value)}
+            placeholder="https://... (JPEG, PNG, or WebP, max 10 MB)"
+            className="min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={applying !== null || !customUrl.trim()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+          >
+            <Check className="h-3.5 w-3.5" />
+            {applying === customUrl.trim() ? "Downloading..." : "Apply URL"}
+          </button>
+        </div>
+      </form>
+
+      <DiscogsArtworkPicker
+        key={release.release_id}
+        releaseId={release.release_id}
+        disabled={applying !== null}
+        onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
+      />
+
+      {onBackCoverChange && (
+        <div
+          data-testid="back-cover-picker"
+          className="space-y-2 border-y border-ink/[0.1] py-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <RotateCw className="h-3.5 w-3.5 text-accent" />
+              Back Cover
+            </span>
+            {backCoverImage && (
+              <button
+                type="button"
+                disabled={applying !== null}
+                onClick={() => saveSleevePhoto("back", null)}
+                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+              >
+                <X className="h-3 w-3" />
+                {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-dim">
+            {backCoverImage && backCoverAutomatic
+              ? "Found automatically: this Discogs photo shows the barcode. Pick another to change it."
+              : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
+          </p>
+          <div className="flex items-start gap-3">
+            {backCoverImage && (
+              <img
+                src={backCoverImage}
+                alt="Current back cover"
+                referrerPolicy="no-referrer"
+                className="h-16 w-16 shrink-0 rounded-[1.5px] bg-canvas-deep object-contain ring-1 ring-ink/10"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <DiscogsArtworkPicker
+                key={`back-${release.release_id}`}
+                releaseId={release.release_id}
+                disabled={applying !== null}
+                selected={backCoverImage}
+                browseLabel="Choose the back cover from this pressing's Discogs photos"
+                onSelect={(url) => saveSleevePhoto("back", url)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {onGatefoldChange && (
+        <div className="space-y-2 border-b border-ink/[0.1] pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <BookOpen className="h-3.5 w-3.5 text-accent" />
+              Gatefold Interior
+            </span>
+            {gatefoldImage && (
+              <button
+                type="button"
+                disabled={applying !== null}
+                onClick={() => saveSleevePhoto("gatefold", null)}
+                className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+              >
+                <X className="h-3 w-3" />
+                {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-dim">
+            For a gatefold sleeve, choose one photo of the full inside spread. This adds
+            Open Gatefold to the dashboard and showcase.
+          </p>
+          {gatefoldImage && (
+            <img
+              src={gatefoldImage}
+              alt="Current gatefold interior"
+              referrerPolicy="no-referrer"
+              className="h-20 max-w-full object-contain"
+            />
+          )}
+          <DiscogsArtworkPicker
+            key={`gatefold-${release.release_id}`}
+            releaseId={release.release_id}
+            disabled={applying !== null}
+            selected={gatefoldImage}
+            browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
+            onSelect={(url) => saveSleevePhoto("gatefold", url)}
+          />
+        </div>
+      )}
+
+      {/* Search bar */}
+      <form onSubmit={handleSearch} className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search iTunes, Deezer & vinyl stores..."
+            className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={loading || !query.trim()}
+          className="shrink-0 rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
+        >
+          {loading ? "Searching..." : "Search"}
+        </button>
+      </form>
+
+      {/* Candidates grid */}
+      <div>
+        <div className="mb-2.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+          <span>Digital &amp; Master Candidates</span>
+          {data && <span>{data.candidates.length} found</span>}
+        </div>
+        {loading ? (
+          <div className="py-12 text-center text-xs text-muted">
+            Searching iTunes, Deezer, vinyl stores, and Discogs Master...
+          </div>
+        ) : !data || data.candidates.length === 0 ? (
+          <div className="rounded-[2px] border border-dashed border-ink/[0.18] py-10 text-center text-xs text-dim">
+            No candidates found. Try refining the search query above or upload an image / paste a direct image URL above.
+          </div>
+        ) : (
+          <div
+            className={
+              embedded
+                ? "grid grid-cols-2 gap-2.5"
+                : "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4"
+            }
+          >
+            {data.candidates.map((cand) => {
+              const busy = applying === cand.source_url;
+              const pct = Math.round(cand.score * 100);
+              return (
+                <button
+                  key={cand.source_url}
+                  type="button"
+                  disabled={applying !== null}
+                  onClick={() => handleApplyCandidate(cand)}
+                  className="group flex flex-col overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2 text-left transition hover:border-accent/60 disabled:opacity-60"
+                >
+                  <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
+                    <CoverArt
+                      src={cand.preview_url}
+                      title={cand.title}
+                      className="h-full w-full"
+                    />
+                    <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
+                      {sourceLabel(cand.source, cand.storefront)}
+                    </span>
+                    <span
+                      className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
+                        pct >= 72
+                          ? "bg-gain text-canvas"
+                          : "bg-[#241f1a]/95 text-ink"
+                      }`}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
+                    {cand.title}
+                  </div>
+                  <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
+                    {cand.artist || "—"}
+                  </div>
+                  <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-dim">
+                    <span>
+                      {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
+                    </span>
+                    <span className="font-semibold uppercase tracking-[0.04em] text-accent">
+                      {busy ? "Saving..." : "Use"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CoverPickerModal({
+  open,
+  release,
+  onUpdated,
+  onClose,
+  onGatefoldChange,
+  gatefoldImage = null,
+  onBackCoverChange,
+  backCoverImage = null,
+  backCoverAutomatic = false,
+}: CoverPickerModalProps) {
+  useBodyScrollLock(open);
+  const activeOpen = open && Boolean(release);
+  const { mounted, exiting } = useAnimatedMount(activeOpen, 150);
+  const lastReleaseRef = useRef<ReleaseSummary | null>(release);
+  if (release) lastReleaseRef.current = release;
+  const displayRelease = release ?? lastReleaseRef.current;
+
+  useEffect(() => {
+    if (!mounted) {
+      lastReleaseRef.current = null;
+    }
+  }, [mounted]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onClose]);
+
+  if (!mounted || !displayRelease) return null;
 
   const modalNode = (
     <div
@@ -258,311 +608,16 @@ export function CoverPickerModal({
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
-          {error && (
-            <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2.5 text-xs text-[#f0b4ab]">
-              {error}
-            </div>
-          )}
-
-          {/* Current cover + audit summary */}
-          <div className="flex flex-col gap-4 border-b border-ink/[0.1] pb-5 sm:flex-row sm:items-center">
-            <CoverArt
-              src={currentCoverUrl}
-              title={displayRelease.title}
-              className="h-24 w-24 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-            />
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.04em]">
-                <span className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 text-ink/90">
-                  Active: {sourceLabel(currentSource)}
-                </span>
-                {audit?.issues.map((issue) => (
-                  <span
-                    key={issue}
-                    className="rounded-[2px] border border-accent/40 bg-accent/10 px-2 py-0.5 text-accent"
-                  >
-                    {issueLabel(issue, audit.discogs_width, audit.discogs_height)}
-                  </span>
-                ))}
-                {audit?.likely_vinyl_exclusive && (
-                  <span
-                    title={audit.vinyl_exclusive_reasons.join(" · ")}
-                    className="rounded-[2px] border border-[#89b4c4]/40 bg-[#89b4c4]/10 px-2 py-0.5 text-[#89b4c4]"
-                  >
-                    Vinyl-exclusive clue
-                  </span>
-                )}
-              </div>
-              {audit?.likely_vinyl_exclusive && (
-                <p className="text-[11px] text-muted">
-                  Check artwork carefully before replacing:{" "}
-                  {audit.vinyl_exclusive_reasons.join(", ")}.
-                </p>
-              )}
-              {isOverridden && (
-                <button
-                  type="button"
-                  disabled={applying !== null}
-                  onClick={handleReset}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  {applying === "reset" ? "Resetting..." : "Reset to Discogs"}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Custom URL & Local Upload */}
-          <form
-            onSubmit={handleApplyCustomUrl}
-            className="space-y-2 border-b border-ink/[0.1] pb-5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-ink">
-                <Link2 className="h-3.5 w-3.5 text-[#89b4c4]" />
-                Paste Custom Image URL
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  aria-label="Upload cover image"
-                  onChange={handleFileChange}
-                />
-                <button
-                  type="button"
-                  disabled={applying !== null}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent transition hover:bg-accent/20 disabled:opacity-40"
-                >
-                  <Upload className="h-2.5 w-2.5" />
-                  {applying === "custom_upload" ? "Uploading..." : "Upload Image"}
-                </button>
-                <a
-                  href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
-                    `${query.trim() || `${displayRelease.title} ${displayRelease.artists[0] ?? ""}`.trim()} vinyl`,
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
-                >
-                  Google Images <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              </div>
-            </div>
-            <p className="text-[11px] text-dim">
-              Auto-upgrades eBay, Shopify, Amazon &amp; Spotify thumbnails to HD.
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="url"
-                value={customUrl}
-                onChange={(e) => setCustomUrl(e.target.value)}
-                placeholder="https://... (JPEG, PNG, or WebP, max 10 MB)"
-                className="flex-1 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={applying !== null || !customUrl.trim()}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
-              >
-                <Check className="h-3.5 w-3.5" />
-                {applying === customUrl.trim() ? "Downloading..." : "Apply URL"}
-              </button>
-            </div>
-          </form>
-
-          <DiscogsArtworkPicker
-            key={displayRelease.release_id}
-            releaseId={displayRelease.release_id}
-            disabled={applying !== null}
-            onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
-          />
-
-          {onBackCoverChange && (
-            <div
-              data-testid="back-cover-picker"
-              className="space-y-2 border-y border-ink/[0.1] py-5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-                  <RotateCw className="h-3.5 w-3.5 text-accent" />
-                  Back Cover
-                </span>
-                {backCoverImage && (
-                  <button
-                    type="button"
-                    disabled={applying !== null}
-                    onClick={() => saveSleevePhoto("back", null)}
-                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-                  >
-                    <X className="h-3 w-3" />
-                    {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
-                  </button>
-                )}
-              </div>
-              <p className="text-[11px] text-dim">
-                {backCoverImage && backCoverAutomatic
-                  ? "Found automatically: this Discogs photo shows the barcode. Pick another to change it."
-                  : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
-              </p>
-              <div className="flex items-start gap-3">
-                {backCoverImage && (
-                  <img
-                    src={backCoverImage}
-                    alt="Current back cover"
-                    referrerPolicy="no-referrer"
-                    className="h-16 w-16 shrink-0 rounded-[1.5px] bg-canvas-deep object-contain ring-1 ring-ink/10"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <DiscogsArtworkPicker
-                    key={`back-${displayRelease.release_id}`}
-                    releaseId={displayRelease.release_id}
-                    disabled={applying !== null}
-                    selected={backCoverImage}
-                    browseLabel="Choose the back cover from this pressing's Discogs photos"
-                    onSelect={(url) => saveSleevePhoto("back", url)}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {onGatefoldChange && (
-            <div className="space-y-2 border-b border-ink/[0.1] pb-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-                  <BookOpen className="h-3.5 w-3.5 text-accent" />
-                  Gatefold Interior
-                </span>
-                {gatefoldImage && (
-                  <button
-                    type="button"
-                    disabled={applying !== null}
-                    onClick={() => saveSleevePhoto("gatefold", null)}
-                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-                  >
-                    <X className="h-3 w-3" />
-                    {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
-                  </button>
-                )}
-              </div>
-              <p className="text-[11px] text-dim">
-                For a gatefold sleeve, choose one photo of the full inside spread. This adds
-                Open Gatefold to the dashboard and showcase.
-              </p>
-              {gatefoldImage && (
-                <img
-                  src={gatefoldImage}
-                  alt="Current gatefold interior"
-                  referrerPolicy="no-referrer"
-                  className="h-20 max-w-full object-contain"
-                />
-              )}
-              <DiscogsArtworkPicker
-                key={`gatefold-${displayRelease.release_id}`}
-                releaseId={displayRelease.release_id}
-                disabled={applying !== null}
-                selected={gatefoldImage}
-                browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
-                onSelect={(url) => saveSleevePhoto("gatefold", url)}
-              />
-            </div>
-          )}
-
-          {/* Search bar */}
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search iTunes, Deezer & vinyl stores..."
-                className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading || !query.trim()}
-              className="rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
-            >
-              {loading ? "Searching..." : "Search"}
-            </button>
-          </form>
-
-          {/* Candidates grid */}
-          <div>
-            <div className="mb-2.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-              <span>Digital &amp; Master Candidates</span>
-              {data && <span>{data.candidates.length} found</span>}
-            </div>
-            {loading ? (
-              <div className="py-12 text-center text-xs text-muted">
-                Searching iTunes, Deezer, vinyl stores, and Discogs Master...
-              </div>
-            ) : !data || data.candidates.length === 0 ? (
-              <div className="rounded-[2px] border border-dashed border-ink/[0.18] py-10 text-center text-xs text-dim">
-                No candidates found. Try refining the search query above or upload an image / paste a direct image URL above.
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                {data.candidates.map((cand) => {
-                  const busy = applying === cand.source_url;
-                  const pct = Math.round(cand.score * 100);
-                  return (
-                    <button
-                      key={cand.source_url}
-                      type="button"
-                      disabled={applying !== null}
-                      onClick={() => handleApplyCandidate(cand)}
-                      className="group flex flex-col overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2 text-left transition hover:border-accent/60 disabled:opacity-60"
-                    >
-                      <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
-                        <CoverArt
-                          src={cand.preview_url}
-                          title={cand.title}
-                          className="h-full w-full"
-                        />
-                        <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
-                          {sourceLabel(cand.source, cand.storefront)}
-                        </span>
-                        <span
-                          className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
-                            pct >= 72
-                              ? "bg-gain text-canvas"
-                              : "bg-[#241f1a]/95 text-ink"
-                          }`}
-                        >
-                          {pct}%
-                        </span>
-                      </div>
-                      <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
-                        {cand.title}
-                      </div>
-                      <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
-                        {cand.artist || "—"}
-                      </div>
-                      <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-dim">
-                        <span>
-                          {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
-                        </span>
-                        <span className="font-semibold uppercase tracking-[0.04em] text-accent">
-                          {busy ? "Saving..." : "Use"}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
+        <CoverPickerBody
+          release={displayRelease}
+          onUpdated={onUpdated}
+          onClose={onClose}
+          onGatefoldChange={onGatefoldChange}
+          gatefoldImage={gatefoldImage}
+          onBackCoverChange={onBackCoverChange}
+          backCoverImage={backCoverImage}
+          backCoverAutomatic={backCoverAutomatic}
+        />
       </div>
     </div>
   );

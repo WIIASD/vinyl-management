@@ -344,7 +344,7 @@ describe("accurate back navigation", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    expect(await screen.findByRole("tab", { name: /track previews/i })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /media & ai/i })).toBeInTheDocument();
     triggerHashRelease(SYNTHETIC_RELEASE.release_id);
 
     const backBtn = await screen.findByRole("button", { name: "Back to Settings" });
@@ -352,19 +352,19 @@ describe("accurate back navigation", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/settings"));
   });
 
-  it("restores the originating Settings sub-tab (#/settings/previews) on back", async () => {
+  it("aliases #/settings/previews to Media & AI and restores #/settings/media on back", async () => {
     mockAppApis();
     window.history.replaceState({}, "", "/#/settings/previews");
     const user = userEvent.setup();
     render(<App />);
 
-    const previewsTab = await screen.findByRole("tab", { name: /track previews/i });
-    expect(previewsTab).toHaveAttribute("aria-selected", "true");
+    const mediaTab = await screen.findByRole("tab", { name: /media & ai/i });
+    expect(mediaTab).toHaveAttribute("aria-selected", "true");
     triggerHashRelease(SYNTHETIC_RELEASE.release_id);
 
     const backBtn = await screen.findByRole("button", { name: "Back to Settings" });
     await user.click(backBtn);
-    await waitFor(() => expect(window.location.hash).toBe("#/settings/previews"));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/media"));
   });
 
   it("remembers Wantlist when opening #/release/:id via hash and restores #/wantlist", async () => {
