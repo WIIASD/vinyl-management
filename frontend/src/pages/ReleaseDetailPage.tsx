@@ -2846,7 +2846,10 @@ export function ReleaseDetailPage({
         </div>
 
         {error && (
-          <div className="mb-4 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-4 py-3 text-xs text-[#f6f1e8]">
+          <div
+            role="alert"
+            className="mb-4 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-4 py-3 text-xs text-[#f6f1e8]"
+          >
             {error}
           </div>
         )}
@@ -2943,7 +2946,7 @@ export function ReleaseDetailPage({
                       {activeDraftPressing && !studioOpen && (
                         <span
                           data-testid="stage-draft-pill"
-                          className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                          className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
                         >
                           Draft
                         </span>
@@ -2961,7 +2964,7 @@ export function ReleaseDetailPage({
                         <span
                           data-testid="stage-media-art-ai-badge"
                           title={`Discogs photos matched by ${activeDetail.media_art_ai_model}`}
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
                         >
                           AI ·{" "}
                           {formatShortModelLabel(
@@ -2973,7 +2976,7 @@ export function ReleaseDetailPage({
                           (heroItem.cover_source && heroItem.cover_source !== "discogs")) ? (
                         <span
                           data-testid="stage-status-pill"
-                          className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                          className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
                         >
                           Custom
                         </span>
@@ -4591,7 +4594,7 @@ export function ReleaseDetailPage({
                             setStudioTab("discs");
                             setStudioOpen(true);
                           }}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8]"
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8]"
                         >
                           Open Pressing Studio
                           <ArrowRight className="h-3 w-3" />
@@ -4862,6 +4865,7 @@ export function ReleaseDetailPage({
                 }
               : undefined
           }
+          error={error}
           onToast={showToast}
           onError={(msg) => setError(msg)}
         />

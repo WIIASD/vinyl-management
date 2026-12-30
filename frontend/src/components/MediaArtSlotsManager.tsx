@@ -195,7 +195,7 @@ export function MediaArtSlotsManager({
 
   const denseGrid = embedded && slots.length >= 6;
   const slotBtnSize = denseGrid
-    ? "h-6 w-6 sm:h-[22px] sm:w-[22px] xl:h-[25px] xl:w-[25px]"
+    ? "h-7 w-7"
     : embedded
       ? "h-[30px] w-[30px] md:h-8 md:w-8 lg:h-9 lg:w-9"
       : "h-7 w-7";
@@ -294,7 +294,7 @@ export function MediaArtSlotsManager({
       <div
         className={
           denseGrid
-            ? "grid grid-cols-2 gap-1.5 sm:grid-cols-3"
+            ? "grid grid-cols-2 gap-1.5 md:grid-cols-3 lg:grid-cols-2"
             : embedded
               ? "grid grid-cols-2 gap-2"
               : "grid grid-cols-2 gap-2.5 sm:grid-cols-4"

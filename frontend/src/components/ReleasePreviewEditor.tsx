@@ -816,7 +816,7 @@ export function ReleasePreviewEditor({
               }
               title={isUnavailable ? "Marked Not on Apple Music — click Restore first" : undefined}
               onClick={handleStartAIAssist}
-              className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-accent/55 bg-accent/12 font-mono text-accent transition hover:bg-accent/22 disabled:opacity-40 ${
+              className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 font-mono text-accent transition hover:bg-accent/25 disabled:opacity-40 ${
                 compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
               }`}
             >

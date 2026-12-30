@@ -45,6 +45,8 @@ interface UnifiedAttentionRow {
   aiChip: string | null;
   aiHidden: boolean;
   previewIncomplete: boolean;
+  previewMatched: number;
+  previewTotal: number;
   previewChip: string | null;
   defaultTab: PressingStudioTab;
 }
@@ -359,6 +361,8 @@ export function MediaAiQueuePanel({
         aiChip: ai ? `AI ${ai.matched_sides}/${ai.expected_sides} · ${ai.model_short_label}` : null,
         aiHidden: Boolean(ai?.hidden),
         previewIncomplete,
+        previewMatched: prev?.matched_tracks ?? 0,
+        previewTotal: prev?.track_count ?? 0,
         previewChip: prev ? `Previews: ${prev.matched_tracks}/${prev.track_count}` : null,
         defaultTab,
       });
@@ -748,7 +752,7 @@ export function MediaAiQueuePanel({
       {/* AI Photos sub-filter */}
       {section === "photos" && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             {(
               [
                 {
@@ -804,7 +808,9 @@ export function MediaAiQueuePanel({
         {section === "attention" &&
           (filteredAttentionRows.length === 0 ? (
             <p className="py-10 text-center text-xs text-[#a39686]">
-              All clear — no covers, AI photos, or track previews need attention.
+              {queryNorm
+                ? `No releases match "${searchQuery.trim()}".`
+                : "All clear — no covers, AI photos, or track previews need attention."}
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
@@ -845,11 +851,7 @@ export function MediaAiQueuePanel({
                           )}
                           {row.previewChip && (
                             <span
-                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${
-                                row.previewIncomplete
-                                  ? "border-[#d98276]/40 bg-[#d98276]/10 text-[#f0b4ab]"
-                                  : "border-[#85c299]/35 bg-[#85c299]/10 text-[#85c299]"
-                              }`}
+                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${previewBadgeClass(row.previewMatched, row.previewTotal)}`}
                             >
                               {row.previewChip}
                             </span>
@@ -862,7 +864,7 @@ export function MediaAiQueuePanel({
                       <button
                         type="button"
                         onClick={() => onOpenRecordStudio(row.releaseId, row.defaultTab, queueIds)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/12 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                       >
                         Open in Studio →
                       </button>
@@ -881,7 +883,9 @@ export function MediaAiQueuePanel({
             </div>
           ) : filteredAiItems.length === 0 ? (
             <p className="py-10 text-center text-xs text-[#a39686]">
-              No AI-scanned releases in this filter.
+              {queryNorm
+                ? `No releases match "${searchQuery.trim()}".`
+                : "No AI-scanned releases in this filter."}
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
@@ -1053,7 +1057,7 @@ export function MediaAiQueuePanel({
                         <button
                           type="button"
                           onClick={() => onOpenRecordStudio(item.release_id, "discs", queueIds)}
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/12 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                         >
                           Open in Studio →
                         </button>
@@ -1068,7 +1072,9 @@ export function MediaAiQueuePanel({
         {section === "covers" &&
           (filteredCoverItems.length === 0 ? (
             <p className="py-10 text-center text-xs text-[#a39686]">
-              No flagged covers detected across your collection.
+              {queryNorm
+                ? `No releases match "${searchQuery.trim()}".`
+                : "No flagged covers detected across your collection."}
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
@@ -1126,7 +1132,7 @@ export function MediaAiQueuePanel({
                       <button
                         type="button"
                         onClick={() => onOpenRecordStudio(item.release_id, "sleeve", queueIds)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/12 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                       >
                         Open in Studio →
                       </button>
@@ -1140,7 +1146,9 @@ export function MediaAiQueuePanel({
         {section === "previews" &&
           (filteredPreviewReleases.length === 0 ? (
             <p className="py-10 text-center text-xs text-[#a39686]">
-              All track previews are matched (or no scan results loaded yet).
+              {queryNorm
+                ? `No releases match "${searchQuery.trim()}".`
+                : "All track previews are matched (or no scan results loaded yet)."}
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
@@ -1197,7 +1205,7 @@ export function MediaAiQueuePanel({
                       <button
                         type="button"
                         onClick={() => onOpenRecordStudio(rel.release_id, "previews", queueIds)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/12 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                       >
                         Open in Studio →
                       </button>

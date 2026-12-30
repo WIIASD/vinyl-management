@@ -9,7 +9,8 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
 import type { PressingStudioTab, StudioQueueSection } from "../components/PressingStudioDrawer";
@@ -314,6 +315,12 @@ export function SettingsPage({
     void saveSettings();
   };
 
+  const [pendingStudioNav, setPendingStudioNav] = useState<{
+    releaseId: number;
+    tab: PressingStudioTab;
+    queueIds: number[];
+  } | null>(null);
+
   const handleDiscard = () => {
     if (!savedForm) return;
     setForm(savedForm);
@@ -457,6 +464,29 @@ export function SettingsPage({
   const visibleRuns = showAllRuns ? runs : runs.slice(0, DEFAULT_RUNS_PREVIEW);
   const hasMoreRuns = runs.length > DEFAULT_RUNS_PREVIEW;
 
+  const handleRequestOpenRecordStudio = useCallback(
+    (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => {
+      if (!onOpenRecordStudio) return;
+      if (dirtyGroups.length > 0) {
+        setPendingStudioNav({ releaseId, tab, queueIds });
+        return;
+      }
+      onOpenRecordStudio(releaseId, tab, queueIds);
+    },
+    [onOpenRecordStudio, dirtyGroups.length],
+  );
+
+  const tabMaskStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!tabOverflow.left && !tabOverflow.right) return undefined;
+    const left = tabOverflow.left ? "transparent 0px, black 28px" : "black 0px";
+    const right = tabOverflow.right ? "black calc(100% - 28px), transparent 100%" : "black 100%";
+    const gradient = `linear-gradient(to right, ${left}, ${right})`;
+    return {
+      maskImage: gradient,
+      WebkitMaskImage: gradient,
+    };
+  }, [tabOverflow.left, tabOverflow.right]);
+
   const tabButtonClass = (tab: SettingsSubTab) =>
     `relative z-10 flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[9.5px] uppercase tracking-[0.02em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] sm:tracking-[0.05em] ${
       currentSubTab === tab
@@ -471,22 +501,11 @@ export function SettingsPage({
       {/* Sub-tab bar */}
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-ink/[0.12]">
         <div className="relative min-w-0 max-w-full flex-1">
-          {tabOverflow.left && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-0 z-20 w-7 bg-gradient-to-r from-[#171411] to-transparent"
-            />
-          )}
-          {tabOverflow.right && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 z-20 w-7 bg-gradient-to-l from-[#171411] to-transparent"
-            />
-          )}
           <div
             ref={subTabPillRef}
             role="tablist"
             aria-label="Settings sections"
+            style={tabMaskStyle}
             className="relative flex min-w-0 max-w-full items-center gap-2.5 overflow-x-auto [scrollbar-width:none] sm:gap-6 [&::-webkit-scrollbar]:hidden"
           >
           {subTabPill.width > 0 && (
@@ -723,7 +742,7 @@ export function SettingsPage({
                       Developer Sandbox
                     </h2>
                     {sandboxEnabled && (
-                      <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054] tabular-nums">
+                      <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054] tabular-nums">
                         {sandboxCount} active
                       </span>
                     )}
@@ -1647,7 +1666,7 @@ export function SettingsPage({
                         >
                           {mediaArtStatus.available_models.map((opt) => (
                             <option key={opt.id} value={opt.id}>
-                              {opt.label} — {opt.hint}
+                              {opt.hint ? `${opt.label} — ${opt.hint}` : opt.label}
                             </option>
                           ))}
                         </select>
@@ -1669,7 +1688,7 @@ export function SettingsPage({
             items={items}
             discogsConfigured={Boolean(syncStatus?.discogs_configured)}
             defaultAiModel={savedForm?.media_art_ai_model ?? null}
-            onOpenRecordStudio={onOpenRecordStudio}
+            onOpenRecordStudio={onOpenRecordStudio ? handleRequestOpenRecordStudio : undefined}
             onChanged={onChanged}
           />
         </div>
@@ -1972,6 +1991,22 @@ export function SettingsPage({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={pendingStudioNav !== null}
+        title="Discard unsaved settings?"
+        description={`You have unsaved changes in ${dirtyGroups.join(", ")}. Opening Pressing Studio will discard them.`}
+        confirmLabel="Discard & Open Studio"
+        danger={false}
+        onConfirm={() => {
+          const target = pendingStudioNav;
+          setPendingStudioNav(null);
+          handleDiscard();
+          if (target && onOpenRecordStudio) {
+            onOpenRecordStudio(target.releaseId, target.tab, target.queueIds);
+          }
+        }}
+        onCancel={() => setPendingStudioNav(null)}
+      />
     </div>
   );
 }

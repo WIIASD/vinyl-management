@@ -406,7 +406,7 @@ export function PressingOverrideEditor({
             {embedded ? "Pressing & Disc Finish" : "Vinyl Pressing Appearance (Local Override)"}
           </h2>
           {savedOverride ? (
-            <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
+            <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
               {embedded ? "Custom" : "Custom local override"}
             </span>
           ) : (
@@ -454,7 +454,7 @@ export function PressingOverrideEditor({
                     onClick={() => pushDraft(opt.value, latestRef.current.discs)}
                     className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                       selected
-                        ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                        ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                         : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                     }`}
                   >
@@ -481,7 +481,7 @@ export function PressingOverrideEditor({
               type="button"
               disabled={busy || discs.length >= MAX_PRESSING_DISCS}
               onClick={handleAddDisc}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#d6a054] transition hover:bg-[#d6a054]/22 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#d6a054] transition hover:bg-[#d6a054]/25 disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
               Add Disc ({discs.length}/{MAX_PRESSING_DISCS})
@@ -539,7 +539,7 @@ export function PressingOverrideEditor({
                     }}
                     className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                       selected
-                        ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                        ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                         : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                     }`}
                   >
@@ -621,7 +621,7 @@ export function PressingOverrideEditor({
                   onClick={() => setDiscPage(p)}
                   className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                     selected
-                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                      ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                       : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                   }`}
                 >
@@ -653,7 +653,7 @@ export function PressingOverrideEditor({
             const slotBtnCls = (slot: ColorSlot) =>
               `flex items-center gap-1.5 rounded-[2px] border px-2 py-1 transition ${
                 activeSlot === slot
-                  ? "border-[#d6a054] bg-[#d6a054]/12 text-[#f2ece1]"
+                  ? "border-[#d6a054] bg-[#d6a054]/15 text-[#f2ece1]"
                   : "border-[rgba(242,236,225,0.14)] bg-[#1d1915] text-[#a39686] hover:border-[rgba(242,236,225,0.28)]"
               }`;
 
@@ -791,7 +791,7 @@ export function PressingOverrideEditor({
                         }}
                         className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                           disc.single_sided
-                            ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                            ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                             : "border-[rgba(242,236,225,0.16)] bg-[#1d1915] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                         }`}
                       >
@@ -884,11 +884,11 @@ export function PressingOverrideEditor({
                                               updateDisc(idx, { [sc.modeField]: "label" });
                                             }
                                           }}
-                                          className={`px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.05em] transition disabled:opacity-40 ${
+                                          className={`min-h-[28px] px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.05em] transition disabled:opacity-40 ${
                                             oi > 0 ? "border-l border-[rgba(242,236,225,0.1)]" : ""
                                           } ${
                                             sel
-                                              ? "bg-[#d6a054]/22 font-semibold text-[#f2ece1]"
+                                              ? "bg-[#d6a054]/25 font-semibold text-[#f2ece1]"
                                               : "text-[#a39686] hover:text-[#f2ece1]"
                                           }`}
                                         >
@@ -910,7 +910,7 @@ export function PressingOverrideEditor({
                                             : {}),
                                         })
                                       }
-                                      className="rounded-[2px] border border-[rgba(242,236,225,0.14)] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:opacity-40"
+                                      className="min-h-[28px] rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 py-1 font-mono text-[9px] uppercase text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:opacity-40"
                                     >
                                       Clear URL
                                     </button>
@@ -1044,7 +1044,7 @@ export function PressingOverrideEditor({
                                   setActiveSlots((prev) => ({ ...prev, [idx]: "base" }));
                                 }
                               }}
-                              className="ml-0.5 font-mono text-[9.5px] text-[#796d5e] hover:text-[#d98276]"
+                              className="-my-1 -mr-1 ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded-[2px] font-mono text-[11px] text-[#796d5e] transition hover:text-[#d98276]"
                             >
                               ×
                             </button>
@@ -1160,7 +1160,7 @@ export function PressingOverrideEditor({
                             aria-label={`Apply ${swatch.name} swatch to LP ${idx + 1} ${activeSlot}`}
                             disabled={busy}
                             onClick={() => handleSwatchClick(idx, swatch.hex)}
-                            className={`h-[18px] w-[18px] rounded-full border transition hover:scale-110 disabled:opacity-40 ${
+                            className={`h-6 w-6 rounded-full border transition hover:scale-110 disabled:opacity-40 ${
                               active
                                 ? "border-[#d6a054] ring-1 ring-[#d6a054]"
                                 : "border-[rgba(242,236,225,0.28)]"

@@ -1,8 +1,24 @@
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import mediaAiQueuePanelSource from "../components/MediaAiQueuePanel.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import mediaArtCircleCropModalSource from "../components/MediaArtCircleCropModal.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import pressingOverrideEditorSource from "../components/PressingOverrideEditor.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import pressingStudioDrawerSource from "../components/PressingStudioDrawer.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import releasePreviewEditorSource from "../components/ReleasePreviewEditor.tsx?raw";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { api } from "../lib/api";
+import { useDialogFocus } from "../lib/useDialogFocus";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import releaseDetailPageSource from "../pages/ReleaseDetailPage.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import settingsPageSource from "../pages/SettingsPage.tsx?raw";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import type {
@@ -962,5 +978,231 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(defaults).queryByText("Keyless Mode")).not.toBeInTheDocument();
     expect(within(defaults).getByText(/Set/i)).toHaveTextContent("LLM_API_KEY");
     expect(screen.getByTestId("media-bulk-scan-bar")).not.toHaveTextContent("LLM_API_KEY");
+  });
+
+  it("uses only valid Tailwind v3 opacity steps in Option A Studio and Media & AI files", () => {
+    const optionAFiles: Array<[string, string]> = [
+      ["components/PressingStudioDrawer.tsx", pressingStudioDrawerSource],
+      ["components/PressingOverrideEditor.tsx", pressingOverrideEditorSource],
+      ["components/MediaAiQueuePanel.tsx", mediaAiQueuePanelSource],
+      ["components/MediaArtCircleCropModal.tsx", mediaArtCircleCropModalSource],
+      ["components/ReleasePreviewEditor.tsx", releasePreviewEditorSource],
+      ["pages/SettingsPage.tsx", settingsPageSource],
+      ["pages/ReleaseDetailPage.tsx", releaseDetailPageSource],
+    ];
+    const deadOpacityRe =
+      /(?:bg|text|border|ring|from|to|via|divide|placeholder|outline|decoration|fill|stroke|shadow|accent|caret)-[^\s"'`]+\/(?:8|12|16|18|22|24|28|32|36|38|42|48|52|62|68|72|78|82|88|92)(?=[\s"'`]|$)/g;
+    const hits: string[] = [];
+    for (const [rel, content] of optionAFiles) {
+      const matches = (content.match(deadOpacityRe) ?? []).filter(
+        (m) => !(rel === "pages/ReleaseDetailPage.tsx" && m.includes("var(--detail-accent)")),
+      );
+      if (matches.length > 0) {
+        hits.push(`${rel}: ${matches.join(", ")}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("useDialogFocus skips display:none and visibility:hidden controls", async () => {
+    function FocusHarness() {
+      const ref = useRef<HTMLDivElement | null>(null);
+      useDialogFocus(true, ref);
+      return (
+        <div ref={ref} tabIndex={-1} data-testid="focus-dialog">
+          <button type="button" style={{ display: "none" }}>
+            Hidden Expand
+          </button>
+          <button type="button" style={{ visibility: "hidden" }}>
+            Invisible Button
+          </button>
+          <button type="button">Visible Close</button>
+        </div>
+      );
+    }
+
+    render(<FocusHarness />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Visible Close" })).toHaveFocus(),
+    );
+  });
+
+  it("guards Media & AI Queue → with unsaved banner, clears banner on Escape, and shows API errors inside drawer", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "upsertPressingOverride").mockRejectedValue(new Error("Server rejected save"));
+    const onOpenMediaAiQueue = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        onOpenMediaAiQueue={onOpenMediaAiQueue}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    // Dirty the pressing override draft
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Clicking Media & AI Queue → opens unsaved confirmation banner instead of leaving immediately
+    await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
+    expect(await within(drawer).findByTestId("studio-unsaved-banner")).toBeInTheDocument();
+    expect(onOpenMediaAiQueue).not.toHaveBeenCalled();
+
+    // Escape clears the banner only, leaving the drawer open with the draft intact
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(within(drawer).queryByTestId("studio-unsaved-banner")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pressing-studio-drawer")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Save failure surfaces inline role="alert" inside the drawer
+    await user.click(within(drawer).getByRole("button", { name: "Save Pressing Override" }));
+    const inlineAlert = await within(drawer).findByTestId("studio-inline-error");
+    expect(inlineAlert).toHaveAttribute("role", "alert");
+    expect(inlineAlert).toHaveTextContent("Server rejected save");
+
+    // Dismissing the alert clears it
+    await user.click(within(inlineAlert).getByRole("button", { name: "Dismiss error" }));
+    await waitFor(() =>
+      expect(within(drawer).queryByTestId("studio-inline-error")).not.toBeInTheDocument(),
+    );
+
+    // Discard & Continue from Media & AI Queue → clears draft and invokes callback
+    await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
+    const banner = await within(drawer).findByTestId("studio-unsaved-banner");
+    await user.click(within(banner).getByRole("button", { name: "Discard & Continue" }));
+    expect(onOpenMediaAiQueue).toHaveBeenCalledWith("photos");
+  });
+
+  it("confirms before discarding dirty Settings on Open in Studio → and omits dash when model hint is empty", async () => {
+    vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+      enabled: false,
+      bundle_synced: false,
+      record_count: 0,
+      cover_count: 0,
+      last_exported_at: null,
+      last_error: null,
+    });
+    vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      available_models: [
+        {
+          id: "google/gemini-3.5-flash-lite",
+          label: "Gemini 3.5 Flash-Lite",
+          short_label: "3.5 Flash-Lite",
+          tier: "recommended",
+          hint: "",
+        },
+        {
+          id: "openai/gpt-5-mini",
+          label: "GPT-5 Mini",
+          short_label: "GPT-5 Mini",
+          tier: "alt",
+          hint: "Alternative",
+        },
+      ],
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      total_releases: 1,
+      matched_releases: 0,
+      partial_releases: 1,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      total_tracks: 2,
+      matched_tracks: 1,
+      progress: {
+        running: false,
+        processed: 0,
+        total: 0,
+        matched_releases: 0,
+        partial_releases: 0,
+        unmatched_releases: 0,
+        current_title: null,
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      unmatched: [],
+      releases: [],
+    });
+    vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+      bot_configured: false,
+      chat_configured: false,
+      ready: false,
+      enabled: false,
+      chat_id_source: "none",
+      chat_id_masked: null,
+      thread_id_source: "none",
+      effective_thread_id: null,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+    const onOpenRecordStudio = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={onOpenRecordStudio}
+        activeSubTab="media"
+      />,
+    );
+
+    const modelSelect = await screen.findByLabelText("Default Vision AI model");
+    const firstOpt = modelSelect.querySelector("option");
+    expect(firstOpt?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    expect(firstOpt?.textContent).not.toContain("—");
+
+    // Make Settings dirty, then click Open in Studio →
+    await user.selectOptions(modelSelect, "openai/gpt-5-mini");
+    expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
+
+    const row = await screen.findByTestId("media-queue-row-901");
+    await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+    const confirmDialog = await screen.findByRole("dialog");
+    expect(confirmDialog).toHaveTextContent("Discard unsaved settings?");
+    expect(onOpenRecordStudio).not.toHaveBeenCalled();
+
+    // Cancel preserves dirty state
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
+
+    // Confirm discards and calls onOpenRecordStudio
+    await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+    const confirmAgain = await screen.findByRole("dialog");
+    await user.click(within(confirmAgain).getByRole("button", { name: "Discard & Open Studio" }));
+    expect(onOpenRecordStudio).toHaveBeenCalledWith(901, "sleeve", [901]);
   });
 });

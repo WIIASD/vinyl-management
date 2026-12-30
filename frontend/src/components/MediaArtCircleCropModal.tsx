@@ -594,7 +594,7 @@ export function MediaArtCircleCropModal({
                         onClick={() => setAutofitTarget(opt.value)}
                         className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:opacity-45 ${
                           autofitTarget === opt.value
-                            ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f6f1e8]"
+                            ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f6f1e8]"
                             : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.68)] hover:border-[#d6a054]/50 hover:text-[#f6f1e8]"
                         }`}
                       >
@@ -657,7 +657,7 @@ export function MediaArtCircleCropModal({
                           onClick={() => applyAutofitMode("raw", autofitResult)}
                           className={`inline-flex rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
                             autofitMode === "raw"
-                              ? "border-[#d6a054]/70 bg-[#d6a054]/18 text-[#e6c38d]"
+                              ? "border-[#d6a054]/70 bg-[#d6a054]/20 text-[#e6c38d]"
                               : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.72)] hover:border-[#d6a054]/60"
                           }`}
                         >
@@ -708,7 +708,7 @@ export function MediaArtCircleCropModal({
           {error && (
             <p
               role="alert"
-              className="mt-3 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/12 px-3 py-2 text-xs text-[#e5a49b]"
+              className="mt-3 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-3 py-2 text-xs text-[#e5a49b]"
             >
               {error}
             </p>

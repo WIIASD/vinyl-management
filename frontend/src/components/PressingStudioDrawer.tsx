@@ -73,9 +73,14 @@ export interface PressingStudioDrawerProps {
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
   onOpenMediaAiQueue?: (section?: StudioQueueSection) => void;
+  error?: string | null;
   onToast: (msg: string) => void;
   onError: (msg: string | null) => void;
 }
+
+type PendingStudioNav =
+  | { kind: "queue-step"; releaseId: number; tab: PressingStudioTab }
+  | { kind: "open-queue"; section: StudioQueueSection };
 
 function formatShortModelLabel(
   modelId: string,
@@ -130,6 +135,7 @@ export function PressingStudioDrawer({
   queueReleaseIds,
   onSelectQueueRelease,
   onOpenMediaAiQueue,
+  error = null,
   onToast,
   onError,
 }: PressingStudioDrawerProps) {
@@ -137,10 +143,7 @@ export function PressingStudioDrawer({
     normalizePressingStudioTab(initialTab),
   );
   const [sheetExpanded, setSheetExpanded] = useState(false);
-  const [pendingQueueNav, setPendingQueueNav] = useState<{
-    releaseId: number;
-    tab: PressingStudioTab;
-  } | null>(null);
+  const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
 
@@ -150,17 +153,17 @@ export function PressingStudioDrawer({
     if (open) {
       setActiveTab(normalizePressingStudioTab(initialTab));
       setSheetExpanded(false);
-      setPendingQueueNav(null);
+      setPendingNav(null);
     }
   }, [open, initialTab]);
 
   useEffect(() => {
-    setPendingQueueNav(null);
+    setPendingNav(null);
   }, [release.release_id]);
 
   useEffect(() => {
     if (!draftPressing) {
-      setPendingQueueNav(null);
+      setPendingNav(null);
     }
   }, [draftPressing]);
 
@@ -169,8 +172,18 @@ export function PressingStudioDrawer({
     document.body.dataset.studioOpen = "true";
     return () => {
       delete document.body.dataset.studioOpen;
+      delete document.body.dataset.studioSheet;
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    document.body.dataset.studioSheet = sheetExpanded
+      ? "expanded"
+      : pendingNav
+        ? "banner"
+        : "compact";
+  }, [open, sheetExpanded, pendingNav]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -182,11 +195,15 @@ export function PressingStudioDrawer({
       );
       if (hasHigherDialog) return;
       e.stopPropagation();
+      if (pendingNav) {
+        setPendingNav(null);
+        return;
+      }
       onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, pendingNav]);
 
   if (!open) return null;
 
@@ -222,30 +239,53 @@ export function PressingStudioDrawer({
         : "border-transparent text-[#a39686] hover:text-[#f2ece1]"
     }`;
 
+  const executePendingNav = (target: PendingStudioNav) => {
+    if (target.kind === "queue-step") {
+      onSelectQueueRelease?.(target.releaseId, target.tab);
+    } else {
+      onOpenMediaAiQueue?.(target.section);
+    }
+  };
+
   const requestQueueStep = (nextId: number) => {
     if (!onSelectQueueRelease) return;
     if (draftPressing) {
-      setPendingQueueNav({ releaseId: nextId, tab: activeTab });
+      setPendingNav({ kind: "queue-step", releaseId: nextId, tab: activeTab });
       return;
     }
     onSelectQueueRelease(nextId, activeTab);
   };
 
+  const requestOpenQueue = () => {
+    if (!onOpenMediaAiQueue) return;
+    const section: StudioQueueSection =
+      activeTab === "sleeve"
+        ? "covers"
+        : activeTab === "discs"
+          ? "photos"
+          : "previews";
+    if (draftPressing) {
+      setPendingNav({ kind: "open-queue", section });
+      return;
+    }
+    onOpenMediaAiQueue(section);
+  };
+
   const handleSaveAndContinue = async () => {
-    if (!pendingQueueNav || !onSelectQueueRelease || savingDraftForNav) return;
+    if (!pendingNav || savingDraftForNav) return;
     if (!onSaveDraftPressing) {
-      const target = pendingQueueNav;
-      setPendingQueueNav(null);
-      onSelectQueueRelease(target.releaseId, target.tab);
+      const target = pendingNav;
+      setPendingNav(null);
+      executePendingNav(target);
       return;
     }
     setSavingDraftForNav(true);
     try {
       const ok = await onSaveDraftPressing();
       if (ok) {
-        const target = pendingQueueNav;
-        setPendingQueueNav(null);
-        onSelectQueueRelease(target.releaseId, target.tab);
+        const target = pendingNav;
+        setPendingNav(null);
+        executePendingNav(target);
       }
     } finally {
       setSavingDraftForNav(false);
@@ -253,23 +293,35 @@ export function PressingStudioDrawer({
   };
 
   const handleDiscardAndContinue = () => {
-    if (!pendingQueueNav || !onSelectQueueRelease) return;
-    const target = pendingQueueNav;
-    setPendingQueueNav(null);
+    if (!pendingNav) return;
+    const target = pendingNav;
+    setPendingNav(null);
     onDraftPressingChange(null);
-    onSelectQueueRelease(target.releaseId, target.tab);
+    executePendingNav(target);
   };
+
+  const scrimBottomClass = sheetExpanded
+    ? "bottom-[86dvh]"
+    : pendingNav
+      ? "bottom-[70dvh]"
+      : "bottom-[57dvh] md:bottom-[52dvh]";
+
+  const drawerHeightClass = sheetExpanded
+    ? "h-[86dvh]"
+    : pendingNav
+      ? "h-[70dvh]"
+      : "h-[57dvh] md:h-[52dvh]";
+
+  const pairAiButtons = canAiScan && canAutoCropAll;
 
   const drawerNode = (
     <div className="fixed inset-0 z-[40] pointer-events-none">
-      {/* Light click-to-dismiss top scrim below lg (leaves live stage inspectable above) */}
+      {/* Dismiss scrim below <header> below lg (leaves header nav clickable and stage inspectable) */}
       <button
         type="button"
         aria-label="Close Pressing Studio"
         onClick={onClose}
-        className={`pointer-events-auto fixed inset-x-0 top-0 bg-[#0c0a08]/18 transition-[bottom] duration-200 lg:hidden ${
-          sheetExpanded ? "bottom-[86dvh]" : "bottom-[57dvh]"
-        }`}
+        className={`pointer-events-auto fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom] duration-200 lg:hidden ${scrimBottomClass}`}
       />
 
       <aside
@@ -280,9 +332,7 @@ export function PressingStudioDrawer({
         tabIndex={-1}
         data-testid="pressing-studio-drawer"
         data-sheet-expanded={sheetExpanded ? "true" : "false"}
-        className={`drawer-panel pointer-events-auto fixed inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[4px] border-t border-ink/[0.22] bg-[#1d1915] shadow-[0_-18px_46px_rgba(0,0,0,0.72)] transition-[height] duration-200 ease-out focus:outline-none lg:bottom-0 lg:left-auto lg:right-0 lg:top-[var(--app-header-h,72px)] lg:h-auto lg:w-[420px] lg:rounded-none lg:border-l lg:border-t-0 lg:border-ink/[0.15] lg:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:transition-none xl:w-[476px] ${
-          sheetExpanded ? "h-[86dvh]" : "h-[57dvh]"
-        }`}
+        className={`drawer-panel pointer-events-auto fixed inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[4px] border-t border-ink/[0.22] bg-[#1d1915] shadow-[0_-18px_46px_rgba(0,0,0,0.72)] transition-[height] duration-200 ease-out focus:outline-none lg:bottom-0 lg:left-auto lg:right-0 lg:top-[var(--app-header-h,72px)] lg:h-auto lg:w-[420px] lg:rounded-none lg:border-l lg:border-t-0 lg:border-ink/[0.15] lg:shadow-[-18px_0_48px_rgba(0,0,0,0.65)] lg:transition-none xl:w-[476px] ${drawerHeightClass}`}
       >
         {/* Drawer Header */}
         <div className="shrink-0 border-b border-ink/[0.12] bg-[#15120f] px-4 py-3">
@@ -296,7 +346,7 @@ export function PressingStudioDrawer({
                 {draftPressing && (
                   <span
                     data-testid="studio-draft-pill"
-                    className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/12 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
+                    className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-[#85c299]"
                   >
                     Draft
                   </span>
@@ -336,7 +386,7 @@ export function PressingStudioDrawer({
             </div>
           </div>
 
-          {pendingQueueNav && (
+          {pendingNav && (
             <div
               data-testid="studio-unsaved-banner"
               role="region"
@@ -362,14 +412,14 @@ export function PressingStudioDrawer({
                   type="button"
                   disabled={savingDraftForNav}
                   onClick={handleDiscardAndContinue}
-                  className="rounded-[2px] border border-[#d98276]/50 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#f0b4ab] transition hover:bg-[#d98276]/12 disabled:opacity-45"
+                  className="rounded-[2px] border border-[#d98276]/50 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#f0b4ab] transition hover:bg-[#d98276]/15 disabled:opacity-45"
                 >
                   Discard &amp; Continue
                 </button>
                 <button
                   type="button"
                   disabled={savingDraftForNav}
-                  onClick={() => setPendingQueueNav(null)}
+                  onClick={() => setPendingNav(null)}
                   className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[#a39686] transition hover:text-[#f2ece1] disabled:opacity-45"
                 >
                   Cancel
@@ -417,16 +467,9 @@ export function PressingStudioDrawer({
                 <button
                   type="button"
                   data-testid="studio-open-queue-btn"
-                  onClick={() =>
-                    onOpenMediaAiQueue(
-                      activeTab === "sleeve"
-                        ? "covers"
-                        : activeTab === "discs"
-                          ? "photos"
-                          : "previews",
-                    )
-                  }
-                  className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d]"
+                  disabled={savingDraftForNav}
+                  onClick={requestOpenQueue}
+                  className="-mx-1.5 -my-1 inline-flex min-h-[28px] items-center gap-1 whitespace-nowrap px-1.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] transition hover:text-[#e6c38d] disabled:opacity-45"
                 >
                   <LayoutList className="h-3 w-3" />
                   Media &amp; AI Queue →
@@ -473,6 +516,25 @@ export function PressingStudioDrawer({
             <span>Previews</span>
           </button>
         </div>
+
+        {/* Pinned Inline API Error */}
+        {error && (
+          <div
+            role="alert"
+            data-testid="studio-inline-error"
+            className="flex shrink-0 items-start justify-between gap-2 border-b border-[#d98276]/45 bg-[#2a1917] px-4 py-2.5 text-xs text-[#f6e3df]"
+          >
+            <span className="min-w-0 flex-1 leading-snug">{error}</span>
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => onError(null)}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-[#f0b4ab] transition hover:text-[#f6f1e8]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Scrollable Content */}
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))]">
@@ -558,7 +620,13 @@ export function PressingStudioDrawer({
                 )}
 
                 {(canAiScan || canAutoCropAll || canRescanCv) && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className={
+                      pairAiButtons
+                        ? "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
+                        : "flex flex-wrap items-center gap-2"
+                    }
+                  >
                     {canAiScan && (
                       <button
                         type="button"
@@ -597,7 +665,9 @@ export function PressingStudioDrawer({
                         data-testid="studio-rescan-cv-button"
                         disabled={anyMediaBusy}
                         onClick={onRescanMediaArt}
-                        className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-45"
+                        className={`${
+                          pairAiButtons ? "col-span-2 w-full sm:col-span-1 sm:w-auto" : "w-full sm:w-auto"
+                        } inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-45`}
                       >
                         <RefreshCw
                           className={`h-3 w-3 ${rescanningMediaArt ? "animate-spin" : ""}`}

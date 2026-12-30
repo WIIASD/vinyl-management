@@ -693,4 +693,41 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     expect(within(drawer).queryByTestId("studio-queue-stepper")).not.toBeInTheDocument();
   });
+
+  it("shows consistent amber partial preview badge on Needs Attention and matching empty-search copy on all 4 tabs", async () => {
+    mockAppApis();
+    window.history.replaceState({}, "", "/#/settings/media");
+    const user = userEvent.setup();
+    render(<App />);
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    const row1002 = await within(panel).findByTestId("media-queue-row-1002");
+    expect(within(row1002).getByText("Previews: 1/2")).toHaveClass("border-[#d6a054]/45");
+    expect(within(row1002).getByText("Previews: 1/2")).toHaveClass("bg-[#d6a054]/10");
+
+    const row1003 = within(panel).getByTestId("media-queue-row-1003");
+    expect(within(row1003).getByText("Previews: 0/2")).toHaveClass("border-[#d98276]/40");
+
+    const search = within(panel).getByLabelText("Filter queue");
+    await user.type(search, "zzz-no-match");
+
+    expect(
+      within(panel).getByText('No releases match "zzz-no-match".'),
+    ).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    expect(
+      within(panel).getByText('No releases match "zzz-no-match".'),
+    ).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: /^Covers/i }));
+    expect(
+      within(panel).getByText('No releases match "zzz-no-match".'),
+    ).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: /^Previews/i }));
+    expect(
+      within(panel).getByText('No releases match "zzz-no-match".'),
+    ).toBeInTheDocument();
+  });
 });
