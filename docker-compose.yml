@@ -57,3 +57,4 @@ services:
       - "${SHOWCASE_PORT:-7578}:80"
     volumes:
       - ${DATA_HOST_DIR:-./data}/showcase-site:/usr/share/nginx/html:ro
+      - ./deploy/showcase-nginx.conf:/etc/nginx/conf.d/default.conf:ro

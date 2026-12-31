@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.auth import (
@@ -48,6 +49,16 @@ from app.services.triage_queue import TriageQueueService
 from app.services.wantlist_monitor import WantlistMonitorService
 
 logger = logging.getLogger(__name__)
+
+
+class ImmutableStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers.setdefault(
+                "Cache-Control", "public, max-age=31536000, immutable"
+            )
+        return response
 
 
 def create_app(
@@ -254,6 +265,8 @@ def create_app(
 
         return await call_next(request)
 
+    app.add_middleware(GZipMiddleware, minimum_size=500)
+
     app.include_router(auth.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
@@ -271,7 +284,7 @@ def create_app(
     assets_dir = static_dir / "assets"
 
     if assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+        app.mount("/assets", ImmutableStaticFiles(directory=str(assets_dir)), name="assets")
 
     if index_file.is_file():
         resolved_static = static_dir.resolve()
