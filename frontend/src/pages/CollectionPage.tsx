@@ -26,9 +26,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { CoverAuditModal } from "../components/CoverAuditModal";
 import { MultiSelectFilter } from "../components/MultiSelectFilter";
+import { OverlayModal } from "../components/OverlayPrimitives";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { SeriesManagerModal } from "../components/SeriesManagerModal";
 import { ShelfSortControls } from "../components/ShelfSortControls";
@@ -951,15 +951,8 @@ export const CollectionPage = memo(function CollectionPage({
     />
   );
 
-  const filterDialogNode = (
-    <div
-      ref={filterPanelRef}
-      role="dialog"
-      aria-label="Filter collection"
-      aria-modal={isMobileViewport && filterOpen ? true : undefined}
-      onClick={(e) => e.stopPropagation()}
-      className={`filter-popover ${filterOpen ? "is-open" : ""}`}
-    >
+  const filterDialogContent = (
+    <>
       <div className="filter-popover-header">
         <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f2ece1]">
           Filters
@@ -1126,6 +1119,18 @@ export const CollectionPage = memo(function CollectionPage({
           </button>
         </div>
       </div>
+    </>
+  );
+
+  const filterDialogNode = (
+    <div
+      ref={filterPanelRef}
+      role="dialog"
+      aria-label="Filter collection"
+      onClick={(e) => e.stopPropagation()}
+      className={`filter-popover ${filterOpen ? "is-open" : ""}`}
+    >
+      {filterDialogContent}
     </div>
   );
 
@@ -1385,20 +1390,24 @@ export const CollectionPage = memo(function CollectionPage({
                 )}
               </button>
 
-              {isMobileViewport && typeof document !== "undefined"
-                ? createPortal(
-                    <>
-                      <div
-                        aria-hidden="true"
-                        data-testid="filter-popover-backdrop"
-                        onClick={() => closeFilters(false)}
-                        className={`filter-popover-backdrop ${filterOpen ? "is-open" : ""}`}
-                      />
-                      {filterDialogNode}
-                    </>,
-                    document.body,
-                  )
-                : filterDialogNode}
+              {isMobileViewport ? (
+                <OverlayModal
+                  open={filterOpen}
+                  onClose={() => closeFilters(false)}
+                  onEscape={() => closeFilters(true)}
+                  exitMs={160}
+                  zIndexClass="z-[55]"
+                  ariaLabel="Filter collection"
+                  backdropTestId="filter-popover-backdrop"
+                  backdropClassName="bg-[rgba(12,10,8,0.74)] p-4 overscroll-contain"
+                  panelRef={filterPanelRef}
+                  panelClassName="flex w-full max-w-[420px] max-h-[min(620px,calc(100dvh-32px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] flex-col overflow-hidden rounded-[3px] border border-[rgba(242,236,225,0.16)] bg-[#1d1915] shadow-[0_22px_44px_rgba(0,0,0,0.72),0_0_0_1px_rgba(0,0,0,0.45)]"
+                >
+                  {filterDialogContent}
+                </OverlayModal>
+              ) : (
+                filterDialogNode
+              )}
             </div>
           </div>
         </div>

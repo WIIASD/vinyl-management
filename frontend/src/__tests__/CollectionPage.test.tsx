@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "../pages/CollectionPage";
@@ -882,12 +882,9 @@ describe("CollectionPage", () => {
       );
 
       const trigger = screen.getByRole("button", { name: /^Filters$/i });
-      const dialog = screen.getByRole("dialog", { name: "Filter collection" });
-      const backdrop = screen.getByTestId("filter-popover-backdrop");
 
-      expect(dialog.parentElement).toBe(document.body);
-      expect(dialog).not.toHaveClass("is-open");
-      expect(backdrop).not.toHaveClass("is-open");
+      expect(screen.queryByRole("dialog", { name: "Filter collection" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("filter-popover-backdrop")).not.toBeInTheDocument();
       expect(trigger).toHaveAttribute("aria-expanded", "false");
       expect(trigger.querySelector("span")).toHaveClass("hidden", "sm:inline");
       expect(screen.getByRole("button", { name: "By Franchise" })).toBeInTheDocument();
@@ -895,23 +892,29 @@ describe("CollectionPage", () => {
 
       // Open via Filters button
       await user.click(trigger);
+      const dialog = screen.getByRole("dialog", { name: "Filter collection" });
+      const backdrop = screen.getByTestId("filter-popover-backdrop");
       expect(trigger).toHaveAttribute("aria-expanded", "true");
-      expect(dialog).toHaveClass("is-open");
+      expect(backdrop.parentElement).toBe(document.body);
       expect(dialog).toHaveAttribute("aria-modal", "true");
-      expect(backdrop).toHaveClass("is-open");
+      expect(dialog).toHaveClass("modal-panel-enter");
+      expect(backdrop).toHaveClass("modal-backdrop-enter");
 
       // Interacting with a filter inside the portaled dialog keeps it open
       await user.click(screen.getByRole("button", { name: "Filter by format" }));
       await user.click(screen.getByRole("checkbox", { name: "2×LP" }));
-      expect(dialog).toHaveClass("is-open");
+      expect(screen.getByRole("dialog", { name: "Filter collection" })).toBeInTheDocument();
       expect(screen.getByText("1 / 2 shown")).toBeInTheDocument();
       expect(trigger).toHaveAttribute("aria-label", "Filters (1 active)");
 
-      // Dismiss via backdrop click
+      // Dismiss via backdrop click (starts animated exit, then unmounts)
       await user.click(backdrop);
       expect(trigger).toHaveAttribute("aria-expanded", "false");
-      expect(dialog).not.toHaveClass("is-open");
-      expect(backdrop).not.toHaveClass("is-open");
+      expect(backdrop).toHaveClass("modal-backdrop-exit");
+      expect(backdrop).toHaveAttribute("aria-hidden", "true");
+      await waitFor(() =>
+        expect(screen.queryByTestId("filter-popover-backdrop")).not.toBeInTheDocument(),
+      );
 
       // Reopen and dismiss via Close button (restores focus to Filters button)
       await user.click(trigger);

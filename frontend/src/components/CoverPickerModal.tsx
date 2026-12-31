@@ -1,14 +1,11 @@
 import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import { OverlayHostProvider } from "../lib/overlayHost";
-import { useAnimatedMount } from "../lib/useAnimatedMount";
-import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, CoverCandidatesResponse, InnerSleeve, ReleaseSummary } from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
+import { OverlayModal } from "./OverlayPrimitives";
 
 interface GatefoldProps {
   onGatefoldChange?: (url: string | null, rightUrl: string | null, automatic?: boolean) => void;
@@ -912,96 +909,70 @@ export function CoverPickerModal({
   backCoverAutomatic = false,
 }: CoverPickerModalProps) {
   const activeOpen = open && Boolean(release);
-  const { mounted, exiting, active } = useAnimatedMount(activeOpen, 150);
-  useBodyScrollLock(active);
   const lastReleaseRef = useRef<ReleaseSummary | null>(release);
   if (release) lastReleaseRef.current = release;
   const displayRelease = release ?? lastReleaseRef.current;
 
-  useEffect(() => {
-    if (!mounted) {
-      lastReleaseRef.current = null;
-    }
-  }, [mounted]);
+  const handleExited = useCallback(() => {
+    lastReleaseRef.current = null;
+  }, []);
 
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (
-          document.querySelector('[data-floating-panel-blocking="true"]') ||
-          document.querySelector("dialog[open]")
-        ) {
-          return;
-        }
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, onClose]);
-
-  if (!mounted || !displayRelease) return null;
-
-  const modalNode = (
-    <OverlayHostProvider active={active}>
-    <div
-      data-testid="cover-picker-backdrop"
-      aria-hidden={exiting || undefined}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !exiting) onClose();
-      }}
-      className={`fixed inset-0 z-[58] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
-        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
-      }`}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Upgrade Cover Art"
-        className={`drawer-panel flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
-          exiting ? "modal-panel-exit" : "modal-panel-enter"
-        }`}
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-ink/[0.12] px-5 py-4">
-          <div className="min-w-0">
-            <h3 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
-              <Sparkles className="h-4 w-4 text-accent" />
-              Upgrade Cover Art
-            </h3>
-            <p className="mt-0.5 truncate text-xs text-muted">
-              {displayRelease.title} — {displayRelease.artists.join(", ") || "Unknown Artist"}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close cover picker"
-            className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <CoverPickerBody
-          release={displayRelease}
-          onUpdated={onUpdated}
-          onClose={onClose}
-          onGatefoldChange={onGatefoldChange}
-          gatefoldImage={gatefoldImage}
-          gatefoldRightImage={gatefoldRightImage}
-          gatefoldAutomatic={gatefoldAutomatic}
-          gatefoldAiModel={gatefoldAiModel}
-          onBackCoverChange={onBackCoverChange}
-          backCoverImage={backCoverImage}
-          backCoverAutomatic={backCoverAutomatic}
-        />
-      </div>
-    </div>
-    </OverlayHostProvider>
+  const canCloseOnEscape = useCallback(
+    () =>
+      !document.querySelector('[data-floating-panel-blocking="true"]') &&
+      !document.querySelector("dialog[open]"),
+    [],
   );
 
-  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
+  if (!displayRelease) return null;
+
+  return (
+    <OverlayModal
+      open={activeOpen}
+      onClose={onClose}
+      exitMs={150}
+      zIndexClass="z-[58]"
+      lockBodyScroll
+      canCloseOnEscape={canCloseOnEscape}
+      ariaLabel="Upgrade Cover Art"
+      backdropTestId="cover-picker-backdrop"
+      panelClassName="drawer-panel flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)]"
+      onExited={handleExited}
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 border-b border-ink/[0.12] px-5 py-4">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
+            <Sparkles className="h-4 w-4 text-accent" />
+            Upgrade Cover Art
+          </h3>
+          <p className="mt-0.5 truncate text-xs text-muted">
+            {displayRelease.title} — {displayRelease.artists.join(", ") || "Unknown Artist"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close cover picker"
+          className="rounded-[2px] p-1 text-muted transition hover:bg-surface-elevated hover:text-ink"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <CoverPickerBody
+        release={displayRelease}
+        onUpdated={onUpdated}
+        onClose={onClose}
+        onGatefoldChange={onGatefoldChange}
+        gatefoldImage={gatefoldImage}
+        gatefoldRightImage={gatefoldRightImage}
+        gatefoldAutomatic={gatefoldAutomatic}
+        gatefoldAiModel={gatefoldAiModel}
+        onBackCoverChange={onBackCoverChange}
+        backCoverImage={backCoverImage}
+        backCoverAutomatic={backCoverAutomatic}
+      />
+    </OverlayModal>
+  );
 }

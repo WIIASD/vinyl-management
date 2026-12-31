@@ -8,12 +8,10 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { OverlayHostProvider } from "../lib/overlayHost";
-import { useAnimatedMount } from "../lib/useAnimatedMount";
-import { useDialogFocus } from "../lib/useDialogFocus";
+import { useEffect, useMemo, useState } from "react";
+import { useHostedOpen } from "../lib/overlayHost";
 import type { MediaArtAIReviewItem } from "../types";
+import { OverlayModal } from "./OverlayPrimitives";
 
 interface MediaArtReviewLightboxProps {
   item: MediaArtAIReviewItem;
@@ -67,10 +65,7 @@ export function MediaArtReviewLightbox({
 
   const [activeIndex, setActiveIndex] = useState(() => clampIndex(initialIndex, slides.length));
   const [cropShape, setCropShape] = useState<"circle" | "square">("circle");
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const { mounted, exiting, active } = useAnimatedMount(true, 160);
-
-  useDialogFocus(active, dialogRef);
+  const active = useHostedOpen(true);
 
   useEffect(() => {
     setActiveIndex(clampIndex(initialIndex, slides.length));
@@ -84,31 +79,19 @@ export function MediaArtReviewLightbox({
   }, [slides.length]);
 
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || slides.length <= 1) return undefined;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      } else if (e.key === "ArrowLeft" && slides.length > 1) {
+      if (e.key === "ArrowLeft") {
         e.preventDefault();
         setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length);
-      } else if (e.key === "ArrowRight" && slides.length > 1) {
+      } else if (e.key === "ArrowRight") {
         e.preventDefault();
         setActiveIndex((prev) => (prev + 1) % slides.length);
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, onClose, slides.length]);
-
-  useEffect(() => {
-    if (!active) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [active]);
+  }, [active, slides.length]);
 
   const safeIndex = clampIndex(activeIndex, slides.length);
   const activeSlide = slides[safeIndex] ?? null;
@@ -129,32 +112,19 @@ export function MediaArtReviewLightbox({
     setActiveIndex((prev) => (prev + 1) % slides.length);
   };
 
-  if (!mounted) return null;
-
-  const modalNode = (
-    <OverlayHostProvider active={active}>
-    <div
-      data-testid="ai-review-lightbox-backdrop"
-      aria-hidden={exiting || undefined}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !exiting) onClose();
-      }}
-      className={`fixed inset-0 z-[56] flex items-center justify-center bg-[#0b0907]/90 p-3 sm:p-5 ${
-        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
-      }`}
+  return (
+    <OverlayModal
+      open
+      onClose={onClose}
+      exitMs={160}
+      zIndexClass="z-[56]"
+      lockBodyScroll
+      ariaLabel={`Preview ${item.title}`}
+      backdropTestId="ai-review-lightbox-backdrop"
+      panelTestId="ai-review-lightbox"
+      backdropClassName="bg-[#0b0907]/90 p-3 sm:p-5"
+      panelClassName="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.16] bg-[#14100c] shadow-[0_24px_60px_rgba(0,0,0,0.75)] sm:max-h-[calc(100dvh-2.5rem)]"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Preview ${item.title}`}
-        tabIndex={-1}
-        data-testid="ai-review-lightbox"
-        onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.16] bg-[#14100c] shadow-[0_24px_60px_rgba(0,0,0,0.75)] focus:outline-none sm:max-h-[calc(100dvh-2.5rem)] ${
-          exiting ? "modal-panel-exit" : "modal-panel-enter"
-        }`}
-      >
         {/* Header */}
         <div className="border-b border-ink/[0.1] px-3.5 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-start justify-between gap-3">
@@ -380,10 +350,6 @@ export function MediaArtReviewLightbox({
             </div>
           </div>
         </div>
-      </div>
-    </div>
-    </OverlayHostProvider>
+    </OverlayModal>
   );
-
-  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

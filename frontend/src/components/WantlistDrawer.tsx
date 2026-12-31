@@ -1,11 +1,9 @@
 import { Bell, Check, ExternalLink, RefreshCw, Save, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { formatRelativeTime, formatUsd } from "../lib/format";
-import { OverlayHostProvider } from "../lib/overlayHost";
-import { useAnimatedMount } from "../lib/useAnimatedMount";
-import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavior";
+import { useHostedOpen } from "../lib/overlayHost";
+import { useScrollPointerGuard } from "../lib/useDrawerBehavior";
 import {
   formatTrackedLowTooltip,
   formatTrackingContext,
@@ -16,6 +14,7 @@ import type { WantlistPriority } from "../types";
 import { CoverArt } from "./CoverArt";
 import { DiscogsLinksMenu } from "./DiscogsLinksMenu";
 import { DrawerPriceChart } from "./DrawerPriceChart";
+import { OverlayDrawer } from "./OverlayPrimitives";
 
 interface WantlistDrawerProps {
   releaseId: number | null;
@@ -48,12 +47,17 @@ export function WantlistDrawer({
   const [checking, setChecking] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { mounted, exiting, active } = useAnimatedMount(releaseId !== null, 210);
-  useBodyScrollLock(active);
+  const open = releaseId !== null;
+  const active = useHostedOpen(open);
   useScrollPointerGuard(scrollRef, active);
   const lastReleaseIdRef = useRef<number | null>(releaseId);
   if (releaseId !== null) lastReleaseIdRef.current = releaseId;
   const displayReleaseId = releaseId ?? lastReleaseIdRef.current;
+
+  const handleExited = useCallback(() => {
+    setDetail(null);
+    lastReleaseIdRef.current = null;
+  }, []);
 
   const chartData = useMemo(
     () =>
@@ -106,23 +110,7 @@ export function WantlistDrawer({
     };
   }, [releaseId]);
 
-  useEffect(() => {
-    if (!mounted) {
-      setDetail(null);
-      lastReleaseIdRef.current = null;
-    }
-  }, [mounted]);
-
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, onClose]);
-
-  if (!mounted || displayReleaseId === null) return null;
+  if (displayReleaseId === null) return null;
 
   const handleSaveWatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,23 +153,17 @@ export function WantlistDrawer({
 
   const historyUrl = `https://www.discogs.com/sell/history/${displayReleaseId}`;
 
-  const drawerNode = (
-    <OverlayHostProvider active={active}>
-    <div
-      aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-40 flex justify-end ${exiting ? "pointer-events-none" : ""}`}
+  return (
+    <OverlayDrawer
+      open={open}
+      onClose={onClose}
+      exitMs={210}
+      zIndexClass="z-40"
+      lockBodyScroll
+      ariaLabel={detail ? `Watch settings for ${detail.title}` : `Wantlist item #${displayReleaseId}`}
+      panelClassName="drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-ink/[0.14] bg-surface shadow-[-12px_0_40px_rgba(0,0,0,0.62)]"
+      onExited={handleExited}
     >
-      <div
-        className={`fixed inset-0 bg-[#0c0a08]/75 ${
-          exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
-        }`}
-        onClick={exiting ? undefined : onClose}
-      />
-      <aside
-        className={`drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-ink/[0.14] bg-surface shadow-[-12px_0_40px_rgba(0,0,0,0.62)] ${
-          exiting ? "drawer-panel-exit" : "drawer-panel-enter"
-        }`}
-      >
         <div className="flex items-center justify-between border-b border-ink/[0.12] bg-canvas-deep/55 px-5 py-3.5">
           <div className="flex items-center gap-2.5 text-xs text-muted">
             <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-muted">
@@ -476,10 +458,6 @@ export function WantlistDrawer({
             </>
           )}
         </div>
-      </aside>
-    </div>
-    </OverlayHostProvider>
+    </OverlayDrawer>
   );
-
-  return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;
 }

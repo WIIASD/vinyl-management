@@ -1,15 +1,12 @@
 import { Check, ImagePlus, RotateCcw, Search, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import { OverlayHostProvider } from "../lib/overlayHost";
-import { useAnimatedMount } from "../lib/useAnimatedMount";
-import { useDialogFocus } from "../lib/useDialogFocus";
-import { useBodyScrollLock } from "../lib/useDrawerBehavior";
+import { useHostedOpen } from "../lib/overlayHost";
 import type { CoverCandidate, ReleaseSummary } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
 import { CoverPickerModal } from "./CoverPickerModal";
+import { OverlayModal } from "./OverlayPrimitives";
 
 interface CoverAuditModalProps {
   open: boolean;
@@ -43,11 +40,7 @@ export function CoverAuditModal({
   const [pickerItem, setPickerItem] = useState<ReleaseSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stopRef = useRef(false);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-
-  const { mounted, exiting, active } = useAnimatedMount(open, 150);
-  useBodyScrollLock(active);
-  useDialogFocus(active && !pickerItem && !confirmAcceptAllOpen, dialogRef);
+  const active = useHostedOpen(open);
 
   useEffect(() => {
     if (!active) {
@@ -55,17 +48,8 @@ export function CoverAuditModal({
       setScanning(false);
       setPickerItem(null);
       setConfirmAcceptAllOpen(false);
-      return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pickerItem && !confirmAcceptAllOpen) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, pickerItem, confirmAcceptAllOpen, onClose]);
+  }, [active]);
 
   const summary = useMemo(() => {
     let flagged = 0;
@@ -98,8 +82,6 @@ export function CoverAuditModal({
         ),
     [visibleItems, bestMatches],
   );
-
-  if (!mounted) return null;
 
   const handleScanVisible = async () => {
     const queue = visibleItems.filter((i) => !(i.release_id in bestMatches));
@@ -187,26 +169,46 @@ export function CoverAuditModal({
   const remainingSafeCount = Math.max(0, safeMatches.length - 4);
   const acceptAllDescription = `Apply high-confidence replacement covers to ${safeMatches.length} release${safeMatches.length === 1 ? "" : "s"}: ${sampleSafeTitles}${remainingSafeCount > 0 ? ` + ${remainingSafeCount} more` : ""}.`;
 
-  const modalNode = (
-    <div
-      aria-hidden={exiting || undefined}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !exiting && !pickerItem) onClose();
-      }}
-      className={`fixed inset-0 z-[55] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
-        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
-      }`}
+  const nestedOverlays = (
+    <>
+      <CoverPickerModal
+        open={pickerItem !== null}
+        release={pickerItem}
+        onUpdated={onRefresh}
+        onClose={() => setPickerItem(null)}
+      />
+      <ConfirmDialog
+        open={confirmAcceptAllOpen}
+        title={`Apply ${safeMatches.length} Safe Cover${safeMatches.length === 1 ? "" : "s"}?`}
+        description={acceptAllDescription}
+        confirmLabel={`Apply ${safeMatches.length}`}
+        danger
+        busy={batchBusy}
+        onConfirm={async () => {
+          await handleAcceptAllSafe();
+          setConfirmAcceptAllOpen(false);
+        }}
+        onCancel={() => {
+          if (!batchBusy) setConfirmAcceptAllOpen(false);
+        }}
+      />
+    </>
+  );
+
+  return (
+    <OverlayModal
+      open={open}
+      onClose={onClose}
+      exitMs={150}
+      zIndexClass="z-[55]"
+      lockBodyScroll
+      focusEnabled={!pickerItem && !confirmAcceptAllOpen}
+      canCloseOnEscape={!pickerItem && !confirmAcceptAllOpen}
+      canCloseOnBackdrop={!pickerItem && !confirmAcceptAllOpen}
+      ariaLabel="Bulk Cover Audit"
+      panelClassName="drawer-panel flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)]"
+      siblings={nestedOverlays}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Bulk Cover Audit"
-        tabIndex={-1}
-        className={`drawer-panel flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] focus:outline-none ${
-          exiting ? "modal-panel-exit" : "modal-panel-enter"
-        }`}
-      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/[0.12] px-5 py-4">
           <div>
@@ -436,34 +438,6 @@ export function CoverAuditModal({
             })
           )}
         </div>
-      </div>
-    </div>
-  );
-
-  return (
-    <OverlayHostProvider active={active}>
-      {typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode}
-      <CoverPickerModal
-        open={pickerItem !== null}
-        release={pickerItem}
-        onUpdated={onRefresh}
-        onClose={() => setPickerItem(null)}
-      />
-      <ConfirmDialog
-        open={confirmAcceptAllOpen}
-        title={`Apply ${safeMatches.length} Safe Cover${safeMatches.length === 1 ? "" : "s"}?`}
-        description={acceptAllDescription}
-        confirmLabel={`Apply ${safeMatches.length}`}
-        danger
-        busy={batchBusy}
-        onConfirm={async () => {
-          await handleAcceptAllSafe();
-          setConfirmAcceptAllOpen(false);
-        }}
-        onCancel={() => {
-          if (!batchBusy) setConfirmAcceptAllOpen(false);
-        }}
-      />
-    </OverlayHostProvider>
+    </OverlayModal>
   );
 }

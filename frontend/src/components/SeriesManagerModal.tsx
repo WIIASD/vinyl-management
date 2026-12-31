@@ -1,11 +1,8 @@
 import { Check, Layers, Pencil, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { extractCleanArtists, formatUsd } from "../lib/format";
-import { OverlayHostProvider } from "../lib/overlayHost";
-import { useAnimatedMount } from "../lib/useAnimatedMount";
-import { useBodyScrollLock } from "../lib/useDrawerBehavior";
+import { useHostedOpen } from "../lib/overlayHost";
 import type {
   ReleaseSummary,
   SeriesAutoTagResponse,
@@ -15,6 +12,7 @@ import type {
 import { mediaTypeLabel } from "../lib/mediaType";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
+import { OverlayModal } from "./OverlayPrimitives";
 export { mediaTypeLabel };
 
 interface SeriesManagerModalProps {
@@ -67,8 +65,7 @@ export function SeriesManagerModal({
     | null
   >(null);
 
-  const { mounted, exiting, active } = useAnimatedMount(open, 150);
-  useBodyScrollLock(active);
+  const active = useHostedOpen(open);
 
   // Saves refresh `items`; read them through a ref so a refresh doesn't re-run the open reset.
   const itemsRef = useRef(items);
@@ -106,15 +103,6 @@ export function SeriesManagerModal({
     }
   }, [active, initialRenameSeries, loadStatus]);
 
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !confirmAction) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, confirmAction, onClose]);
-
   const franchiseOptions = useMemo(
     () => (status?.series ?? []).map((s) => s.name),
     [status?.series],
@@ -142,8 +130,6 @@ export function SeriesManagerModal({
     }
     return unique.sort((a, b) => a.title.localeCompare(b.title));
   }, [items, releaseQuery]);
-
-  if (!mounted) return null;
 
   const releaseDraft = (item: ReleaseSummary) => {
     const rid = item.release_id;
@@ -280,27 +266,45 @@ export function SeriesManagerModal({
   const primaryLabel =
     status && status.tagged_count === 0 ? "Auto-Tag Collection (AI)" : "Auto-Tag Untagged (AI)";
 
-  const modalNode = (
-    <div
-      aria-hidden={exiting || undefined}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
-        exiting ? "pointer-events-none" : ""
-      }`}
+  const confirmDialogNode = (
+    <ConfirmDialog
+      open={confirmAction !== null}
+      title={
+        confirmAction?.kind === "retag_ai"
+          ? "Re-tag AI Entries?"
+          : "Clear Franchise Tag?"
+      }
+      description={
+        confirmAction?.kind === "retag_ai"
+          ? `This will re-classify ${nonManualCount} AI-tagged or untagged release${nonManualCount === 1 ? "" : "s"} with AI${manualKeptCount > 0 ? ` (${manualKeptCount} manual tag${manualKeptCount === 1 ? "" : "s"} will be preserved)` : ""}.`
+          : confirmAction
+            ? `This will remove the "${confirmAction.name}" franchise tag from ${confirmAction.count} release${confirmAction.count === 1 ? "" : "s"}.`
+            : ""
+      }
+      confirmLabel={confirmAction?.kind === "retag_ai" ? "Re-tag AI" : "Clear Tag"}
+      danger
+      busy={autoTagging || renaming}
+      onConfirm={() => void handleConfirmAction()}
+      onCancel={() => {
+        if (!autoTagging && !renaming) setConfirmAction(null);
+      }}
+    />
+  );
+
+  return (
+    <OverlayModal
+      open={open}
+      onClose={onClose}
+      exitMs={150}
+      zIndexClass="z-50"
+      lockBodyScroll
+      focusEnabled={!confirmAction}
+      canCloseOnEscape={!confirmAction}
+      canCloseOnBackdrop={!confirmAction}
+      ariaLabel="Manage Franchises"
+      panelClassName="relative z-10 flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)]"
+      siblings={confirmDialogNode}
     >
-      <div
-        className={`fixed inset-0 bg-[#0c0a08]/80 ${
-          exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
-        }`}
-        onClick={exiting ? undefined : onClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Manage Franchises"
-        className={`relative z-10 flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.15] bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.72)] ${
-          exiting ? "modal-panel-exit" : "modal-panel-enter"
-        }`}
-      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-ink/[0.12] px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -677,35 +681,6 @@ export function SeriesManagerModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
-  );
-
-  return (
-    <OverlayHostProvider active={active}>
-      {typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode}
-      <ConfirmDialog
-        open={confirmAction !== null}
-        title={
-          confirmAction?.kind === "retag_ai"
-            ? "Re-tag AI Entries?"
-            : "Clear Franchise Tag?"
-        }
-        description={
-          confirmAction?.kind === "retag_ai"
-            ? `This will re-classify ${nonManualCount} AI-tagged or untagged release${nonManualCount === 1 ? "" : "s"} with AI${manualKeptCount > 0 ? ` (${manualKeptCount} manual tag${manualKeptCount === 1 ? "" : "s"} will be preserved)` : ""}.`
-            : confirmAction
-              ? `This will remove the "${confirmAction.name}" franchise tag from ${confirmAction.count} release${confirmAction.count === 1 ? "" : "s"}.`
-              : ""
-        }
-        confirmLabel={confirmAction?.kind === "retag_ai" ? "Re-tag AI" : "Clear Tag"}
-        danger
-        busy={autoTagging || renaming}
-        onConfirm={() => void handleConfirmAction()}
-        onCancel={() => {
-          if (!autoTagging && !renaming) setConfirmAction(null);
-        }}
-      />
-    </OverlayHostProvider>
+    </OverlayModal>
   );
 }

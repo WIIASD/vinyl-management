@@ -1,7 +1,7 @@
 import { ChevronDown, Disc3, ExternalLink, History, ShoppingBag } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { useAnimatedMount } from "../lib/useAnimatedMount";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useHostedOpen } from "../lib/overlayHost";
+import { OverlayPopover } from "./OverlayPrimitives";
 
 interface DiscogsLinksMenuProps {
   releaseId: number;
@@ -36,8 +36,9 @@ export function DiscogsLinksMenu({
   const [open, setOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const { mounted, exiting, active } = useAnimatedMount(open && Boolean(menuPos), 140);
+  const expanded = useHostedOpen(open && Boolean(menuPos));
+
+  const closeMenu = useCallback(() => setOpen(false), []);
 
   useEffect(() => {
     setOpen(false);
@@ -47,50 +48,6 @@ export function DiscogsLinksMenu({
     if (!open || !triggerRef.current) return;
     setMenuPos(computeMenuPosition(triggerRef.current));
   }, [open]);
-
-  useEffect(() => {
-    if (!active) return;
-
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target;
-      if (!(target instanceof Node)) return;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
-
-    const onScroll = (e: Event) => {
-      const target = e.target;
-      if (target instanceof Node && menuRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const onResize = () => {
-      setOpen(false);
-    };
-
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [active]);
 
   const handleToggle = () => {
     setOpen((prev) => {
@@ -135,7 +92,7 @@ export function DiscogsLinksMenu({
         ref={triggerRef}
         type="button"
         aria-haspopup="menu"
-        aria-expanded={active}
+        aria-expanded={expanded}
         aria-label="Discogs links"
         title="Open on Discogs"
         onClick={handleToggle}
@@ -143,47 +100,42 @@ export function DiscogsLinksMenu({
       >
         <span>Discogs</span>
         <ChevronDown
-          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${active ? "rotate-180" : ""}`}
+          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${expanded ? "rotate-180" : ""}`}
         />
       </button>
 
-      {mounted &&
-        menuPos &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            aria-label="Discogs links"
-            aria-hidden={exiting || undefined}
-            style={{ top: menuPos.top, right: menuPos.right }}
-            className={`fixed z-[120] w-48 rounded-[2px] border border-[rgba(246,241,232,0.16)] bg-[#191512] py-1 shadow-[0_14px_34px_rgba(0,0,0,0.72)] ${
-              exiting ? "popover-panel-exit pointer-events-none" : "popover-panel-enter"
+      <OverlayPopover
+        open={open && Boolean(menuPos)}
+        onClose={closeMenu}
+        triggerRef={triggerRef}
+        role="menu"
+        ariaLabel="Discogs links"
+        zIndexClass="z-[120]"
+        style={menuPos ? { top: menuPos.top, right: menuPos.right } : undefined}
+        className="w-48 rounded-[2px] border border-[rgba(246,241,232,0.16)] bg-[#191512] py-1 shadow-[0_14px_34px_rgba(0,0,0,0.72)]"
+      >
+        {items.map(({ label, href, Icon, accent }) => (
+          <a
+            key={href}
+            role="menuitem"
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={closeMenu}
+            className={`flex items-center justify-between gap-2 px-3 py-2 font-mono text-[10.5px] uppercase tracking-[0.06em] transition hover:bg-[rgba(246,241,232,0.06)] focus:bg-[rgba(246,241,232,0.06)] focus:outline-none ${
+              accent
+                ? "font-semibold text-accent hover:text-[#e0ae66]"
+                : "text-[rgba(246,241,232,0.84)] hover:text-[#f6f1e8]"
             }`}
           >
-            {items.map(({ label, href, Icon, accent }) => (
-              <a
-                key={href}
-                role="menuitem"
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setOpen(false)}
-                className={`flex items-center justify-between gap-2 px-3 py-2 font-mono text-[10.5px] uppercase tracking-[0.06em] transition hover:bg-[rgba(246,241,232,0.06)] focus:bg-[rgba(246,241,232,0.06)] focus:outline-none ${
-                  accent
-                    ? "font-semibold text-accent hover:text-[#e0ae66]"
-                    : "text-[rgba(246,241,232,0.84)] hover:text-[#f6f1e8]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{label}</span>
-                </span>
-                <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-              </a>
-            ))}
-          </div>,
-          document.body,
-        )}
+            <span className="inline-flex items-center gap-2">
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{label}</span>
+            </span>
+            <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+          </a>
+        ))}
+      </OverlayPopover>
     </>
   );
 }

@@ -907,12 +907,14 @@ describe("Motion & overlay architecture guardrails", () => {
       "pages/ReleaseDetailPage.tsx",
       "components/ShowcaseReleaseDetail.tsx",
       "components/VinylStage.tsx",
-      "pages/CollectionPage.tsx",
-      "ShowcaseApp.tsx",
-      "components/RoomLightControl.tsx",
+    ]);
+    const canonicalOverlayPortals = new Set([
+      "components/OverlayPrimitives.tsx",
+      "components/PressingStudioDrawer.tsx",
     ]);
 
     const files = walkSourceFiles("src", [".ts", ".tsx"]);
+    const unauthorizedRawPortals: string[] = [];
     const missingAnimatedMount: string[] = [];
     const missingHostProvider: string[] = [];
     const missingDialogExitHook: string[] = [];
@@ -923,6 +925,9 @@ describe("Motion & overlay architecture guardrails", () => {
       const hasPortal = src.includes("createPortal(");
       const hasAnimatedMount = src.includes("useAnimatedMount(");
 
+      if (hasPortal && !portalAllowlist.has(rel) && !canonicalOverlayPortals.has(rel)) {
+        unauthorizedRawPortals.push(rel);
+      }
       if (hasPortal && !portalAllowlist.has(rel) && !hasAnimatedMount) {
         missingAnimatedMount.push(rel);
       }
@@ -934,6 +939,7 @@ describe("Motion & overlay architecture guardrails", () => {
       }
     }
 
+    expect(unauthorizedRawPortals).toEqual([]);
     expect(missingAnimatedMount).toEqual([]);
     expect(missingHostProvider).toEqual([]);
     expect(missingDialogExitHook).toEqual([]);

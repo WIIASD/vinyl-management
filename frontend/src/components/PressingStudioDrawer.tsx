@@ -1218,6 +1218,9 @@ export function PressingStudioDrawer({
 
   const pairAiButtons = canAiScan && canAutoCropAll;
 
+  // Specialized responsive mobile-sheet / desktop-drawer choreography (dynamic scrim
+  // geometry, body dataset coordination, and draft-guard Escape handling) stays local
+  // while preserving the canonical useAnimatedMount + OverlayHostProvider + useDialogFocus contract.
   const drawerNode = (
     <OverlayHostProvider active={effectiveOpen}>
     <div
