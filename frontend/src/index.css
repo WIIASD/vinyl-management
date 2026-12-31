@@ -1583,8 +1583,7 @@
 }
 
 .disc-rotor {
-  transform-origin: 132px 132px;
-  transform-box: view-box;
+  transform-origin: 50% 50%;
   animation: vinylSpin 38s linear infinite;
   will-change: transform;
 }
@@ -1655,12 +1654,39 @@
   touch-action: none;
 }
 
-.vinyl-disc-surface svg {
+.vinyl-disc-surface > svg {
   position: relative;
   z-index: 1;
+}
+
+.vinyl-disc-surface svg {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.vinyl-disc-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.vinyl-disc-layer-base {
+  z-index: 1;
+}
+
+.vinyl-disc-layer-rotor {
+  z-index: 2;
+}
+
+.vinyl-disc-layer-overlay {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 /* CD play side: diffraction rainbow over the mirrored layer (hub radius 35/132, edge 126/132).
@@ -1668,7 +1694,7 @@
 .optical-disc-rainbow {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 4;
   border-radius: 50%;
   pointer-events: none;
   background: conic-gradient(
@@ -2112,6 +2138,7 @@ body.is-vinyl-dragging * {
 }
 .vinyl-hint-arrow {
   animation: vinylHintArrowNudge 1.6s ease-in-out infinite;
+  will-change: transform;
 }
 
 .back-to-top-btn {

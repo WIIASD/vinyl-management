@@ -819,11 +819,17 @@ describe("VinylStage drag pull-out", () => {
     const flipper0 = disc0.querySelector<HTMLElement>(".vinyl-disc-flipper")!;
     const flipper1 = disc1.querySelector<HTMLElement>(".vinyl-disc-flipper")!;
 
-    // Single-face DOM: exactly 1 SVG per disc and zero dual-face classes
+    // Single-face DOM: exactly 1 disc surface & 1 HTML rotor per disc and zero dual-face classes
     expect(container.querySelectorAll(".vinyl-disc-face-front")).toHaveLength(0);
     expect(container.querySelectorAll(".vinyl-disc-face-back")).toHaveLength(0);
-    expect(flipper0.querySelectorAll("svg")).toHaveLength(1);
-    expect(flipper1.querySelectorAll("svg")).toHaveLength(1);
+    expect(flipper0.querySelectorAll(".vinyl-disc-surface")).toHaveLength(1);
+    expect(flipper1.querySelectorAll(".vinyl-disc-surface")).toHaveLength(1);
+    expect(flipper0.querySelectorAll("svg[data-finish]")).toHaveLength(1);
+    expect(flipper1.querySelectorAll("svg[data-finish]")).toHaveLength(1);
+    expect(flipper0.querySelector(".disc-rotor")?.tagName).toBe("DIV");
+    expect(flipper1.querySelector(".disc-rotor")?.tagName).toBe("DIV");
+    expect(flipper0.querySelectorAll("svg .disc-rotor")).toHaveLength(0);
+    expect(flipper1.querySelectorAll("svg .disc-rotor")).toHaveLength(0);
     expect(flipper0.textContent).toContain("SIDE A");
     expect(flipper1.textContent).toContain("SIDE C");
     expect(flipper0.getAttribute("data-disc-face")).toBe("front");
@@ -1226,6 +1232,7 @@ describe("VinylStage drag pull-out", () => {
     expect(hint).toHaveClass("pointer-events-none");
     expect(hint).toHaveAttribute("data-state", "open");
     expect(hint).toHaveTextContent("Click or drag disc");
+    expect(hint.querySelector(".vinyl-hint-arrow")?.tagName).toBe("SPAN");
     expect(window.localStorage.getItem("vinyl_stage_interact_hint_v1")).toBeNull();
 
     const tugAnim = animRecords.slice(beforeShow).find((r) => r.el === disc0);

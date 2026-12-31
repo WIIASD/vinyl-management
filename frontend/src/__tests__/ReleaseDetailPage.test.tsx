@@ -2346,8 +2346,12 @@ describe("ReleaseDetailPage", () => {
       )!;
       expect(container.querySelectorAll(".vinyl-disc-face-front")).toHaveLength(0);
       expect(container.querySelectorAll(".vinyl-disc-face-back")).toHaveLength(0);
-      expect(disc0.querySelectorAll("svg")).toHaveLength(1);
-      expect(disc1.querySelectorAll("svg")).toHaveLength(1);
+      expect(disc0.querySelectorAll(".vinyl-disc-surface")).toHaveLength(1);
+      expect(disc1.querySelectorAll(".vinyl-disc-surface")).toHaveLength(1);
+      expect(disc0.querySelectorAll("svg[data-finish]")).toHaveLength(1);
+      expect(disc1.querySelectorAll("svg[data-finish]")).toHaveLength(1);
+      expect(disc0.querySelectorAll(".disc-rotor")).toHaveLength(1);
+      expect(disc1.querySelectorAll(".disc-rotor")).toHaveLength(1);
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
       expect(flipper1).toHaveAttribute("data-disc-face", "front");
 

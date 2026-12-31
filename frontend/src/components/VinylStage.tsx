@@ -291,7 +291,7 @@ function formatDropShadow(
 
 function readRotorTime(root: HTMLElement | null): CSSNumberish | null {
   if (!root) return null;
-  const rotor = root.querySelector<SVGGElement>(".disc-rotor");
+  const rotor = root.querySelector<HTMLElement | SVGElement>(".disc-rotor");
   if (!rotor || typeof rotor.getAnimations !== "function") return null;
   const anim = rotor.getAnimations()[0];
   return anim?.currentTime ?? null;
@@ -299,7 +299,7 @@ function readRotorTime(root: HTMLElement | null): CSSNumberish | null {
 
 function applyDiscPlaybackRate(root: HTMLElement | null, rate: number): void {
   if (!root) return;
-  const rotors = root.querySelectorAll<SVGGElement>(".disc-rotor");
+  const rotors = root.querySelectorAll<HTMLElement | SVGElement>(".disc-rotor");
   rotors.forEach((rotor) => {
     if (typeof rotor.getAnimations !== "function") return;
     rotor.getAnimations().forEach((anim) => {
@@ -320,7 +320,7 @@ function applyRotorTime(
   playbackRate?: number,
 ): void {
   if (!root) return;
-  const rotors = root.querySelectorAll<SVGGElement>(".disc-rotor");
+  const rotors = root.querySelectorAll<HTMLElement | SVGElement>(".disc-rotor");
   rotors.forEach((rotor) => {
     if (typeof rotor.getAnimations !== "function") return;
     rotor.getAnimations().forEach((anim) => {
@@ -2673,10 +2673,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             }`}
           >
             <span>{isCoarsePointer ? "Drag or tap disc" : "Click or drag disc"}</span>
-            <ArrowRight
-              aria-hidden="true"
-              className="vinyl-hint-arrow h-3 w-3 shrink-0 text-[var(--detail-accent,var(--accent))]"
-            />
+            <span className="vinyl-hint-arrow inline-flex shrink-0">
+              <ArrowRight
+                aria-hidden="true"
+                className="h-3 w-3 shrink-0 text-[var(--detail-accent,var(--accent))]"
+              />
+            </span>
           </div>
         )}
       </div>

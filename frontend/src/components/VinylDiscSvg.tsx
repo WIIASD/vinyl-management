@@ -1653,7 +1653,125 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const liquidEdgeRim = isDarkOil ? "#50647a" : disc.tertiary || "#9dd4ff";
   const liquidDeepTone = isDarkOil ? "#050608" : shiftHexLuminance(disc.secondary, -0.34);
 
-  const drawnLabel = (
+  const drawnLabelDetails = (
+    <>
+      {/* Pressed label lip & double concentric hairline recess rings */}
+      <circle
+        cx={c}
+        cy={c}
+        r={labelR - 0.85}
+        fill="none"
+        stroke="rgba(255,255,255,0.26)"
+        strokeWidth={0.65}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={labelR - 5}
+        fill="none"
+        stroke={labelInk(0.24)}
+        strokeWidth={0.75}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={labelR - 7.4}
+        fill="none"
+        stroke={labelInk(0.11)}
+        strokeWidth={0.5}
+      />
+      {/* Inner center pressing-ring ridge */}
+      <circle
+        cx={c}
+        cy={c}
+        r={16.4}
+        fill="none"
+        stroke={labelInk(0.14)}
+        strokeWidth={0.75}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={15.6}
+        fill="none"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth={0.55}
+      />
+      {/* Archival label typography bars & side rules */}
+      {formattedSide ? (
+        <>
+          {isBackFace && (
+            <rect
+              x={c - sidePillW / 2}
+              y={103.5}
+              width={sidePillW}
+              height={11.5}
+              rx={5.75}
+              fill={labelInk(0.14)}
+              stroke={labelInk(0.55)}
+              strokeWidth={0.8}
+              data-face-badge="back"
+            />
+          )}
+          <text
+            x={c}
+            y={112}
+            textAnchor="middle"
+            fontSize={7.8}
+            fontWeight={700}
+            letterSpacing="0.09em"
+            fill={labelInk(isBackFace ? 0.9 : 0.82)}
+            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+          >
+            {formattedSide}
+          </text>
+        </>
+      ) : (
+        <>
+          <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
+          <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
+        </>
+      )}
+      <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
+      <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
+      {formattedSide ? (
+        <>
+          <text
+            x={c}
+            y={152.5}
+            textAnchor="middle"
+            fontSize={4.9}
+            fontWeight={600}
+            letterSpacing="0.14em"
+            fill={labelInk(0.52)}
+            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+          >
+            {disc.size === "7in" ? '7"' : disc.size === "10in" ? '10"' : "LP"}
+          </text>
+          <text
+            x={c}
+            y={158.8}
+            textAnchor="middle"
+            fontSize={4.5}
+            fontWeight={600}
+            letterSpacing="0.08em"
+            fill={labelInk(0.4)}
+            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+          >
+            {disc.rpm === "45" ? "45 RPM" : disc.rpm === "78" ? "78 RPM" : "33⅓ RPM"}
+          </text>
+        </>
+      ) : (
+        <>
+          <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
+          <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
+          <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
+        </>
+      )}
+    </>
+  );
+
+  const drawnLabelMini = (
     <>
       <circle cx={c} cy={c} r={labelR} fill={`url(#${safeId}-lbl-paper)`} />
       <circle
@@ -1661,10 +1779,10 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         cy={c}
         r={labelR}
         fill="none"
-        stroke={mini ? "rgba(255,255,255,0.22)" : "rgba(18,14,10,0.26)"}
-        strokeWidth={mini ? 1.5 : 0.75}
+        stroke="rgba(255,255,255,0.22)"
+        strokeWidth={1.5}
       />
-      {mini && isBackFace && (
+      {isBackFace && (
         <circle
           cx={c}
           cy={c}
@@ -1675,123 +1793,13 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
           data-mini-back-ring="true"
         />
       )}
-      {!mini && (
-        <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-          {/* Pressed label lip & double concentric hairline recess rings */}
-          <circle
-            cx={c}
-            cy={c}
-            r={labelR - 0.85}
-            fill="none"
-            stroke="rgba(255,255,255,0.26)"
-            strokeWidth={0.65}
-          />
-          <circle
-            cx={c}
-            cy={c}
-            r={labelR - 5}
-            fill="none"
-            stroke={labelInk(0.24)}
-            strokeWidth={0.75}
-          />
-          <circle
-            cx={c}
-            cy={c}
-            r={labelR - 7.4}
-            fill="none"
-            stroke={labelInk(0.11)}
-            strokeWidth={0.5}
-          />
-          {/* Inner center pressing-ring ridge */}
-          <circle
-            cx={c}
-            cy={c}
-            r={16.4}
-            fill="none"
-            stroke={labelInk(0.14)}
-            strokeWidth={0.75}
-          />
-          <circle
-            cx={c}
-            cy={c}
-            r={15.6}
-            fill="none"
-            stroke="rgba(255,255,255,0.16)"
-            strokeWidth={0.55}
-          />
-          {/* Archival label typography bars & side rules */}
-          {formattedSide ? (
-            <>
-              {isBackFace && (
-                <rect
-                  x={c - sidePillW / 2}
-                  y={103.5}
-                  width={sidePillW}
-                  height={11.5}
-                  rx={5.75}
-                  fill={labelInk(0.14)}
-                  stroke={labelInk(0.55)}
-                  strokeWidth={0.8}
-                  data-face-badge="back"
-                />
-              )}
-              <text
-                x={c}
-                y={112}
-                textAnchor="middle"
-                fontSize={7.8}
-                fontWeight={700}
-                letterSpacing="0.09em"
-                fill={labelInk(isBackFace ? 0.9 : 0.82)}
-                style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-              >
-                {formattedSide}
-              </text>
-            </>
-          ) : (
-            <>
-              <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
-              <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
-            </>
-          )}
-          <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-          <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-          {formattedSide ? (
-            <>
-              <text
-                x={c}
-                y={152.5}
-                textAnchor="middle"
-                fontSize={4.9}
-                fontWeight={600}
-                letterSpacing="0.14em"
-                fill={labelInk(0.52)}
-                style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-              >
-                {disc.size === "7in" ? '7"' : disc.size === "10in" ? '10"' : "LP"}
-              </text>
-              <text
-                x={c}
-                y={158.8}
-                textAnchor="middle"
-                fontSize={4.5}
-                fontWeight={600}
-                letterSpacing="0.08em"
-                fill={labelInk(0.4)}
-                style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-              >
-                {disc.rpm === "45" ? "45 RPM" : disc.rpm === "78" ? "78 RPM" : "33⅓ RPM"}
-              </text>
-            </>
-          ) : (
-            <>
-              <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
-              <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
-              <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
-            </>
-          )}
-        </g>
-      )}
+    </>
+  );
+
+  const drawnLabelRotating = (
+    <>
+      <circle cx={c} cy={c} r={labelR} fill={disc.labelColor} />
+      {drawnLabelDetails}
     </>
   );
 
@@ -1805,7 +1813,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
       ? `rgba(246,240,228,${alpha})`
       : `rgba(22,18,14,${alpha})`;
 
-  const blankBackLabel = (
+  const blankBackMini = (
     <g data-blank-back="true">
       <circle cx={c} cy={c} r={labelR} fill={blankBackCenterFill} />
       <circle
@@ -1814,83 +1822,517 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         r={labelR}
         fill="none"
         stroke="rgba(255,255,255,0.10)"
-        strokeWidth={mini ? 1.4 : 0.75}
+        strokeWidth={1.4}
       />
-      {!mini && (
-        <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-          <circle
-            cx={c}
-            cy={c}
-            r={labelR - 1}
-            fill="none"
-            stroke="rgba(0,0,0,0.22)"
-            strokeWidth={0.65}
-          />
-          <circle
-            cx={c}
-            cy={c}
-            r={16.4}
-            fill="none"
-            stroke={blankBackInk(0.14)}
-            strokeWidth={0.75}
-          />
-          <circle
-            cx={c}
-            cy={c}
-            r={15.6}
-            fill="none"
-            stroke="rgba(255,255,255,0.10)"
-            strokeWidth={0.55}
-          />
-          <text
-            x={c}
-            y={112}
-            textAnchor="middle"
-            fontSize={6.2}
-            fontWeight={600}
-            letterSpacing="0.11em"
-            fill={blankBackInk(0.46)}
-            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-          >
-            SINGLE-SIDED
-          </text>
-          <text
-            x={c}
-            y={154}
-            textAnchor="middle"
-            fontSize={5.8}
-            fontWeight={600}
-            letterSpacing="0.12em"
-            fill={blankBackInk(0.38)}
-            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-          >
-            BLANK BACK
-          </text>
-        </g>
-      )}
     </g>
   );
 
-  return (
-    <div className="vinyl-disc-surface" style={showHalo ? { overflow: "visible" } : undefined}>
-      {isLiveLiquid && (
-        <canvas
-          ref={canvasRef}
-          className="vinyl-liquid-canvas"
-          width={canvasSize}
-          height={canvasSize}
-          aria-hidden="true"
-        />
-      )}
-      <svg
-        viewBox="0 0 264 264"
-        xmlns="http://www.w3.org/2000/svg"
-        data-finish={disc.finish}
-        data-disc-size={disc.size ?? "12in"}
-        data-single-sided-back={isSingleSidedBack ? "true" : undefined}
-        data-full-disc-art={isFullDiscFaceArt ? "true" : undefined}
-        overflow={showHalo ? "visible" : undefined}
+  const blankBackRotating = (
+    <g data-blank-back="true">
+      <circle cx={c} cy={c} r={labelR} fill={blankBackCenterFill} />
+      <circle
+        cx={c}
+        cy={c}
+        r={labelR - 1}
+        fill="none"
+        stroke="rgba(0,0,0,0.22)"
+        strokeWidth={0.65}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={16.4}
+        fill="none"
+        stroke={blankBackInk(0.14)}
+        strokeWidth={0.75}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={15.6}
+        fill="none"
+        stroke="rgba(255,255,255,0.10)"
+        strokeWidth={0.55}
+      />
+      <text
+        x={c}
+        y={112}
+        textAnchor="middle"
+        fontSize={6.2}
+        fontWeight={600}
+        letterSpacing="0.11em"
+        fill={blankBackInk(0.46)}
+        style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
       >
+        SINGLE-SIDED
+      </text>
+      <text
+        x={c}
+        y={154}
+        textAnchor="middle"
+        fontSize={5.8}
+        fontWeight={600}
+        letterSpacing="0.12em"
+        fill={blankBackInk(0.38)}
+        style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+      >
+        BLANK BACK
+      </text>
+    </g>
+  );
+
+  const svgMeta = {
+    "data-finish": disc.finish,
+    "data-disc-size": disc.size ?? "12in",
+    "data-single-sided-back": isSingleSidedBack ? "true" : undefined,
+    "data-full-disc-art": isFullDiscFaceArt ? "true" : undefined,
+  };
+
+  const liquidFallbackDefs = isLiquid && !useLiveLiquidCanvas && textureUrl === null && (
+    <>
+      <radialGradient id={`${safeId}-shell`} cx="46%" cy="40%" r="56%">
+        <stop
+          offset="0%"
+          stopColor={isClearShell ? "#edf1f5" : shiftHexLuminance(disc.base, 0.18)}
+          stopOpacity={isClearShell ? 0.78 : 0.78}
+        />
+        <stop
+          offset="60%"
+          stopColor={isClearShell ? "#cfd6de" : disc.base}
+          stopOpacity={isClearShell ? 0.62 : 0.62}
+        />
+        <stop
+          offset="100%"
+          stopColor={isClearShell ? "#eef2f6" : shiftHexLuminance(disc.base, -0.14)}
+          stopOpacity={isClearShell ? 0.84 : 0.86}
+        />
+      </radialGradient>
+      {procedural.liquidPools.map((pl, idx) => (
+        <linearGradient
+          key={`lp-${idx}`}
+          id={`${safeId}-lp${idx}`}
+          x1={pl.gradX1}
+          y1={pl.gradY1}
+          x2={pl.gradX2}
+          y2={pl.gradY2}
+        >
+          <stop offset="0%" stopColor={isDarkOil ? "#232833" : disc.tertiary || disc.secondary} stopOpacity={0.92} />
+          <stop offset="32%" stopColor={disc.secondary} stopOpacity={0.96} />
+          <stop offset="80%" stopColor={liquidDeepTone} stopOpacity={0.99} />
+          <stop offset="100%" stopColor={disc.secondary} stopOpacity={0.93} />
+        </linearGradient>
+      ))}
+    </>
+  );
+
+  const proceduralBodyDefs = textureUrl === null && (
+    <>
+      {disc.finish === "black" && (
+        <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#1b1c20" />
+          <stop offset="48%" stopColor="#090a0c" />
+          <stop offset="78%" stopColor="#18191d" />
+          <stop offset="100%" stopColor="#060708" />
+        </radialGradient>
+      )}
+      {isGlow && (
+        <radialGradient id={`${safeId}-b`}>
+          <stop offset="34%" stopColor={shiftHexLuminance(disc.secondary, 0.62)} />
+          <stop offset="42%" stopColor={disc.secondary} />
+          <stop offset="62%" stopColor={shiftHexLuminance(disc.base, 0.4)} />
+          <stop offset="80%" stopColor={shiftHexLuminance(disc.base, 0.32)} />
+          <stop offset="95%" stopColor={disc.secondary} />
+          <stop offset="99%" stopColor={shiftHexLuminance(disc.secondary, 0.8)} />
+        </radialGradient>
+      )}
+      {disc.finish === "solid" && (
+        <radialGradient id={`${safeId}-b`} cx="44%" cy="38%" r="62%">
+          <stop offset="0%" stopColor={disc.secondary || disc.base} />
+          <stop offset="72%" stopColor={disc.base} />
+          <stop offset="100%" stopColor="rgba(0,0,0,0.45)" />
+        </radialGradient>
+      )}
+      {disc.finish === "swirl" && (
+        <radialGradient id={`${safeId}-b`} cx="45%" cy="38%" r="64%">
+          <stop offset="0%" stopColor={shiftHexLuminance(disc.base, 0.16)} />
+          <stop offset="68%" stopColor={disc.base} />
+          <stop offset="100%" stopColor={shiftHexLuminance(disc.base, -0.22)} />
+        </radialGradient>
+      )}
+      {disc.finish === "striped" && (
+        <radialGradient id={`${safeId}-b`} cx="42%" cy="36%" r="62%">
+          <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
+          <stop offset="56%" stopColor="rgba(255,255,255,0)" />
+          <stop offset="100%" stopColor="rgba(0,0,0,0.52)" />
+        </radialGradient>
+      )}
+      {disc.finish === "translucent" && (
+        <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="52%">
+          <stop offset="0%" stopColor={disc.base} stopOpacity={0.88} />
+          <stop offset="58%" stopColor={disc.base} stopOpacity={0.62} />
+          <stop offset="88%" stopColor={disc.secondary || disc.base} stopOpacity={0.78} />
+          <stop offset="100%" stopColor={disc.secondary || disc.base} stopOpacity={0.96} />
+        </radialGradient>
+      )}
+      {disc.finish === "smoke" && (
+        <>
+          <radialGradient id={`${safeId}-b`} cx="46%" cy="40%" r="58%">
+            <stop
+              offset="0%"
+              stopColor={isSmokeDarkBase ? shiftHexLuminance(disc.base, 0.28) : disc.base}
+              stopOpacity={0.98}
+            />
+            <stop
+              offset="52%"
+              stopColor={isSmokeDarkBase ? shiftHexLuminance(disc.base, 0.14) : disc.base}
+              stopOpacity={0.9}
+            />
+            <stop offset="86%" stopColor={disc.base} stopOpacity={0.8} />
+            <stop offset="100%" stopColor={shiftHexLuminance(disc.base, -0.34)} stopOpacity={0.96} />
+          </radialGradient>
+          {procedural.smokeClouds.map((cl, idx) => (
+            <radialGradient
+              key={`sm-${idx}`}
+              id={`${safeId}-sm${idx}`}
+              cx="50%"
+              cy="50%"
+              fx={`${cl.fx}%`}
+              fy={`${cl.fy}%`}
+              r="50%"
+            >
+              <stop offset="0%" stopColor={cl.col} stopOpacity={cl.peakOp} />
+              <stop offset="22%" stopColor={cl.col} stopOpacity={cl.peakOp * 0.86} />
+              <stop offset="46%" stopColor={cl.col} stopOpacity={cl.midOp} />
+              <stop offset="72%" stopColor={cl.col} stopOpacity={cl.outerOp} />
+              <stop offset="100%" stopColor={cl.col} stopOpacity={0} />
+            </radialGradient>
+          ))}
+        </>
+      )}
+      {disc.finish === "metallic" && (
+        <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={disc.base} />
+          <stop offset="28%" stopColor={disc.secondary} />
+          <stop offset="48%" stopColor="#fff0e0" stopOpacity={0.78} />
+          <stop offset="68%" stopColor={disc.base} />
+          <stop offset="100%" stopColor={disc.secondary} />
+        </linearGradient>
+      )}
+      {disc.finish === "picture" && (
+        <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={disc.base} />
+          <stop offset="52%" stopColor="#3c404a" />
+          <stop offset="100%" stopColor={disc.secondary} />
+        </linearGradient>
+      )}
+      {disc.finish === "galaxy" &&
+        procedural.clouds.map((cl, idx) => (
+          <radialGradient key={idx} id={`${safeId}-g${idx}`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={cl.col} stopOpacity={0.72} />
+            <stop offset="62%" stopColor={cl.col} stopOpacity={0.22} />
+            <stop offset="100%" stopColor={cl.col} stopOpacity={0} />
+          </radialGradient>
+        ))}
+    </>
+  );
+
+  const liquidFallbackBody = (
+    <>
+      {/* Double-walled translucent acrylic outer shell (jsdom SVG fallback) */}
+      <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-shell)`} />
+
+      {/* Separated organic oil/liquid pools & globules drifting inside the 360-deg chamber */}
+      <g clipPath={`url(#${safeId}-chamber)`}>
+        <g
+          className={mini ? undefined : "liquid-slosh"}
+          style={mini ? undefined : { animationDelay: sloshDelay }}
+        >
+          {procedural.liquidPools.map((pl, idx) => (
+            <g key={`pool-${idx}`} data-liquid-pool={idx}>
+              <path
+                d={pl.d}
+                fill={`url(#${safeId}-lp${idx})`}
+                opacity={pl.fillOp}
+              >
+                {animateLiquid && pl.frames.length >= 4 && (
+                  <animate
+                    attributeName="d"
+                    values={`${pl.frames[0].d};${pl.frames[1].d};${pl.frames[2].d};${pl.frames[3].d};${pl.frames[0].d}`}
+                    dur={pl.morphDur}
+                    begin={pl.morphBegin}
+                    repeatCount="indefinite"
+                    calcMode="spline"
+                    keyTimes="0;0.34;0.68;0.88;1"
+                    keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                  />
+                )}
+              </path>
+              {!mini && pl.depthD && (
+                <path d={pl.depthD} fill={liquidDeepTone} opacity={pl.depthOp}>
+                  {animateLiquid && pl.frames.length >= 4 && pl.frames[1].depthD && (
+                    <animate
+                      attributeName="d"
+                      values={`${pl.frames[0].depthD};${pl.frames[1].depthD};${pl.frames[2].depthD};${pl.frames[3].depthD};${pl.frames[0].depthD}`}
+                      dur={pl.morphDur}
+                      begin={pl.morphBegin}
+                      repeatCount="indefinite"
+                      calcMode="spline"
+                      keyTimes="0;0.34;0.68;0.88;1"
+                      keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                    />
+                  )}
+                </path>
+              )}
+              {!mini && pl.highlightD && (
+                <path
+                  d={pl.highlightD}
+                  fill="none"
+                  stroke={liquidEdgeRim}
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeOpacity={isDarkOil ? 0.34 : 0.42}
+                >
+                  {animateLiquid && pl.frames.length >= 4 && pl.frames[1].highlightD && (
+                    <animate
+                      attributeName="d"
+                      values={`${pl.frames[0].highlightD};${pl.frames[1].highlightD};${pl.frames[2].highlightD};${pl.frames[3].highlightD};${pl.frames[0].highlightD}`}
+                      dur={pl.morphDur}
+                      begin={pl.morphBegin}
+                      repeatCount="indefinite"
+                      calcMode="spline"
+                      keyTimes="0;0.34;0.68;0.88;1"
+                      keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                    />
+                  )}
+                </path>
+              )}
+              {!mini && pl.specularD && (
+                <path
+                  d={pl.specularD}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.44)"
+                  strokeWidth={1.3}
+                  strokeLinecap="round"
+                >
+                  {animateLiquid && pl.frames.length >= 4 && pl.frames[1].specularD && (
+                    <animate
+                      attributeName="d"
+                      values={`${pl.frames[0].specularD};${pl.frames[1].specularD};${pl.frames[2].specularD};${pl.frames[3].specularD};${pl.frames[0].specularD}`}
+                      dur={pl.morphDur}
+                      begin={pl.morphBegin}
+                      repeatCount="indefinite"
+                      calcMode="spline"
+                      keyTimes="0;0.34;0.68;0.88;1"
+                      keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                    />
+                  )}
+                </path>
+              )}
+            </g>
+          ))}
+        </g>
+        <g
+          className={mini ? undefined : "liquid-drift"}
+          style={mini ? undefined : { animationDelay: sloshDelay }}
+        >
+          {procedural.liquidGlobules.map((gl, idx) => (
+            <g key={`glob-${idx}`} data-liquid-glob={idx}>
+              <path
+                d={gl.d}
+                fill={disc.secondary}
+                opacity={gl.op}
+              >
+                {animateLiquid && gl.frames.length >= 4 && (
+                  <animate
+                    attributeName="d"
+                    values={`${gl.frames[0].d};${gl.frames[1].d};${gl.frames[2].d};${gl.frames[3].d};${gl.frames[0].d}`}
+                    dur={gl.morphDur}
+                    begin={gl.morphBegin}
+                    repeatCount="indefinite"
+                    calcMode="spline"
+                    keyTimes="0;0.34;0.68;0.88;1"
+                    keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                  />
+                )}
+              </path>
+              {!mini && (
+                <ellipse
+                  cx={gl.specCx}
+                  cy={gl.specCy}
+                  rx={gl.specRx}
+                  ry={gl.specRy}
+                  transform={`rotate(${gl.specRot} ${f1(gl.specCx)} ${f1(gl.specCy)})`}
+                  fill="rgba(255,255,255,0.48)"
+                >
+                  {animateLiquid && gl.frames.length >= 4 && (
+                    <>
+                      <animate
+                        attributeName="cx"
+                        values={`${f1(gl.frames[0].specCx)};${f1(gl.frames[1].specCx)};${f1(gl.frames[2].specCx)};${f1(gl.frames[3].specCx)};${f1(gl.frames[0].specCx)}`}
+                        dur={gl.morphDur}
+                        begin={gl.morphBegin}
+                        repeatCount="indefinite"
+                        calcMode="spline"
+                        keyTimes="0;0.34;0.68;0.88;1"
+                        keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                      />
+                      <animate
+                        attributeName="cy"
+                        values={`${f1(gl.frames[0].specCy)};${f1(gl.frames[1].specCy)};${f1(gl.frames[2].specCy)};${f1(gl.frames[3].specCy)};${f1(gl.frames[0].specCy)}`}
+                        dur={gl.morphDur}
+                        begin={gl.morphBegin}
+                        repeatCount="indefinite"
+                        calcMode="spline"
+                        keyTimes="0;0.34;0.68;0.88;1"
+                        keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+                      />
+                    </>
+                  )}
+                </ellipse>
+              )}
+            </g>
+          ))}
+          {!mini &&
+            procedural.bubbles.map((bb, idx) => (
+              <g key={`bb-${idx}`}>
+                <circle
+                  cx={bb.cx}
+                  cy={bb.cy}
+                  r={bb.r}
+                  fill={bb.inPool ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)"}
+                  stroke="rgba(255,255,255,0.58)"
+                  strokeWidth={0.75}
+                >
+                  {animateLiquid && (
+                    <>
+                      <animate
+                        attributeName="cx"
+                        values={`${f1(bb.cx)};${f1(bb.cx + bb.dx)};${f1(bb.cx - bb.dx * 0.5)};${f1(bb.cx)}`}
+                        dur={bb.dur}
+                        begin={bb.begin}
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="cy"
+                        values={`${f1(bb.cy)};${f1(bb.cy + bb.dy)};${f1(bb.cy - bb.dy * 0.4)};${f1(bb.cy)}`}
+                        dur={bb.dur}
+                        begin={bb.begin}
+                        repeatCount="indefinite"
+                      />
+                    </>
+                  )}
+                </circle>
+                <circle
+                  cx={bb.cx - bb.r * 0.3}
+                  cy={bb.cy - bb.r * 0.3}
+                  r={Math.max(0.5, bb.r * 0.28)}
+                  fill="rgba(255,255,255,0.88)"
+                >
+                  {animateLiquid && (
+                    <>
+                      <animate
+                        attributeName="cx"
+                        values={`${f1(bb.cx - bb.r * 0.3)};${f1(bb.cx - bb.r * 0.3 + bb.dx)};${f1(bb.cx - bb.r * 0.3 - bb.dx * 0.5)};${f1(bb.cx - bb.r * 0.3)}`}
+                        dur={bb.dur}
+                        begin={bb.begin}
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="cy"
+                        values={`${f1(bb.cy - bb.r * 0.3)};${f1(bb.cy - bb.r * 0.3 + bb.dy)};${f1(bb.cy - bb.r * 0.3 - bb.dy * 0.4)};${f1(bb.cy - bb.r * 0.3)}`}
+                        dur={bb.dur}
+                        begin={bb.begin}
+                        repeatCount="indefinite"
+                      />
+                    </>
+                  )}
+                </circle>
+              </g>
+            ))}
+        </g>
+      </g>
+    </>
+  );
+
+  const liveLiquidChamberRims = (
+    <>
+      <circle
+        cx={c}
+        cy={c}
+        r={121.5}
+        fill="none"
+        stroke="rgba(255,255,255,0.34)"
+        strokeWidth={mini ? 2.2 : 1.3}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={126.5}
+        fill="none"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth={0.9}
+      />
+      <circle
+        cx={c}
+        cy={c}
+        r={Math.max(45, labelR + 1)}
+        fill="none"
+        stroke="rgba(255,255,255,0.34)"
+        strokeWidth={mini ? 1.8 : 1.1}
+      />
+    </>
+  );
+
+  const sheenDef = sheenOverlayUrl === null && (
+    <linearGradient id={`${safeId}-sheen`} x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stopColor="rgba(255,255,255,0)" />
+      <stop offset="30%" stopColor="rgba(255,255,255,0.20)" />
+      <stop offset="47%" stopColor="rgba(255,255,255,0.02)" />
+      <stop offset="68%" stopColor="rgba(255,255,255,0.16)" />
+      <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+    </linearGradient>
+  );
+
+  const sheenNode =
+    sheenOverlayUrl !== null ? (
+      <image
+        href={sheenOverlayUrl}
+        x={3}
+        y={3}
+        width={258}
+        height={258}
+        opacity={isLiveLiquid ? 0.78 : 1}
+        preserveAspectRatio="xMidYMid meet"
+      />
+    ) : mini ? (
+      <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-sheen)`} />
+    ) : (
+      <circle
+        cx={c}
+        cy={c}
+        r={R}
+        fill={`url(#${safeId}-sheen)`}
+        mask={`url(#${safeId}-sheen-mask)`}
+      />
+    );
+
+  const outerRimStroke = (
+    <circle
+      cx={c}
+      cy={c}
+      r={R}
+      fill="none"
+      stroke={isLiquid ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.18)"}
+      strokeWidth={mini ? 2 : 0.9}
+    />
+  );
+
+  if (mini) {
+    const splitMiniLiveLiquid =
+      useLiveLiquidCanvas && Boolean(miniSpinState) && groovesOverlayUrl !== null;
+
+    const miniOverlayContent = (
+      <>
         <defs>
           <clipPath id={`${safeId}-clip`}>
             <circle cx={c} cy={c} r={R} />
@@ -1907,7 +2349,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             <stop offset="56%" stopColor="#120f0c" />
             <stop offset="100%" stopColor="#070605" />
           </radialGradient>
-          {isLiquid && !useLiveLiquidCanvas && (
+          {!splitMiniLiveLiquid && isLiquid && !useLiveLiquidCanvas && (
             <clipPath id={`${safeId}-chamber`}>
               <path
                 fillRule="evenodd"
@@ -1915,299 +2357,54 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               />
             </clipPath>
           )}
-          {sheenOverlayUrl === null && (
-            <linearGradient id={`${safeId}-sheen`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="rgba(255,255,255,0)" />
-              <stop offset="30%" stopColor="rgba(255,255,255,0.20)" />
-              <stop offset="47%" stopColor="rgba(255,255,255,0.02)" />
-              <stop offset="68%" stopColor="rgba(255,255,255,0.16)" />
-              <stop offset="100%" stopColor="rgba(255,255,255,0)" />
-            </linearGradient>
-          )}
-          {textureUrl === null && disc.finish === "black" && (
-            <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#1b1c20" />
-              <stop offset="48%" stopColor="#090a0c" />
-              <stop offset="78%" stopColor="#18191d" />
-              <stop offset="100%" stopColor="#060708" />
-            </radialGradient>
-          )}
-          {showHalo && (
-            <radialGradient id={`${safeId}-halo`}>
-              <stop offset="80%" stopColor={disc.secondary} stopOpacity={0.62} />
-              <stop offset="85%" stopColor={disc.secondary} stopOpacity={0.28} />
-              <stop offset="92%" stopColor={disc.secondary} stopOpacity={0.08} />
-              <stop offset="100%" stopColor={disc.secondary} stopOpacity={0} />
-            </radialGradient>
-          )}
-          {textureUrl === null && isGlow && (
-            <radialGradient id={`${safeId}-b`}>
-              <stop offset="34%" stopColor={shiftHexLuminance(disc.secondary, 0.62)} />
-              <stop offset="42%" stopColor={disc.secondary} />
-              <stop offset="62%" stopColor={shiftHexLuminance(disc.base, 0.4)} />
-              <stop offset="80%" stopColor={shiftHexLuminance(disc.base, 0.32)} />
-              <stop offset="95%" stopColor={disc.secondary} />
-              <stop offset="99%" stopColor={shiftHexLuminance(disc.secondary, 0.8)} />
-            </radialGradient>
-          )}
-          {textureUrl === null && disc.finish === "solid" && (
-            <radialGradient id={`${safeId}-b`} cx="44%" cy="38%" r="62%">
-              <stop offset="0%" stopColor={disc.secondary || disc.base} />
-              <stop offset="72%" stopColor={disc.base} />
-              <stop offset="100%" stopColor="rgba(0,0,0,0.45)" />
-            </radialGradient>
-          )}
-          {textureUrl === null && disc.finish === "swirl" && (
-            <radialGradient id={`${safeId}-b`} cx="45%" cy="38%" r="64%">
-              <stop offset="0%" stopColor={shiftHexLuminance(disc.base, 0.16)} />
-              <stop offset="68%" stopColor={disc.base} />
-              <stop offset="100%" stopColor={shiftHexLuminance(disc.base, -0.22)} />
-            </radialGradient>
-          )}
-          {textureUrl === null && disc.finish === "striped" && (
-            <radialGradient id={`${safeId}-b`} cx="42%" cy="36%" r="62%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
-              <stop offset="56%" stopColor="rgba(255,255,255,0)" />
-              <stop offset="100%" stopColor="rgba(0,0,0,0.52)" />
-            </radialGradient>
-          )}
-          {textureUrl === null && disc.finish === "translucent" && (
-            <radialGradient id={`${safeId}-b`} cx="50%" cy="50%" r="52%">
-              <stop offset="0%" stopColor={disc.base} stopOpacity={0.88} />
-              <stop offset="58%" stopColor={disc.base} stopOpacity={0.62} />
-              <stop offset="88%" stopColor={disc.secondary || disc.base} stopOpacity={0.78} />
-              <stop offset="100%" stopColor={disc.secondary || disc.base} stopOpacity={0.96} />
-            </radialGradient>
-          )}
-          {textureUrl === null && disc.finish === "smoke" && (
-            <>
-              <radialGradient id={`${safeId}-b`} cx="46%" cy="40%" r="58%">
-                <stop
-                  offset="0%"
-                  stopColor={isSmokeDarkBase ? shiftHexLuminance(disc.base, 0.28) : disc.base}
-                  stopOpacity={0.98}
-                />
-                <stop
-                  offset="52%"
-                  stopColor={isSmokeDarkBase ? shiftHexLuminance(disc.base, 0.14) : disc.base}
-                  stopOpacity={0.9}
-                />
-                <stop offset="86%" stopColor={disc.base} stopOpacity={0.8} />
-                <stop offset="100%" stopColor={shiftHexLuminance(disc.base, -0.34)} stopOpacity={0.96} />
-              </radialGradient>
-              {procedural.smokeClouds.map((cl, idx) => (
-                <radialGradient
-                  key={`sm-${idx}`}
-                  id={`${safeId}-sm${idx}`}
-                  cx="50%"
-                  cy="50%"
-                  fx={`${cl.fx}%`}
-                  fy={`${cl.fy}%`}
-                  r="50%"
-                >
-                  <stop offset="0%" stopColor={cl.col} stopOpacity={cl.peakOp} />
-                  <stop offset="22%" stopColor={cl.col} stopOpacity={cl.peakOp * 0.86} />
-                  <stop offset="46%" stopColor={cl.col} stopOpacity={cl.midOp} />
-                  <stop offset="72%" stopColor={cl.col} stopOpacity={cl.outerOp} />
-                  <stop offset="100%" stopColor={cl.col} stopOpacity={0} />
-                </radialGradient>
-              ))}
-            </>
-          )}
-          {isLiquid && !useLiveLiquidCanvas && textureUrl === null && (
-            <>
-              <radialGradient id={`${safeId}-shell`} cx="46%" cy="40%" r="56%">
-                <stop
-                  offset="0%"
-                  stopColor={isClearShell ? "#edf1f5" : shiftHexLuminance(disc.base, 0.18)}
-                  stopOpacity={isClearShell ? 0.78 : 0.78}
-                />
-                <stop
-                  offset="60%"
-                  stopColor={isClearShell ? "#cfd6de" : disc.base}
-                  stopOpacity={isClearShell ? 0.62 : 0.62}
-                />
-                <stop
-                  offset="100%"
-                  stopColor={isClearShell ? "#eef2f6" : shiftHexLuminance(disc.base, -0.14)}
-                  stopOpacity={isClearShell ? 0.84 : 0.86}
-                />
-              </radialGradient>
-              {procedural.liquidPools.map((pl, idx) => (
-                <linearGradient
-                  key={`lp-${idx}`}
-                  id={`${safeId}-lp${idx}`}
-                  x1={pl.gradX1}
-                  y1={pl.gradY1}
-                  x2={pl.gradX2}
-                  y2={pl.gradY2}
-                >
-                  <stop offset="0%" stopColor={isDarkOil ? "#232833" : disc.tertiary || disc.secondary} stopOpacity={0.92} />
-                  <stop offset="32%" stopColor={disc.secondary} stopOpacity={0.96} />
-                  <stop offset="80%" stopColor={liquidDeepTone} stopOpacity={0.99} />
-                  <stop offset="100%" stopColor={disc.secondary} stopOpacity={0.93} />
-                </linearGradient>
-              ))}
-            </>
-          )}
-          {textureUrl === null && disc.finish === "metallic" && (
-            <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor={disc.base} />
-              <stop offset="28%" stopColor={disc.secondary} />
-              <stop offset="48%" stopColor="#fff0e0" stopOpacity={0.78} />
-              <stop offset="68%" stopColor={disc.base} />
-              <stop offset="100%" stopColor={disc.secondary} />
-            </linearGradient>
-          )}
-          {textureUrl === null && disc.finish === "picture" && (
-            <linearGradient id={`${safeId}-b`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor={disc.base} />
-              <stop offset="52%" stopColor="#3c404a" />
-              <stop offset="100%" stopColor={disc.secondary} />
-            </linearGradient>
-          )}
-          {textureUrl === null && disc.finish === "galaxy" &&
-            procedural.clouds.map((cl, idx) => (
-              <radialGradient key={idx} id={`${safeId}-g${idx}`} cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor={cl.col} stopOpacity={0.72} />
-                <stop offset="62%" stopColor={cl.col} stopOpacity={0.22} />
-                <stop offset="100%" stopColor={cl.col} stopOpacity={0} />
-              </radialGradient>
-            ))}
+          {sheenDef}
+          {!splitMiniLiveLiquid && liquidFallbackDefs}
+          {!splitMiniLiveLiquid && proceduralBodyDefs}
         </defs>
-        {showHalo && (
-          <circle cx={c} cy={c} r={R * 1.25} fill={`url(#${safeId}-halo)`} pointerEvents="none" />
-        )}
         <g
           clipPath={`url(#${safeId}-clip)`}
           opacity={textureUrl !== null || useLiveLiquidCanvas || usePictureCover ? 1 : discOpacity}
         >
-          {useLiveLiquidCanvas ? (
+          {splitMiniLiveLiquid ? (
+            liveLiquidChamberRims
+          ) : useLiveLiquidCanvas ? (
             <>
-              {groovesOverlayUrl !== null &&
-                (mini && miniSpinState ? (
-                  <g
-                    className="now-playing-mini-spin"
-                    data-spin-state={miniSpinState}
-                    style={{ transformOrigin: "132px 132px", transformBox: "view-box" }}
-                  >
-                    <image
-                      href={groovesOverlayUrl}
-                      x={3}
-                      y={3}
-                      width={258}
-                      height={258}
-                      opacity={0.38}
-                      preserveAspectRatio="xMidYMid meet"
-                    />
-                  </g>
-                ) : !mini ? (
-                  <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                    <image
-                      href={groovesOverlayUrl}
-                      x={3}
-                      y={3}
-                      width={258}
-                      height={258}
-                      opacity={0.36}
-                      preserveAspectRatio="xMidYMid meet"
-                    />
-                  </g>
-                ) : (
-                  <image
-                    href={groovesOverlayUrl}
-                    x={3}
-                    y={3}
-                    width={258}
-                    height={258}
-                    opacity={0.3}
-                    preserveAspectRatio="xMidYMid meet"
-                  />
-                ))}
-              {/* Subtle sealed double-wall acrylic chamber rims */}
-              <circle
-                cx={c}
-                cy={c}
-                r={121.5}
-                fill="none"
-                stroke="rgba(255,255,255,0.34)"
-                strokeWidth={mini ? 2.2 : 1.3}
-              />
-              <circle
-                cx={c}
-                cy={c}
-                r={126.5}
-                fill="none"
-                stroke="rgba(255,255,255,0.16)"
-                strokeWidth={0.9}
-              />
-              <circle
-                cx={c}
-                cy={c}
-                r={Math.max(45, labelR + 1)}
-                fill="none"
-                stroke="rgba(255,255,255,0.34)"
-                strokeWidth={mini ? 1.8 : 1.1}
-              />
+              {groovesOverlayUrl !== null && (
+                <image
+                  href={groovesOverlayUrl}
+                  x={3}
+                  y={3}
+                  width={258}
+                  height={258}
+                  opacity={0.3}
+                  preserveAspectRatio="xMidYMid meet"
+                />
+              )}
+              {liveLiquidChamberRims}
             </>
           ) : usePictureCover ? (
             <>
-              {mini ? (
-                <>
-                  <circle cx={c} cy={c} r={R} fill="#181614" />
-                  <image
-                    href={pictureSrc!}
-                    onError={sideArt ? () => setFailedArt(sideArt) : undefined}
-                    x={3}
-                    y={3}
-                    width={258}
-                    height={258}
-                    preserveAspectRatio="xMidYMid slice"
-                    data-picture-art="true"
-                  />
-                  {!isGrooveless &&
-                    (groovesOverlayUrl !== null ? (
-                      <image
-                        href={groovesOverlayUrl}
-                        x={3}
-                        y={3}
-                        width={258}
-                        height={258}
-                        opacity={0.28}
-                        preserveAspectRatio="xMidYMid meet"
-                      />
-                    ) : (
-                      grooveLines
-                    ))}
-                </>
-              ) : (
-                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                  <circle cx={c} cy={c} r={R} fill="#181614" />
-                  <image
-                    href={pictureSrc!}
-                    onError={sideArt ? () => setFailedArt(sideArt) : undefined}
-                    x={3}
-                    y={3}
-                    width={258}
-                    height={258}
-                    preserveAspectRatio="xMidYMid slice"
-                    data-picture-art="true"
-                  />
-                  {!isGrooveless &&
-                    (groovesOverlayUrl !== null ? (
-                      <image
-                        href={groovesOverlayUrl}
-                        x={3}
-                        y={3}
-                        width={258}
-                        height={258}
-                        opacity={0.62}
-                        preserveAspectRatio="xMidYMid meet"
-                      />
-                    ) : (
-                      grooveLines
-                    ))}
-                </g>
+              <circle cx={c} cy={c} r={R} fill="#181614" />
+              <image
+                href={pictureSrc!}
+                onError={sideArt ? () => setFailedArt(sideArt) : undefined}
+                x={3}
+                y={3}
+                width={258}
+                height={258}
+                preserveAspectRatio="xMidYMid slice"
+                data-picture-art="true"
+              />
+              {!isGrooveless && groovesOverlayUrl !== null && (
+                <image
+                  href={groovesOverlayUrl}
+                  x={3}
+                  y={3}
+                  width={258}
+                  height={258}
+                  opacity={0.28}
+                  preserveAspectRatio="xMidYMid meet"
+                />
               )}
               <circle
                 cx={c}
@@ -2215,353 +2412,42 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 r={R - 1.4}
                 fill="none"
                 stroke="rgba(255,255,255,0.28)"
-                strokeWidth={mini ? 2.4 : 2.1}
+                strokeWidth={2.4}
               />
             </>
           ) : textureUrl !== null ? (
-            mini ? (
-              <image
-                href={textureUrl}
-                x={3}
-                y={3}
-                width={258}
-                height={258}
-                preserveAspectRatio="xMidYMid meet"
-              />
-            ) : (
-              <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                <image
-                  href={textureUrl}
-                  x={3}
-                  y={3}
-                  width={258}
-                  height={258}
-                  preserveAspectRatio="xMidYMid meet"
-                />
-              </g>
-            )
-          ) : isLiquid ? (
-            <>
-              {/* Double-walled translucent acrylic outer shell (jsdom SVG fallback) */}
-              <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-shell)`} />
-
-              {/* Separated organic oil/liquid pools & globules drifting inside the 360-deg chamber */}
-              <g clipPath={`url(#${safeId}-chamber)`}>
-                <g
-                  className={mini ? undefined : "liquid-slosh"}
-                  style={mini ? undefined : { animationDelay: sloshDelay }}
-                >
-                  {procedural.liquidPools.map((pl, idx) => (
-                    <g key={`pool-${idx}`} data-liquid-pool={idx}>
-                      <path
-                        d={pl.d}
-                        fill={`url(#${safeId}-lp${idx})`}
-                        opacity={pl.fillOp}
-                      >
-                        {animateLiquid && pl.frames.length >= 4 && (
-                          <animate
-                            attributeName="d"
-                            values={`${pl.frames[0].d};${pl.frames[1].d};${pl.frames[2].d};${pl.frames[3].d};${pl.frames[0].d}`}
-                            dur={pl.morphDur}
-                            begin={pl.morphBegin}
-                            repeatCount="indefinite"
-                            calcMode="spline"
-                            keyTimes="0;0.34;0.68;0.88;1"
-                            keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                          />
-                        )}
-                      </path>
-                      {!mini && pl.depthD && (
-                        <path d={pl.depthD} fill={liquidDeepTone} opacity={pl.depthOp}>
-                          {animateLiquid && pl.frames.length >= 4 && pl.frames[1].depthD && (
-                            <animate
-                              attributeName="d"
-                              values={`${pl.frames[0].depthD};${pl.frames[1].depthD};${pl.frames[2].depthD};${pl.frames[3].depthD};${pl.frames[0].depthD}`}
-                              dur={pl.morphDur}
-                              begin={pl.morphBegin}
-                              repeatCount="indefinite"
-                              calcMode="spline"
-                              keyTimes="0;0.34;0.68;0.88;1"
-                              keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                            />
-                          )}
-                        </path>
-                      )}
-                      {!mini && pl.highlightD && (
-                        <path
-                          d={pl.highlightD}
-                          fill="none"
-                          stroke={liquidEdgeRim}
-                          strokeWidth={1.6}
-                          strokeLinecap="round"
-                          strokeOpacity={isDarkOil ? 0.34 : 0.42}
-                        >
-                          {animateLiquid && pl.frames.length >= 4 && pl.frames[1].highlightD && (
-                            <animate
-                              attributeName="d"
-                              values={`${pl.frames[0].highlightD};${pl.frames[1].highlightD};${pl.frames[2].highlightD};${pl.frames[3].highlightD};${pl.frames[0].highlightD}`}
-                              dur={pl.morphDur}
-                              begin={pl.morphBegin}
-                              repeatCount="indefinite"
-                              calcMode="spline"
-                              keyTimes="0;0.34;0.68;0.88;1"
-                              keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                            />
-                          )}
-                        </path>
-                      )}
-                      {!mini && pl.specularD && (
-                        <path
-                          d={pl.specularD}
-                          fill="none"
-                          stroke="rgba(255,255,255,0.44)"
-                          strokeWidth={1.3}
-                          strokeLinecap="round"
-                        >
-                          {animateLiquid && pl.frames.length >= 4 && pl.frames[1].specularD && (
-                            <animate
-                              attributeName="d"
-                              values={`${pl.frames[0].specularD};${pl.frames[1].specularD};${pl.frames[2].specularD};${pl.frames[3].specularD};${pl.frames[0].specularD}`}
-                              dur={pl.morphDur}
-                              begin={pl.morphBegin}
-                              repeatCount="indefinite"
-                              calcMode="spline"
-                              keyTimes="0;0.34;0.68;0.88;1"
-                              keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                            />
-                          )}
-                        </path>
-                      )}
-                    </g>
-                  ))}
-                </g>
-                <g
-                  className={mini ? undefined : "liquid-drift"}
-                  style={mini ? undefined : { animationDelay: sloshDelay }}
-                >
-                  {procedural.liquidGlobules.map((gl, idx) => (
-                    <g key={`glob-${idx}`} data-liquid-glob={idx}>
-                      <path
-                        d={gl.d}
-                        fill={disc.secondary}
-                        opacity={gl.op}
-                      >
-                        {animateLiquid && gl.frames.length >= 4 && (
-                          <animate
-                            attributeName="d"
-                            values={`${gl.frames[0].d};${gl.frames[1].d};${gl.frames[2].d};${gl.frames[3].d};${gl.frames[0].d}`}
-                            dur={gl.morphDur}
-                            begin={gl.morphBegin}
-                            repeatCount="indefinite"
-                            calcMode="spline"
-                            keyTimes="0;0.34;0.68;0.88;1"
-                            keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                          />
-                        )}
-                      </path>
-                      {!mini && (
-                        <ellipse
-                          cx={gl.specCx}
-                          cy={gl.specCy}
-                          rx={gl.specRx}
-                          ry={gl.specRy}
-                          transform={`rotate(${gl.specRot} ${f1(gl.specCx)} ${f1(gl.specCy)})`}
-                          fill="rgba(255,255,255,0.48)"
-                        >
-                          {animateLiquid && gl.frames.length >= 4 && (
-                            <>
-                              <animate
-                                attributeName="cx"
-                                values={`${f1(gl.frames[0].specCx)};${f1(gl.frames[1].specCx)};${f1(gl.frames[2].specCx)};${f1(gl.frames[3].specCx)};${f1(gl.frames[0].specCx)}`}
-                                dur={gl.morphDur}
-                                begin={gl.morphBegin}
-                                repeatCount="indefinite"
-                                calcMode="spline"
-                                keyTimes="0;0.34;0.68;0.88;1"
-                                keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                              />
-                              <animate
-                                attributeName="cy"
-                                values={`${f1(gl.frames[0].specCy)};${f1(gl.frames[1].specCy)};${f1(gl.frames[2].specCy)};${f1(gl.frames[3].specCy)};${f1(gl.frames[0].specCy)}`}
-                                dur={gl.morphDur}
-                                begin={gl.morphBegin}
-                                repeatCount="indefinite"
-                                calcMode="spline"
-                                keyTimes="0;0.34;0.68;0.88;1"
-                                keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
-                              />
-                            </>
-                          )}
-                        </ellipse>
-                      )}
-                    </g>
-                  ))}
-                  {!mini &&
-                    procedural.bubbles.map((bb, idx) => (
-                      <g key={`bb-${idx}`}>
-                        <circle
-                          cx={bb.cx}
-                          cy={bb.cy}
-                          r={bb.r}
-                          fill={bb.inPool ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.28)"}
-                          stroke="rgba(255,255,255,0.58)"
-                          strokeWidth={0.75}
-                        >
-                          {animateLiquid && (
-                            <>
-                              <animate
-                                attributeName="cx"
-                                values={`${f1(bb.cx)};${f1(bb.cx + bb.dx)};${f1(bb.cx - bb.dx * 0.5)};${f1(bb.cx)}`}
-                                dur={bb.dur}
-                                begin={bb.begin}
-                                repeatCount="indefinite"
-                              />
-                              <animate
-                                attributeName="cy"
-                                values={`${f1(bb.cy)};${f1(bb.cy + bb.dy)};${f1(bb.cy - bb.dy * 0.4)};${f1(bb.cy)}`}
-                                dur={bb.dur}
-                                begin={bb.begin}
-                                repeatCount="indefinite"
-                              />
-                            </>
-                          )}
-                        </circle>
-                        <circle
-                          cx={bb.cx - bb.r * 0.3}
-                          cy={bb.cy - bb.r * 0.3}
-                          r={Math.max(0.5, bb.r * 0.28)}
-                          fill="rgba(255,255,255,0.88)"
-                        >
-                          {animateLiquid && (
-                            <>
-                              <animate
-                                attributeName="cx"
-                                values={`${f1(bb.cx - bb.r * 0.3)};${f1(bb.cx - bb.r * 0.3 + bb.dx)};${f1(bb.cx - bb.r * 0.3 - bb.dx * 0.5)};${f1(bb.cx - bb.r * 0.3)}`}
-                                dur={bb.dur}
-                                begin={bb.begin}
-                                repeatCount="indefinite"
-                              />
-                              <animate
-                                attributeName="cy"
-                                values={`${f1(bb.cy - bb.r * 0.3)};${f1(bb.cy - bb.r * 0.3 + bb.dy)};${f1(bb.cy - bb.r * 0.3 - bb.dy * 0.4)};${f1(bb.cy - bb.r * 0.3)}`}
-                                dur={bb.dur}
-                                begin={bb.begin}
-                                repeatCount="indefinite"
-                              />
-                            </>
-                          )}
-                        </circle>
-                      </g>
-                    ))}
-                </g>
-              </g>
-
-              {/* Spinning acrylic grooves over the liquid chamber */}
-              {!mini && (
-                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                  {grooveLines}
-                  <circle
-                    cx={c}
-                    cy={c}
-                    r={104}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.14)"
-                    strokeWidth={1.2}
-                    strokeDasharray="36 170"
-                  />
-                </g>
-              )}
-
-              {/* Sealed double-wall acrylic outer & inner chamber seams */}
-              <circle
-                cx={c}
-                cy={c}
-                r={mini ? 120 : 124}
-                fill="none"
-                stroke="rgba(255,255,255,0.42)"
-                strokeWidth={mini ? 3.2 : 2.1}
-              />
-              {!mini && (
-                <>
-                  <circle
-                    cx={c}
-                    cy={c}
-                    r={126.5}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.18)"
-                    strokeWidth={0.9}
-                  />
-                  <circle
-                    cx={c}
-                    cy={c}
-                    r={50}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.38)"
-                    strokeWidth={1.8}
-                  />
-                </>
-              )}
-            </>
-          ) : waitingForWorkerTexture ? (
-            <circle cx={c} cy={c} r={R} fill={disc.base} opacity={discOpacity} />
-          ) : mini ? (
-            body
-          ) : (
-            <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-              {body}
-            </g>
-          )}
-          {/* Subtle decorative ring on smooth ungrooved single-sided backs */}
-          {isSingleSidedBack && !sideArt && !usePictureCover && !mini && (
-            <circle
-              cx={c}
-              cy={c}
-              r={78}
-              fill="none"
-              stroke="rgba(255,255,255,0.06)"
-              strokeWidth={0.75}
-            />
-          )}
-          {/* Stationary room-light double-bowtie reflection (stays anchored while disc spins) */}
-          {sheenOverlayUrl !== null ? (
             <image
-              href={sheenOverlayUrl}
+              href={textureUrl}
               x={3}
               y={3}
               width={258}
               height={258}
-              opacity={isLiveLiquid ? 0.78 : 1}
               preserveAspectRatio="xMidYMid meet"
             />
+          ) : isLiquid ? (
+            <>
+              {liquidFallbackBody}
+              <circle
+                cx={c}
+                cy={c}
+                r={120}
+                fill="none"
+                stroke="rgba(255,255,255,0.42)"
+                strokeWidth={3.2}
+              />
+            </>
+          ) : waitingForWorkerTexture ? (
+            <circle cx={c} cy={c} r={R} fill={disc.base} opacity={discOpacity} />
           ) : (
-            <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-sheen)`} />
+            body
           )}
+          {sheenNode}
         </g>
-        <circle
-          cx={c}
-          cy={c}
-          r={R}
-          fill="none"
-          stroke={isLiquid ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.18)"}
-          strokeWidth={mini ? 2 : 0.9}
-        />
-        {/* Archival center paper label (omitted on full-bleed picture discs and full-disc face art) */}
-        {isFullDiscFaceArt ? (
-          !mini && (
-            <circle
-              cx={c}
-              cy={c}
-              r={16.4}
-              fill="none"
-              stroke="rgba(255,255,255,0.16)"
-              strokeWidth={0.75}
-            />
-          )
-        ) : sideArt && !isPicture ? (
+        {outerRimStroke}
+        {isFullDiscFaceArt ? null : sideArt && !isPicture ? (
           <>
-            {/* The drawn side label stays underneath until the photo arrives and covers it. */}
-            {drawnLabel}
-            <g className={mini ? undefined : "disc-rotor"} style={{ animationDelay: rotorDelay }}>
+            {drawnLabelMini}
+            <g>
               <clipPath id={`${safeId}-label-art`}>
                 <circle cx={c} cy={c} r={labelR} />
               </clipPath>
@@ -2578,9 +2464,387 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             </g>
           </>
         ) : isSingleSidedBack && !sideArt && !usePictureCover ? (
-          blankBackLabel
-        ) : isPicture ? (
-          !mini && (
+          blankBackMini
+        ) : isPicture ? null : (
+          drawnLabelMini
+        )}
+        <circle cx={c} cy={c} r={12.4} fill="rgba(0,0,0,0.28)" />
+        <circle cx={c} cy={c} r={11.5} fill={`url(#${safeId}-spindle)`} />
+      </>
+    );
+
+    return (
+      <div className="vinyl-disc-surface">
+        {isLiveLiquid && (
+          <canvas
+            ref={canvasRef}
+            className="vinyl-liquid-canvas"
+            width={canvasSize}
+            height={canvasSize}
+            aria-hidden="true"
+          />
+        )}
+        {splitMiniLiveLiquid ? (
+          <>
+            <div
+              className="vinyl-disc-layer vinyl-disc-layer-rotor now-playing-mini-spin"
+              data-spin-state={miniSpinState}
+            >
+              <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg" {...svgMeta}>
+                <defs>
+                  <clipPath id={`${safeId}-gclip`}>
+                    <circle cx={c} cy={c} r={R} />
+                  </clipPath>
+                </defs>
+                <image
+                  href={groovesOverlayUrl!}
+                  x={3}
+                  y={3}
+                  width={258}
+                  height={258}
+                  opacity={0.38}
+                  clipPath={`url(#${safeId}-gclip)`}
+                  preserveAspectRatio="xMidYMid meet"
+                />
+              </svg>
+            </div>
+            <div className="vinyl-disc-layer-overlay">
+              <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg">
+                {miniOverlayContent}
+              </svg>
+            </div>
+          </>
+        ) : (
+          <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg" {...svgMeta}>
+            {miniOverlayContent}
+          </svg>
+        )}
+      </div>
+    );
+  }
+
+  const hasBaseLayer = showHalo || (isLiquid && !useLiveLiquidCanvas);
+  const showDrawnLabelVignette =
+    !isFullDiscFaceArt &&
+    !(sideArt && !isPicture) &&
+    !(isSingleSidedBack && !sideArt && !usePictureCover) &&
+    !isPicture;
+  const needsBodyDefs =
+    !useLiveLiquidCanvas && !usePictureCover && textureUrl === null && !isLiquid && !waitingForWorkerTexture;
+
+  return (
+    <div className="vinyl-disc-surface" style={showHalo ? { overflow: "visible" } : undefined}>
+      {isLiveLiquid && (
+        <canvas
+          ref={canvasRef}
+          className="vinyl-liquid-canvas"
+          width={canvasSize}
+          height={canvasSize}
+          aria-hidden="true"
+        />
+      )}
+      {hasBaseLayer && (
+        <div className="vinyl-disc-layer vinyl-disc-layer-base">
+          <svg
+            viewBox="0 0 264 264"
+            xmlns="http://www.w3.org/2000/svg"
+            {...svgMeta}
+            overflow={showHalo ? "visible" : undefined}
+          >
+            <defs>
+              {isLiquid && !useLiveLiquidCanvas && (
+                <>
+                  <clipPath id={`${safeId}-bclip`}>
+                    <circle cx={c} cy={c} r={R} />
+                  </clipPath>
+                  <clipPath id={`${safeId}-chamber`}>
+                    <path
+                      fillRule="evenodd"
+                      d={`M ${c} ${c - 123} A 123 123 0 1 0 ${c} ${c + 123} A 123 123 0 1 0 ${c} ${c - 123} Z M ${c} ${c - 51} A 51 51 0 1 1 ${c} ${c + 51} A 51 51 0 1 1 ${c} ${c - 51} Z`}
+                    />
+                  </clipPath>
+                </>
+              )}
+              {showHalo && (
+                <radialGradient id={`${safeId}-halo`}>
+                  <stop offset="80%" stopColor={disc.secondary} stopOpacity={0.62} />
+                  <stop offset="85%" stopColor={disc.secondary} stopOpacity={0.28} />
+                  <stop offset="92%" stopColor={disc.secondary} stopOpacity={0.08} />
+                  <stop offset="100%" stopColor={disc.secondary} stopOpacity={0} />
+                </radialGradient>
+              )}
+              {liquidFallbackDefs}
+            </defs>
+            {showHalo && (
+              <circle cx={c} cy={c} r={R * 1.25} fill={`url(#${safeId}-halo)`} pointerEvents="none" />
+            )}
+            {isLiquid && !useLiveLiquidCanvas && (
+              <g clipPath={`url(#${safeId}-bclip)`} opacity={discOpacity}>
+                {liquidFallbackBody}
+              </g>
+            )}
+          </svg>
+        </div>
+      )}
+      <div
+        className="vinyl-disc-layer vinyl-disc-layer-rotor disc-rotor"
+        style={{ animationDelay: rotorDelay }}
+      >
+        <svg
+          viewBox="0 0 264 264"
+          xmlns="http://www.w3.org/2000/svg"
+          {...(!hasBaseLayer ? svgMeta : {})}
+        >
+          <defs>
+            <clipPath id={`${safeId}-clip`}>
+              <circle cx={c} cy={c} r={R} />
+            </clipPath>
+            {sideArt && !isPicture && !isFullDiscFaceArt && (
+              <clipPath id={`${safeId}-label-art`}>
+                <circle cx={c} cy={c} r={labelR} />
+              </clipPath>
+            )}
+            {needsBodyDefs && proceduralBodyDefs}
+          </defs>
+          <g
+            clipPath={`url(#${safeId}-clip)`}
+            opacity={
+              textureUrl !== null || useLiveLiquidCanvas || usePictureCover || isLiquid
+                ? 1
+                : discOpacity
+            }
+          >
+            {useLiveLiquidCanvas ? (
+              groovesOverlayUrl !== null && (
+                <image
+                  href={groovesOverlayUrl}
+                  x={3}
+                  y={3}
+                  width={258}
+                  height={258}
+                  opacity={0.36}
+                  preserveAspectRatio="xMidYMid meet"
+                />
+              )
+            ) : usePictureCover ? (
+              <>
+                <circle cx={c} cy={c} r={R} fill="#181614" />
+                <image
+                  href={pictureSrc!}
+                  onError={sideArt ? () => setFailedArt(sideArt) : undefined}
+                  x={3}
+                  y={3}
+                  width={258}
+                  height={258}
+                  preserveAspectRatio="xMidYMid slice"
+                  data-picture-art="true"
+                />
+                {!isGrooveless &&
+                  (groovesOverlayUrl !== null ? (
+                    <image
+                      href={groovesOverlayUrl}
+                      x={3}
+                      y={3}
+                      width={258}
+                      height={258}
+                      opacity={0.62}
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  ) : (
+                    grooveLines
+                  ))}
+              </>
+            ) : textureUrl !== null ? (
+              <image
+                href={textureUrl}
+                x={3}
+                y={3}
+                width={258}
+                height={258}
+                preserveAspectRatio="xMidYMid meet"
+              />
+            ) : isLiquid ? (
+              <>
+                {grooveLines}
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={104}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.14)"
+                  strokeWidth={1.2}
+                  strokeDasharray="36 170"
+                />
+              </>
+            ) : waitingForWorkerTexture ? (
+              <circle cx={c} cy={c} r={R} fill={disc.base} opacity={discOpacity} />
+            ) : (
+              body
+            )}
+          </g>
+          {/* Rotating center label content */}
+          {isFullDiscFaceArt ? null : sideArt && !isPicture ? (
+            <>
+              {/* Flat drawn label stays underneath until the photo loads and covers it. */}
+              {drawnLabelRotating}
+              <image
+                href={sideArt}
+                x={c - labelR}
+                y={c - labelR}
+                width={labelR * 2}
+                height={labelR * 2}
+                clipPath={`url(#${safeId}-label-art)`}
+                preserveAspectRatio="xMidYMid slice"
+                onError={() => setFailedArt(sideArt)}
+              />
+            </>
+          ) : isSingleSidedBack && !sideArt && !usePictureCover ? (
+            blankBackRotating
+          ) : isPicture ? (
+            formattedSide ? (
+              <>
+                <rect
+                  x={c - sidePillW / 2}
+                  y={101.5}
+                  width={sidePillW}
+                  height={12.5}
+                  rx={6.25}
+                  fill="rgba(16,13,10,0.78)"
+                  stroke={
+                    isBackFace
+                      ? "rgba(246,241,232,0.52)"
+                      : "rgba(246,241,232,0.28)"
+                  }
+                  strokeWidth={isBackFace ? 0.95 : 0.7}
+                  data-face-badge={isBackFace ? "back" : "front"}
+                />
+                <text
+                  x={c}
+                  y={110.3}
+                  textAnchor="middle"
+                  fontSize={7.2}
+                  fontWeight={700}
+                  letterSpacing="0.09em"
+                  fill="#f6f1e8"
+                  style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                >
+                  {formattedSide}
+                </text>
+              </>
+            ) : null
+          ) : (
+            drawnLabelRotating
+          )}
+        </svg>
+      </div>
+      <div className="vinyl-disc-layer-overlay">
+        <svg viewBox="0 0 264 264" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <clipPath id={`${safeId}-oclip`}>
+              <circle cx={c} cy={c} r={R} />
+            </clipPath>
+            <radialGradient id={`${safeId}-spindle`} cx="50%" cy="62%" r="58%">
+              <stop offset="0%" stopColor="#26201a" />
+              <stop offset="56%" stopColor="#120f0c" />
+              <stop offset="100%" stopColor="#070605" />
+            </radialGradient>
+            {sheenDef}
+            {sheenOverlayUrl === null && (
+              <mask id={`${safeId}-sheen-mask`}>
+                <circle cx={c} cy={c} r={R} fill="#ffffff" />
+                <circle cx={c} cy={c} r={labelR} fill="#000000" />
+              </mask>
+            )}
+            {showDrawnLabelVignette && (
+              <radialGradient id={`${safeId}-lbl-vignette`} cx="44%" cy="38%" r="64%">
+                <stop offset="0%" stopColor="rgba(255,255,255,0.14)" />
+                <stop offset="58%" stopColor="rgba(255,255,255,0)" />
+                <stop offset="100%" stopColor="rgba(0,0,0,0.14)" />
+              </radialGradient>
+            )}
+          </defs>
+          <g clipPath={`url(#${safeId}-oclip)`}>
+            {useLiveLiquidCanvas ? (
+              liveLiquidChamberRims
+            ) : isLiquid ? (
+              <>
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={124}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.42)"
+                  strokeWidth={2.1}
+                />
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={126.5}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.18)"
+                  strokeWidth={0.9}
+                />
+                <circle
+                  cx={c}
+                  cy={c}
+                  r={50}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.38)"
+                  strokeWidth={1.8}
+                />
+              </>
+            ) : null}
+            {usePictureCover && (
+              <circle
+                cx={c}
+                cy={c}
+                r={R - 1.4}
+                fill="none"
+                stroke="rgba(255,255,255,0.28)"
+                strokeWidth={2.1}
+              />
+            )}
+            {isSingleSidedBack && !sideArt && !usePictureCover && (
+              <circle
+                cx={c}
+                cy={c}
+                r={78}
+                fill="none"
+                stroke="rgba(255,255,255,0.06)"
+                strokeWidth={0.75}
+              />
+            )}
+            {sheenNode}
+          </g>
+          {outerRimStroke}
+          {isFullDiscFaceArt ? (
+            <circle
+              cx={c}
+              cy={c}
+              r={16.4}
+              fill="none"
+              stroke="rgba(255,255,255,0.16)"
+              strokeWidth={0.75}
+            />
+          ) : sideArt && !isPicture ? (
+            <circle
+              cx={c}
+              cy={c}
+              r={labelR}
+              fill="none"
+              stroke="rgba(18,14,10,0.26)"
+              strokeWidth={0.75}
+            />
+          ) : isSingleSidedBack && !sideArt && !usePictureCover ? (
+            <circle
+              cx={c}
+              cy={c}
+              r={labelR}
+              fill="none"
+              stroke="rgba(255,255,255,0.10)"
+              strokeWidth={0.75}
+            />
+          ) : isPicture ? (
             <>
               <circle
                 cx={c}
@@ -2598,71 +2862,39 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 stroke="rgba(255,255,255,0.20)"
                 strokeWidth={0.75}
               />
-              {formattedSide && (
-                <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                  <rect
-                    x={c - sidePillW / 2}
-                    y={101.5}
-                    width={sidePillW}
-                    height={12.5}
-                    rx={6.25}
-                    fill="rgba(16,13,10,0.78)"
-                    stroke={
-                      isBackFace
-                        ? "rgba(246,241,232,0.52)"
-                        : "rgba(246,241,232,0.28)"
-                    }
-                    strokeWidth={isBackFace ? 0.95 : 0.7}
-                    data-face-badge={isBackFace ? "back" : "front"}
-                  />
-                  <text
-                    x={c}
-                    y={110.3}
-                    textAnchor="middle"
-                    fontSize={7.2}
-                    fontWeight={700}
-                    letterSpacing="0.09em"
-                    fill="#f6f1e8"
-                    style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-                  >
-                    {formattedSide}
-                  </text>
-                </g>
-              )}
             </>
-          )
-        ) : (
-          drawnLabel
-        )}
-        {/* Realistic 3D recessed center spindle hole */}
-        {mini ? (
-          <>
-            <circle cx={c} cy={c} r={12.4} fill="rgba(0,0,0,0.28)" />
-            <circle cx={c} cy={c} r={11.5} fill={`url(#${safeId}-spindle)`} />
-          </>
-        ) : (
-          <>
-            <circle
-              cx={c}
-              cy={c + 0.55}
-              r={6.35}
-              fill="none"
-              stroke="rgba(255,255,255,0.28)"
-              strokeWidth={0.95}
-            />
-            <circle cx={c} cy={c - 0.35} r={6.15} fill="rgba(16,12,8,0.34)" />
-            <circle cx={c} cy={c} r={5.4} fill={`url(#${safeId}-spindle)`} />
-            <circle
-              cx={c}
-              cy={c}
-              r={5.4}
-              fill="none"
-              stroke="rgba(0,0,0,0.56)"
-              strokeWidth={0.7}
-            />
-          </>
-        )}
-        {!mini && (
+          ) : (
+            <>
+              <circle cx={c} cy={c} r={labelR} fill={`url(#${safeId}-lbl-vignette)`} />
+              <circle
+                cx={c}
+                cy={c}
+                r={labelR}
+                fill="none"
+                stroke="rgba(18,14,10,0.26)"
+                strokeWidth={0.75}
+              />
+            </>
+          )}
+          {/* Stationary 3D recessed center spindle hole */}
+          <circle
+            cx={c}
+            cy={c + 0.55}
+            r={6.35}
+            fill="none"
+            stroke="rgba(255,255,255,0.28)"
+            strokeWidth={0.95}
+          />
+          <circle cx={c} cy={c - 0.35} r={6.15} fill="rgba(16,12,8,0.34)" />
+          <circle cx={c} cy={c} r={5.4} fill={`url(#${safeId}-spindle)`} />
+          <circle
+            cx={c}
+            cy={c}
+            r={5.4}
+            fill="none"
+            stroke="rgba(0,0,0,0.56)"
+            strokeWidth={0.7}
+          />
           <circle
             className="disc-hit"
             cx={c}
@@ -2673,8 +2905,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             onPointerDown={onHitPointerDown}
             onPointerMove={onHitPointerMove}
           />
-        )}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 });

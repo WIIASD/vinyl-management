@@ -1,3 +1,5 @@
+// @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -359,4 +361,106 @@ it("hides redundant Side artwork dropdown when hideSidePhotoPicker is true and e
   expect(fullBtn).toHaveAttribute("aria-pressed", "true");
   expect(onDraftChange).toHaveBeenCalled();
   expect(onDraftChange.mock.lastCall?.[0].discs[0].back_art_mode).toBe("full");
+});
+
+it("composites disc rotors on HTML DIV layers with zero SVG rotors and unique IDs", () => {
+  const cases = [
+    {
+      name: "standard vinyl",
+      disc: {
+        finish: "black" as const,
+        label: "Black",
+        base: "#111214",
+        secondary: "#222428",
+        labelColor: "#c89b54",
+      },
+      uid: "gpu-std",
+      sideLabel: "Side A",
+    },
+    {
+      name: "picture disc",
+      disc: {
+        finish: "picture" as const,
+        label: "Picture Disc",
+        base: "#2b2d30",
+        secondary: "#50545a",
+        labelColor: "#d6cfc2",
+      },
+      uid: "gpu-pic",
+      coverSrc: "https://example.com/pic.jpg",
+      sideLabel: "Side A",
+    },
+    {
+      name: "label-photo disc",
+      disc: {
+        finish: "splatter" as const,
+        label: "Splatter",
+        base: "#f0eee9",
+        secondary: "#b8293d",
+        labelColor: "#c89b54",
+        frontImage: "https://example.com/label-a.jpg",
+      },
+      uid: "gpu-lbl",
+      sideLabel: "Side A",
+    },
+    {
+      name: "live-liquid disc",
+      disc: {
+        finish: "liquid" as const,
+        label: "Liquid Filled",
+        base: "#c4c9cf",
+        secondary: "#1f5f9e",
+        tertiary: "#7ac7ff",
+        labelColor: "#e6e0d4",
+      },
+      uid: "gpu-liq",
+      liveLiquid: true,
+      sideLabel: "Side A",
+    },
+    {
+      name: "CD label face",
+      disc: {
+        finish: "metallic" as const,
+        label: "Compact Disc",
+        base: "#b9bfc7",
+        secondary: "#eef1f4",
+        labelColor: "#d9dde2",
+        optical: true,
+      },
+      uid: "gpu-cd",
+      coverSrc: "https://example.com/cd.jpg",
+    },
+  ];
+
+  for (const tc of cases) {
+    const { container, unmount } = render(
+      <VinylDiscSvg
+        disc={tc.disc}
+        uid={tc.uid}
+        liveLiquid={tc.liveLiquid}
+        coverSrc={tc.coverSrc}
+        sideLabel={tc.sideLabel}
+      />,
+    );
+    const rotors = container.querySelectorAll(".disc-rotor");
+    expect(rotors, tc.name).toHaveLength(1);
+    expect(rotors[0].tagName, tc.name).toBe("DIV");
+    expect(container.querySelectorAll("svg .disc-rotor"), tc.name).toHaveLength(0);
+    expect(container.querySelectorAll("g.disc-rotor"), tc.name).toHaveLength(0);
+    expect(container.querySelectorAll("svg .now-playing-mini-spin"), tc.name).toHaveLength(0);
+    expect(container.querySelector("svg")?.getAttribute("data-finish"), tc.name).toBe(
+      tc.disc.optical ? "optical" : tc.disc.finish,
+    );
+    const ids = Array.from(container.querySelectorAll("[id]")).map((el) => el.id);
+    expect(new Set(ids).size, `${tc.name} duplicate ids`).toBe(ids.length);
+    unmount();
+  }
+
+  const css = readFileSync("src/index.css", "utf8");
+  const rotorRule = css.match(/\.disc-rotor\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(rotorRule).toContain("transform-origin: 50% 50%");
+  expect(rotorRule).not.toContain("transform-box: view-box");
+  expect(rotorRule).toContain("will-change: transform");
+  const hintArrowRule = css.match(/\.vinyl-hint-arrow\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(hintArrowRule).toContain("will-change: transform");
 });
