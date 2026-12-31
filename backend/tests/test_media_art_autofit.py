@@ -557,18 +557,24 @@ def test_ai_autofit_all_parallel_partial_failure_legacy_recovery_and_empty(tmp_p
     app.state.media_art_service._photo_pause = 0
 
     with TestClient(app) as client:
-        # 400: 1 recalibrated, 1 skipped (preserved existing file f1!), url_a fetched only ONCE
+        # 400: 1 recalibrated, 1 skipped (preserving its existing file!), url_a fetched only ONCE.
+        # Slots 0 and 1 run concurrently, so either slot may receive the 2nd (degenerate) LLM call.
         res400 = client.post("/api/covers/400/media-art/ai-autofit-all", json={})
         assert res400.status_code == 200
         d400 = res400.json()
         assert d400["recalibrated"] == 1
         assert d400["skipped"] == 1
         assert d400["manual"] is True
-        assert d400["slots"][1]["filename"] == f1
+        slot0_fn = d400["slots"][0]["filename"]
+        slot1_fn = d400["slots"][1]["filename"]
+        preserved = [orig for orig, actual in ((f0, slot0_fn), (f1, slot1_fn)) if actual == orig]
+        replaced = [orig for orig, actual in ((f0, slot0_fn), (f1, slot1_fn)) if actual != orig]
+        assert len(preserved) == 1
+        assert len(replaced) == 1
+        assert (media_dir / preserved[0]).is_file()
+        assert not (media_dir / replaced[0]).exists()
         assert d400["slots"][2]["filename"] == extra
         assert url_b not in fetch_counts
-        assert (media_dir / f1).is_file()
-        assert not (media_dir / f0).exists()
         assert fetch_counts[url_a] == 1
 
         # 401: legacy CV recovery -> rescans via CV then autofits both sides
