@@ -293,6 +293,7 @@ export const api = {
       release_id: number;
       gatefold_image: string | null;
       gatefold_right_image?: string | null;
+      gatefold_automatic?: boolean;
       inner_sleeves?: InnerSleeve[];
     }>(
       `/api/covers/${releaseId}/gatefold`,

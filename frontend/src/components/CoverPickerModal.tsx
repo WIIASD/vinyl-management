@@ -9,9 +9,13 @@ import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
 interface GatefoldProps {
-  onGatefoldChange?: (url: string | null, rightUrl: string | null) => void;
+  onGatefoldChange?: (url: string | null, rightUrl: string | null, automatic?: boolean) => void;
   gatefoldImage?: string | null;
   gatefoldRightImage?: string | null;
+  /** The gatefold interior was matched automatically rather than picked. */
+  gatefoldAutomatic?: boolean;
+  /** AI model ID when the release has AI-matched media art. */
+  gatefoldAiModel?: string | null;
 }
 
 export interface CoverPickerBodyProps extends GatefoldProps {
@@ -188,6 +192,8 @@ export function CoverPickerBody({
   onGatefoldChange,
   gatefoldImage = null,
   gatefoldRightImage = null,
+  gatefoldAutomatic = false,
+  gatefoldAiModel = null,
   onBackCoverChange,
   backCoverImage = null,
   backCoverAutomatic = false,
@@ -336,7 +342,11 @@ export function CoverPickerBody({
       if (kind === "gatefold") {
         const res = await api.setGatefold(release.release_id, url, rightUrl);
         if (res.inner_sleeves) onInnerSleevesRefresh?.(res.inner_sleeves);
-        onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null);
+        if (res.gatefold_automatic !== undefined) {
+          onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null, res.gatefold_automatic);
+        } else {
+          onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null);
+        }
       } else {
         const res = await api.setBackCover(release.release_id, url);
         if (res.inner_sleeves) onInnerSleevesRefresh?.(res.inner_sleeves);
@@ -572,10 +582,24 @@ export function CoverPickerBody({
   const gatefoldSection = onGatefoldChange && (
     <div className={showSleeveSubTabs ? "space-y-3" : "space-y-2 border-b border-ink/[0.1] pb-5"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
-          <BookOpen className="h-3.5 w-3.5 text-accent" />
-          Gatefold Interior
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+            <BookOpen className="h-3.5 w-3.5 text-accent" />
+            Gatefold Interior
+          </span>
+          {showSleeveSubTabs && gatefoldImage && (
+            <span
+              data-testid="gatefold-provenance-badge"
+              className="inline-flex items-center rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90"
+            >
+              {gatefoldAutomatic
+                ? gatefoldAiModel
+                  ? "Auto-matched (AI)"
+                  : "Auto-matched"
+                : "Custom gatefold"}
+            </span>
+          )}
+        </div>
         {gatefoldImage && (
           <button
             type="button"
@@ -588,6 +612,17 @@ export function CoverPickerBody({
           </button>
         )}
       </div>
+      {gatefoldImage && gatefoldAutomatic ? (
+        <p data-testid="gatefold-provenance" className="text-[11px] text-dim">
+          {gatefoldAiModel
+            ? "Matched by AI — pick another photo to change\u00a0it."
+            : "Matched automatically — pick another photo to change\u00a0it."}
+        </p>
+      ) : gatefoldImage && showSleeveSubTabs ? (
+        <p data-testid="gatefold-provenance" className="text-[11px] text-dim">
+          Custom gatefold selected — pick another photo to change&nbsp;it.
+        </p>
+      ) : null}
       <GatefoldPhotos
         key={`${release.release_id}:${gatefoldImage}:${gatefoldRightImage}`}
         releaseId={release.release_id}
@@ -828,6 +863,8 @@ export function CoverPickerModal({
   onGatefoldChange,
   gatefoldImage = null,
   gatefoldRightImage = null,
+  gatefoldAutomatic = false,
+  gatefoldAiModel = null,
   onBackCoverChange,
   backCoverImage = null,
   backCoverAutomatic = false,
@@ -906,6 +943,8 @@ export function CoverPickerModal({
           onGatefoldChange={onGatefoldChange}
           gatefoldImage={gatefoldImage}
           gatefoldRightImage={gatefoldRightImage}
+          gatefoldAutomatic={gatefoldAutomatic}
+          gatefoldAiModel={gatefoldAiModel}
           onBackCoverChange={onBackCoverChange}
           backCoverImage={backCoverImage}
           backCoverAutomatic={backCoverAutomatic}

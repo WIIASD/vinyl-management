@@ -255,4 +255,93 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
     expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
   });
+
+  it("propagates AI-detected gatefold and inner sleeves onto the live stage and clears provenance on remove", async () => {
+    const gatefoldLeft = "https://i.discogs.com/gatefold-left.jpg";
+    const gatefoldRight = "https://i.discogs.com/gatefold-right.jpg";
+    const innerFront = "https://i.discogs.com/inner-front.jpg";
+    vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([]);
+    vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+      release_id: 500,
+      media_art: null,
+      media_art_hidden: false,
+      back_cover_image: null,
+      back_cover_automatic: false,
+      gatefold_image: gatefoldLeft,
+      gatefold_right_image: gatefoldRight,
+      gatefold_automatic: true,
+      inner_sleeves: [{ front: innerFront, back: null }, { front: null, back: null }],
+      model_used: "google/gemini-3.5-flash-lite",
+      matched_sides: 0,
+      back_cover_found: false,
+      gatefold_found: true,
+      inner_sleeves_found: 1,
+    });
+    const setGatefoldSpy = vi.spyOn(api, "setGatefold").mockResolvedValue({
+      release_id: 500,
+      gatefold_image: null,
+      gatefold_right_image: null,
+      gatefold_automatic: false,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /Open Gatefold/i })).not.toBeInTheDocument();
+
+    await user.click(studioBtn);
+    await user.click(await screen.findByTestId("studio-ai-scan-button"));
+
+    expect(
+      await screen.findByText(/AI scan found 0 sides \+ gatefold \+ 1 inner sleeve \(3\.5 Flash-Lite\)/i),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Open Gatefold/i })).toBeInTheDocument();
+    expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
+      "AI · 3.5 Flash-Lite",
+    );
+    await user.click(screen.getByRole("button", { name: /Highlight LP 1/i }));
+    expect(await screen.findByRole("button", { name: /^Inner sleeve$/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Sleeve" }));
+    await user.click(screen.getByRole("tab", { name: /Gatefold/i }));
+    expect(await screen.findByTestId("gatefold-provenance-badge")).toHaveTextContent(
+      "Auto-matched (AI)",
+    );
+    expect(screen.getByTestId("gatefold-provenance")).toHaveTextContent(
+      /Matched by AI — pick another photo to change/i,
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Inner sleeves" }));
+    expect(await screen.findByText(/front · Auto/i)).toBeInTheDocument();
+    expect(screen.getByTestId("inner-sleeve-provenance")).toHaveTextContent(
+      /Matched automatically — pick another photo to change/i,
+    );
+
+    await user.click(screen.getByRole("tab", { name: /Gatefold/i }));
+    await user.click(screen.getByRole("button", { name: "Remove Gatefold Interior" }));
+    await waitFor(() => expect(setGatefoldSpy).toHaveBeenCalledWith(500, null, undefined));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /Open Gatefold/i })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("gatefold-provenance")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
+  });
 });

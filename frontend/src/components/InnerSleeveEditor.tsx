@@ -89,6 +89,13 @@ export function InnerSleeveEditor({ releaseId, count, sleeves, onChange, sandbox
           </button>
         ))}
       </div>
+      {!sandbox && sleeve?.[face] && (
+        <p data-testid="inner-sleeve-provenance" className="text-[11px] text-dim">
+          {picked
+            ? "Custom photo selected — choose another photo or restore automatic matching."
+            : "Matched automatically — pick another photo to change\u00a0it."}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3 text-xs">
         {sleeve?.[face] && (
           <button type="button" disabled={busy} onClick={() => void save(null)} className="text-muted hover:text-loss">

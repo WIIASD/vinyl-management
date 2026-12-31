@@ -2207,14 +2207,31 @@ export function ReleaseDetailPage({
               inner_sleeves: res.inner_sleeves ?? cur.inner_sleeves,
               back_cover_image: res.back_cover_image,
               back_cover_automatic: res.back_cover_automatic,
+              gatefold_image:
+                res.gatefold_image !== undefined ? res.gatefold_image : cur.gatefold_image,
+              gatefold_right_image:
+                res.gatefold_right_image !== undefined
+                  ? res.gatefold_right_image
+                  : cur.gatefold_right_image,
+              gatefold_automatic:
+                res.gatefold_automatic !== undefined
+                  ? res.gatefold_automatic
+                  : cur.gatefold_automatic,
             }
           : cur,
       );
       setSlotsRefreshSeq((n) => n + 1);
       const shortModel = formatShortModelLabel(res.model_used, mediaArtStatus?.available_models);
-      const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
-      const bcText = res.back_cover_found ? " + back cover" : "";
-      showToast(`AI scan found ${sideText}${bcText} (${shortModel})`);
+      const parts: string[] = [
+        res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`,
+      ];
+      if (res.back_cover_found) parts.push("back cover");
+      if (res.gatefold_found) parts.push("gatefold");
+      const innerCount = res.inner_sleeves_found ?? 0;
+      if (innerCount > 0) {
+        parts.push(innerCount === 1 ? "1 inner sleeve" : `${innerCount} inner sleeves`);
+      }
+      showToast(`AI scan found ${parts.join(" + ")} (${shortModel})`);
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run AI photo scan");
@@ -3132,7 +3149,9 @@ export function ReleaseDetailPage({
                         </span>
                       ) : activeDetail?.media_art_ai_model &&
                         !activeDetail.media_art_hidden &&
-                        (activeDetail.media_art || activeDetail.back_cover_automatic) ? (
+                        (activeDetail.media_art ||
+                          activeDetail.back_cover_automatic ||
+                          activeDetail.gatefold_automatic) ? (
                         <span
                           data-testid="stage-media-art-ai-badge"
                           title={`Discogs photos matched by ${activeDetail.media_art_ai_model}`}
@@ -5000,8 +5019,12 @@ export function ReleaseDetailPage({
               setDetail((cur) => cur && cur.release_id === releaseId ? { ...cur, inner_sleeves } : cur);
             }
           }}
-          onGatefoldChange={(url, rightUrl = null) => {
-            const gatefold = { gatefold_image: url, gatefold_right_image: rightUrl };
+          onGatefoldChange={(url, rightUrl = null, automatic = false) => {
+            const gatefold = {
+              gatefold_image: url,
+              gatefold_right_image: url ? rightUrl : null,
+              gatefold_automatic: url ? Boolean(automatic) : false,
+            };
             if (isSandbox) {
               persistSandboxPatch(gatefold);
               showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
@@ -5085,7 +5108,15 @@ export function ReleaseDetailPage({
           onSandboxGatefoldChange={
             isSandbox
               ? (url) => {
-                  persistSandboxPatch({ gatefold_image: url });
+                  persistSandboxPatch(
+                    url
+                      ? { gatefold_image: url, gatefold_automatic: false }
+                      : {
+                          gatefold_image: null,
+                          gatefold_right_image: null,
+                          gatefold_automatic: false,
+                        },
+                  );
                   showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
                 }
               : undefined

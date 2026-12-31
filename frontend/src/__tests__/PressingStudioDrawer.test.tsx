@@ -308,12 +308,19 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(save).toHaveBeenCalledWith(901, 2, "back", url, false);
     const back = drawer.getByRole("button", { name: "LP 2 inner sleeve back" });
     await waitFor(() => expect(back.querySelector("img")).toHaveAttribute("src", url));
+    expect(drawer.getByTestId("inner-sleeve-provenance")).toHaveTextContent(
+      /Custom photo selected/i,
+    );
     await user.click(drawer.getByText("Remove back"));
     expect(save).toHaveBeenLastCalledWith(901, 2, "back", null, false);
     expect(back.querySelector("img")).toBeNull();
+    expect(drawer.queryByTestId("inner-sleeve-provenance")).not.toBeInTheDocument();
     await user.click(drawer.getByText("Use automatic back"));
     expect(save).toHaveBeenLastCalledWith(901, 2, "back", null, true);
     expect(drawer.getByText(/back · Auto/)).toBeInTheDocument();
+    expect(drawer.getByTestId("inner-sleeve-provenance")).toHaveTextContent(
+      /Matched automatically — pick another photo to change/i,
+    );
     expect(gallery).toHaveBeenCalledTimes(1);
   });
 

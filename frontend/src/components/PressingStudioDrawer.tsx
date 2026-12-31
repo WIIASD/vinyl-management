@@ -82,7 +82,7 @@ export interface PressingStudioDrawerProps {
   onPressingReset: () => void;
   onCoverUpdated: () => void;
   onBackCoverChange: (url: string | null) => void;
-  onGatefoldChange: (url: string | null, rightUrl?: string | null) => void;
+  onGatefoldChange: (url: string | null, rightUrl?: string | null, automatic?: boolean) => void;
   onInnerSleevesChange: (sleeves: InnerSleeve[]) => void;
   onPreviewsChanged?: () => void;
   queueReleaseIds?: number[];
@@ -1115,7 +1115,7 @@ export function PressingStudioDrawer({
   const activeAiBadge =
     detail?.media_art_ai_model &&
     !detail.media_art_hidden &&
-    (detail.media_art || detail.back_cover_automatic)
+    (detail.media_art || detail.back_cover_automatic || detail.gatefold_automatic)
       ? formatShortModelLabel(detail.media_art_ai_model, mediaArtStatus?.available_models)
       : null;
 
@@ -1556,6 +1556,8 @@ export function PressingStudioDrawer({
                   backCoverAutomatic={detail?.back_cover_automatic ?? false}
                   gatefoldImage={detail?.gatefold_image ?? null}
                   gatefoldRightImage={detail?.gatefold_right_image ?? null}
+                  gatefoldAutomatic={detail?.gatefold_automatic ?? false}
+                  gatefoldAiModel={detail?.media_art_ai_model ?? null}
                   onUpdated={onCoverUpdated}
                   onBackCoverChange={
                     supportsMediaPhotos || Boolean(detail?.back_cover_image)

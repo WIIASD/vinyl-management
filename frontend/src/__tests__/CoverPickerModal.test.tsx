@@ -515,4 +515,73 @@ describe("CoverPickerModal", () => {
     expect(screen.queryByTestId("sleeve-tab-back-dot")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sleeve-tab-gatefold-dot")).not.toBeInTheDocument();
   });
+
+  it("shows automatic, AI, and custom gatefold provenance copy and clears automatic on manual pick", async () => {
+    const spread = "https://i.discogs.com/demo/spread.jpg";
+    const manual = "https://i.discogs.com/demo/manual.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url: manual, thumbnail: "https://i.discogs.com/demo/manual-thumb.jpg" },
+    ]);
+    const save = vi.spyOn(api, "setGatefold").mockResolvedValue({
+      release_id: 500,
+      gatefold_image: manual,
+      gatefold_right_image: null,
+      gatefold_automatic: false,
+    });
+    const onGatefoldChange = vi.fn();
+    const user = userEvent.setup();
+
+    const { rerender } = render(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        gatefoldImage={spread}
+        gatefoldAutomatic
+        onUpdated={vi.fn()}
+        onGatefoldChange={onGatefoldChange}
+      />,
+    );
+    await user.click(await screen.findByRole("tab", { name: /Gatefold/i }));
+    expect(screen.getByTestId("gatefold-provenance-badge")).toHaveTextContent("Auto-matched");
+    expect(screen.getByTestId("gatefold-provenance")).toHaveTextContent(
+      /Matched automatically — pick another photo to change/i,
+    );
+
+    rerender(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        gatefoldImage={spread}
+        gatefoldAutomatic
+        gatefoldAiModel="google/gemini-3.5-flash-lite"
+        onUpdated={vi.fn()}
+        onGatefoldChange={onGatefoldChange}
+      />,
+    );
+    expect(screen.getByTestId("gatefold-provenance-badge")).toHaveTextContent("Auto-matched (AI)");
+    expect(screen.getByTestId("gatefold-provenance")).toHaveTextContent(
+      /Matched by AI — pick another photo to change/i,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(save).toHaveBeenCalledWith(500, manual, undefined);
+    expect(onGatefoldChange).toHaveBeenCalledWith(manual, null, false);
+
+    rerender(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        gatefoldImage={manual}
+        gatefoldAutomatic={false}
+        onUpdated={vi.fn()}
+        onGatefoldChange={onGatefoldChange}
+      />,
+    );
+    expect(screen.getByTestId("gatefold-provenance-badge")).toHaveTextContent("Custom gatefold");
+    expect(screen.getByTestId("gatefold-provenance")).toHaveTextContent(
+      /Custom gatefold selected — pick another photo to change/i,
+    );
+  });
 });

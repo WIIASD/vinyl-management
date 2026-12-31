@@ -191,9 +191,14 @@ export interface MediaArtAIScanResponse {
   media_art_hidden: boolean;
   back_cover_image: string | null;
   back_cover_automatic: boolean;
+  gatefold_image?: string | null;
+  gatefold_right_image?: string | null;
+  gatefold_automatic?: boolean;
   model_used: string;
   matched_sides: number;
   back_cover_found: boolean;
+  gatefold_found?: boolean;
+  inner_sleeves_found?: number;
 }
 
 export type MediaArtAIReviewCategory = "found_art" | "back_cover_only" | "empty";
@@ -503,6 +508,8 @@ export interface ReleaseDetail extends ReleaseSummary {
   cover_palette?: CoverPaletteInfo | null;
   gatefold_image?: string | null;
   gatefold_right_image?: string | null;
+  /** The gatefold interior was matched automatically rather than picked by the owner. */
+  gatefold_automatic?: boolean;
   inner_sleeves?: InnerSleeve[];
   external_listen_url?: string | null;
   external_listen_label?: string | null;
