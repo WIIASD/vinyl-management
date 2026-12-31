@@ -18,6 +18,16 @@ import { withCoverWidth } from "../lib/coverUrl";
 import { flipLiquidSim, type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
+  canAnimateElement,
+  cancelTrackedAnimations,
+  commitAndCancelAnimations,
+  handoffFromLivePose,
+  sampleLiveTransform,
+  sampleLiveTranslate2D,
+  sampleTrackedFlipPose,
+  type TrackedFlipRun,
+} from "../lib/waapiHandoff";
+import {
   computeDiscLayout,
   type DiscFace,
   type DiscSideGroup,
@@ -204,12 +214,11 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 function clearElementAnims(el: HTMLElement | null): void {
-  if (!el || typeof el.getAnimations !== "function") return;
-  el.getAnimations().forEach((a) => a.cancel());
+  cancelTrackedAnimations(el);
 }
 
 function canAnimate(el: HTMLElement | null): boolean {
-  return Boolean(el && typeof el.animate === "function");
+  return canAnimateElement(el);
 }
 
 const CASSETTE_SINK_MS = 230;
@@ -244,8 +253,7 @@ function sinkCassetteShells(stageEl: HTMLElement | null, g: CassetteStageGeometr
 }
 
 function liveTransform(el: HTMLElement, fallback: string): string {
-  const cs = getComputedStyle(el);
-  return cs.transform && cs.transform !== "none" ? cs.transform : fallback;
+  return sampleLiveTransform(el, fallback);
 }
 
 function readLiveTranslateRotate(
@@ -254,20 +262,8 @@ function readLiveTranslateRotate(
   fallbackY: number,
   fallbackRot: number,
 ): { x: number; y: number; rot: number } {
-  const tf = getComputedStyle(el).transform;
-  if (!tf || tf === "none" || typeof DOMMatrix === "undefined") {
-    return { x: fallbackX, y: fallbackY, rot: fallbackRot };
-  }
-  try {
-    const m = new DOMMatrix(tf);
-    return {
-      x: m.m41,
-      y: m.m42,
-      rot: (Math.atan2(m.b, m.a) * 180) / Math.PI,
-    };
-  } catch {
-    return { x: fallbackX, y: fallbackY, rot: fallbackRot };
-  }
+  const sampled = sampleLiveTranslate2D(el, { x: fallbackX, y: fallbackY, rotDeg: fallbackRot });
+  return { x: sampled.x, y: sampled.y, rot: sampled.rotDeg };
 }
 
 function formatPortalTransform(
@@ -474,20 +470,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const flipTimersRef = useRef<Record<number, number>>({});
   const flipAnimsRef = useRef<Record<number, Animation | null>>({});
   const flipTokensRef = useRef<Record<number, number>>({});
-  const flipRunsRef = useRef<
-    Record<
-      number,
-      {
-        phase: 1 | 2;
-        fromDeg: number;
-        toDeg: number;
-        fromScale: number;
-        toScale: number;
-        startPerfMs: number;
-        durationMs: number;
-      }
-    >
-  >({});
+  const flipRunsRef = useRef<Record<number, TrackedFlipRun>>({});
   const lastScheduledFaceRef = useRef<Record<number, DiscFace>>({});
   const prevFlipActiveIdxRef = useRef<number>(-1);
   const prevFlipReleaseIdRef = useRef<number>(releaseId);
@@ -574,14 +557,40 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     flipLiquidSim(`${releaseIdRef.current}-${idx}`, dir, applyImpulse);
   }, []);
 
-  const cancelTugAnim = useCallback(() => {
-    tugAnimRef.current?.cancel();
+  const cancelTugAnim = useCallback((mode: "cancel" | "unwind" | "commit" = "cancel") => {
+    const anim = tugAnimRef.current;
     tugAnimRef.current = null;
+    if (!anim) return;
+    const discEl = discRefs.current[0] ?? null;
+    if (mode === "commit") {
+      commitAndCancelAnimations(discEl, { trackedOnly: [anim], commitTransform: true });
+      return;
+    }
+    if (mode === "unwind" && discEl && canAnimate(discEl)) {
+      const restTf = restTransformRef.current(0);
+      const liveTf = sampleLiveTransform(discEl, "");
+      if (liveTf && liveTf !== restTf) {
+        const unwind = handoffFromLivePose(
+          discEl,
+          [{ transform: liveTf }, { transform: restTf }],
+          { duration: 180, easing: EASE_OUT },
+          { prevAnim: anim, trackedOnly: true },
+        );
+        if (unwind) {
+          tugAnimRef.current = unwind;
+          unwind.onfinish = () => {
+            if (tugAnimRef.current === unwind) tugAnimRef.current = null;
+          };
+        }
+        return;
+      }
+    }
+    cancelTrackedAnimations(discEl, { trackedOnly: [anim] });
   }, []);
 
   const dismissInteractHint = useCallback(
     (persist = true) => {
-      cancelTugAnim();
+      cancelTugAnim("unwind");
       setShowInteractHint(false);
       if (persist) markStageHintSeen();
     },
@@ -760,44 +769,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const frontTransformRef = useRef(frontTransform);
   frontTransformRef.current = frontTransform;
 
-  const cancelOtherAnims = useCallback(
-    (el: HTMLElement | null, keep: Animation | null, prev?: Animation | null) => {
-      if (prev && prev !== keep) {
-        prev.onfinish = null;
-        prev.cancel();
-      }
-      if (!el || typeof el.getAnimations !== "function") return;
-      el.getAnimations().forEach((a) => {
-        if (a !== keep) a.cancel();
-      });
-    },
-    [],
-  );
-
   const sampleFlipPose = useCallback((i: number): { deg: number; scale: number } | null => {
-    const run = flipRunsRef.current[i];
-    if (!run) return null;
-    const anim = flipAnimsRef.current[i];
-    const effect = anim?.effect as
-      | (AnimationEffect & { getComputedTiming?: () => ComputedEffectTiming })
-      | null
-      | undefined;
-    const computedProgress = effect?.getComputedTiming?.()?.progress;
-    let eased: number;
-    if (typeof computedProgress === "number" && Number.isFinite(computedProgress)) {
-      eased = Math.max(0, Math.min(1, computedProgress));
-    } else {
-      const elapsed =
-        anim && typeof anim.currentTime === "number" && Number.isFinite(anim.currentTime)
-          ? anim.currentTime
-          : performance.now() - run.startPerfMs;
-      const t = Math.max(0, Math.min(1, elapsed / Math.max(1, run.durationMs)));
-      eased = run.phase === 1 ? t * t : 1 - (1 - t) * (1 - t);
-    }
-    return {
-      deg: run.fromDeg + (run.toDeg - run.fromDeg) * eased,
-      scale: run.fromScale + (run.toScale - run.fromScale) * eased,
-    };
+    const slotIdx = i - pageStartRef.current;
+    const flipperEl =
+      slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
+    return sampleTrackedFlipPose(flipperEl, flipAnimsRef.current[i], flipRunsRef.current[i]);
   }, []);
 
   const detachFlipForHandoff = useCallback((i: number): Animation | null => {
@@ -870,14 +846,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
       const durationMs = Math.max(120, Math.round(410 * Math.min(1, Math.abs(startDeg) / 89)));
       const fromTransform = `rotateY(${startDeg.toFixed(2)}deg) scale(${startScale.toFixed(4)})`;
-      const unwind = flipperEl.animate(
+      const unwind = handoffFromLivePose(
+        flipperEl,
         [{ transform: fromTransform }, { transform: "rotateY(0deg) scale(1)" }],
         {
           duration: durationMs,
           easing: "cubic-bezier(0, 0, 0.58, 1)",
           fill: "forwards",
         },
+        { prevAnim },
       );
+      if (!unwind) return;
       flipRunsRef.current[discIdx] = {
         phase: 2,
         fromDeg: startDeg,
@@ -888,7 +867,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         durationMs,
       };
       flipAnimsRef.current[discIdx] = unwind;
-      cancelOtherAnims(flipperEl, unwind, prevAnim);
 
       let finished = false;
       const onFinish = () => {
@@ -910,7 +888,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       unwind.onfinish = onFinish;
       flipTimersRef.current[discIdx] = window.setTimeout(onFinish, durationMs + 90);
     },
-    [cancelOtherAnims],
+    [],
   );
 
   const startTwoPhaseFlip = useCallback(
@@ -974,7 +952,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         ? `rotateY(${startDeg.toFixed(2)}deg) scale(${startScale.toFixed(4)})`
         : "rotateY(0deg) scale(1)";
 
-      const p1 = flipperEl.animate(
+      const p1 = handoffFromLivePose(
+        flipperEl,
         [
           { transform: startTransform },
           { transform: `rotateY(${edgeDeg}deg) scale(1.03)` },
@@ -984,7 +963,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           easing: "cubic-bezier(0.42, 0, 1, 1)",
           fill: "forwards",
         },
+        { prevAnim },
       );
+      if (!p1) return;
       flipRunsRef.current[discIdx] = {
         phase: 1,
         fromDeg: resuming ? startDeg : 0,
@@ -995,7 +976,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         durationMs: phase1Ms,
       };
       flipAnimsRef.current[discIdx] = p1;
-      cancelOtherAnims(flipperEl, p1, prevAnim);
 
       let p1Finished = false;
       const onP1Finish = () => {
@@ -1010,6 +990,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         const savedTime = readRotorTime(flipperEl);
         const rateNow =
           isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+        const p1StartTime = p1.startTime;
         flipLiquid(discIdx, dir, true);
         displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
         flushSync(() => {
@@ -1020,7 +1001,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         applyRotorTime(flipperEl, savedTime, rateNow);
 
         // Install the reveal before cancelling the outgoing transform.
-        const p2 = flipperEl.animate(
+        const p2 = handoffFromLivePose(
+          flipperEl,
           [
             { transform: `rotateY(${-edgeDeg}deg) scale(1.03)` },
             { transform: "rotateY(0deg) scale(1)" },
@@ -1030,10 +1012,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             easing: "cubic-bezier(0, 0, 0.58, 1)",
             fill: "forwards",
           },
+          { prevAnim: p1 },
         );
+        if (!p2) return;
         // The finish event can arrive past the midpoint. Don't replay the edge-on frame.
-        if (typeof p1.startTime === "number") {
-          p2.startTime = p1.startTime + phase1Ms;
+        if (typeof p1StartTime === "number") {
+          p2.startTime = p1StartTime + phase1Ms;
         }
         flipRunsRef.current[discIdx] = {
           phase: 2,
@@ -1045,7 +1029,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           durationMs: phase2Ms,
         };
         flipAnimsRef.current[discIdx] = p2;
-        cancelOtherAnims(flipperEl, p2, p1);
 
         let p2Finished = false;
         const onP2Finish = () => {
@@ -1071,7 +1054,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       p1.onfinish = onP1Finish;
       flipTimersRef.current[discIdx] = window.setTimeout(onP1Finish, phase1Ms + 90);
     },
-    [cancelOtherAnims, flipLiquid],
+    [flipLiquid],
   );
 
   useEffect(() => {
@@ -1519,8 +1502,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       onDone?: () => void,
     ) => {
       if (!el) return;
-      clearElementAnims(el);
-      el.style.transform = fromTf;
+      commitAndCancelAnimations(el, { commitTransform: fromTf });
       if (!canAnimate(el)) {
         el.style.transform = toTf;
         if (onDone) onDone();
@@ -1723,13 +1705,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const coverEl = heroCoverRef.current;
       if (!coverEl) return;
       const from = liveTransform(coverEl, "translateX(0px)");
-      clearElementAnims(coverEl);
       if (from === "translateX(0px)" || from === "none" || !canAnimate(coverEl)) {
         coverEl.style.transform = "";
+        clearElementAnims(coverEl);
         return;
       }
       const seq = focusSeqRef.current;
-      coverEl.style.transform = from;
+      commitAndCancelAnimations(coverEl, { commitTransform: from });
       const anim = coverEl.animate(
         [{ transform: from }, { transform: "translateX(0px)" }],
         { duration: dur, easing, fill: "forwards" },
@@ -2112,8 +2094,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const fromTf = liveTransform(cur.el, cur.el.style.transform || targetRest);
           const seq = focusSeqRef.current;
           cur.el.style.zIndex = String(14 - cur.slotIdx);
-          clearElementAnims(cur.el);
-          cur.el.style.transform = fromTf;
+          commitAndCancelAnimations(cur.el, { commitTransform: fromTf });
           if (canAnimate(cur.el)) {
             const anim = cur.el.animate(
               [{ transform: fromTf }, { transform: targetRest }],
@@ -2203,8 +2184,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const cov = heroCoverRef.current;
           if (cov) {
             const covFrom = liveTransform(cov, "translateX(0px)");
-            clearElementAnims(cov);
-            cov.style.transform = covFrom;
+            commitAndCancelAnimations(cov, { commitTransform: covFrom });
             if (canAnimate(cov)) {
               const covAnim = cov.animate(
                 [{ transform: covFrom }, { transform: `translateX(${-curPhysNow.nudge}px)` }],
@@ -2225,8 +2205,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             if (!other || j >= targetSlotIdx) return;
             const from = liveTransform(other, restTransformRef.current(j));
             const to = tuckTransform(j);
-            clearElementAnims(other);
-            other.style.transform = from;
+            commitAndCancelAnimations(other, { commitTransform: from });
             if (canAnimate(other)) {
               const a = other.animate([{ transform: from }, { transform: to }], {
                 duration: 280,
@@ -2340,8 +2319,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               }
               const from = liveTransform(other, tuckTransform(j));
               const to = restTransformRef.current(j);
-              clearElementAnims(other);
-              other.style.transform = from;
+              commitAndCancelAnimations(other, { commitTransform: from });
               if (canAnimate(other)) {
                 const a = other.animate([{ transform: from }, { transform: to }], {
                   duration: 420,
@@ -2535,7 +2513,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
   const retractDiscs = useCallback((): Promise<void> => {
     isRetractingRef.current = true;
-    cancelTugAnim();
+    cancelTugAnim("commit");
     setShowInteractHint(false);
     clearAllFlips();
     prevFlipActiveIdxRef.current = -1;

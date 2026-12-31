@@ -1417,6 +1417,78 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
   });
 
+  it("smoothly hands off from live mid-tug pose on pointerdown or retractDiscs instead of snapping back", async () => {
+    const handleRef = createRef<VinylStageHandle | null>();
+    const { container } = render(<Harness stageHandleRef={handleRef} />);
+    finishFanOut();
+
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const hit0 = container.querySelector<SVGCircleElement>('[data-disc-idx="0"] .disc-hit')!;
+    const beforeShow = animRecords.length;
+    act(() => {
+      vi.advanceTimersByTime(500 + 510 + 220);
+    });
+    const tugAnim = animRecords.slice(beforeShow).find((r) => r.el === disc0)!;
+    expect(tugAnim).toBeDefined();
+
+    // Simulate live mid-tug computed transform on LP 1 (+14px, +1.8deg above restX=92)
+    const liveTugTf = "translateX(106px) translateY(-1.2px) rotate(1.8deg) scale(1)";
+    const origGetComputedStyle = window.getComputedStyle;
+    const csSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const cs = origGetComputedStyle(el, pseudo);
+      if (el === disc0) {
+        return new Proxy(cs, {
+          get(target, prop) {
+            if (prop === "transform") return liveTugTf;
+            const v = Reflect.get(target, prop);
+            return typeof v === "function" ? v.bind(target) : v;
+          },
+        });
+      }
+      return cs;
+    });
+
+    try {
+      // Grabbing LP 1 mid-tug starts an unwind from liveTugTf BEFORE cancelling tugAnim
+      const beforeGrab = animRecords.length;
+      let tugCancelledAfterUnwind = false;
+      tugAnim.cancel.mockImplementation(() => {
+        tugAnim.cancelled = true;
+        tugCancelledAfterUnwind = animRecords.slice(beforeGrab).some((r) => r.el === disc0);
+      });
+      sendPointer(hit0, "pointerdown", {
+        pointerId: 31,
+        pointerType: "mouse",
+        button: 0,
+        clientX: 280,
+        clientY: 240,
+      });
+      expect(tugCancelledAfterUnwind).toBe(true);
+      const tugUnwind = animRecords.slice(beforeGrab).find((r) => r.el === disc0);
+      expect(tugUnwind).toBeDefined();
+      expect(tugUnwind!.keyframes[0].transform).toBe(liveTugTf);
+      expect(tugUnwind!.keyframes[1].transform).toBe("translateX(92px) translateY(0px) rotate(-18deg) scale(1)");
+
+      // Retracting mid-tug/unwind commits liveTugTf before cancelling and retracts from liveTugTf
+      const beforeRetract = animRecords.length;
+      let retractPromise: Promise<void> = Promise.resolve();
+      await act(async () => {
+        retractPromise = handleRef.current!.retractDiscs();
+        await Promise.resolve();
+      });
+      const retractAnim = animRecords.slice(beforeRetract).find((r) => r.el === disc0);
+      expect(retractAnim).toBeDefined();
+      expect(retractAnim!.keyframes[0].transform).toBe(liveTugTf);
+
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+        await retractPromise;
+      });
+    } finally {
+      csSpy.mockRestore();
+    }
+  });
+
   it("never shows hint or runs tug on repeat visits when vinyl_stage_interact_hint_v1 is already 1", () => {
     window.localStorage.setItem("vinyl_stage_interact_hint_v1", "1");
     const { container } = render(<Harness />);

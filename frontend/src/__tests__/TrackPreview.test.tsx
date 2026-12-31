@@ -2993,4 +2993,358 @@ describe("TrackPreview", () => {
       expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
     );
   });
+
+  it("smoothly unwinds or reverses FloatingVinylPuck flips and swaps when interrupted mid-flight without touching CSS animations", () => {
+    const flipSpy = vi.spyOn(liquidSim, "flipLiquidSim").mockImplementation(() => {});
+    const disc1: VinylDiscSpec = {
+      label: "Clear w/ Blue Liquid",
+      base: "#c4c9cf",
+      secondary: "#2d5f94",
+      labelColor: "#d8ccb8",
+      finish: "liquid",
+    };
+    const disc2: VinylDiscSpec = {
+      label: "Cobalt Blue",
+      base: "#244a8c",
+      secondary: "#628fd4",
+      labelColor: "#d4dce8",
+      finish: "solid",
+    };
+    const disc3: VinylDiscSpec = {
+      label: "Amber Swirl",
+      base: "#c97a2c",
+      secondary: "#f0b458",
+      labelColor: "#c98e7c",
+      finish: "swirl",
+    };
+    const metaA = {
+      releaseId: 401,
+      releaseTitle: "Interrupt LP",
+      discIdx: 0,
+      discCount: 3,
+      disc: disc1,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Track A",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const metaB = { ...metaA, face: "back" as const, sideLabel: "Side B", position: "B1", title: "Track B" };
+    const metaDisc2 = { ...metaA, discIdx: 1, disc: disc2, face: "front" as const, sideLabel: "Side C", position: "C1", title: "Track C" };
+    const metaDisc3 = { ...metaA, discIdx: 2, disc: disc3, face: "front" as const, sideLabel: "Side E", position: "E1", title: "Track E" };
+
+    const preview: TrackPreviewState = {
+      playingKey: "401:A1",
+      playingTitle: "Track A",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.25,
+      currentTime: 7.5,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const events: string[] = [];
+    const calls: Array<{
+      keyframes: Keyframe[];
+      options: KeyframeAnimationOptions | undefined;
+      anim: Animation;
+      cancel: ReturnType<typeof vi.fn>;
+      getOnFinish: () => (() => void) | null;
+    }> = [];
+
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[],
+      options?: KeyframeAnimationOptions,
+    ) {
+      const idx = calls.length;
+      events.push(`start:${idx}`);
+      let onfinish: (() => void) | null = null;
+      const cancel = vi.fn(() => {
+        events.push(`cancel:${idx}`);
+      });
+      const anim = {
+        cancel,
+        currentTime: 0,
+        set onfinish(cb: (() => void) | null) {
+          onfinish = cb;
+        },
+        get onfinish() {
+          return onfinish;
+        },
+      } as unknown as Animation;
+      calls.push({ keyframes, options, anim, cancel, getOnFinish: () => onfinish });
+      return anim;
+    }) as unknown as typeof Element.prototype.animate;
+
+    const parseDeg = (tf: unknown) => {
+      const m = /rotateY\((-?[\d.]+)deg\)/.exec(String(tf ?? ""));
+      return m ? Number(m[1]) : 0;
+    };
+    const parseXPct = (tf: unknown) => {
+      const m = /translate3d\((-?[\d.]+)%,/.exec(String(tf ?? ""));
+      return m ? Number(m[1]) : 0;
+    };
+
+    try {
+      const { rerender } = render(
+        <FloatingVinylPuck open meta={metaA} preview={preview} onDismiss={vi.fn()} />,
+      );
+      const puck = screen.getByTestId("floating-vinyl-puck");
+      const motion = screen.getByTestId("floating-puck-disc-motion");
+      const puckGetAnimsSpy = vi.fn(() => []);
+      puck.getAnimations = puckGetAnimsSpy;
+
+      // 1. Mid-Phase-1 flip reversal (A -> B -> A): unwinds smoothly from live angle without flipping to B
+      rerender(<FloatingVinylPuck open meta={metaB} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(1);
+      (calls[0].anim as unknown as { currentTime: number }).currentTime = 170;
+
+      rerender(<FloatingVinylPuck open meta={metaA} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(2);
+      // Unwind starts BEFORE cancelling Phase 1
+      expect(events).toEqual(["start:0", "start:1", "cancel:0"]);
+      const unwindDeg = parseDeg(calls[1].keyframes[0].transform);
+      expect(unwindDeg).toBeGreaterThan(10);
+      expect(unwindDeg).toBeLessThan(90);
+      expect(calls[1].keyframes[1].transform).toBe("rotateY(0deg)");
+      expect(motion).toHaveAttribute("data-displayed-face", "front");
+      expect(flipSpy).not.toHaveBeenCalled();
+
+      // 2. Triple-switch mid-unwind (A -> B -> A -> B): resumes toward +90deg from live unwind angle
+      (calls[1].anim as unknown as { currentTime: number }).currentTime = 40;
+      rerender(<FloatingVinylPuck open meta={metaB} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(3);
+      expect(events).toEqual(["start:0", "start:1", "cancel:0", "start:2", "cancel:1"]);
+      const resumeDeg = parseDeg(calls[2].keyframes[0].transform);
+      expect(resumeDeg).toBeGreaterThan(0.5);
+      expect(resumeDeg).toBeLessThan(unwindDeg);
+      expect(calls[2].keyframes[1].transform).toBe("rotateY(90deg)");
+      expect(Number(calls[2].options?.duration)).toBeLessThan(340);
+
+      // Complete resumed Phase 1 -> now showing Side B in Phase 2 (-90deg -> 0deg)
+      act(() => {
+        calls[2].getOnFinish()?.();
+      });
+      expect(calls).toHaveLength(4);
+      expect(motion).toHaveAttribute("data-displayed-face", "back");
+      expect(flipSpy).toHaveBeenCalledTimes(1);
+
+      // 3. Mid-Phase-2 reversal (B -> A at -45deg): reverses from live negative angle toward -90deg
+      (calls[3].anim as unknown as { currentTime: number }).currentTime = 120;
+      rerender(<FloatingVinylPuck open meta={metaA} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(5);
+      const revDeg = parseDeg(calls[4].keyframes[0].transform);
+      expect(revDeg).toBeLessThan(-10);
+      expect(revDeg).toBeGreaterThan(-90);
+      expect(calls[4].keyframes[1].transform).toBe("rotateY(-90deg)");
+      expect(Number(calls[4].options?.duration)).toBeLessThan(340);
+
+      // Finish back to Side A idle
+      act(() => {
+        calls[4].getOnFinish()?.();
+      });
+      act(() => {
+        calls[5].getOnFinish()?.();
+      });
+      expect(motion).toHaveAttribute("data-displayed-face", "front");
+      expect(motion).toHaveAttribute("data-disc-transition", "none");
+
+      // 4. Mid-Phase-1 swap reversal (LP 1 -> LP 2 -> LP 1): unwinds smoothly from live translateX% without swapping out/in
+      const beforeSwap = calls.length;
+      rerender(<FloatingVinylPuck open meta={metaDisc2} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(beforeSwap + 1);
+      (calls[beforeSwap].anim as unknown as { currentTime: number }).currentTime = 120;
+
+      rerender(<FloatingVinylPuck open meta={metaA} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(beforeSwap + 2);
+      const unwindX = parseXPct(calls[beforeSwap + 1].keyframes[0].transform);
+      expect(unwindX).toBeLessThan(-10);
+      expect(unwindX).toBeGreaterThan(-110);
+      expect(calls[beforeSwap + 1].keyframes[1]).toEqual({
+        transform: "translate3d(0, 0, 0) scale(1)",
+        opacity: 1,
+      });
+      expect(motion).toHaveAttribute("data-displayed-disc", "0");
+
+      // 5. Mid-unwind swap redirect (LP 1 -> LP 3): redirects from live swap pose toward -110%
+      (calls[beforeSwap + 1].anim as unknown as { currentTime: number }).currentTime = 30;
+      rerender(<FloatingVinylPuck open meta={metaDisc3} preview={preview} onDismiss={vi.fn()} />);
+      expect(calls).toHaveLength(beforeSwap + 3);
+      const redirectX = parseXPct(calls[beforeSwap + 2].keyframes[0].transform);
+      expect(redirectX).toBeLessThan(-1);
+      expect(redirectX).toBeGreaterThan(unwindX);
+      expect(calls[beforeSwap + 2].keyframes[1].transform).toBe("translate3d(-110%, 0, 0) scale(0.86)");
+
+      // §10 invariant: never called getAnimations() on outer puckRef
+      expect(puckGetAnimsSpy).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.animate = origAnimate;
+      flipSpy.mockRestore();
+    }
+  });
+
+  it("grabbing FloatingVinylPuck mid-corner-snap preserves snap on simple taps and hands off live offset without teleporting on drag", () => {
+    const origPointerEvent = window.PointerEvent;
+    class TestPointerEvent extends MouseEvent {
+      pointerId: number;
+      pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+        this.pointerType = init.pointerType ?? "mouse";
+      }
+    }
+    vi.stubGlobal("PointerEvent", TestPointerEvent);
+
+    const disc: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#15120f",
+      finish: "translucent",
+    };
+    const meta = {
+      releaseId: 402,
+      releaseTitle: "Snap Grab LP",
+      discIdx: 0,
+      discCount: 1,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Track 1",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const preview: TrackPreviewState = {
+      playingKey: "402:A1",
+      playingTitle: "Track 1",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.2,
+      currentTime: 6,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const origAnimate = Element.prototype.animate;
+    const origInnerW = window.innerWidth;
+    const origInnerH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+
+    let latestSnapCancel: ReturnType<typeof vi.fn> | null = null;
+    Element.prototype.animate = vi.fn(function () {
+      const cancel = vi.fn();
+      latestSnapCancel = cancel;
+      return {
+        cancel,
+        onfinish: null,
+      } as unknown as Animation;
+    }) as unknown as typeof Element.prototype.animate;
+
+    try {
+      const { container } = render(
+        <FloatingVinylPuck open meta={meta} preview={preview} />,
+      );
+      const toggleBtn = screen.getByTestId("floating-puck-toggle-btn");
+      const puck = screen.getByTestId("floating-vinyl-puck");
+      const wrapper = container.querySelector<HTMLElement>(".floating-puck-dock-shell")!.parentElement!;
+
+      let overrideRect: { left: number; top: number } | null = null;
+      vi.spyOn(toggleBtn, "getBoundingClientRect").mockImplementation(() => {
+        if (overrideRect) {
+          return {
+            left: overrideRect.left,
+            top: overrideRect.top,
+            width: 54,
+            height: 54,
+            right: overrideRect.left + 54,
+            bottom: overrideRect.top + 54,
+            x: overrideRect.left,
+            y: overrideRect.top,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        const corner = puck.getAttribute("data-corner") || "bottom-right";
+        const baseLeft = corner.endsWith("-left") ? 28 : 1198;
+        const baseTop = corner.startsWith("top-") ? 28 : 818;
+        const tfMatch = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px/.exec(wrapper.style.transform || "");
+        const left = baseLeft + (tfMatch ? Number(tfMatch[1]) : 0);
+        const top = baseTop + (tfMatch ? Number(tfMatch[2]) : 0);
+        return {
+          left,
+          top,
+          width: 54,
+          height: 54,
+          right: left + 54,
+          bottom: top + 54,
+          x: left,
+          y: top,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+      // First drag from bottom-right toward top-left to create an active snap animation
+      fireEvent.pointerDown(toggleBtn, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 1220, clientY: 840 });
+      fireEvent.pointerMove(window, { pointerId: 1, pointerType: "mouse", clientX: 200, clientY: 200 });
+      fireEvent.pointerUp(window, { pointerId: 1, pointerType: "mouse", clientX: 200, clientY: 200 });
+      expect(latestSnapCancel).not.toBeNull();
+      const firstSnapCancel = latestSnapCancel!;
+
+      // Simple tap (pointerdown + pointerup < 6px) must NOT cancel the in-flight snap animation
+      fireEvent.pointerDown(toggleBtn, { pointerId: 2, pointerType: "mouse", button: 0, clientX: 220, clientY: 220 });
+      expect(firstSnapCancel).not.toHaveBeenCalled();
+      fireEvent.pointerUp(window, { pointerId: 2, pointerType: "mouse", clientX: 222, clientY: 220 });
+      expect(firstSnapCancel).not.toHaveBeenCalled();
+
+      // Simulate live mid-snap offset on wrapper (e.g. +400px from top-left layout slot 28 -> visual left 428)
+      overrideRect = { left: 428, top: 28 };
+      const origGetComputedStyle = window.getComputedStyle;
+      vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+        const cs = origGetComputedStyle(el, pseudo);
+        if (el === wrapper) {
+          return new Proxy(cs, {
+            get(target, prop) {
+              if (prop === "transform") return "translate3d(400px, 0px, 0)";
+              const v = Reflect.get(target, prop);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
+        }
+        return cs;
+      });
+
+      // Grab mid-snap and move +20px right -> commits live offset (400 + 20 = 420px) BEFORE cancelling snap
+      let committedTransformAtCancel = "";
+      firstSnapCancel.mockImplementation(() => {
+        committedTransformAtCancel = wrapper.style.transform;
+      });
+      fireEvent.pointerDown(toggleBtn, { pointerId: 3, pointerType: "mouse", button: 0, clientX: 450, clientY: 50 });
+      expect(firstSnapCancel).not.toHaveBeenCalled();
+      fireEvent.pointerMove(window, { pointerId: 3, pointerType: "mouse", clientX: 470, clientY: 50 });
+      expect(firstSnapCancel).toHaveBeenCalledTimes(1);
+      expect(committedTransformAtCancel).toBe("translate3d(420px, 0px, 0) scale(1.06)");
+      fireEvent.pointerUp(window, { pointerId: 3, pointerType: "mouse", clientX: 470, clientY: 50 });
+    } finally {
+      Element.prototype.animate = origAnimate;
+      Object.defineProperty(window, "innerWidth", { value: origInnerW, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origInnerH, configurable: true });
+      if (origPointerEvent === undefined) {
+        delete (window as { PointerEvent?: typeof PointerEvent }).PointerEvent;
+      } else {
+        Object.defineProperty(window, "PointerEvent", { value: origPointerEvent, configurable: true });
+      }
+    }
+  });
 });

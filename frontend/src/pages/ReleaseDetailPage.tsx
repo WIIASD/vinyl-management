@@ -45,6 +45,7 @@ import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { OverlayHostProvider } from "../lib/overlayHost";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
+import { cancelTrackedAnimations, handoffFromLivePose } from "../lib/waapiHandoff";
 import {
   ALLOWED_RECEIPT_IMAGE_TYPES,
   isPdfReceiptFile,
@@ -172,8 +173,8 @@ function animateThicknessChildren(
   const easeEdge = "cubic-bezier(0.42, 0, 0.58, 1)";
   const apply = (el: HTMLElement | null, flatTf: string, fullTf: string) => {
     if (!el || typeof el.animate !== "function") return;
-    el.getAnimations?.().forEach((a) => a.cancel());
     if (isOpen) {
+      cancelTrackedAnimations(el);
       el.style.opacity = "0";
       el.style.transform = flatTf;
       const anim = el.animate(
@@ -186,20 +187,20 @@ function animateThicknessChildren(
         { duration: durMs, easing: "linear", fill: "forwards" },
       );
       anim.onfinish = () => {
-        el.getAnimations?.().forEach((a) => a.cancel());
         el.style.opacity = "";
         el.style.transform = "";
+        cancelTrackedAnimations(el);
       };
     } else {
-      el.style.opacity = "1";
-      el.style.transform = fullTf;
-      el.animate(
-        [
-          { transform: fullTf, opacity: 1, offset: 0, easing: easeEdge },
+      handoffFromLivePose(
+        el,
+        (live) => [
+          { transform: live.transform, opacity: live.opacity, offset: 0, easing: easeEdge },
           { transform: flatTf, opacity: 0, offset: 0.72 },
           { transform: flatTf, opacity: 0, offset: 1 },
         ],
         { duration: durMs, easing: "linear", fill: "forwards" },
+        { fallbackTransform: fullTf, fallbackOpacity: 1 },
       );
     }
   };
@@ -1589,11 +1590,12 @@ export function ReleaseDetailPage({
     const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
     const stageEl = stageColumnRef.current;
     if (stageEl && snap.stage && typeof stageEl.animate === "function") {
+      // Cancel any in-flight FLIP before measuring post-layout resting rect so rapid toggles never jump.
+      cancelTrackedAnimations(stageEl);
       const next = stageEl.getBoundingClientRect();
       const dx = snap.stage.left - next.left;
       const dy = snap.stage.top - next.top;
       if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
-        stageEl.getAnimations?.().forEach((a) => a.cancel());
         stageEl.animate(
           [
             { transform: `translate3d(${dx}px, ${dy}px, 0)` },
@@ -1605,10 +1607,10 @@ export function ReleaseDetailPage({
     }
     const rightEl = rightGatefoldRef.current;
     if (rightEl && snap.right && typeof rightEl.animate === "function") {
+      cancelTrackedAnimations(rightEl);
       const next = rightEl.getBoundingClientRect();
       const dx = snap.right.left - next.left;
       const dy = snap.right.top - next.top;
-      rightEl.getAnimations?.().forEach((a) => a.cancel());
       if (Math.abs(dx) < 600 && Math.abs(dy) < 900 && (Math.abs(dx) >= 1 || Math.abs(dy) >= 1)) {
         rightEl.animate(
           [

@@ -16,6 +16,17 @@ import { flushSync } from "react-dom";
 import { flipLiquidSim, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
+  cancelTrackedAnimations,
+  commitAndCancelAnimations,
+  handoffFromLivePose,
+  sampleAnimationProgress,
+  sampleLiveOpacity,
+  sampleLiveTransform,
+  sampleLiveTranslate2D,
+  sampleTrackedFlipPose,
+  type TrackedFlipRun,
+} from "../lib/waapiHandoff";
+import {
   formatPreviewTimer,
   type NowPlayingMeta,
   type TrackPreviewState,
@@ -34,6 +45,24 @@ const DRAG_THRESHOLD_PX = 6;
 const DRAG_VIEWPORT_MARGIN_PX = 8;
 const SNAP_ANIM_DURATION_MS = 340;
 const SUPPRESS_CLICK_TIMEOUT_MS = 250;
+
+type PuckSwapRun = {
+  kind: "swap";
+  phase: 1 | 2;
+  fromXPct: number;
+  toXPct: number;
+  fromScale: number;
+  toScale: number;
+  fromOpacity: number;
+  toOpacity: number;
+  startPerfMs: number;
+  durationMs: number;
+};
+
+type PuckDiscRun = ({ kind: "flip" } & TrackedFlipRun) | PuckSwapRun;
+type PuckDiscRunTemplate =
+  | Omit<{ kind: "flip" } & TrackedFlipRun, "startPerfMs">
+  | Omit<PuckSwapRun, "startPerfMs">;
 
 export type PuckCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 export const PUCK_CORNER_STORAGE_KEY = "vinyl_puck_corner_v1";
@@ -258,6 +287,8 @@ export function FloatingVinylPuck({
   const isRendered = Boolean(mounted && activeMeta);
 
   const [displayedMeta, setDisplayedMeta] = useState<NowPlayingMeta | null>(() => activeMeta);
+  const displayedMetaRef = useRef<NowPlayingMeta | null>(displayedMeta);
+  displayedMetaRef.current = displayedMeta;
   const [discTransitionKind, setDiscTransitionKind] = useState<"none" | "flip" | "swap">("none");
   const [coverFailed, setCoverFailed] = useState(false);
 
@@ -292,6 +323,7 @@ export function FloatingVinylPuck({
 
   const discMotionRef = useRef<HTMLSpanElement | null>(null);
   const discAnimRef = useRef<Animation | null>(null);
+  const discRunRef = useRef<PuckDiscRun | null>(null);
   const discTimerRef = useRef<number | null>(null);
   const transitionTokenRef = useRef(0);
   const prevOpenRef = useRef(open);
@@ -304,12 +336,35 @@ export function FloatingVinylPuck({
     const anim = snapAnimRef.current;
     if (anim) {
       snapAnimRef.current = null;
-      anim.onfinish = null;
-      anim.cancel();
+      cancelTrackedAnimations(wrapperRef.current, { trackedOnly: [anim] });
     }
   }, []);
 
-  const cancelDiscTransition = useCallback(() => {
+  const sampleDiscPose = useCallback(():
+    | { kind: "flip"; deg: number }
+    | { kind: "swap"; xPct: number; scale: number; opacity: number }
+    | null => {
+    const run = discRunRef.current;
+    if (!run) return null;
+    if (run.kind === "flip") {
+      const pose = sampleTrackedFlipPose(discMotionRef.current, discAnimRef.current, run);
+      return pose ? { kind: "flip", deg: pose.deg } : null;
+    }
+    const progress = sampleAnimationProgress(
+      discAnimRef.current,
+      run.startPerfMs,
+      run.durationMs,
+      run.phase === 1 ? "ease-in" : "ease-out",
+    );
+    return {
+      kind: "swap",
+      xPct: run.fromXPct + (run.toXPct - run.fromXPct) * progress,
+      scale: run.fromScale + (run.toScale - run.fromScale) * progress,
+      opacity: run.fromOpacity + (run.toOpacity - run.fromOpacity) * progress,
+    };
+  }, []);
+
+  const detachDiscTransitionForHandoff = useCallback((): Animation | null => {
     transitionTokenRef.current += 1;
     if (discTimerRef.current !== null) {
       window.clearTimeout(discTimerRef.current);
@@ -317,17 +372,25 @@ export function FloatingVinylPuck({
     }
     const anim = discAnimRef.current;
     if (anim) {
-      discAnimRef.current = null;
       anim.onfinish = null;
-      anim.cancel();
+      discAnimRef.current = null;
     }
+    discRunRef.current = null;
+    return anim;
+  }, []);
+
+  const cancelDiscTransition = useCallback(() => {
+    const prevAnim = detachDiscTransitionForHandoff();
     const motionEl = discMotionRef.current;
+    if (prevAnim) {
+      cancelTrackedAnimations(motionEl, { trackedOnly: [prevAnim] });
+    }
     if (motionEl) {
       motionEl.style.transform = "";
       motionEl.style.opacity = "";
     }
     setDiscTransitionKind("none");
-  }, []);
+  }, [detachDiscTransitionForHandoff]);
 
   const clearHoverCloseTimer = useCallback(() => {
     if (hoverCloseTimerRef.current !== null) {
@@ -523,22 +586,26 @@ export function FloatingVinylPuck({
       if (!btn) return;
 
       dragCleanupRef.current?.();
-      cancelSnapAnim();
 
       const pointerId = e.pointerId;
       const startX = e.clientX;
       const startY = e.clientY;
       const rect = btn.getBoundingClientRect();
-      const originLeft = rect.left;
-      const originTop = rect.top;
+      const initialSnapOffset = snapAnimRef.current
+        ? sampleLiveTranslate2D(wrapperRef.current)
+        : { x: 0, y: 0, scale: 1, rotDeg: 0 };
+      const layoutLeft = rect.left - initialSnapOffset.x;
+      const layoutTop = rect.top - initialSnapOffset.y;
       const btnW = rect.width || 54;
       const btnH = rect.height || 54;
-      const minDx = DRAG_VIEWPORT_MARGIN_PX - originLeft;
-      const maxDx = Math.max(minDx, window.innerWidth - DRAG_VIEWPORT_MARGIN_PX - btnW - originLeft);
-      const minDy = DRAG_VIEWPORT_MARGIN_PX - originTop;
-      const maxDy = Math.max(minDy, window.innerHeight - DRAG_VIEWPORT_MARGIN_PX - btnH - originTop);
+      const minDx = DRAG_VIEWPORT_MARGIN_PX - layoutLeft;
+      const maxDx = Math.max(minDx, window.innerWidth - DRAG_VIEWPORT_MARGIN_PX - btnW - layoutLeft);
+      const minDy = DRAG_VIEWPORT_MARGIN_PX - layoutTop;
+      const maxDy = Math.max(minDy, window.innerHeight - DRAG_VIEWPORT_MARGIN_PX - btnH - layoutTop);
 
       let active = false;
+      let baseOffsetX = 0;
+      let baseOffsetY = 0;
       let lastX = startX;
       let lastY = startY;
       let lastTime = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -573,6 +640,19 @@ export function FloatingVinylPuck({
           if (expandedRef.current) {
             setExpanded(false);
           }
+          if (snapAnimRef.current) {
+            const liveSnap = sampleLiveTranslate2D(wrapperRef.current, initialSnapOffset);
+            baseOffsetX = liveSnap.x;
+            baseOffsetY = liveSnap.y;
+            const initialClampedDx = clamp(baseOffsetX + dx, minDx, maxDx);
+            const initialClampedDy = clamp(baseOffsetY + dy, minDy, maxDy);
+            const activeSnap = snapAnimRef.current;
+            snapAnimRef.current = null;
+            commitAndCancelAnimations(wrapperRef.current, {
+              trackedOnly: [activeSnap],
+              commitTransform: `translate3d(${initialClampedDx}px, ${initialClampedDy}px, 0) scale(1.06)`,
+            });
+          }
           isDraggingRef.current = true;
           setIsDragging(true);
         }
@@ -587,16 +667,16 @@ export function FloatingVinylPuck({
         lastY = ev.clientY;
         lastTime = now;
 
-        const clampedDx = clamp(dx, minDx, maxDx);
-        const clampedDy = clamp(dy, minDy, maxDy);
+        const clampedDx = clamp(baseOffsetX + dx, minDx, maxDx);
+        const clampedDy = clamp(baseOffsetY + dy, minDy, maxDy);
         const wrapper = wrapperRef.current;
         if (wrapper) {
           wrapper.style.transform = `translate3d(${clampedDx}px, ${clampedDy}px, 0) scale(1.06)`;
         }
 
         const nextPreview = pickPuckCorner(
-          originLeft + clampedDx + btnW / 2,
-          originTop + clampedDy + btnH / 2,
+          layoutLeft + clampedDx + btnW / 2,
+          layoutTop + clampedDy + btnH / 2,
           vx,
           vy,
           true,
@@ -631,11 +711,11 @@ export function FloatingVinylPuck({
         const fromRect = toggleBtnRef.current?.getBoundingClientRect() ?? null;
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
-        const clampedDx = clamp(dx, minDx, maxDx);
-        const clampedDy = clamp(dy, minDy, maxDy);
+        const clampedDx = clamp(baseOffsetX + dx, minDx, maxDx);
+        const clampedDy = clamp(baseOffsetY + dy, minDy, maxDy);
         const nextCorner = pickPuckCorner(
-          originLeft + clampedDx + btnW / 2,
-          originTop + clampedDy + btnH / 2,
+          layoutLeft + clampedDx + btnW / 2,
+          layoutTop + clampedDy + btnH / 2,
           vx,
           vy,
           ev.type === "pointerup",
@@ -702,6 +782,7 @@ export function FloatingVinylPuck({
   useLayoutEffect(() => {
     if (!open || !meta) {
       cancelDiscTransition();
+      displayedMetaRef.current = activeMeta;
       setDisplayedMeta(activeMeta);
       prevOpenRef.current = open;
       prevMetaKeyRef.current = meta
@@ -712,6 +793,7 @@ export function FloatingVinylPuck({
 
     if (!prevOpenRef.current) {
       cancelDiscTransition();
+      displayedMetaRef.current = meta;
       setDisplayedMeta(meta);
       prevOpenRef.current = true;
       prevMetaKeyRef.current = {
@@ -741,6 +823,7 @@ export function FloatingVinylPuck({
 
     if (kind === "none" || (prev && prev.releaseId === meta.releaseId && meta.hasDisc === false)) {
       if (discAnimRef.current === null) {
+        displayedMetaRef.current = meta;
         setDisplayedMeta(meta);
       }
       return;
@@ -749,13 +832,163 @@ export function FloatingVinylPuck({
     const motionEl = discMotionRef.current;
     if (prefersReducedMotion() || !motionEl || typeof motionEl.animate !== "function") {
       cancelDiscTransition();
+      displayedMetaRef.current = meta;
       setDisplayedMeta(meta);
       return;
     }
 
-    cancelDiscTransition();
-    const token = ++transitionTokenRef.current;
+    const livePose = sampleDiscPose();
+    const prevAnim = detachDiscTransitionForHandoff();
+    const token = transitionTokenRef.current;
     const targetMeta = meta;
+    const shown = displayedMetaRef.current ?? activeMeta;
+    const alreadyShowingTarget = Boolean(
+      shown &&
+        shown.releaseId === targetMeta.releaseId &&
+        shown.discIdx === targetMeta.discIdx &&
+        shown.face === targetMeta.face,
+    );
+
+    // Mid-Phase-1 reversal back to the already-displayed disc/face: unwind smoothly from live pose
+    if (alreadyShowingTarget) {
+      displayedMetaRef.current = targetMeta;
+      setDisplayedMeta(targetMeta);
+
+      if (livePose?.kind === "flip" && Math.abs(livePose.deg) >= 0.5) {
+        setDiscTransitionKind("flip");
+        const unwindDur = Math.max(
+          100,
+          Math.round(FLIP_PHASE_MS * Math.min(1, Math.abs(livePose.deg) / 90)),
+        );
+        const unwind = handoffFromLivePose(
+          motionEl,
+          [
+            { transform: `rotateY(${livePose.deg.toFixed(2)}deg)` },
+            { transform: "rotateY(0deg)" },
+          ],
+          {
+            duration: unwindDur,
+            easing: "cubic-bezier(0, 0, 0.58, 1)",
+            fill: "forwards",
+          },
+          { prevAnim, trackedOnly: true },
+        );
+        if (!unwind) {
+          setDiscTransitionKind("none");
+          return;
+        }
+        discAnimRef.current = unwind;
+        discRunRef.current = {
+          kind: "flip",
+          phase: 2,
+          fromDeg: livePose.deg,
+          toDeg: 0,
+          fromScale: 1,
+          toScale: 1,
+          startPerfMs: typeof performance !== "undefined" ? performance.now() : Date.now(),
+          durationMs: unwindDur,
+        };
+        let done = false;
+        const finishUnwind = () => {
+          if (done || transitionTokenRef.current !== token) return;
+          done = true;
+          if (discTimerRef.current !== null) {
+            window.clearTimeout(discTimerRef.current);
+            discTimerRef.current = null;
+          }
+          motionEl.style.transform = "";
+          motionEl.style.opacity = "";
+          cancelTrackedAnimations(motionEl, { trackedOnly: [unwind] });
+          if (discAnimRef.current === unwind) {
+            discAnimRef.current = null;
+            discRunRef.current = null;
+          }
+          setDiscTransitionKind("none");
+        };
+        unwind.onfinish = finishUnwind;
+        discTimerRef.current = window.setTimeout(
+          finishUnwind,
+          unwindDur + ANIM_SAFETY_BUFFER_MS,
+        );
+        return;
+      }
+
+      if (
+        livePose?.kind === "swap" &&
+        (Math.abs(livePose.xPct) >= 0.5 || Math.abs(1 - livePose.opacity) >= 0.02)
+      ) {
+        setDiscTransitionKind("swap");
+        const unwindDur = Math.max(
+          90,
+          Math.round(SWAP_IN_MS * Math.min(1, Math.abs(livePose.xPct) / 110)),
+        );
+        const unwind = handoffFromLivePose(
+          motionEl,
+          [
+            {
+              transform: `translate3d(${livePose.xPct.toFixed(2)}%, 0, 0) scale(${livePose.scale.toFixed(4)})`,
+              opacity: Number(livePose.opacity.toFixed(4)),
+            },
+            { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+          ],
+          {
+            duration: unwindDur,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "forwards",
+          },
+          { prevAnim, trackedOnly: true },
+        );
+        if (!unwind) {
+          setDiscTransitionKind("none");
+          return;
+        }
+        discAnimRef.current = unwind;
+        discRunRef.current = {
+          kind: "swap",
+          phase: 2,
+          fromXPct: livePose.xPct,
+          toXPct: 0,
+          fromScale: livePose.scale,
+          toScale: 1,
+          fromOpacity: livePose.opacity,
+          toOpacity: 1,
+          startPerfMs: typeof performance !== "undefined" ? performance.now() : Date.now(),
+          durationMs: unwindDur,
+        };
+        let done = false;
+        const finishUnwind = () => {
+          if (done || transitionTokenRef.current !== token) return;
+          done = true;
+          if (discTimerRef.current !== null) {
+            window.clearTimeout(discTimerRef.current);
+            discTimerRef.current = null;
+          }
+          motionEl.style.transform = "";
+          motionEl.style.opacity = "";
+          cancelTrackedAnimations(motionEl, { trackedOnly: [unwind] });
+          if (discAnimRef.current === unwind) {
+            discAnimRef.current = null;
+            discRunRef.current = null;
+          }
+          setDiscTransitionKind("none");
+        };
+        unwind.onfinish = finishUnwind;
+        discTimerRef.current = window.setTimeout(
+          finishUnwind,
+          unwindDur + ANIM_SAFETY_BUFFER_MS,
+        );
+        return;
+      }
+
+      if (prevAnim) {
+        cancelTrackedAnimations(motionEl, { trackedOnly: [prevAnim] });
+      }
+      motionEl.style.transform = "";
+      motionEl.style.opacity = "";
+      setDiscTransitionKind("none");
+      return;
+    }
+
     setDiscTransitionKind(kind);
 
     let p1Keyframes: Keyframe[];
@@ -764,15 +997,28 @@ export function FloatingVinylPuck({
     let p2Keyframes: Keyframe[];
     let p2Options: KeyframeAnimationOptions;
     let p2Duration: number;
+    let p1Run: PuckDiscRun;
+    let p2RunTemplate: PuckDiscRunTemplate;
 
     let dir: 1 | -1 = 1;
+    const nowPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
     if (kind === "flip") {
       dir = targetMeta.face === "back" ? 1 : -1;
-      p1Duration = FLIP_PHASE_MS;
+      const targetEdge = dir * 90;
+      const resumingFlip = livePose?.kind === "flip" && Math.abs(livePose.deg) >= 0.5;
+      const startDeg = resumingFlip ? livePose.deg : 0;
+      p1Duration = resumingFlip
+        ? Math.max(90, Math.round(FLIP_PHASE_MS * Math.min(1, Math.abs(targetEdge - startDeg) / 90)))
+        : FLIP_PHASE_MS;
       p2Duration = FLIP_PHASE_MS;
+      const p1StartTf = resumingFlip
+        ? `rotateY(${startDeg.toFixed(2)}deg)`
+        : livePose?.kind === "swap"
+          ? sampleLiveTransform(motionEl, "rotateY(0deg)")
+          : "rotateY(0deg)";
       p1Keyframes = [
-        { transform: "rotateY(0deg)" },
-        { transform: `rotateY(${dir * 90}deg)` },
+        { transform: p1StartTf },
+        { transform: `rotateY(${targetEdge}deg)` },
       ];
       p1Options = {
         duration: p1Duration,
@@ -780,13 +1026,32 @@ export function FloatingVinylPuck({
         fill: "forwards",
       };
       p2Keyframes = [
-        { transform: `rotateY(${-dir * 90}deg)` },
+        { transform: `rotateY(${-targetEdge}deg)` },
         { transform: "rotateY(0deg)" },
       ];
       p2Options = {
         duration: p2Duration,
         easing: "cubic-bezier(0, 0, 0.58, 1)",
         fill: "forwards",
+      };
+      p1Run = {
+        kind: "flip",
+        phase: 1,
+        fromDeg: startDeg,
+        toDeg: targetEdge,
+        fromScale: 1,
+        toScale: 1,
+        startPerfMs: nowPerf,
+        durationMs: p1Duration,
+      };
+      p2RunTemplate = {
+        kind: "flip",
+        phase: 2,
+        fromDeg: -targetEdge,
+        toDeg: 0,
+        fromScale: 1,
+        toScale: 1,
+        durationMs: p2Duration,
       };
     } else {
       dir =
@@ -795,11 +1060,30 @@ export function FloatingVinylPuck({
         targetMeta.discIdx < prev.discIdx
           ? -1
           : 1;
-      p1Duration = SWAP_OUT_MS;
+      const targetXPct = -dir * 110;
+      const resumingSwap =
+        livePose?.kind === "swap" &&
+        (Math.abs(livePose.xPct) >= 0.5 || Math.abs(1 - livePose.opacity) >= 0.02);
+      const startXPct = resumingSwap ? livePose.xPct : 0;
+      const startScale = resumingSwap ? livePose.scale : 1;
+      const startOpacity = resumingSwap ? livePose.opacity : 1;
+      p1Duration = resumingSwap
+        ? Math.max(90, Math.round(SWAP_OUT_MS * Math.min(1, Math.abs(targetXPct - startXPct) / 110)))
+        : SWAP_OUT_MS;
       p2Duration = SWAP_IN_MS;
       p1Keyframes = [
-        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
-        { transform: `translate3d(${-dir * 110}%, 0, 0) scale(0.86)`, opacity: 0 },
+        resumingSwap
+          ? {
+              transform: `translate3d(${startXPct.toFixed(2)}%, 0, 0) scale(${startScale.toFixed(4)})`,
+              opacity: Number(startOpacity.toFixed(4)),
+            }
+          : livePose?.kind === "flip"
+            ? {
+                transform: sampleLiveTransform(motionEl, "translate3d(0, 0, 0) scale(1)"),
+                opacity: sampleLiveOpacity(motionEl, 1),
+              }
+            : { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+        { transform: `translate3d(${targetXPct}%, 0, 0) scale(0.86)`, opacity: 0 },
       ];
       p1Options = {
         duration: p1Duration,
@@ -815,11 +1099,39 @@ export function FloatingVinylPuck({
         easing: "cubic-bezier(0.22, 1, 0.36, 1)",
         fill: "forwards",
       };
+      p1Run = {
+        kind: "swap",
+        phase: 1,
+        fromXPct: startXPct,
+        toXPct: targetXPct,
+        fromScale: startScale,
+        toScale: 0.86,
+        fromOpacity: startOpacity,
+        toOpacity: 0,
+        startPerfMs: nowPerf,
+        durationMs: p1Duration,
+      };
+      p2RunTemplate = {
+        kind: "swap",
+        phase: 2,
+        fromXPct: dir * 110,
+        toXPct: 0,
+        fromScale: 0.86,
+        toScale: 1,
+        fromOpacity: 0,
+        toOpacity: 1,
+        durationMs: p2Duration,
+      };
     }
 
     let p1Done = false;
-    const p1 = motionEl.animate(p1Keyframes, p1Options);
+    const p1 = handoffFromLivePose(motionEl, p1Keyframes, p1Options, {
+      prevAnim,
+      trackedOnly: true,
+    });
+    if (!p1) return;
     discAnimRef.current = p1;
+    discRunRef.current = p1Run;
 
     const finishPhase1 = () => {
       if (p1Done || transitionTokenRef.current !== token) return;
@@ -837,6 +1149,7 @@ export function FloatingVinylPuck({
         flipLiquidSim(`${targetMeta.releaseId}-${targetMeta.discIdx}`, dir, true);
       }
 
+      displayedMetaRef.current = targetMeta;
       flushSync(() => setDisplayedMeta(targetMeta));
 
       if (kind === "swap" && targetMeta.disc.finish === "liquid") {
@@ -849,10 +1162,21 @@ export function FloatingVinylPuck({
 
       // Start Phase 2 BEFORE cancelling Phase 1 so the disc never blinks at the midpoint.
       let p2Done = false;
-      const p2 = motionEl.animate(p2Keyframes, p2Options);
+      const p2 = handoffFromLivePose(motionEl, p2Keyframes, p2Options, {
+        prevAnim: p1,
+        trackedOnly: true,
+      });
+      if (!p2) {
+        discAnimRef.current = null;
+        discRunRef.current = null;
+        setDiscTransitionKind("none");
+        return;
+      }
       discAnimRef.current = p2;
-      p1.onfinish = null;
-      p1.cancel();
+      discRunRef.current = {
+        ...p2RunTemplate,
+        startPerfMs: typeof performance !== "undefined" ? performance.now() : Date.now(),
+      } as PuckDiscRun;
 
       const finishPhase2 = () => {
         if (p2Done || transitionTokenRef.current !== token) return;
@@ -863,10 +1187,10 @@ export function FloatingVinylPuck({
         }
         motionEl.style.transform = "";
         motionEl.style.opacity = "";
-        p2.onfinish = null;
-        p2.cancel();
+        cancelTrackedAnimations(motionEl, { trackedOnly: [p2] });
         if (discAnimRef.current === p2) {
           discAnimRef.current = null;
+          discRunRef.current = null;
         }
         setDiscTransitionKind("none");
       };
@@ -883,7 +1207,7 @@ export function FloatingVinylPuck({
       finishPhase1,
       p1Duration + ANIM_SAFETY_BUFFER_MS,
     );
-  }, [open, meta, activeMeta, cancelDiscTransition]);
+  }, [open, meta, activeMeta, cancelDiscTransition, detachDiscTransitionForHandoff, sampleDiscPose]);
 
   if (!isRendered || !activeMeta) {
     return null;
