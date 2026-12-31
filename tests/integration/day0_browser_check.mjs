@@ -347,19 +347,28 @@ async function auditLayoutAndBlur(cdp, label) {
       const blurSamples = [];
       for (const el of document.querySelectorAll("*")) {
         const cs = getComputedStyle(el);
-        const bf = cs.backdropFilter || cs.webkitBackdropFilter || "";
+        const bf = cs.backdropFilter || "";
+        const wbf = cs.webkitBackdropFilter || "";
         const fl = cs.filter || "";
-        if ((bf && bf !== "none") || (fl && fl.includes("blur("))) {
+        if (
+          (bf && bf !== "none") ||
+          (wbf && wbf !== "none") ||
+          (fl && fl.includes("blur("))
+        ) {
           if (blurSamples.length < 5) {
             blurSamples.push(el.tagName + "." + String(el.className || "").slice(0, 60));
           }
         }
       }
+      const docEl = document.documentElement;
+      const clientWidth = docEl.clientWidth;
+      const scrollWidth = docEl.scrollWidth;
       return {
         url: window.location.href,
         innerWidth: window.innerWidth,
-        scrollWidth: document.documentElement.scrollWidth,
-        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        clientWidth,
+        scrollWidth,
+        overflow: scrollWidth > clientWidth || scrollWidth > window.innerWidth,
         blurCount: blurSamples.length,
         blurSamples,
       };
@@ -367,13 +376,706 @@ async function auditLayoutAndBlur(cdp, label) {
   );
   assert(
     !metrics.overflow,
-    `${label}: horizontal overflow detected (scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth})`,
+    `${label}: horizontal overflow detected (scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth}, innerWidth=${metrics.innerWidth})`,
   );
   assert(
     metrics.blurCount === 0,
     `${label}: runtime CSS blur detected (${JSON.stringify(metrics.blurSamples)})`,
   );
   return metrics;
+}
+
+async function verifyOverlayCloseWithScrollLock(
+  cdp,
+  { label, expectStudioExit = false, viewportHeight = 900 },
+) {
+  const restoreViewport = viewportHeight !== 900;
+  if (restoreViewport) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: viewportHeight,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sleep(60);
+  }
+
+  try {
+    // Wait for open transition to settle so base .app-scroll is in the "open" state
+    await waitForCondition(
+      cdp,
+      `${label}: overlay settled open`,
+      `(() => {
+        const base = document.querySelector('.app-scroll:not([data-testid="layout-overlay-scroll"])');
+        const overlay = document.querySelector('[data-testid="layout-overlay-scroll"]');
+        return Boolean(base && overlay && base.classList.contains("invisible"));
+      })()`,
+      10000,
+      50,
+    );
+
+    let studioOpenAudit = null;
+    if (expectStudioExit) {
+      await waitForCondition(
+        cdp,
+        `${label}: open-pressing-studio-button enabled`,
+        `(() => {
+          const btn = document.querySelector('[data-testid="open-pressing-studio-button"]');
+          return Boolean(btn && !btn.disabled);
+        })()`,
+        10000,
+        50,
+      );
+
+      const studioClicked = await evalValue(
+        cdp,
+        `(() => {
+          const btn = document.querySelector('[data-testid="open-pressing-studio-button"]');
+          if (!btn || btn.disabled) return false;
+          btn.click();
+          return true;
+        })()`,
+      );
+      assert(studioClicked, `${label}: failed to click open-pressing-studio-button`);
+
+      await waitForCondition(
+        cdp,
+        `${label}: pressing-studio-drawer mounted and settled`,
+        `(() => {
+          const drawer = document.querySelector('[data-testid="pressing-studio-drawer"]');
+          if (!drawer || document.body.dataset.studioOpen !== "true") return false;
+          const running = typeof drawer.getAnimations === "function"
+            ? drawer.getAnimations().some((a) => a.playState === "running")
+            : false;
+          return !running;
+        })()`,
+        10000,
+        50,
+      );
+      // Allow any stage column FLIP transition triggered by studio open to settle completely
+      await sleep(120);
+      studioOpenAudit = await auditLayoutAndBlur(cdp, `${label}-studio-open`);
+    }
+
+    // Click Back inside the browser so frame-0 measurements have zero CDP round-trip latency,
+    // and keep a live sampler running while we dispatch real CDP wheel events during close.
+    const frame0 = await evalValue(
+      cdp,
+      `(async () => {
+        const parseTranslateX = (tf) => {
+          if (!tf || tf === "none") return 0;
+          const m3 = tf.match(/^matrix3d\\(([^)]+)\\)$/);
+          if (m3) {
+            const vals = m3[1].split(",").map((v) => Number.parseFloat(v.trim()));
+            return Number.isFinite(vals[12]) ? vals[12] : 0;
+          }
+          const m2 = tf.match(/^matrix\\(([^)]+)\\)$/);
+          if (m2) {
+            const vals = m2[1].split(",").map((v) => Number.parseFloat(v.trim()));
+            return Number.isFinite(vals[4]) ? vals[4] : 0;
+          }
+          return 0;
+        };
+
+        const base = document.querySelector('.app-scroll:not([data-testid="layout-overlay-scroll"])');
+        const overlay = document.querySelector('[data-testid="layout-overlay-scroll"]');
+        const hero = document.querySelector('[data-testid="release-hero-cover"]');
+        const backBtn = Array.from(document.querySelectorAll("button")).find((b) =>
+          /^Back to\\b/i.test((b.textContent || "").trim()),
+        );
+        if (!base || !overlay || !hero || !backBtn) {
+          return {
+            ok: false,
+            reason: "Missing close prerequisites",
+            hasBase: Boolean(base),
+            hasOverlay: Boolean(overlay),
+            hasHero: Boolean(hero),
+            hasBackBtn: Boolean(backBtn),
+          };
+        }
+
+        const heroLeftBefore = hero.getBoundingClientRect().left;
+        const baseScrollTopBefore = base.scrollTop;
+        const overlayScrollTopBefore = overlay.scrollTop;
+        const overlayScrollHeight = overlay.scrollHeight;
+        const overlayClientHeight = overlay.clientHeight;
+        const baseScrollHeight = base.scrollHeight;
+        const baseClientHeight = base.clientHeight;
+
+        const probe = {
+          done: false,
+          startedAt: performance.now(),
+          heroLeftBefore,
+          baseScrollTopBefore,
+          overlayScrollTopBefore,
+          overlayScrollHeight,
+          overlayClientHeight,
+          baseScrollHeight,
+          baseClientHeight,
+          maxDrawerTranslateX: 0,
+          drawerTranslateSamples: [],
+          drawerUnmounted: false,
+          overlayUnmounted: false,
+          minBaseScrollTop: baseScrollTopBefore,
+          maxBaseScrollTop: baseScrollTopBefore,
+          minOverlayScrollTop: overlayScrollTopBefore,
+          maxOverlayScrollTop: overlayScrollTopBefore,
+          closingSampleCount: 0,
+        };
+        window.__day0CloseProbe = probe;
+
+        const recordSample = () => {
+          const curOverlay = document.querySelector('[data-testid="layout-overlay-scroll"]');
+          const curDrawer = document.querySelector('[data-testid="pressing-studio-drawer"]');
+          const curBase = document.querySelector('.app-scroll:not([data-testid="layout-overlay-scroll"])');
+          if (curDrawer) {
+            const tx = parseTranslateX(getComputedStyle(curDrawer).transform);
+            if (tx > probe.maxDrawerTranslateX) probe.maxDrawerTranslateX = tx;
+            if (probe.drawerTranslateSamples.length < 40) {
+              probe.drawerTranslateSamples.push(Number(tx.toFixed(2)));
+            }
+          }
+          if (curOverlay) {
+            probe.closingSampleCount += 1;
+            const ot = curOverlay.scrollTop;
+            if (ot < probe.minOverlayScrollTop) probe.minOverlayScrollTop = ot;
+            if (ot > probe.maxOverlayScrollTop) probe.maxOverlayScrollTop = ot;
+            if (curBase) {
+              const bt = curBase.scrollTop;
+              if (bt < probe.minBaseScrollTop) probe.minBaseScrollTop = bt;
+              if (bt > probe.maxBaseScrollTop) probe.maxBaseScrollTop = bt;
+            }
+          }
+          if ((!curOverlay && !curDrawer) || performance.now() - probe.startedAt > 4000) {
+            probe.drawerUnmounted = !curDrawer;
+            probe.overlayUnmounted = !curOverlay;
+            probe.done = true;
+            clearInterval(iv);
+            return;
+          }
+          requestAnimationFrame(recordSample);
+        };
+
+        backBtn.click();
+
+        // Immediate post-click read (sync discrete event flush) + rAF 1 (before reverse-FLIP raf2)
+        const heroLeftSync = hero.getBoundingClientRect().left;
+        const iv = setInterval(() => {
+          if (probe.done) {
+            clearInterval(iv);
+            return;
+          }
+          const curDrawer = document.querySelector('[data-testid="pressing-studio-drawer"]');
+          if (curDrawer) {
+            const tx = parseTranslateX(getComputedStyle(curDrawer).transform);
+            if (tx > probe.maxDrawerTranslateX) probe.maxDrawerTranslateX = tx;
+            if (probe.drawerTranslateSamples.length < 40) {
+              probe.drawerTranslateSamples.push(Number(tx.toFixed(2)));
+            }
+          }
+        }, 16);
+
+        const snapshot = await new Promise((resolve) => {
+          requestAnimationFrame(() => {
+            const drawer = document.querySelector('[data-testid="pressing-studio-drawer"]');
+            const curBase = document.querySelector('.app-scroll:not([data-testid="layout-overlay-scroll"])');
+            const curOverlay = document.querySelector('[data-testid="layout-overlay-scroll"]');
+            const curHero = document.querySelector('[data-testid="release-hero-cover"]');
+            const baseCs = curBase ? getComputedStyle(curBase) : null;
+            const overlayCs = curOverlay ? getComputedStyle(curOverlay) : null;
+            const heroLeftFrame0 = curHero ? curHero.getBoundingClientRect().left : null;
+            if (drawer) {
+              const tx = parseTranslateX(getComputedStyle(drawer).transform);
+              if (tx > probe.maxDrawerTranslateX) probe.maxDrawerTranslateX = tx;
+              probe.drawerTranslateSamples.push(Number(tx.toFixed(2)));
+            }
+            requestAnimationFrame(recordSample);
+            resolve({
+              ok: true,
+              heroLeftBefore,
+              heroLeftSync,
+              heroLeftFrame0,
+              heroLeftDeltaSync: Math.abs(heroLeftSync - heroLeftBefore),
+              heroLeftDeltaFrame0:
+                heroLeftFrame0 === null ? null : Math.abs(heroLeftFrame0 - heroLeftBefore),
+              drawerPresent: Boolean(drawer),
+              drawerHasExitClass: Boolean(drawer && drawer.classList.contains("studio-drawer-exit")),
+              drawerHasPointerEventsNone: Boolean(
+                drawer && drawer.classList.contains("pointer-events-none"),
+              ),
+              studioOpenAttr: document.body.dataset.studioOpen ?? null,
+              basePresent: Boolean(curBase),
+              baseHasTouchNone: Boolean(curBase && curBase.classList.contains("touch-none")),
+              baseHasPointerEventsNone: Boolean(
+                curBase && curBase.classList.contains("pointer-events-none"),
+              ),
+              baseComputedTouchAction: baseCs ? baseCs.touchAction : null,
+              baseComputedPointerEvents: baseCs ? baseCs.pointerEvents : null,
+              overlayPresent: Boolean(curOverlay),
+              overlayHasTouchNone: Boolean(curOverlay && curOverlay.classList.contains("touch-none")),
+              overlayHasPointerEventsNone: Boolean(
+                curOverlay && curOverlay.classList.contains("pointer-events-none"),
+              ),
+              overlayComputedTouchAction: overlayCs ? overlayCs.touchAction : null,
+              overlayComputedPointerEvents: overlayCs ? overlayCs.pointerEvents : null,
+              overlayScrollable: overlayScrollHeight > overlayClientHeight,
+            });
+          });
+        });
+
+        return snapshot;
+      })()`,
+    );
+
+    assert(frame0 && frame0.ok, `${label}: close probe setup failed: ${JSON.stringify(frame0)}`);
+    assert(
+      frame0.overlayScrollable,
+      `${label}: expected layout-overlay-scroll to be scrollable (scrollHeight > clientHeight) so scroll-lock check is non-vacuous`,
+    );
+
+    // Attempt real browser wheel scrolling during the active close animation
+    const wheelY = Math.floor(viewportHeight / 2);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: 640,
+      y: wheelY,
+      deltaX: 0,
+      deltaY: 240,
+    });
+    await sleep(25);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: 640,
+      y: wheelY,
+      deltaX: 0,
+      deltaY: 240,
+    });
+
+    // Wait for close animation and unmount to complete cleanly
+    await waitForCondition(
+      cdp,
+      `${label}: close animation finished and overlay unmounted`,
+      `Boolean(window.__day0CloseProbe && window.__day0CloseProbe.done)`,
+      6000,
+      40,
+    );
+
+    const result = await evalValue(
+      cdp,
+      `(() => {
+        const p = window.__day0CloseProbe;
+        delete window.__day0CloseProbe;
+        return {
+          ...p,
+          drawerStillInDom: Boolean(document.querySelector('[data-testid="pressing-studio-drawer"]')),
+          overlayStillInDom: Boolean(document.querySelector('[data-testid="layout-overlay-scroll"]')),
+          studioOpenAttrAfter: document.body.dataset.studioOpen ?? null,
+        };
+      })()`,
+    );
+
+    // Common close-time scroll lock invariants (Dashboard AND Static Showcase)
+    assert(
+      frame0.basePresent && frame0.baseHasTouchNone && frame0.baseHasPointerEventsNone,
+      `${label}: base .app-scroll missing touch-none / pointer-events-none while closing (${JSON.stringify(frame0)})`,
+    );
+    assert(
+      frame0.baseComputedTouchAction === "none" && frame0.baseComputedPointerEvents === "none",
+      `${label}: base .app-scroll computed touch-action/pointer-events not locked (${frame0.baseComputedTouchAction}, ${frame0.baseComputedPointerEvents})`,
+    );
+    assert(
+      frame0.overlayPresent && frame0.overlayHasTouchNone && frame0.overlayHasPointerEventsNone,
+      `${label}: layout-overlay-scroll missing touch-none / pointer-events-none while closing (${JSON.stringify(frame0)})`,
+    );
+    assert(
+      frame0.overlayComputedTouchAction === "none" && frame0.overlayComputedPointerEvents === "none",
+      `${label}: layout-overlay-scroll computed touch-action/pointer-events not locked (${frame0.overlayComputedTouchAction}, ${frame0.overlayComputedPointerEvents})`,
+    );
+    assert(
+      result.minBaseScrollTop === result.baseScrollTopBefore &&
+        result.maxBaseScrollTop === result.baseScrollTopBefore,
+      `${label}: base .app-scroll scrollTop shifted during close (before=${result.baseScrollTopBefore}, min=${result.minBaseScrollTop}, max=${result.maxBaseScrollTop})`,
+    );
+    assert(
+      result.minOverlayScrollTop === result.overlayScrollTopBefore &&
+        result.maxOverlayScrollTop === result.overlayScrollTopBefore,
+      `${label}: layout-overlay-scroll scrollTop shifted during close (before=${result.overlayScrollTopBefore}, min=${result.minOverlayScrollTop}, max=${result.maxOverlayScrollTop})`,
+    );
+    assert(
+      result.overlayUnmounted && !result.overlayStillInDom,
+      `${label}: layout-overlay-scroll did not unmount cleanly after close`,
+    );
+
+    if (expectStudioExit) {
+      assert(
+        frame0.drawerPresent && frame0.drawerHasExitClass,
+        `${label}: pressing-studio-drawer missing studio-drawer-exit on close frame 0 (${JSON.stringify(frame0)})`,
+      );
+      assert(
+        frame0.studioOpenAttr === null && result.studioOpenAttrAfter === null,
+        `${label}: document.body.dataset.studioOpen not cleared on close (frame0=${frame0.studioOpenAttr}, after=${result.studioOpenAttrAfter})`,
+      );
+      assert(
+        frame0.heroLeftDeltaSync < 1 &&
+          frame0.heroLeftDeltaFrame0 !== null &&
+          frame0.heroLeftDeltaFrame0 < 1,
+        `${label}: hero cover jumped horizontally before reverse-FLIP (before=${frame0.heroLeftBefore}, sync=${frame0.heroLeftSync}, frame0=${frame0.heroLeftFrame0})`,
+      );
+      assert(
+        result.maxDrawerTranslateX > 0,
+        `${label}: pressing-studio-drawer did not translate off-screen rightward during exit (maxTranslateX=${result.maxDrawerTranslateX}, samples=${JSON.stringify(result.drawerTranslateSamples)})`,
+      );
+      assert(
+        result.drawerUnmounted && !result.drawerStillInDom,
+        `${label}: pressing-studio-drawer did not unmount cleanly after close`,
+      );
+    }
+
+    await sleep(100);
+    const postCloseAudit = await auditLayoutAndBlur(cdp, `${label}-after-close`);
+
+    return {
+      ...(studioOpenAudit ? { studioOpenAudit } : {}),
+      postCloseAudit,
+      heroLeftBefore: Number(frame0.heroLeftBefore.toFixed(2)),
+      heroLeftDeltaSync: Number(frame0.heroLeftDeltaSync.toFixed(3)),
+      heroLeftDeltaFrame0:
+        frame0.heroLeftDeltaFrame0 === null ? null : Number(frame0.heroLeftDeltaFrame0.toFixed(3)),
+      ...(expectStudioExit
+        ? {
+            drawerHasExitClass: frame0.drawerHasExitClass,
+            studioOpenCleared: frame0.studioOpenAttr === null,
+            maxDrawerTranslateX: Number(result.maxDrawerTranslateX.toFixed(2)),
+            drawerUnmounted: result.drawerUnmounted,
+          }
+        : {}),
+      scrollLock: {
+        baseTouchNone: frame0.baseHasTouchNone,
+        basePointerEventsNone: frame0.baseHasPointerEventsNone,
+        overlayTouchNone: frame0.overlayHasTouchNone,
+        overlayPointerEventsNone: frame0.overlayHasPointerEventsNone,
+        overlayScrollable: frame0.overlayScrollable,
+        baseScrollTopShift: Math.max(
+          Math.abs(result.maxBaseScrollTop - result.baseScrollTopBefore),
+          Math.abs(result.minBaseScrollTop - result.baseScrollTopBefore),
+        ),
+        overlayScrollTopShift: Math.max(
+          Math.abs(result.maxOverlayScrollTop - result.overlayScrollTopBefore),
+          Math.abs(result.minOverlayScrollTop - result.overlayScrollTopBefore),
+        ),
+      },
+    };
+  } finally {
+    if (restoreViewport) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+    }
+  }
+}
+
+async function verifyInterruptibleDiscFlip(cdp) {
+  // Open an LP vinyl release from the shelves (prefer Starlight Harbor OST / Amber Nocturne)
+  const openedTitle = await evalValue(
+    cdp,
+    `(() => {
+      const cards = Array.from(document.querySelectorAll("[data-release-card]"));
+      const preferred =
+        cards.find((c) => /Starlight Harbor OST|Amber Nocturne/i.test(c.getAttribute("aria-label") || c.textContent || "")) ||
+        cards[0];
+      if (!preferred) return null;
+      const title = preferred.getAttribute("aria-label") || (preferred.textContent || "").trim();
+      preferred.click();
+      return title || "unknown";
+    })()`,
+  );
+  assert(Boolean(openedTitle), "interruptible-disc-flip: no release card available to open");
+
+  await waitForCondition(
+    cdp,
+    `interruptible-disc-flip: Gatefold detail settled for '${openedTitle}'`,
+    `(() => {
+      const h1 = document.querySelector("h1");
+      const base = document.querySelector('.app-scroll:not([data-testid="layout-overlay-scroll"])');
+      const swatch0 = document.querySelector('[data-swatch-idx="0"]');
+      return Boolean(
+        h1 &&
+        (h1.textContent || "").includes(${JSON.stringify(openedTitle)}) &&
+        base &&
+        base.classList.contains("invisible") &&
+        swatch0
+      );
+    })()`,
+    15000,
+    80,
+  );
+
+  // Pull out LP 1 via swatch 0
+  const pulledOut = await evalValue(
+    cdp,
+    `(() => {
+      const swatch0 = document.querySelector('[data-swatch-idx="0"]');
+      if (!swatch0) return false;
+      swatch0.click();
+      return true;
+    })()`,
+  );
+  assert(pulledOut, "interruptible-disc-flip: failed to click LP 1 swatch");
+
+  await waitForCondition(
+    cdp,
+    "interruptible-disc-flip: LP 1 pulled out and Flip to Side B button ready",
+    `(() => {
+      const disc = document.querySelector('[data-disc-idx="0"][data-disc-layer="foreground"]');
+      const controls = document.querySelector('[data-testid="stage-controls-disc"]');
+      if (!disc || !controls) return false;
+      const flipBtn = Array.from(controls.querySelectorAll("button")).find((b) =>
+        /Flip to Side B/i.test((b.textContent || "").trim()),
+      );
+      if (!flipBtn || flipBtn.disabled) return false;
+      const pullRunning = typeof disc.getAnimations === "function"
+        ? disc.getAnimations().some((a) => a.playState === "running")
+        : false;
+      return !pullRunning;
+    })()`,
+    10000,
+    50,
+  );
+  await sleep(80);
+
+  // Execute the mid-flight flip + reversal entirely inside the browser to avoid CDP jitter
+  const flipReport = await evalValue(
+    cdp,
+    `(async () => {
+      const readAngleDeg = (el) => {
+        const tf = getComputedStyle(el).transform;
+        if (!tf || tf === "none") return { angleDeg: 0, transform: tf || "none" };
+        const m3 = tf.match(/^matrix3d\\(([^)]+)\\)$/);
+        if (m3) {
+          const vals = m3[1].split(",").map((v) => Number.parseFloat(v.trim()));
+          // rotateY(theta) * scale(s): m11 = s*cos(theta), m31 = s*sin(theta)
+          const deg = Math.atan2(vals[8], vals[0]) * (180 / Math.PI);
+          return { angleDeg: Number.isFinite(deg) ? deg : 0, transform: tf };
+        }
+        const m2 = tf.match(/^matrix\\(([^)]+)\\)$/);
+        if (m2) {
+          const vals = m2[1].split(",").map((v) => Number.parseFloat(v.trim()));
+          const scaleY = Math.hypot(vals[2], vals[3]) || 1;
+          const ratio = Math.max(-1, Math.min(1, vals[0] / scaleY));
+          const deg = Math.acos(ratio) * (180 / Math.PI);
+          return { angleDeg: Number.isFinite(deg) ? deg : 0, transform: tf };
+        }
+        return { angleDeg: 0, transform: tf };
+      };
+
+      const findFlipBtn = () => {
+        const controls = document.querySelector('[data-testid="stage-controls-disc"]');
+        if (!controls) return null;
+        return Array.from(controls.querySelectorAll("button")).find((b) =>
+          /^Flip to\\b/i.test((b.textContent || "").trim()),
+        );
+      };
+
+      const flipper = document.querySelector('[data-disc-idx="0"] .vinyl-disc-flipper');
+      const initialBtn = findFlipBtn();
+      if (!flipper || !initialBtn) {
+        return { ok: false, reason: "Missing flipper or flip button" };
+      }
+
+      const initialBtnLabel = (initialBtn.textContent || "").trim();
+      const initialFace = flipper.dataset.discFace || "front";
+
+      // 1. Start flipping toward Side B (phase 1 = 410ms: 0deg -> 89deg)
+      const flipStart = performance.now();
+      initialBtn.click();
+
+      // Wait ~140-160ms mid-flip until angle is clearly non-zero (capped at 250ms < 410ms)
+      let midPose = readAngleDeg(flipper);
+      let midFlipElapsedMs = 0;
+      await new Promise((resolve) => {
+        const tick = () => {
+          midFlipElapsedMs = performance.now() - flipStart;
+          midPose = readAngleDeg(flipper);
+          if ((midFlipElapsedMs >= 145 && Math.abs(midPose.angleDeg) >= 10) || midFlipElapsedMs >= 250) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+
+      const reverseBtn = findFlipBtn();
+      if (!reverseBtn) {
+        return { ok: false, reason: "Flip button missing mid-flip" };
+      }
+      const reverseBtnLabel = (reverseBtn.textContent || "").trim();
+
+      // 2. Reverse mid-flight
+      const reverseStart = performance.now();
+      reverseBtn.click();
+
+      const samples = [];
+      const capture = (tag) => {
+        const pose = readAngleDeg(flipper);
+        const runningAnims =
+          typeof flipper.getAnimations === "function"
+            ? flipper.getAnimations().filter((a) => a.playState === "running").length
+            : 0;
+        samples.push({
+          tag,
+          dtMs: Number((performance.now() - reverseStart).toFixed(1)),
+          angleDeg: Number(pose.angleDeg.toFixed(2)),
+          transform: pose.transform,
+          runningAnims,
+        });
+        return { pose, runningAnims };
+      };
+
+      // Yield a macrotask so React's passive useEffect (startUnwindFlip) has executed before the
+      // first reversal sample — ensures an instant-snap regression is caught immediately.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      capture("post-effect");
+
+      // Sample across the reversal window via rAF + 20ms fallback interval until settled
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearInterval(iv);
+          resolve();
+        };
+        const checkDone = (tag) => {
+          const { pose, runningAnims } = capture(tag);
+          const dt = performance.now() - reverseStart;
+          if ((dt >= 80 && runningAnims === 0 && Math.abs(pose.angleDeg) < 0.5) || dt >= 1500) {
+            finish();
+            return true;
+          }
+          return false;
+        };
+        const iv = setInterval(() => {
+          if (!settled) checkDone("iv");
+        }, 20);
+        const rafTick = () => {
+          if (settled) return;
+          if (!checkDone("raf")) requestAnimationFrame(rafTick);
+        };
+        requestAnimationFrame(rafTick);
+      });
+
+      const finalBtn = findFlipBtn();
+      const finalPose = readAngleDeg(flipper);
+      return {
+        ok: true,
+        initialBtnLabel,
+        initialFace,
+        midFlipElapsedMs: Number(midFlipElapsedMs.toFixed(1)),
+        angleBeforeReverse: Number(midPose.angleDeg.toFixed(2)),
+        transformBeforeReverse: midPose.transform,
+        reverseBtnLabel,
+        samples,
+        finalAngleDeg: Number(finalPose.angleDeg.toFixed(2)),
+        finalFace: flipper.dataset.discFace || "front",
+        finalBtnLabel: finalBtn ? (finalBtn.textContent || "").trim() : null,
+      };
+    })()`,
+  );
+
+  assert(
+    flipReport && flipReport.ok,
+    `interruptible-disc-flip: probe failed: ${JSON.stringify(flipReport)}`,
+  );
+  assert(
+    /Flip to Side B/i.test(flipReport.initialBtnLabel),
+    `interruptible-disc-flip: expected initial button 'Flip to Side B', got '${flipReport.initialBtnLabel}'`,
+  );
+  assert(
+    Math.abs(flipReport.angleBeforeReverse) >= 5 && Math.abs(flipReport.angleBeforeReverse) <= 85,
+    `interruptible-disc-flip: expected intermediate angle before reverse, got ${flipReport.angleBeforeReverse}deg (elapsed=${flipReport.midFlipElapsedMs}ms, tf=${flipReport.transformBeforeReverse})`,
+  );
+  assert(
+    flipReport.samples.length >= 2,
+    `interruptible-disc-flip: too few reversal samples (${flipReport.samples.length})`,
+  );
+
+  const clickSample = flipReport.samples[0];
+  assert(
+    Math.abs(clickSample.angleDeg) >= 2 && Math.abs(clickSample.angleDeg) <= 85,
+    `interruptible-disc-flip: flipper snapped on reverse click instead of unwinding from mid-flight angle (before=${flipReport.angleBeforeReverse}deg, postEffect=${clickSample.angleDeg}deg, tf=${clickSample.transform})`,
+  );
+  assert(
+    Math.sign(clickSample.angleDeg) === Math.sign(flipReport.angleBeforeReverse),
+    `interruptible-disc-flip: reversal jumped to opposite sign on reverse click (before=${flipReport.angleBeforeReverse}deg, postEffect=${clickSample.angleDeg}deg)`,
+  );
+  assert(
+    Math.abs(clickSample.angleDeg - flipReport.angleBeforeReverse) <=
+      Math.max(15, Math.abs(flipReport.angleBeforeReverse) * 0.7),
+    `interruptible-disc-flip: large discontinuity on reverse click (before=${flipReport.angleBeforeReverse}deg, postEffect=${clickSample.angleDeg}deg)`,
+  );
+  assert(
+    flipReport.samples.some((s) => s.runningAnims >= 1),
+    `interruptible-disc-flip: expected an active WAAPI unwind animation during reversal (${JSON.stringify(flipReport.samples.slice(0, 6))})`,
+  );
+
+  const intermediateReversalSamples = flipReport.samples.filter(
+    (s) => Math.abs(s.angleDeg) >= 1.5 && Math.abs(s.angleDeg) <= 85,
+  );
+  assert(
+    intermediateReversalSamples.length >= 1,
+    `interruptible-disc-flip: no intermediate non-zero/non-180 angle observed during reversal (${JSON.stringify(flipReport.samples.slice(0, 10))})`,
+  );
+  const maxAbsReversalAngle = Math.max(...flipReport.samples.map((s) => Math.abs(s.angleDeg)));
+  assert(
+    maxAbsReversalAngle < 88 && maxAbsReversalAngle <= Math.abs(flipReport.angleBeforeReverse) + 6,
+    `interruptible-disc-flip: reversal did not unwind back from mid-flight angle (before=${flipReport.angleBeforeReverse}deg, maxAbs=${maxAbsReversalAngle}deg)`,
+  );
+  assert(
+    Math.abs(flipReport.finalAngleDeg) < 1 && flipReport.finalFace === "front",
+    `interruptible-disc-flip: failed to settle cleanly back to Side A (finalAngle=${flipReport.finalAngleDeg}deg, finalFace=${flipReport.finalFace})`,
+  );
+
+  const discFlipAudit = await auditLayoutAndBlur(cdp, "configured-disc-flip");
+
+  // Put disc back & close cleanly back to shelves
+  const closedBack = await evalValue(
+    cdp,
+    `(() => {
+      const backBtn = Array.from(document.querySelectorAll("button")).find((b) =>
+        /^Back to\\b/i.test((b.textContent || "").trim()),
+      );
+      if (!backBtn) return false;
+      backBtn.click();
+      return true;
+    })()`,
+  );
+  assert(closedBack, "interruptible-disc-flip: failed to click Back to Collection");
+  await waitForCondition(
+    cdp,
+    "interruptible-disc-flip: returned cleanly to shelves",
+    `!document.querySelector('[data-testid="layout-overlay-scroll"]')`,
+    6000,
+    50,
+  );
+  const afterCloseAudit = await auditLayoutAndBlur(cdp, "configured-after-disc-close");
+
+  return {
+    title: openedTitle,
+    midFlipElapsedMs: flipReport.midFlipElapsedMs,
+    angleBeforeReverse: flipReport.angleBeforeReverse,
+    postEffectAngleDeg: clickSample.angleDeg,
+    reversalAngles: flipReport.samples.map((s) => s.angleDeg),
+    intermediateSampleCount: intermediateReversalSamples.length,
+    totalSamples: flipReport.samples.length,
+    finalAngleDeg: flipReport.finalAngleDeg,
+    finalFace: flipReport.finalFace,
+    discFlipAudit,
+    afterCloseAudit,
+  };
 }
 
 async function saveScreenshot(cdp, screenshotsDir, filename, savedList) {
@@ -653,7 +1355,7 @@ async function runConfigured(cdp, opts, jsErrors, screenshots, networkFailures, 
   };
   await saveScreenshot(cdp, opts.screenshotsDir, "day0-gatefold.png", screenshots);
 
-  // Wait for progressive first sync to finish before verifying finalized showcase export
+  // Wait for progressive first sync to finish before running motion checks and verifying showcase export
   await waitForHttp(
     `${opts.dashboardUrl}/api/sync/status`,
     opts.syncTimeoutMs,
@@ -662,6 +1364,15 @@ async function runConfigured(cdp, opts, jsErrors, screenshots, networkFailures, 
       return status?.progress?.running === false;
     },
   );
+
+  // Motion invariant #1 & #3 (Dashboard): album close with Release Studio open + close-time scroll lock
+  checks.dashboardStudioClose = await verifyOverlayCloseWithScrollLock(cdp, {
+    label: "dashboard-studio-close",
+    expectStudioExit: true,
+  });
+
+  // Motion invariant #2 (Dashboard): interruptible mid-flight disc flip reversal
+  checks.interruptibleDiscFlip = await verifyInterruptibleDiscFlip(cdp);
 
   // Wait for async static showcase export to complete and serve collection.json
   await waitForHttp(
@@ -771,6 +1482,20 @@ async function runConfigured(cdp, opts, jsErrors, screenshots, networkFailures, 
     apiRequestCount: apiHitsTotal.length,
   };
   await saveScreenshot(cdp, opts.screenshotsDir, "day0-showcase.png", screenshots);
+
+  // Motion invariant #3 (Static Showcase): close-time scroll lock + zero /api/ hits during close
+  // Use a 560px desktop viewport height so the 2-track mock showcase detail is genuinely scrollable.
+  checks.showcaseCloseScrollLock = await verifyOverlayCloseWithScrollLock(cdp, {
+    label: "showcase-close",
+    expectStudioExit: false,
+    viewportHeight: 560,
+  });
+
+  const apiHitsAfterShowcaseClose = showcaseRequests.filter((u) => u.includes("/api/"));
+  assert(
+    apiHitsAfterShowcaseClose.length === 0,
+    `Static showcase made /api/ requests during close: ${JSON.stringify(apiHitsAfterShowcaseClose)}`,
+  );
 
   assert(jsErrors.length === 0, `JS/console errors detected: ${JSON.stringify(jsErrors)}`);
   return checks;
