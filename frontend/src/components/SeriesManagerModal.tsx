@@ -1,8 +1,9 @@
 import { Check, Layers, Pencil, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { extractCleanArtists, formatUsd } from "../lib/format";
 import { useHostedOpen } from "../lib/overlayHost";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import type {
   ReleaseSummary,
   SeriesAutoTagResponse,
@@ -32,7 +33,17 @@ const MEDIA_TYPES: Array<{ value: SeriesMediaType; label: string }> = [
   { value: "other", label: "Other" },
 ];
 
-export function SeriesManagerModal({
+const SERIES_MODAL_EXIT_MS = 150;
+
+export const SeriesManagerModal = memo(function SeriesManagerModal(
+  props: SeriesManagerModalProps,
+) {
+  const { mounted } = useAnimatedMount(props.open, SERIES_MODAL_EXIT_MS);
+  if (!mounted) return null;
+  return <SeriesManagerModalContent {...props} />;
+});
+
+function SeriesManagerModalContent({
   open,
   items,
   initialRenameSeries = null,
@@ -131,22 +142,27 @@ export function SeriesManagerModal({
     return unique.sort((a, b) => a.title.localeCompare(b.title));
   }, [items, releaseQuery]);
 
-  const releaseDraft = (item: ReleaseSummary) => {
-    const rid = item.release_id;
-    const name = rid in draftNames ? draftNames[rid] : (item.series?.name ?? "");
-    const mediaType = rid in draftMedia ? draftMedia[rid] : (item.series?.media_type ?? "other");
-    const dirty =
-      name.trim() !== (item.series?.name ?? "") ||
-      (name.trim() !== "" && mediaType !== (item.series?.media_type ?? "other"));
-    return { name, mediaType, dirty };
-  };
+  const releaseDraft = useCallback(
+    (item: ReleaseSummary) => {
+      const rid = item.release_id;
+      const name = rid in draftNames ? draftNames[rid] : (item.series?.name ?? "");
+      const mediaType = rid in draftMedia ? draftMedia[rid] : (item.series?.media_type ?? "other");
+      const dirty =
+        name.trim() !== (item.series?.name ?? "") ||
+        (name.trim() !== "" && mediaType !== (item.series?.media_type ?? "other"));
+      return { name, mediaType, dirty };
+    },
+    [draftNames, draftMedia],
+  );
 
-  const seenPending = new Set<number>();
-  const pendingReleases = items.filter((item) => {
-    if (seenPending.has(item.release_id)) return false;
-    seenPending.add(item.release_id);
-    return releaseDraft(item).dirty;
-  });
+  const pendingReleases = useMemo(() => {
+    const seenPending = new Set<number>();
+    return items.filter((item) => {
+      if (seenPending.has(item.release_id)) return false;
+      seenPending.add(item.release_id);
+      return releaseDraft(item).dirty;
+    });
+  }, [items, releaseDraft]);
 
   const clearReleaseDrafts = (releaseIds: number[]) => {
     const drop = <T,>(prev: Record<number, T>) => {
@@ -295,7 +311,7 @@ export function SeriesManagerModal({
     <OverlayModal
       open={open}
       onClose={onClose}
-      exitMs={150}
+      exitMs={SERIES_MODAL_EXIT_MS}
       zIndexClass="z-50"
       lockBodyScroll
       focusEnabled={!confirmAction}

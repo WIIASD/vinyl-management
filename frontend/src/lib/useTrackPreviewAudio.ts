@@ -30,6 +30,8 @@ export interface TrackPreviewState {
   stop: () => void;
   subscribeTime?: (listener: () => void) => () => void;
   getTimeSnapshot?: () => PreviewTimeSnapshot;
+  subscribeVolume?: (listener: () => void) => () => void;
+  getVolumeSnapshot?: () => PreviewVolumeSnapshot;
   volume?: number;
   muted?: boolean;
   volumeSupported?: boolean;
@@ -77,6 +79,42 @@ export function usePreviewPlaybackTime(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+export function usePreviewVolume(
+  preview: TrackPreviewState | null | undefined,
+): PreviewVolumeSnapshot {
+  const fallbackRef = useRef<PreviewVolumeSnapshot>({
+    volume: 1,
+    muted: false,
+  });
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!preview?.subscribeVolume) return () => {};
+      return preview.subscribeVolume(listener);
+    },
+    [preview?.subscribeVolume],
+  );
+
+  const getSnapshot = useCallback((): PreviewVolumeSnapshot => {
+    if (preview?.getVolumeSnapshot) {
+      return preview.getVolumeSnapshot();
+    }
+    const rawVol = preview?.volume;
+    const volume =
+      typeof rawVol === "number" && Number.isFinite(rawVol) ? clampVolume(rawVol) : 1;
+    const muted = Boolean(preview?.muted);
+    const prev = fallbackRef.current;
+    if (prev.volume === volume && prev.muted === muted) {
+      return prev;
+    }
+    const next = { volume, muted };
+    fallbackRef.current = next;
+    return next;
+  }, [preview?.getVolumeSnapshot, preview?.volume, preview?.muted]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export interface NowPlayingMeta {
   releaseId: number;
   releaseTitle: string;
@@ -98,6 +136,7 @@ export const PLAYBACK_STORAGE_KEY = "vinyl_preview_playback_v1";
 export const PREVIEW_VOLUME_STORAGE_KEY = "vinyl_preview_volume_v1";
 const PLAYBACK_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const PERSIST_THROTTLE_MS = 750;
+export const VOLUME_PERSIST_DEBOUNCE_MS = 200;
 
 export interface PreviewVolumeSnapshot {
   volume: number;
@@ -867,8 +906,6 @@ export function useTrackPreviewAudio(
   if (initialVolumeSupportedRef.current === null) {
     initialVolumeSupportedRef.current = detectAudioVolumeSupport();
   }
-  const [volume, setVolumeState] = useState<number>(initialVolumeRef.current.volume);
-  const [muted, setMutedState] = useState<boolean>(initialVolumeRef.current.muted);
   const volumeSupported = initialVolumeSupportedRef.current;
 
   const userVolumeRef = useRef<number>(initialVolumeRef.current.volume);
@@ -878,6 +915,66 @@ export function useTrackPreviewAudio(
     initialVolumeRef.current.volume > 0 ? initialVolumeRef.current.volume : 1,
   );
   const fadeEnvelopeRef = useRef<number>(1);
+  const volumeSnapshotRef = useRef<PreviewVolumeSnapshot>({
+    volume: initialVolumeRef.current.volume,
+    muted: initialVolumeRef.current.muted,
+  });
+  const volumeListenersRef = useRef(new Set<() => void>());
+  const volumePersistTimerRef = useRef<number | null>(null);
+  const pendingVolumePersistRef = useRef(false);
+
+  const subscribeVolume = useCallback((listener: () => void) => {
+    volumeListenersRef.current.add(listener);
+    return () => {
+      volumeListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getVolumeSnapshot = useCallback(
+    (): PreviewVolumeSnapshot => volumeSnapshotRef.current,
+    [],
+  );
+
+  const notifyVolumeListeners = useCallback((nextVolume: number, nextMuted: boolean) => {
+    const prev = volumeSnapshotRef.current;
+    if (prev.volume === nextVolume && prev.muted === nextMuted) return;
+    volumeSnapshotRef.current = { volume: nextVolume, muted: nextMuted };
+    for (const listener of volumeListenersRef.current) {
+      listener();
+    }
+  }, []);
+
+  const flushVolumePersist = useCallback(() => {
+    if (volumePersistTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(volumePersistTimerRef.current);
+      volumePersistTimerRef.current = null;
+    }
+    if (!pendingVolumePersistRef.current) return;
+    pendingVolumePersistRef.current = false;
+    writeSavedPreviewVolume({
+      volume: userVolumeRef.current,
+      muted: mutedRef.current,
+    });
+  }, []);
+
+  const scheduleVolumePersist = useCallback(
+    (immediate = false) => {
+      pendingVolumePersistRef.current = true;
+      if (immediate || typeof window === "undefined") {
+        flushVolumePersist();
+        return;
+      }
+      if (volumePersistTimerRef.current !== null) {
+        window.clearTimeout(volumePersistTimerRef.current);
+      }
+      volumePersistTimerRef.current = window.setTimeout(() => {
+        volumePersistTimerRef.current = null;
+        flushVolumePersist();
+      }, VOLUME_PERSIST_DEBOUNCE_MS);
+    },
+    [flushVolumePersist],
+  );
+
   const getEffectiveGain = useCallback(
     () => (mutedRef.current ? 0 : volumeToGain(userVolumeRef.current)),
     [],
@@ -886,22 +983,23 @@ export function useTrackPreviewAudio(
   const setVolume = useCallback(
     (next: number) => {
       const clamped = clampVolume(next);
+      const prevMuted = mutedRef.current;
       userVolumeRef.current = clamped;
-      setVolumeState(clamped);
       if (clamped > 0) {
         lastNonZeroVolumeRef.current = clamped;
         if (mutedRef.current) {
           mutedRef.current = false;
-          setMutedState(false);
         }
       }
+      notifyVolumeListeners(userVolumeRef.current, mutedRef.current);
       if (audioRef.current) {
         setSafeMuted(audioRef.current, mutedRef.current);
         setSafeVolume(audioRef.current, fadeEnvelopeRef.current * getEffectiveGain());
       }
-      writeSavedPreviewVolume({ volume: clamped, muted: mutedRef.current });
+      // Flush immediately when auto-unmuting; debounce continuous slider drags.
+      scheduleVolumePersist(prevMuted !== mutedRef.current);
     },
-    [getEffectiveGain],
+    [getEffectiveGain, notifyVolumeListeners, scheduleVolumePersist],
   );
 
   const toggleMute = useCallback(() => {
@@ -909,25 +1007,23 @@ export function useTrackPreviewAudio(
       mutedRef.current || (volumeSupportedRef.current && userVolumeRef.current === 0);
     if (currentlyMuted) {
       mutedRef.current = false;
-      setMutedState(false);
       if (volumeSupportedRef.current && userVolumeRef.current === 0) {
         const restored = lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 1;
         userVolumeRef.current = restored;
-        setVolumeState(restored);
       }
     } else {
       if (userVolumeRef.current > 0) {
         lastNonZeroVolumeRef.current = userVolumeRef.current;
       }
       mutedRef.current = true;
-      setMutedState(true);
     }
+    notifyVolumeListeners(userVolumeRef.current, mutedRef.current);
     if (audioRef.current) {
       setSafeMuted(audioRef.current, mutedRef.current);
       setSafeVolume(audioRef.current, fadeEnvelopeRef.current * getEffectiveGain());
     }
-    writeSavedPreviewVolume({ volume: userVolumeRef.current, muted: mutedRef.current });
-  }, [getEffectiveGain]);
+    scheduleVolumePersist(true);
+  }, [getEffectiveGain, notifyVolumeListeners, scheduleVolumePersist]);
 
   const initialDuration = validInitial?.duration ?? 30;
   const initialCurrentTime = validInitial?.currentTime ?? 0;
@@ -1626,11 +1722,12 @@ export function useTrackPreviewAudio(
     }
   }, [armGestureResume, createAudio, getEffectiveGain, selfStop, validInitial]);
 
-  // Flush playback snapshot immediately before reload/navigation
+  // Flush playback and debounced volume snapshots immediately before reload/navigation
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleUnload = () => {
       emitPersistTick();
+      flushVolumePersist();
     };
     window.addEventListener("pagehide", handleUnload);
     window.addEventListener("beforeunload", handleUnload);
@@ -1638,7 +1735,7 @@ export function useTrackPreviewAudio(
       window.removeEventListener("pagehide", handleUnload);
       window.removeEventListener("beforeunload", handleUnload);
     };
-  }, [emitPersistTick]);
+  }, [emitPersistTick, flushVolumePersist]);
 
   // Fade out playback when switching releases or closing overlay
   useEffect(() => {
@@ -1654,6 +1751,7 @@ export function useTrackPreviewAudio(
 
   useEffect(() => {
     return () => {
+      flushVolumePersist();
       disarmGestureResume();
       if (!userMutatedRef.current) {
         restoredOnceRef.current = false;
@@ -1675,7 +1773,7 @@ export function useTrackPreviewAudio(
         detachAndFadeOutAudio(audio, FADE_OUT_STOP_MS);
       }
     };
-  }, [cancelAutoAdvance, disarmGestureResume, selfStop]);
+  }, [cancelAutoAdvance, disarmGestureResume, flushVolumePersist, selfStop]);
 
   return useMemo<TrackPreviewState>(() => {
     return {
@@ -1698,8 +1796,14 @@ export function useTrackPreviewAudio(
       stop,
       subscribeTime,
       getTimeSnapshot,
-      volume,
-      muted,
+      subscribeVolume,
+      getVolumeSnapshot,
+      get volume() {
+        return volumeSnapshotRef.current.volume;
+      },
+      get muted() {
+        return volumeSnapshotRef.current.muted;
+      },
       volumeSupported,
       setVolume,
       toggleMute,
@@ -1715,8 +1819,8 @@ export function useTrackPreviewAudio(
     stop,
     subscribeTime,
     getTimeSnapshot,
-    volume,
-    muted,
+    subscribeVolume,
+    getVolumeSnapshot,
     volumeSupported,
     setVolume,
     toggleMute,

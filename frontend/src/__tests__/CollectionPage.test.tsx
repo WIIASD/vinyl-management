@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "../pages/CollectionPage";
@@ -1471,5 +1471,150 @@ describe("CollectionPage", () => {
     await user.type(screen.getByPlaceholderText(/Search title/i), "definitely-no-match-zzz");
     expect(screen.getByText("No matching releases")).toBeInTheDocument();
     expect(screen.queryByText("No matching pressings")).not.toBeInTheDocument();
+  });
+
+  it("ignores volatile syncStatus and stats updates on memo(CollectionPage) when items are populated", () => {
+    let bodyReads = 0;
+    const trackedFacets: CollectionFacets = {
+      ...FACETS,
+      get formats() {
+        bodyReads += 1;
+        return FACETS.formats;
+      },
+    };
+    const onSelectRelease = vi.fn();
+    const onOpenInbox = vi.fn();
+    const baseSyncStatus = {
+      progress: {
+        running: true,
+        job_type: "full" as const,
+        phase: "collection",
+        current: 1,
+        total: 10,
+        started_at: "2026-12-31T00:00:00Z",
+        message: "Syncing 1/10",
+      },
+      last_run: null,
+      discogs_configured: true,
+      discogs_username: "demo",
+      scheduler_active: true,
+      timezone: "UTC",
+      settings: {
+        price_floor_usd: 1,
+        fx_rates: { USD: 1 },
+        daily_sync_hour: 4,
+        daily_sync_minute: 0,
+        price_refresh_mode: "daily" as const,
+        price_refresh_weekday: 0,
+        rolling_batch_size: 25,
+        scheduler_enabled: true,
+        wantlist_monitor_enabled: true,
+        wantlist_high_interval_minutes: 5,
+        wantlist_normal_interval_minutes: 30,
+        wantlist_drop_pct_threshold: 15,
+        wantlist_alert_cooldown_hours: 24,
+      },
+    };
+
+    const { rerender } = render(
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={trackedFacets}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        syncStatus={baseSyncStatus}
+        onSelectRelease={onSelectRelease}
+        onOpenInbox={onOpenInbox}
+      />,
+    );
+
+    const readsAfterMount = bodyReads;
+    expect(readsAfterMount).toBeGreaterThan(0);
+
+    // 1.5s syncStatus poll ticks must not re-render CollectionPage when items.length > 0
+    rerender(
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={trackedFacets}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        syncStatus={{
+          ...baseSyncStatus,
+          progress: { ...baseSyncStatus.progress, current: 5, message: "Syncing 5/10" },
+        }}
+        onSelectRelease={onSelectRelease}
+        onOpenInbox={onOpenInbox}
+      />,
+    );
+
+    expect(bodyReads).toBe(readsAfterMount);
+
+    // Changing an actual collection prop (inboxCount) still re-renders cleanly
+    rerender(
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={trackedFacets}
+        stats={null}
+        inboxCount={2}
+        loading={false}
+        syncStatus={baseSyncStatus}
+        onSelectRelease={onSelectRelease}
+        onOpenInbox={onOpenInbox}
+      />,
+    );
+
+    expect(bodyReads).toBeGreaterThan(readsAfterMount);
+    expect(screen.getByText(/2 records need purchase details/i)).toBeInTheDocument();
+  });
+
+  it("gates CoverAuditModal and SeriesManagerModal until opened and still animates exit cleanly", () => {
+    vi.useFakeTimers();
+    const origMatchMedia = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      render(
+        <CollectionPage
+          items={SAMPLE_ITEMS}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      // Closed modals do not mount dialogs in the DOM
+      expect(screen.queryByRole("dialog", { name: "Bulk Cover Audit" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Manage Franchises" })).not.toBeInTheDocument();
+
+      // Open Bulk Cover Audit -> dialog mounts
+      fireEvent.click(screen.getByRole("button", { name: /Covers/i }));
+      const auditDialog = screen.getByRole("dialog", { name: "Bulk Cover Audit" });
+      expect(auditDialog).toBeInTheDocument();
+
+      // Close -> stays mounted during 150ms exit animation, then unmounts cleanly
+      fireEvent.click(screen.getByRole("button", { name: "Close Bulk Cover Audit" }));
+      expect(auditDialog).toHaveClass("modal-panel-exit");
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(screen.queryByRole("dialog", { name: "Bulk Cover Audit" })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      vi.stubGlobal("matchMedia", origMatchMedia);
+    }
   });
 });

@@ -20,6 +20,7 @@ import {
   PREVIEW_VOLUME_STORAGE_KEY,
   readSavedPreviewVolume,
   type TrackPreviewState,
+  usePreviewVolume,
   useTrackPreviewAudio,
   volumeToGain,
   writeSavedPreviewVolume,
@@ -2306,6 +2307,7 @@ describe("TrackPreview", () => {
             ? { key: "k2", url: SAMPLE_TRACKS[1].preview_url!, title: SAMPLE_TRACKS[1].title }
             : null,
       });
+      const { volume, muted } = usePreviewVolume(preview);
       return (
         <div>
           <button
@@ -2326,8 +2328,8 @@ describe("TrackPreview", () => {
           <button type="button" onClick={() => preview.toggleMute?.()}>
             Toggle Mute
           </button>
-          <span data-testid="vol">{preview.volume}</span>
-          <span data-testid="muted">{String(preview.muted)}</span>
+          <span data-testid="vol">{volume}</span>
+          <span data-testid="muted">{String(muted)}</span>
         </div>
       );
     }

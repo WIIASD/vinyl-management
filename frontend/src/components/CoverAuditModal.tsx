@@ -1,7 +1,8 @@
 import { Check, ImagePlus, RotateCcw, Search, Square, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useHostedOpen } from "../lib/overlayHost";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import type { CoverCandidate, ReleaseSummary } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
@@ -24,7 +25,15 @@ function issueText(issue: string, w: number | null, h: number | null): string {
   return issue;
 }
 
-export function CoverAuditModal({
+const COVER_AUDIT_EXIT_MS = 150;
+
+export const CoverAuditModal = memo(function CoverAuditModal(props: CoverAuditModalProps) {
+  const { mounted } = useAnimatedMount(props.open, COVER_AUDIT_EXIT_MS);
+  if (!mounted) return null;
+  return <CoverAuditModalContent {...props} />;
+});
+
+function CoverAuditModalContent({
   open,
   items,
   onRefresh,
@@ -199,7 +208,7 @@ export function CoverAuditModal({
     <OverlayModal
       open={open}
       onClose={onClose}
-      exitMs={150}
+      exitMs={COVER_AUDIT_EXIT_MS}
       zIndexClass="z-[55]"
       lockBodyScroll
       focusEnabled={!pickerItem && !confirmAcceptAllOpen}

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 export interface MultiSelectOption {
@@ -22,7 +22,7 @@ const rowCls =
   "flex cursor-pointer items-center gap-2 px-2.5 py-1 text-[11.5px] text-[#d8ccb9] hover:bg-[rgba(242,236,225,0.05)] hover:text-[#f2ece1]";
 
 /** Filter dropdown that expands inline into a checklist; an empty selection means "all". */
-export function MultiSelectFilter({
+export const MultiSelectFilter = memo(function MultiSelectFilter({
   label,
   ariaLabel,
   allLabel,
@@ -127,4 +127,4 @@ export function MultiSelectFilter({
       )}
     </div>
   );
-}
+});

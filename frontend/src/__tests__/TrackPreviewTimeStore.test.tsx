@@ -1,12 +1,17 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FloatingVinylPuck } from "../components/FloatingVinylPuck";
 import {
   clearPersistedPlayback,
   formatPreviewTime,
   type NowPlayingMeta,
+  PREVIEW_VOLUME_STORAGE_KEY,
+  readSavedPreviewVolume,
   type TrackPreviewState,
   useGlobalTrackPreview,
   usePreviewPlaybackTime,
+  usePreviewVolume,
+  VOLUME_PERSIST_DEBOUNCE_MS,
 } from "../lib/useTrackPreviewAudio";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
 
@@ -95,6 +100,22 @@ function TimeSubscriber({
   return (
     <div data-testid="time-leaf">
       {formatPreviewTime(currentTime)}/{formatPreviewTime(duration)}:{progress.toFixed(2)}
+    </div>
+  );
+}
+
+function VolumeSubscriber({
+  preview,
+  onRender,
+}: {
+  preview: TrackPreviewState;
+  onRender: () => void;
+}) {
+  onRender();
+  const { volume, muted } = usePreviewVolume(preview);
+  return (
+    <div data-testid="volume-leaf">
+      {Math.round(volume * 100)}%:{String(muted)}
     </div>
   );
 }
@@ -238,6 +259,157 @@ describe("Track preview ref-backed time store", () => {
       />,
     );
     expect(screen.getByTestId("time-leaf")).toHaveTextContent("0:18/0:30:0.60");
+    expect(renders).toBe(2);
+  });
+
+  it("updates usePreviewVolume subscribers and FloatingVinylPuck with 0 parent re-renders and debounced localStorage writes", () => {
+    vi.useFakeTimers();
+    window.localStorage.clear();
+
+    let parentRenders = 0;
+    let volumeLeafRenders = 0;
+    let latestController: ReturnType<typeof useGlobalTrackPreview> | null = null;
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+    function Harness() {
+      parentRenders += 1;
+      const controller = useGlobalTrackPreview();
+      latestController = controller;
+      return (
+        <>
+          <VolumeSubscriber
+            preview={controller.preview}
+            onRender={() => {
+              volumeLeafRenders += 1;
+            }}
+          />
+          <FloatingVinylPuck
+            open={Boolean(controller.meta)}
+            meta={controller.meta}
+            preview={controller.preview}
+          />
+        </>
+      );
+    }
+
+    const { unmount } = render(<Harness />);
+
+    act(() => {
+      latestController!.setMeta(SAMPLE_META);
+      latestController!.preview.toggleTrack(
+        "A:A1:0",
+        "https://audio-ssl.itunes.apple.com/preview/a1.m4a",
+        "First Groove",
+      );
+    });
+
+    // Expand puck so the volume controls are live
+    fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));
+
+    const parentAfterPlay = parentRenders;
+    const leafAfterPlay = volumeLeafRenders;
+    setItemSpy.mockClear();
+
+    // Simulate a 5-step volume slider scrub: 0 parent re-renders, 0 immediate localStorage writes
+    const slider = screen.getByTestId("floating-puck-volume-slider");
+    act(() => {
+      fireEvent.change(slider, { target: { value: "80" } });
+      fireEvent.change(slider, { target: { value: "65" } });
+      fireEvent.change(slider, { target: { value: "50" } });
+      fireEvent.change(slider, { target: { value: "40" } });
+      fireEvent.change(slider, { target: { value: "35" } });
+    });
+
+    expect(parentRenders).toBe(parentAfterPlay);
+    expect(volumeLeafRenders).toBeGreaterThan(leafAfterPlay);
+    expect(screen.getByTestId("volume-leaf")).toHaveTextContent("35%:false");
+    expect(screen.getByTestId("floating-puck-volume-pct")).toHaveTextContent("35%");
+    expect(latestController!.preview.volume).toBeCloseTo(0.35, 4);
+    expect(latestController!.preview.muted).toBe(false);
+    // Debounced: no synchronous localStorage write for preview volume yet
+    expect(
+      setItemSpy.mock.calls.filter(([k]) => k === PREVIEW_VOLUME_STORAGE_KEY),
+    ).toHaveLength(0);
+
+    // After debounce window elapses, exactly 1 persisted write lands with the final value
+    act(() => {
+      vi.advanceTimersByTime(VOLUME_PERSIST_DEBOUNCE_MS);
+    });
+    expect(
+      setItemSpy.mock.calls.filter(([k]) => k === PREVIEW_VOLUME_STORAGE_KEY),
+    ).toHaveLength(1);
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0.35, muted: false });
+
+    // Explicit mute toggle still causes 0 parent re-renders and flushes immediately
+    setItemSpy.mockClear();
+    act(() => {
+      latestController!.preview.toggleMute?.();
+    });
+    expect(parentRenders).toBe(parentAfterPlay);
+    expect(screen.getByTestId("volume-leaf")).toHaveTextContent("35%:true");
+    expect(screen.getByTestId("floating-puck-volume-pct")).toHaveTextContent("0%");
+    expect(
+      setItemSpy.mock.calls.filter(([k]) => k === PREVIEW_VOLUME_STORAGE_KEY),
+    ).toHaveLength(1);
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0.35, muted: true });
+
+    // Unmute, drag again, and verify pagehide flushes immediately without waiting for timer
+    act(() => {
+      latestController!.preview.toggleMute?.();
+    });
+    setItemSpy.mockClear();
+    act(() => {
+      fireEvent.change(slider, { target: { value: "72" } });
+    });
+    expect(parentRenders).toBe(parentAfterPlay);
+    expect(
+      setItemSpy.mock.calls.filter(([k]) => k === PREVIEW_VOLUME_STORAGE_KEY),
+    ).toHaveLength(0);
+
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(
+      setItemSpy.mock.calls.filter(([k]) => k === PREVIEW_VOLUME_STORAGE_KEY),
+    ).toHaveLength(1);
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0.72, muted: false });
+
+    unmount();
+    vi.useRealTimers();
+    window.localStorage.clear();
+  });
+
+  it("supports plain mock TrackPreviewState objects without subscribeVolume without looping", () => {
+    const plainMock: TrackPreviewState = {
+      playingKey: "A:A1:0",
+      playingTitle: "Mock",
+      isPlaying: true,
+      isLoading: false,
+      currentTime: 0,
+      duration: 30,
+      progress: 0,
+      volume: 0.6,
+      muted: false,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    let renders = 0;
+    const { rerender } = render(
+      <VolumeSubscriber preview={plainMock} onRender={() => (renders += 1)} />,
+    );
+    expect(screen.getByTestId("volume-leaf")).toHaveTextContent("60%:false");
+    expect(renders).toBe(1);
+
+    rerender(
+      <VolumeSubscriber
+        preview={{ ...plainMock, volume: 0.25, muted: true }}
+        onRender={() => (renders += 1)}
+      />,
+    );
+    expect(screen.getByTestId("volume-leaf")).toHaveTextContent("25%:true");
     expect(renders).toBe(2);
   });
 });

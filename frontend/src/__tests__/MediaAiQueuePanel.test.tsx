@@ -830,4 +830,80 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
 
     rectSpy.mockRestore();
   });
+
+  it("loads queue thumbnails lazily with async decoding, sizes local covers to 160px, and paginates large queues while preserving full Studio queueIds", async () => {
+    mockAppApis();
+    const manyItems = Array.from({ length: 62 }, (_, idx) => {
+      const id = 2000 + idx;
+      const rel = makeRelease(id, `Queued LP ${idx + 1}`, true);
+      rel.cover_image = `/api/covers/${id}/image`;
+      rel.thumb = `/api/covers/${id}/image`;
+      return rel;
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      ...AI_REVIEW,
+      total_ai_scanned: 1,
+      found_art_count: 1,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      items: [
+        {
+          ...AI_REVIEW.items[0],
+          release_id: 2000,
+          title: "Queued LP 1",
+          cover_image: "/api/covers/2000/image",
+        },
+      ],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      unmatched_releases: 0,
+      partial_releases: 0,
+      unchecked_releases: 0,
+      releases: [],
+    });
+
+    const onOpenRecordStudio = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <MediaAiQueuePanel
+        items={manyItems}
+        discogsConfigured
+        onOpenRecordStudio={onOpenRecordStudio}
+      />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    // Only the first 50 rows are rendered initially, with a Show more button for the remaining 12
+    const initialRows = within(panel).getAllByTestId(/^media-queue-row-/);
+    expect(initialRows).toHaveLength(50);
+    expect(within(panel).getByTestId("media-queue-show-more")).toHaveTextContent("12 remaining");
+
+    // Local cover thumbnails are sized to w=160 and use loading="lazy" + decoding="async"
+    const firstCoverImg = initialRows[0].querySelector("img")!;
+    expect(firstCoverImg).toHaveAttribute("src", "/api/covers/2000/image?w=160");
+    expect(firstCoverImg).toHaveAttribute("loading", "lazy");
+    expect(firstCoverImg).toHaveAttribute("decoding", "async");
+
+    // Opening Studio from a paginated row still receives the full 62-item queueIds array
+    await user.click(within(initialRows[0]).getByRole("button", { name: "Open in Studio →" }));
+    expect(onOpenRecordStudio).toHaveBeenCalledWith(
+      2000,
+      "sleeve",
+      manyItems.map((it) => it.release_id),
+    );
+
+    // Clicking Show more reveals the remaining 12 rows
+    await user.click(within(panel).getByTestId("media-queue-show-more"));
+    expect(within(panel).getAllByTestId(/^media-queue-row-/)).toHaveLength(62);
+    expect(within(panel).queryByTestId("media-queue-show-more")).not.toBeInTheDocument();
+
+    // AI Photos cropped side thumbnails also use loading="lazy" and decoding="async"
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    const aiRow = await within(panel).findByTestId("ai-review-item-2000");
+    const sideImg = within(aiRow).getByAltText("Queued LP 1 cropped side 1");
+    expect(sideImg).toHaveAttribute("loading", "lazy");
+    expect(sideImg).toHaveAttribute("decoding", "async");
+  });
 });

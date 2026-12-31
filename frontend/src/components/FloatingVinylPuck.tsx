@@ -11,7 +11,15 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MutableRefObject,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { flipLiquidSim, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
@@ -31,6 +39,7 @@ import {
   type NowPlayingMeta,
   type TrackPreviewState,
   usePreviewPlaybackTime,
+  usePreviewVolume,
 } from "../lib/useTrackPreviewAudio";
 import type { DiscFace } from "../lib/vinylPressing";
 import { VinylDiscSvg } from "./VinylDiscSvg";
@@ -180,6 +189,189 @@ function PuckProgressRing({ preview }: { preview: TrackPreviewState }) {
   );
 }
 
+function PuckVolumeButton({
+  preview,
+  buttonRef,
+  trayTabIndex,
+  volumeSupported,
+  showVolumePopover,
+  expanded,
+  isDragging,
+  volumePopoverOpen,
+  lastPointerTypeRef,
+  onClearHoverClose,
+  onScheduleHoverClose,
+  onUpdatePopoverAnchor,
+  onSetVolumePopoverOpen,
+}: {
+  preview: TrackPreviewState;
+  buttonRef: RefObject<HTMLButtonElement>;
+  trayTabIndex: number;
+  volumeSupported: boolean;
+  showVolumePopover: boolean;
+  expanded: boolean;
+  isDragging: boolean;
+  volumePopoverOpen: boolean;
+  lastPointerTypeRef: MutableRefObject<string>;
+  onClearHoverClose: () => void;
+  onScheduleHoverClose: () => void;
+  onUpdatePopoverAnchor: () => void;
+  onSetVolumePopoverOpen: (open: boolean) => void;
+}) {
+  const { volume, muted } = usePreviewVolume(preview);
+  const currentVolume = clamp(volume, 0, 1);
+  const isEffectivelyMuted = Boolean(muted || (volumeSupported && currentVolume === 0));
+  const VolumeIcon = isEffectivelyMuted
+    ? VolumeX
+    : volumeSupported && currentVolume > 0 && currentVolume < 0.5
+      ? Volume1
+      : Volume2;
+  const volumeAriaLabel = !volumeSupported
+    ? isEffectivelyMuted
+      ? "Unmute preview"
+      : "Mute preview"
+    : isEffectivelyMuted
+      ? "Unmute preview"
+      : "Mute or adjust volume";
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      data-testid="floating-puck-volume-btn"
+      tabIndex={trayTabIndex}
+      aria-label={volumeAriaLabel}
+      aria-pressed={isEffectivelyMuted}
+      aria-expanded={volumeSupported ? showVolumePopover : undefined}
+      title={volumeAriaLabel}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType || "mouse";
+      }}
+      onPointerEnter={(e) => {
+        if (!volumeSupported || !expanded || isDragging || e.pointerType !== "mouse") {
+          return;
+        }
+        onClearHoverClose();
+        onUpdatePopoverAnchor();
+        onSetVolumePopoverOpen(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== "mouse") return;
+        onScheduleHoverClose();
+      }}
+      onClick={(e) => {
+        if (!volumeSupported) {
+          preview.toggleMute?.();
+          return;
+        }
+        const isKeyboardClick = e.detail === 0;
+        const isTouchOrPen =
+          !isKeyboardClick &&
+          (lastPointerTypeRef.current === "touch" || lastPointerTypeRef.current === "pen");
+        if (isTouchOrPen) {
+          if (volumePopoverOpen) {
+            onClearHoverClose();
+            onSetVolumePopoverOpen(false);
+          } else {
+            onUpdatePopoverAnchor();
+            onSetVolumePopoverOpen(true);
+          }
+          return;
+        }
+        preview.toggleMute?.();
+      }}
+      className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
+        isEffectivelyMuted
+          ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+          : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+      }`}
+    >
+      <VolumeIcon className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+function PuckVolumePopoverBody({
+  preview,
+  volumeSupported,
+  showVolumePopover,
+}: {
+  preview: TrackPreviewState;
+  volumeSupported: boolean;
+  showVolumePopover: boolean;
+}) {
+  const { volume, muted } = usePreviewVolume(preview);
+  const currentVolume = clamp(volume, 0, 1);
+  const isEffectivelyMuted = Boolean(muted || (volumeSupported && currentVolume === 0));
+  const displayVolume = isEffectivelyMuted ? 0 : currentVolume;
+  const volumePct = Math.round(displayVolume * 100);
+  const VolumeIcon = isEffectivelyMuted
+    ? VolumeX
+    : volumeSupported && currentVolume > 0 && currentVolume < 0.5
+      ? Volume1
+      : Volume2;
+  const muteToggleLabel = isEffectivelyMuted ? "Unmute preview" : "Mute preview";
+
+  return (
+    <div className="flex flex-col items-center gap-2 px-2.5 py-2.5">
+      <span
+        data-testid="floating-puck-volume-pct"
+        className="font-mono text-[9.5px] leading-none text-[rgba(246,241,232,0.78)] tabular-nums"
+      >
+        {volumePct}%
+      </span>
+      <div className="relative flex h-[88px] w-6 touch-none items-center justify-center">
+        <div className="pointer-events-none relative h-full w-[4px] overflow-hidden rounded-full bg-[rgba(246,241,232,0.14)]">
+          <div
+            className="absolute bottom-0 left-0 right-0 rounded-full"
+            style={{
+              height: `${volumePct}%`,
+              backgroundColor: "var(--puck-accent)",
+            }}
+          />
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 h-3 w-3 -translate-x-1/2 translate-y-1/2 rounded-full bg-[#f6f1e8] shadow-[0_2px_6px_rgba(0,0,0,0.65)] ring-2 ring-[var(--puck-accent)]"
+          style={{ bottom: `${volumePct}%` }}
+        />
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          tabIndex={showVolumePopover ? 0 : -1}
+          value={volumePct}
+          aria-label="Preview volume"
+          aria-valuetext={isEffectivelyMuted ? "Muted" : `${volumePct}%`}
+          data-testid="floating-puck-volume-slider"
+          onChange={(e) => {
+            const next = clamp(Number(e.target.value) / 100, 0, 1);
+            preview.setVolume?.(next);
+          }}
+          className="absolute h-6 w-[88px] -rotate-90 cursor-pointer opacity-0 touch-none"
+        />
+      </div>
+      <button
+        type="button"
+        tabIndex={showVolumePopover ? 0 : -1}
+        data-testid="floating-puck-popover-mute-btn"
+        aria-label={muteToggleLabel}
+        aria-pressed={isEffectivelyMuted}
+        title={muteToggleLabel}
+        onClick={() => preview.toggleMute?.()}
+        className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
+          isEffectivelyMuted
+            ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+            : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+        }`}
+      >
+        <VolumeIcon className="h-3 w-3" />
+      </button>
+    </div>
+  );
+}
+
 export interface FloatingVinylPuckProps {
   open: boolean;
   meta: NowPlayingMeta | null;
@@ -255,13 +447,6 @@ export function FloatingVinylPuck({
   }, [open, docked]);
   const hasVolumeControl = Boolean(preview.toggleMute || preview.setVolume);
   const volumeSupported = preview.volumeSupported ?? true;
-  const currentVolume =
-    typeof preview.volume === "number" && Number.isFinite(preview.volume)
-      ? clamp(preview.volume, 0, 1)
-      : 1;
-  const isEffectivelyMuted = Boolean(preview.muted || (volumeSupported && currentVolume === 0));
-  const displayVolume = isEffectivelyMuted ? 0 : currentVolume;
-  const volumePct = Math.round(displayVolume * 100);
 
   useEffect(() => {
     if (!mounted) {
@@ -427,7 +612,12 @@ export function FloatingVinylPuck({
   const nudgeVolumeRef = useRef<(deltaY: number) => void>(() => {});
   nudgeVolumeRef.current = (deltaY: number) => {
     if (!volumeSupported || !preview.setVolume) return;
-    const next = Math.round(clamp(currentVolume + (deltaY < 0 ? 0.05 : -0.05), 0, 1) * 100) / 100;
+    const rawVol = preview.getVolumeSnapshot
+      ? preview.getVolumeSnapshot().volume
+      : preview.volume;
+    const liveVolume =
+      typeof rawVol === "number" && Number.isFinite(rawVol) ? clamp(rawVol, 0, 1) : 1;
+    const next = Math.round(clamp(liveVolume + (deltaY < 0 ? 0.05 : -0.05), 0, 1) * 100) / 100;
     preview.setVolume(next);
   };
 
@@ -1226,19 +1416,6 @@ export function FloatingVinylPuck({
   const RetractIcon = isLeft ? ChevronLeft : ChevronRight;
   const TuckIcon = isLeft ? ChevronLeft : ChevronRight;
   const RestoreIcon = isLeft ? ChevronRight : ChevronLeft;
-  const VolumeIcon = isEffectivelyMuted
-    ? VolumeX
-    : volumeSupported && currentVolume > 0 && currentVolume < 0.5
-      ? Volume1
-      : Volume2;
-  const volumeAriaLabel = !volumeSupported
-    ? isEffectivelyMuted
-      ? "Unmute preview"
-      : "Mute preview"
-    : isEffectivelyMuted
-      ? "Unmute preview"
-      : "Mute or adjust volume";
-  const muteToggleLabel = isEffectivelyMuted ? "Unmute preview" : "Mute preview";
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
@@ -1356,60 +1533,21 @@ export function FloatingVinylPuck({
                 </button>
 
                 {hasVolumeControl && (
-                  <button
-                    ref={volumeBtnRef}
-                    type="button"
-                    data-testid="floating-puck-volume-btn"
-                    tabIndex={trayTabIndex}
-                    aria-label={volumeAriaLabel}
-                    aria-pressed={isEffectivelyMuted}
-                    aria-expanded={volumeSupported ? showVolumePopover : undefined}
-                    title={volumeAriaLabel}
-                    onPointerDown={(e) => {
-                      lastPointerTypeRef.current = e.pointerType || "mouse";
-                    }}
-                    onPointerEnter={(e) => {
-                      if (!volumeSupported || !expanded || isDragging || e.pointerType !== "mouse") {
-                        return;
-                      }
-                      clearHoverCloseTimer();
-                      updatePopoverAnchor();
-                      setVolumePopoverOpen(true);
-                    }}
-                    onPointerLeave={(e) => {
-                      if (e.pointerType !== "mouse") return;
-                      scheduleHoverClose();
-                    }}
-                    onClick={(e) => {
-                      if (!volumeSupported) {
-                        preview.toggleMute?.();
-                        return;
-                      }
-                      const isKeyboardClick = e.detail === 0;
-                      const isTouchOrPen =
-                        !isKeyboardClick &&
-                        (lastPointerTypeRef.current === "touch" ||
-                          lastPointerTypeRef.current === "pen");
-                      if (isTouchOrPen) {
-                        if (volumePopoverOpen) {
-                          clearHoverCloseTimer();
-                          setVolumePopoverOpen(false);
-                        } else {
-                          updatePopoverAnchor();
-                          setVolumePopoverOpen(true);
-                        }
-                        return;
-                      }
-                      preview.toggleMute?.();
-                    }}
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
-                      isEffectivelyMuted
-                        ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
-                        : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
-                    }`}
-                  >
-                    <VolumeIcon className="h-3.5 w-3.5" />
-                  </button>
+                  <PuckVolumeButton
+                    preview={preview}
+                    buttonRef={volumeBtnRef}
+                    trayTabIndex={trayTabIndex}
+                    volumeSupported={volumeSupported}
+                    showVolumePopover={showVolumePopover}
+                    expanded={expanded}
+                    isDragging={isDragging}
+                    volumePopoverOpen={volumePopoverOpen}
+                    lastPointerTypeRef={lastPointerTypeRef}
+                    onClearHoverClose={clearHoverCloseTimer}
+                    onScheduleHoverClose={scheduleHoverClose}
+                    onUpdatePopoverAnchor={updatePopoverAnchor}
+                    onSetVolumePopoverOpen={setVolumePopoverOpen}
+                  />
                 )}
 
                 {canJump && onJump && (
@@ -1652,62 +1790,11 @@ export function FloatingVinylPuck({
           >
             <div className="puck-volume-popover-shell rounded-[18px] bg-[#191512] shadow-[0_12px_28px_rgba(0,0,0,0.75)] ring-1 ring-[rgba(246,241,232,0.18)]">
               <div className="puck-volume-popover-inner">
-                <div className="flex flex-col items-center gap-2 px-2.5 py-2.5">
-                  <span
-                    data-testid="floating-puck-volume-pct"
-                    className="font-mono text-[9.5px] leading-none text-[rgba(246,241,232,0.78)] tabular-nums"
-                  >
-                    {volumePct}%
-                  </span>
-                  <div className="relative flex h-[88px] w-6 touch-none items-center justify-center">
-                    <div className="pointer-events-none relative h-full w-[4px] overflow-hidden rounded-full bg-[rgba(246,241,232,0.14)]">
-                      <div
-                        className="absolute bottom-0 left-0 right-0 rounded-full"
-                        style={{
-                          height: `${volumePct}%`,
-                          backgroundColor: "var(--puck-accent)",
-                        }}
-                      />
-                    </div>
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-1/2 h-3 w-3 -translate-x-1/2 translate-y-1/2 rounded-full bg-[#f6f1e8] shadow-[0_2px_6px_rgba(0,0,0,0.65)] ring-2 ring-[var(--puck-accent)]"
-                      style={{ bottom: `${volumePct}%` }}
-                    />
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      tabIndex={showVolumePopover ? 0 : -1}
-                      value={volumePct}
-                      aria-label="Preview volume"
-                      aria-valuetext={isEffectivelyMuted ? "Muted" : `${volumePct}%`}
-                      data-testid="floating-puck-volume-slider"
-                      onChange={(e) => {
-                        const next = clamp(Number(e.target.value) / 100, 0, 1);
-                        preview.setVolume?.(next);
-                      }}
-                      className="absolute h-6 w-[88px] -rotate-90 cursor-pointer opacity-0 touch-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    tabIndex={showVolumePopover ? 0 : -1}
-                    data-testid="floating-puck-popover-mute-btn"
-                    aria-label={muteToggleLabel}
-                    aria-pressed={isEffectivelyMuted}
-                    title={muteToggleLabel}
-                    onClick={() => preview.toggleMute?.()}
-                    className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
-                      isEffectivelyMuted
-                        ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
-                        : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
-                    }`}
-                  >
-                    <VolumeIcon className="h-3 w-3" />
-                  </button>
-                </div>
+                <PuckVolumePopoverBody
+                  preview={preview}
+                  volumeSupported={volumeSupported}
+                  showVolumePopover={showVolumePopover}
+                />
               </div>
             </div>
           </div>

@@ -200,6 +200,24 @@ function getIsMobileViewport(): boolean {
   return window.innerWidth < 640;
 }
 
+function areCollectionPagePropsEqual(
+  prev: CollectionPageProps,
+  next: CollectionPageProps,
+): boolean {
+  const bothPopulated = prev.items.length > 0 && next.items.length > 0;
+  const keys = new Set([
+    ...Object.keys(prev),
+    ...Object.keys(next),
+  ]) as Set<keyof CollectionPageProps>;
+  for (const key of keys) {
+    if (key === "stats") continue;
+    // syncStatus is only rendered in the empty-collection onboarding checklist.
+    if (key === "syncStatus" && bothPopulated) continue;
+    if (!Object.is(prev[key], next[key])) return false;
+  }
+  return true;
+}
+
 export const CollectionPage = memo(function CollectionPage({
   items,
   facets,
@@ -267,26 +285,46 @@ export const CollectionPage = memo(function CollectionPage({
       }
     }
   };
-  const setStyleFilter = (value: string[] | ((cur: string[]) => string[])) =>
-    updateViewState((s) => ({
-      ...s,
-      styleFilter: typeof value === "function" ? value(s.styleFilter) : value,
-    }));
-  const setGenreFilter = (value: string[]) =>
-    updateViewState((s) => ({ ...s, genreFilter: value }));
-  const setRetailerFilter = (value: string[]) =>
-    updateViewState((s) => ({ ...s, retailerFilter: value }));
-  const setFormatFilter = (value: string[]) =>
-    updateViewState((s) => ({ ...s, formatFilter: value }));
-  const setMediumFilter = (value: string[]) =>
-    updateViewState((s) => ({ ...s, mediumFilter: value }));
-  const setSeriesFilter = (value: string[]) =>
-    updateViewState((s) => ({ ...s, seriesFilter: value }));
-  const setArtistFilter = (value: string[]) =>
-    updateViewState((s) => ({ ...s, artistFilter: value }));
-  const setMediaTypeFilter = (value: "ALL" | SeriesMediaType) =>
-    updateViewState((s) => ({ ...s, mediaTypeFilter: value }));
-  const setGroupBy = (value: GroupMode) => updateViewState((s) => ({ ...s, groupBy: value }));
+  const setStyleFilter = useCallback(
+    (value: string[] | ((cur: string[]) => string[])) =>
+      updateViewState((s) => ({
+        ...s,
+        styleFilter: typeof value === "function" ? value(s.styleFilter) : value,
+      })),
+    [updateViewState],
+  );
+  const setGenreFilter = useCallback(
+    (value: string[]) => updateViewState((s) => ({ ...s, genreFilter: value })),
+    [updateViewState],
+  );
+  const setRetailerFilter = useCallback(
+    (value: string[]) => updateViewState((s) => ({ ...s, retailerFilter: value })),
+    [updateViewState],
+  );
+  const setFormatFilter = useCallback(
+    (value: string[]) => updateViewState((s) => ({ ...s, formatFilter: value })),
+    [updateViewState],
+  );
+  const setMediumFilter = useCallback(
+    (value: string[]) => updateViewState((s) => ({ ...s, mediumFilter: value })),
+    [updateViewState],
+  );
+  const setSeriesFilter = useCallback(
+    (value: string[]) => updateViewState((s) => ({ ...s, seriesFilter: value })),
+    [updateViewState],
+  );
+  const setArtistFilter = useCallback(
+    (value: string[]) => updateViewState((s) => ({ ...s, artistFilter: value })),
+    [updateViewState],
+  );
+  const setMediaTypeFilter = useCallback(
+    (value: "ALL" | SeriesMediaType) => updateViewState((s) => ({ ...s, mediaTypeFilter: value })),
+    [updateViewState],
+  );
+  const setGroupBy = useCallback(
+    (value: GroupMode) => updateViewState((s) => ({ ...s, groupBy: value })),
+    [updateViewState],
+  );
   const setOnlyMultiGroups = (value: boolean | ((cur: boolean) => boolean)) =>
     updateViewState((s) => ({
       ...s,
@@ -704,6 +742,7 @@ export const CollectionPage = memo(function CollectionPage({
       return {
         visibleGroups: [] as GroupedSection[],
         hiddenSingletons: 0,
+        totalSingletonGroups: 0,
         otherItems: [] as ReleaseSummary[],
         otherLabel: "",
         hasMultiGroup: false,
@@ -785,10 +824,15 @@ export const CollectionPage = memo(function CollectionPage({
       ? allGroups.filter((g) => g.items.length >= 2)
       : allGroups;
     const hiddenSingletons = applyMultiFilter ? allGroups.length - visibleGroups.length : 0;
+    const totalSingletonGroups =
+      groupBy === "artist"
+        ? allGroups.reduce((sum, g) => (g.items.length === 1 ? sum + 1 : sum), 0)
+        : 0;
 
     return {
       visibleGroups,
       hiddenSingletons,
+      totalSingletonGroups,
       otherItems,
       otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Various Artists",
       hasMultiGroup,
@@ -806,30 +850,7 @@ export const CollectionPage = memo(function CollectionPage({
 
   // Every group shares one scale so a CD-only group doesn't outgrow CDs beside LPs elsewhere on the page.
   const pageShelfScale = useMemo(() => inferShelfScale(filtered), [filtered]);
-
-  const totalSingletonGroups = useMemo(() => {
-    if (groupBy !== "artist") return 0;
-    const artistBuckets = new Map<string, { key: string; title: string; items: ReleaseSummary[] }>();
-    for (const item of filtered) {
-      const nonVarious = extractCleanArtists(item.artists).filter(
-        (a) => !VARIOUS_ARTIST_NAMES.has(a.toLowerCase()),
-      );
-      for (const artist of nonVarious) {
-        const key = artist.toLowerCase();
-        const existing = artistBuckets.get(key);
-        if (existing) {
-          existing.items.push(item);
-        } else {
-          artistBuckets.set(key, { key, title: artist, items: [item] });
-        }
-      }
-    }
-    let singletons = 0;
-    for (const group of mergeIdenticalArtistGroups(Array.from(artistBuckets.values()))) {
-      if (group.items.length === 1) singletons += 1;
-    }
-    return singletons;
-  }, [filtered, groupBy]);
+  const totalSingletonGroups = groupedSections.totalSingletonGroups;
 
   const activeFilterCount =
     (styleFilter.length ? 1 : 0) +
@@ -951,6 +972,65 @@ export const CollectionPage = memo(function CollectionPage({
     />
   );
 
+  const mediumOptions = useMemo(
+    () => mediumCounts.map(([name, count]) => ({ value: name, label: name, count })),
+    [mediumCounts],
+  );
+  const formatOptions = useMemo(
+    () => facets.formats.map((f) => ({ value: f, label: f })),
+    [facets.formats],
+  );
+  const artistOptions = useMemo(
+    () =>
+      artistCounts.map((entry) => ({
+        value: entry.display,
+        label: entry.display,
+        count: entry.count,
+      })),
+    [artistCounts],
+  );
+  const genreOptions = useMemo(
+    () => facets.genres.map((g) => ({ value: g, label: g })),
+    [facets.genres],
+  );
+  const styleOptions = useMemo(
+    () => styleCounts.map(([name, count]) => ({ value: name, label: name, count })),
+    [styleCounts],
+  );
+  const seriesOptions = useMemo(
+    () => [
+      { value: "__UNTAGGED__", label: "Standalone / Untagged" },
+      ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
+    ],
+    [seriesCounts],
+  );
+  const retailerOptions = useMemo(
+    () => facets.retailers.map((r) => ({ value: r, label: r })),
+    [facets.retailers],
+  );
+
+  const handleModalRefresh = useCallback(() => {
+    onRefresh?.();
+  }, [onRefresh]);
+
+  const handleCloseCoverAudit = useCallback(() => {
+    setCoverAuditOpen(false);
+  }, []);
+
+  const handleCloseSeriesModal = useCallback(() => {
+    setSeriesModalOpen(false);
+    setSeriesModalFocus(null);
+  }, []);
+
+  const handleFilterSeriesFromModal = useCallback(
+    (name: string) => {
+      setSeriesFilter([name]);
+      setArtistFilter([]);
+      setGroupBy("none");
+    },
+    [setSeriesFilter, setArtistFilter, setGroupBy],
+  );
+
   const filterDialogContent = (
     <>
       <div className="filter-popover-header">
@@ -974,7 +1054,7 @@ export const CollectionPage = memo(function CollectionPage({
               label="Media"
               ariaLabel="Filter by media"
               allLabel="All Media"
-              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+              options={mediumOptions}
               selected={mediumFilter}
               onChange={setMediumFilter}
             />
@@ -983,7 +1063,7 @@ export const CollectionPage = memo(function CollectionPage({
             label="Format"
             ariaLabel="Filter by format"
             allLabel="All Formats"
-            options={facets.formats.map((f) => ({ value: f, label: f }))}
+            options={formatOptions}
             selected={formatFilter}
             onChange={setFormatFilter}
           />
@@ -991,11 +1071,7 @@ export const CollectionPage = memo(function CollectionPage({
             label="Artist"
             ariaLabel="Filter by artist"
             allLabel="All Artists"
-            options={artistCounts.map((entry) => ({
-              value: entry.display,
-              label: entry.display,
-              count: entry.count,
-            }))}
+            options={artistOptions}
             selected={artistFilter}
             onChange={setArtistFilter}
           />
@@ -1003,7 +1079,7 @@ export const CollectionPage = memo(function CollectionPage({
             label="Genre"
             ariaLabel="Filter by genre"
             allLabel="All Genres"
-            options={facets.genres.map((g) => ({ value: g, label: g }))}
+            options={genreOptions}
             selected={genreFilter}
             onChange={setGenreFilter}
           />
@@ -1011,7 +1087,7 @@ export const CollectionPage = memo(function CollectionPage({
             label="Style"
             ariaLabel="Filter by style"
             allLabel="All Styles"
-            options={styleCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+            options={styleOptions}
             selected={styleFilter}
             onChange={setStyleFilter}
           />
@@ -1019,10 +1095,7 @@ export const CollectionPage = memo(function CollectionPage({
             label="Franchise"
             ariaLabel="Filter by franchise"
             allLabel="All Franchises"
-            options={[
-              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
-              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
-            ]}
+            options={seriesOptions}
             selected={seriesFilter}
             onChange={setSeriesFilter}
           />
@@ -1030,7 +1103,7 @@ export const CollectionPage = memo(function CollectionPage({
             label="Retailer"
             ariaLabel="Filter by retailer"
             allLabel="All Retailers"
-            options={facets.retailers.map((r) => ({ value: r, label: r }))}
+            options={retailerOptions}
             selected={retailerFilter}
             onChange={setRetailerFilter}
           />
@@ -1978,24 +2051,17 @@ export const CollectionPage = memo(function CollectionPage({
       <CoverAuditModal
         open={coverAuditOpen}
         items={items}
-        onRefresh={() => onRefresh?.()}
-        onClose={() => setCoverAuditOpen(false)}
+        onRefresh={handleModalRefresh}
+        onClose={handleCloseCoverAudit}
       />
       <SeriesManagerModal
         open={seriesModalOpen}
         items={items}
         initialRenameSeries={seriesModalFocus}
-        onRefresh={() => onRefresh?.()}
-        onFilterSeries={(name) => {
-          setSeriesFilter([name]);
-          setArtistFilter([]);
-          setGroupBy("none");
-        }}
-        onClose={() => {
-          setSeriesModalOpen(false);
-          setSeriesModalFocus(null);
-        }}
+        onRefresh={handleModalRefresh}
+        onFilterSeries={handleFilterSeriesFromModal}
+        onClose={handleCloseSeriesModal}
       />
     </div>
   );
-});
+}, areCollectionPagePropsEqual);

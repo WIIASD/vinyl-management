@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { withCoverWidth } from "../lib/coverUrl";
 import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import type {
   MediaArtAIReviewCategory,
@@ -78,12 +79,14 @@ function coverIssueChip(item: ReleaseSummary): string | null {
   return "Cover: Flagged";
 }
 
+const QUEUE_PAGE_SIZE = 50;
+
 function formatModelShort(
   modelId: string | null | undefined,
-  models?: { id: string; short_label: string }[],
+  modelById?: ReadonlyMap<string, { id: string; short_label: string; label?: string }>,
 ): string {
   if (!modelId) return "AI";
-  const found = models?.find((m) => m.id === modelId)?.short_label;
+  const found = modelById?.get(modelId)?.short_label;
   if (found) return found;
   const parts = modelId.split("/");
   return (parts[parts.length - 1] || modelId).slice(0, 20);
@@ -103,6 +106,7 @@ export function MediaAiQueuePanel({
   const [aiReviewFilter, setAiReviewFilter] = useState<MediaArtAIReviewCategory | "all">(
     "found_art",
   );
+  const [visibleLimit, setVisibleLimit] = useState(QUEUE_PAGE_SIZE);
 
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
   const [aiReview, setAiReview] = useState<MediaArtAIReviewResponse | null>(null);
@@ -166,6 +170,10 @@ export function MediaAiQueuePanel({
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
+
+  useEffect(() => {
+    setVisibleLimit(QUEUE_PAGE_SIZE);
+  }, [section, aiReviewFilter, searchQuery]);
 
   const fetchMediaArtStatus = useCallback(async () => {
     const fn = api.getMediaArtStatus;
@@ -430,12 +438,51 @@ export function MediaAiQueuePanel({
     [pendingPreviewReleases, matchesQuery],
   );
 
+  const attentionQueueIds = useMemo(
+    () => filteredAttentionRows.map((r) => r.releaseId),
+    [filteredAttentionRows],
+  );
+  const aiQueueIds = useMemo(
+    () => filteredAiItems.map((it) => it.release_id),
+    [filteredAiItems],
+  );
+  const coverQueueIds = useMemo(
+    () => filteredCoverItems.map((it) => it.release_id),
+    [filteredCoverItems],
+  );
+  const previewQueueIds = useMemo(
+    () => filteredPreviewReleases.map((r) => r.release_id),
+    [filteredPreviewReleases],
+  );
+
+  const visibleAttentionRows = useMemo(
+    () => filteredAttentionRows.slice(0, visibleLimit),
+    [filteredAttentionRows, visibleLimit],
+  );
+  const visibleAiItems = useMemo(
+    () => filteredAiItems.slice(0, visibleLimit),
+    [filteredAiItems, visibleLimit],
+  );
+  const visibleCoverItems = useMemo(
+    () => filteredCoverItems.slice(0, visibleLimit),
+    [filteredCoverItems, visibleLimit],
+  );
+  const visiblePreviewReleases = useMemo(
+    () => filteredPreviewReleases.slice(0, visibleLimit),
+    [filteredPreviewReleases, visibleLimit],
+  );
+
+  const modelById = useMemo(() => {
+    const map = new Map<string, { id: string; label: string; short_label: string }>();
+    for (const m of mediaArtStatus?.available_models ?? []) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [mediaArtStatus?.available_models]);
+
   const lightboxItem = useMemo(
-    () =>
-      lightboxState
-        ? (aiItems.find((it) => it.release_id === lightboxState.releaseId) ?? null)
-        : null,
-    [aiItems, lightboxState],
+    () => (lightboxState ? (aiById.get(lightboxState.releaseId) ?? null) : null),
+    [aiById, lightboxState],
   );
 
   const handleStartAiScan = async (scope: "missing" | "all") => {
@@ -528,9 +575,10 @@ export function MediaAiQueuePanel({
   const llmConfigured = Boolean(mediaArtStatus?.llm_configured);
   const mediaArtEnabled = mediaArtStatus ? mediaArtStatus.enabled : true;
   const missingArtCount = mediaArtStatus?.missing_or_incomplete ?? 0;
-  const activeModelShort = formatModelShort(activeModel, mediaArtStatus?.available_models);
-  const activeModelLabel =
-    mediaArtStatus?.available_models?.find((m) => m.id === activeModel)?.label || activeModelShort;
+  const activeModelShort = formatModelShort(activeModel, modelById);
+  const activeModelLabel = modelById.get(activeModel)?.label || activeModelShort;
+  const handleRefreshFromCoverAudit = useCallback(() => onChanged?.(), [onChanged]);
+  const handleCloseCoverAudit = useCallback(() => setCoverAuditOpen(false), []);
   const totalReleasesCount = mediaArtStatus?.total_releases ?? items.length;
 
   const filterPills: Array<{ id: StudioQueueSection; label: string; count: number }> = [
@@ -843,9 +891,7 @@ export function MediaAiQueuePanel({
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
-              {filteredAttentionRows.map((row) => {
-                const queueIds = filteredAttentionRows.map((r) => r.releaseId);
-                return (
+              {visibleAttentionRows.map((row) => (
                   <div
                     key={row.releaseId}
                     data-testid={`media-queue-row-${row.releaseId}`}
@@ -854,7 +900,7 @@ export function MediaAiQueuePanel({
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <ReleaseCoverThumb
-                        src={row.coverImage}
+                        src={withCoverWidth(row.coverImage, 160)}
                         title={row.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
                       />
@@ -897,7 +943,7 @@ export function MediaAiQueuePanel({
                           openStudioFromRow(
                             row.releaseId,
                             row.defaultTab,
-                            queueIds,
+                            attentionQueueIds,
                             e.currentTarget.closest<HTMLElement>("[data-release-card]"),
                           )
                         }
@@ -907,8 +953,19 @@ export function MediaAiQueuePanel({
                       </button>
                     )}
                   </div>
-                );
-              })}
+              ))}
+              {filteredAttentionRows.length > visibleAttentionRows.length && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    data-testid="media-queue-show-more"
+                    onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
+                    className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
+                  >
+                    Show more ({filteredAttentionRows.length - visibleAttentionRows.length} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           ))}
 
@@ -926,8 +983,7 @@ export function MediaAiQueuePanel({
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
-              {filteredAiItems.map((item) => {
-                const queueIds = filteredAiItems.map((it) => it.release_id);
+              {visibleAiItems.map((item) => {
                 const complete =
                   item.expected_sides > 0 && item.matched_sides >= item.expected_sides;
                 const rescanning = rescanningReleaseId === item.release_id;
@@ -935,9 +991,8 @@ export function MediaAiQueuePanel({
                 const shownPreviews = item.preview_urls.slice(0, 8);
                 const extraCount = item.preview_urls.length - shownPreviews.length;
                 const prevMeta = previewById.get(item.release_id);
-                const coverChip = itemById.get(item.release_id)
-                  ? coverIssueChip(itemById.get(item.release_id)!)
-                  : null;
+                const collectionItem = itemById.get(item.release_id);
+                const coverChip = collectionItem ? coverIssueChip(collectionItem) : null;
 
                 return (
                   <div
@@ -948,7 +1003,7 @@ export function MediaAiQueuePanel({
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
                       <ReleaseCoverThumb
-                        src={item.cover_image}
+                        src={withCoverWidth(item.cover_image, 160)}
                         title={item.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
                       />
@@ -1028,6 +1083,8 @@ export function MediaAiQueuePanel({
                                 <img
                                   src={url}
                                   alt={`${item.title} cropped side ${idx + 1}`}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="h-full w-full object-cover"
                                 />
                               </button>
@@ -1098,7 +1155,7 @@ export function MediaAiQueuePanel({
                             openStudioFromRow(
                               item.release_id,
                               "discs",
-                              queueIds,
+                              aiQueueIds,
                               e.currentTarget.closest<HTMLElement>("[data-release-card]"),
                             )
                           }
@@ -1111,6 +1168,18 @@ export function MediaAiQueuePanel({
                   </div>
                 );
               })}
+              {filteredAiItems.length > visibleAiItems.length && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    data-testid="media-queue-show-more"
+                    onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
+                    className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
+                  >
+                    Show more ({filteredAiItems.length - visibleAiItems.length} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           ))}
 
@@ -1123,8 +1192,7 @@ export function MediaAiQueuePanel({
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
-              {filteredCoverItems.map((item) => {
-                const queueIds = filteredCoverItems.map((i) => i.release_id);
+              {visibleCoverItems.map((item) => {
                 const chip = coverIssueChip(item);
                 const aiMeta = aiById.get(item.release_id);
                 const prevMeta = previewById.get(item.release_id);
@@ -1137,7 +1205,7 @@ export function MediaAiQueuePanel({
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <ReleaseCoverThumb
-                        src={item.cover_image || item.thumb}
+                        src={withCoverWidth(item.cover_image || item.thumb, 160)}
                         title={item.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
                       />
@@ -1181,7 +1249,7 @@ export function MediaAiQueuePanel({
                           openStudioFromRow(
                             item.release_id,
                             "sleeve",
-                            queueIds,
+                            coverQueueIds,
                             e.currentTarget.closest<HTMLElement>("[data-release-card]"),
                           )
                         }
@@ -1193,6 +1261,18 @@ export function MediaAiQueuePanel({
                   </div>
                 );
               })}
+              {filteredCoverItems.length > visibleCoverItems.length && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    data-testid="media-queue-show-more"
+                    onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
+                    className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
+                  >
+                    Show more ({filteredCoverItems.length - visibleCoverItems.length} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           ))}
 
@@ -1205,8 +1285,7 @@ export function MediaAiQueuePanel({
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
-              {filteredPreviewReleases.map((rel) => {
-                const queueIds = filteredPreviewReleases.map((r) => r.release_id);
+              {visiblePreviewReleases.map((rel) => {
                 const item = itemById.get(rel.release_id);
                 const coverChip = item ? coverIssueChip(item) : null;
                 const aiMeta = aiById.get(rel.release_id);
@@ -1219,7 +1298,7 @@ export function MediaAiQueuePanel({
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <ReleaseCoverThumb
-                        src={item?.cover_image ?? item?.thumb ?? null}
+                        src={withCoverWidth(item?.cover_image ?? item?.thumb ?? null, 160)}
                         title={rel.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
                       />
@@ -1262,7 +1341,7 @@ export function MediaAiQueuePanel({
                           openStudioFromRow(
                             rel.release_id,
                             "previews",
-                            queueIds,
+                            previewQueueIds,
                             e.currentTarget.closest<HTMLElement>("[data-release-card]"),
                           )
                         }
@@ -1274,6 +1353,18 @@ export function MediaAiQueuePanel({
                   </div>
                 );
               })}
+              {filteredPreviewReleases.length > visiblePreviewReleases.length && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    data-testid="media-queue-show-more"
+                    onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
+                    className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
+                  >
+                    Show more ({filteredPreviewReleases.length - visiblePreviewReleases.length} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           ))}
       </div>
@@ -1281,8 +1372,8 @@ export function MediaAiQueuePanel({
       <CoverAuditModal
         open={coverAuditOpen}
         items={items}
-        onRefresh={() => onChanged?.()}
-        onClose={() => setCoverAuditOpen(false)}
+        onRefresh={handleRefreshFromCoverAudit}
+        onClose={handleCloseCoverAudit}
       />
       <ConfirmDialog
         open={confirmRescanAllOpen}
@@ -1311,9 +1402,8 @@ export function MediaAiQueuePanel({
                     panelRef.current?.querySelector<HTMLElement>(
                       `[data-release-card="${releaseId}"]`,
                     ) ?? null;
-                  const queueIds = filteredAiItems.map((it) => it.release_id);
                   setLightboxState(null);
-                  openStudioFromRow(releaseId, "discs", queueIds, rowEl);
+                  openStudioFromRow(releaseId, "discs", aiQueueIds, rowEl);
                 }
               : undefined
           }
