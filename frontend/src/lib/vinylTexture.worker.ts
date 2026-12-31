@@ -8,6 +8,7 @@ import {
 export interface TextureWorkerRequest {
   id: number;
   kind: "disc" | "grooves" | "sheen";
+  format?: "blob" | "bitmap";
   size: number;
   disc?: VinylDiscSpec;
   seed?: string;
@@ -18,6 +19,7 @@ export interface TextureWorkerRequest {
 
 export interface TextureWorkerResponse {
   id: number;
+  bitmap?: ImageBitmap;
   blob?: Blob;
   buffer?: ArrayBuffer;
   size?: number;
@@ -31,27 +33,73 @@ interface WorkerScope {
 
 const workerSelf = globalThis as unknown as WorkerScope;
 
-async function pixelsToBlob(pixels: Uint8ClampedArray, size: number): Promise<Blob | null> {
+let reusableCanvas: OffscreenCanvas | null = null;
+let reusableCtx: OffscreenCanvasRenderingContext2D | null = null;
+
+function ensureOffscreenCanvas(size: number): {
+  canvas: OffscreenCanvas;
+  ctx: OffscreenCanvasRenderingContext2D;
+} | null {
   if (typeof OffscreenCanvas === "undefined") return null;
-  let canvas: OffscreenCanvas | null = null;
   try {
-    canvas = new OffscreenCanvas(size, size);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    const source =
-      pixels.buffer instanceof ArrayBuffer
-        ? (pixels as Uint8ClampedArray<ArrayBuffer>)
-        : new Uint8ClampedArray(pixels);
-    ctx.putImageData(new ImageData(source, size, size), 0, 0);
-    if (typeof canvas.convertToBlob !== "function") return null;
-    return await canvas.convertToBlob({ type: "image/png" });
+    if (!reusableCanvas) {
+      reusableCanvas = new OffscreenCanvas(size, size);
+      reusableCtx = reusableCanvas.getContext("2d");
+    } else if (reusableCanvas.width !== size || reusableCanvas.height !== size) {
+      reusableCanvas.width = size;
+      reusableCanvas.height = size;
+      if (!reusableCtx) {
+        reusableCtx = reusableCanvas.getContext("2d");
+      }
+    }
+    if (!reusableCtx) return null;
+    return { canvas: reusableCanvas, ctx: reusableCtx };
+  } catch {
+    reusableCanvas = null;
+    reusableCtx = null;
+    return null;
+  }
+}
+
+function toImageData(pixels: Uint8ClampedArray, size: number): ImageData {
+  const source =
+    pixels.buffer instanceof ArrayBuffer
+      ? (pixels as Uint8ClampedArray<ArrayBuffer>)
+      : new Uint8ClampedArray(pixels);
+  return new ImageData(source, size, size);
+}
+
+async function pixelsToBitmap(
+  pixels: Uint8ClampedArray,
+  size: number,
+): Promise<ImageBitmap | null> {
+  const offscreen = ensureOffscreenCanvas(size);
+  if (offscreen && typeof offscreen.canvas.transferToImageBitmap === "function") {
+    try {
+      offscreen.ctx.putImageData(toImageData(pixels, size), 0, 0);
+      return offscreen.canvas.transferToImageBitmap();
+    } catch {
+      // Fall through to createImageBitmap / raw buffer transfer
+    }
+  }
+  if (typeof createImageBitmap === "function" && typeof ImageData !== "undefined") {
+    try {
+      return await createImageBitmap(toImageData(pixels, size));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function pixelsToBlob(pixels: Uint8ClampedArray, size: number): Promise<Blob | null> {
+  const offscreen = ensureOffscreenCanvas(size);
+  if (!offscreen || typeof offscreen.canvas.convertToBlob !== "function") return null;
+  try {
+    offscreen.ctx.putImageData(toImageData(pixels, size), 0, 0);
+    return await offscreen.canvas.convertToBlob({ type: "image/png" });
   } catch {
     return null;
-  } finally {
-    if (canvas) {
-      canvas.width = 0;
-      canvas.height = 0;
-    }
   }
 }
 
@@ -74,10 +122,18 @@ workerSelf.onmessage = async (ev: MessageEvent<TextureWorkerRequest>) => {
       pixels = renderSheenOverlayPixels(Boolean(req.isDark), req.size);
     }
 
-    const blob = await pixelsToBlob(pixels, req.size);
-    if (blob) {
-      workerSelf.postMessage({ id: req.id, blob });
-      return;
+    if (req.format === "bitmap") {
+      const bitmap = await pixelsToBitmap(pixels, req.size);
+      if (bitmap) {
+        workerSelf.postMessage({ id: req.id, bitmap }, [bitmap]);
+        return;
+      }
+    } else {
+      const blob = await pixelsToBlob(pixels, req.size);
+      if (blob) {
+        workerSelf.postMessage({ id: req.id, blob });
+        return;
+      }
     }
 
     const transferBuf = pixels.buffer.slice(

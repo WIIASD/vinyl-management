@@ -462,6 +462,29 @@ export function ColorSpectrumLab({
   const floatingCardRef = useRef<HTMLElement | null>(null);
   const mobileDockCardRef = useRef<HTMLDivElement | null>(null);
   const hitAreaRef = useRef<HTMLDivElement | null>(null);
+  const cachedStageRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const cachedSvgRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const cachedCardRectRef = useRef<{
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const svgRectDirtyRef = useRef(true);
+  const cardRectDirtyRef = useRef(true);
+  const cardVisibleOnDesktopRef = useRef(false);
   const getVisibleOriginCard = useCallback((): HTMLElement | null => {
     const desktopCard = floatingCardRef.current;
     if (desktopCard && desktopCard.getBoundingClientRect().width > 0) {
@@ -1030,9 +1053,48 @@ export function ColorSpectrumLab({
     if (!stage || !wheel) return;
     const stageRect = stage.getBoundingClientRect();
     const wheelRect = wheel.getBoundingClientRect();
-    if (stageRect.width <= 0 || stageRect.height <= 0 || wheelRect.width <= 0) return;
+    const svg = svgRef.current;
+    const svgRect = svg ? svg.getBoundingClientRect() : null;
+    if (svgRect && svgRect.width > 0 && svgRect.height > 0) {
+      cachedSvgRectRef.current = {
+        left: svgRect.left,
+        top: svgRect.top,
+        width: svgRect.width,
+        height: svgRect.height,
+      };
+      svgRectDirtyRef.current = false;
+    } else {
+      cachedSvgRectRef.current = null;
+      svgRectDirtyRef.current = true;
+    }
     const card = floatingCardRef.current;
     const cardRect = card ? card.getBoundingClientRect() : null;
+    if (cardRect && cardRect.width > 0 && cardRect.height > 0) {
+      cachedCardRectRef.current = {
+        left: cardRect.left,
+        top: cardRect.top,
+        right: cardRect.right,
+        bottom: cardRect.bottom,
+        width: cardRect.width,
+        height: cardRect.height,
+      };
+      cardRectDirtyRef.current = false;
+      cardVisibleOnDesktopRef.current = true;
+    } else {
+      cachedCardRectRef.current = null;
+      cardRectDirtyRef.current = true;
+      cardVisibleOnDesktopRef.current = false;
+    }
+    if (stageRect.width <= 0 || stageRect.height <= 0 || wheelRect.width <= 0) {
+      cachedStageRectRef.current = null;
+      return;
+    }
+    cachedStageRectRef.current = {
+      left: stageRect.left,
+      top: stageRect.top,
+      width: stageRect.width,
+      height: stageRect.height,
+    };
     const fallbackCardW = stageRect.width >= 1100 ? 268 : 248;
     const next = {
       stageW: stageRect.width,
@@ -1073,16 +1135,29 @@ export function ColorSpectrumLab({
     hasActiveEntry,
     hasBinStepper,
     hasSwatches,
-    activeEntry?.item.release_id,
     faceMode,
     items.length,
   ]);
 
   useEffect(() => {
     if (!hasItems) return;
+    const markGeomDirty = () => {
+      svgRectDirtyRef.current = true;
+      cardRectDirtyRef.current = true;
+      cachedStageRectRef.current = null;
+    };
+    const handleResize = () => {
+      markGeomDirty();
+      measureCalloutStage();
+    };
+    window.addEventListener("scroll", markGeomDirty, { capture: true, passive: true });
+    window.addEventListener("resize", handleResize, { passive: true });
+
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measureCalloutStage);
-      return () => window.removeEventListener("resize", measureCalloutStage);
+      return () => {
+        window.removeEventListener("scroll", markGeomDirty, { capture: true });
+        window.removeEventListener("resize", handleResize);
+      };
     }
     const ro = new ResizeObserver(() => {
       measureCalloutStage();
@@ -1090,7 +1165,11 @@ export function ColorSpectrumLab({
     if (stageRef.current) ro.observe(stageRef.current);
     if (wheelWrapRef.current) ro.observe(wheelWrapRef.current);
     if (floatingCardRef.current) ro.observe(floatingCardRef.current);
-    return () => ro.disconnect();
+    return () => {
+      window.removeEventListener("scroll", markGeomDirty, { capture: true });
+      window.removeEventListener("resize", handleResize);
+      ro.disconnect();
+    };
   }, [measureCalloutStage, hasItems, hasActiveEntry]);
 
   const prismMonoPaths = useMemo(
@@ -1216,23 +1295,66 @@ export function ColorSpectrumLab({
     [coverWheelCells, failedImages, markImageFailed, resolveCoverSrc],
   );
 
+  const getCachedSvgRect = useCallback(() => {
+    const cached = cachedSvgRectRef.current;
+    if (cached && !svgRectDirtyRef.current && cached.width > 0 && cached.height > 0) {
+      return cached;
+    }
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const next = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    cachedSvgRectRef.current = next;
+    svgRectDirtyRef.current = false;
+    return next;
+  }, []);
+
+  const getCachedCardRect = useCallback(() => {
+    const cached = cachedCardRectRef.current;
+    if (cached && !cardRectDirtyRef.current && cached.width > 0 && cached.height > 0) {
+      return cached;
+    }
+    const cardEl = floatingCardRef.current;
+    if (!cardEl) return null;
+    const rect = cardEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      cachedCardRectRef.current = null;
+      return null;
+    }
+    const next = {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    };
+    cachedCardRectRef.current = next;
+    cardRectDirtyRef.current = false;
+    return next;
+  }, []);
+
   const clientToSvgPoint = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
-      const svg = svgRef.current;
-      if (!svg) return null;
-      const ctm = typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null;
-      if (ctm && typeof DOMPoint === "function") {
-        const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-        return { x: pt.x, y: pt.y };
-      }
-      const rect = svg.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return null;
+      const rect = getCachedSvgRect();
+      if (!rect) return null;
+      // Match SVG viewBox="0 0 560 560" xMidYMid meet mapping without calling getScreenCTM()
+      const scale = Math.min(rect.width, rect.height) / WHEEL_SIZE;
+      if (scale <= 0) return null;
+      const offsetX = rect.left + (rect.width - WHEEL_SIZE * scale) * 0.5;
+      const offsetY = rect.top + (rect.height - WHEEL_SIZE * scale) * 0.5;
       return {
-        x: ((clientX - rect.left) / rect.width) * WHEEL_SIZE,
-        y: ((clientY - rect.top) / rect.height) * WHEEL_SIZE,
+        x: (clientX - offsetX) / scale,
+        y: (clientY - offsetY) / scale,
       };
     },
-    [],
+    [getCachedSvgRect],
   );
 
   const hitTestCell = useCallback(
@@ -1430,8 +1552,7 @@ export function ColorSpectrumLab({
           return;
         }
 
-        const cardEl = floatingCardRef.current;
-        const cardRect = cardEl ? cardEl.getBoundingClientRect() : null;
+        const cardRect = getCachedCardRect();
         const elapsed = now - sc.timestamp;
         let shouldHoldCorridor = false;
 
@@ -1494,7 +1615,7 @@ export function ColorSpectrumLab({
         setSelectedId(hitId);
       }
     },
-    [activeEntry, clearPendingDwell, clientToSvgPoint, faceMode, hitTestCell, selectedId],
+    [activeEntry, clearPendingDwell, clientToSvgPoint, faceMode, getCachedCardRect, hitTestCell, selectedId],
   );
 
   const handleWheelPointerUp = useCallback(
@@ -1611,6 +1732,28 @@ export function ColorSpectrumLab({
       }),
     [calloutMetrics, calloutAngleRad, calloutAnchorRadiusRatio],
   );
+
+  // Keep cached viewport cardRect synced with calloutLayout transforms without DOM reflows
+  useEffect(() => {
+    const stageRect = cachedStageRectRef.current;
+    if (stageRect && cardVisibleOnDesktopRef.current) {
+      const left = stageRect.left + Math.round(calloutLayout.cardX);
+      const top = stageRect.top + Math.round(calloutLayout.cardY);
+      const width = calloutMetrics.cardW;
+      const height = calloutMetrics.cardH;
+      cachedCardRectRef.current = {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+      };
+      cardRectDirtyRef.current = false;
+    } else {
+      cardRectDirtyRef.current = true;
+    }
+  }, [calloutLayout.cardX, calloutLayout.cardY, calloutMetrics.cardW, calloutMetrics.cardH]);
   const leaderPoints = `${calloutLayout.anchorX.toFixed(1)},${calloutLayout.anchorY.toFixed(1)} ${calloutLayout.elbowX.toFixed(1)},${calloutLayout.elbowY.toFixed(1)} ${calloutLayout.attachX.toFixed(1)},${calloutLayout.attachY.toFixed(1)}`;
 
   return (

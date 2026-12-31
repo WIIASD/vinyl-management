@@ -40,7 +40,9 @@ export const ReleaseCard = memo(function ReleaseCard({
   formatCoverSrc,
   prefetchDetail = true,
 }: ReleaseCardProps) {
-  const detailPrefetch = useReleaseDetailPrefetch(prefetchDetail && !disabled);
+  const detailPrefetch = useReleaseDetailPrefetch(prefetchDetail && !disabled, !disabled);
+  const prefetchTextures = () =>
+    prefetchReleaseVinylTextures(item.formats, item.pressing_override, item.release_id);
   const { openFromEvent } = useReleaseCoverOrigin({
     onSelectRelease: onSelect,
     onPrepareTransition,
@@ -62,16 +64,15 @@ export const ReleaseCard = memo(function ReleaseCard({
       aria-label={item.title}
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : undefined}
-      onPointerEnter={() => {
-        if (!disabled) {
-          prefetchReleaseVinylTextures(item.formats, item.pressing_override, item.release_id);
-        }
-        detailPrefetch.hoverStart(item.release_id);
-      }}
+      onPointerEnter={() => detailPrefetch.hoverStart(item.release_id, prefetchTextures)}
       onPointerLeave={detailPrefetch.hoverEnd}
-      onPointerDown={() => detailPrefetch.now(item.release_id)}
-      onFocus={() => detailPrefetch.now(item.release_id)}
-      onClick={(e) => openFromEvent(e, item.release_id)}
+      onBlur={detailPrefetch.hoverEnd}
+      onPointerDown={() => detailPrefetch.now(item.release_id, prefetchTextures)}
+      onFocus={() => detailPrefetch.now(item.release_id, prefetchTextures)}
+      onClick={(e) => {
+        detailPrefetch.hoverEnd();
+        openFromEvent(e, item.release_id);
+      }}
       className={`release-card sleeve-card sleeve-size-${shelfSize} group`}
     >
       <div data-transition-cover className="sleeve-frame">

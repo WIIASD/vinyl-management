@@ -1,5 +1,5 @@
 import type { FormatInfo, PressingOverrideRecord } from "../types";
-import { resolveVinylPressing, type VinylDiscSpec } from "./vinylPressing";
+import { MAX_STAGE_DISCS, resolveVinylPressing, type VinylDiscSpec } from "./vinylPressing";
 import {
   DEFAULT_FULL_SIZE,
   DEFAULT_MINI_SIZE,
@@ -19,6 +19,7 @@ export interface VinylTextureOptions {
 }
 
 export type TexturePriority = "high" | "low";
+export type VinylTextureSource = ImageBitmap | HTMLCanvasElement;
 
 const MAX_CACHE_ENTRIES = 240;
 const MAX_LOW_QUEUE_DEPTH = 24;
@@ -28,6 +29,9 @@ const EXCESS_WORKER_IDLE_TIMEOUT_MS = 60_000;
 const discTextureCache = new Map<string, string>();
 const groovesOverlayCache = new Map<string, string>();
 const sheenOverlayCache = new Map<string, string>();
+const discBitmapCache = new Map<string, VinylTextureSource>();
+const groovesBitmapCache = new Map<string, VinylTextureSource>();
+const sheenBitmapCache = new Map<string, VinylTextureSource>();
 
 let cachedCanvasSupport: boolean | null = null;
 let overlaysWarmed = false;
@@ -36,6 +40,7 @@ interface PendingJob {
   id: number;
   cacheKey: string;
   target: "disc" | "grooves" | "sheen";
+  output: "url" | "bitmap";
   size: number;
   disc?: VinylDiscSpec;
   seed?: string;
@@ -44,7 +49,8 @@ interface PendingJob {
   isDark?: boolean;
   priority: TexturePriority;
   cache: boolean;
-  resolve: (url: string | null) => void;
+  resolveUrl?: (url: string | null) => void;
+  resolveBitmap?: (source: VinylTextureSource | null) => void;
 }
 
 interface WorkerSlot {
@@ -60,6 +66,7 @@ let nextJobId = 1;
 const highQueue: PendingJob[] = [];
 const lowQueue: PendingJob[] = [];
 const inFlight = new Map<string, Promise<string | null>>();
+const inFlightBitmap = new Map<string, Promise<VinylTextureSource | null>>();
 
 function cancelIdleShutdown(): void {
   if (idleShutdownTimer !== null) {
@@ -130,6 +137,70 @@ function getTargetCache(target: "disc" | "grooves" | "sheen"): Map<string, strin
   if (target === "grooves") return groovesOverlayCache;
   if (target === "sheen") return sheenOverlayCache;
   return discTextureCache;
+}
+
+function getTargetBitmapCache(
+  target: "disc" | "grooves" | "sheen",
+): Map<string, VinylTextureSource> {
+  if (target === "grooves") return groovesBitmapCache;
+  if (target === "sheen") return sheenBitmapCache;
+  return discBitmapCache;
+}
+
+function closeTextureSource(source: VinylTextureSource): void {
+  if ("close" in source && typeof (source as { close?: unknown }).close === "function") {
+    try {
+      (source as ImageBitmap).close();
+    } catch {
+      // Ignore already-closed ImageBitmap
+    }
+    return;
+  }
+  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
+    source.width = 0;
+    source.height = 0;
+  }
+}
+
+function lruBitmapGet(
+  cache: Map<string, VinylTextureSource>,
+  key: string,
+): VinylTextureSource | undefined {
+  const hit = cache.get(key);
+  if (hit === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
+
+function lruBitmapSet(
+  cache: Map<string, VinylTextureSource>,
+  key: string,
+  value: VinylTextureSource,
+): void {
+  const existing = cache.get(key);
+  if (existing !== undefined) {
+    if (existing !== value) closeTextureSource(existing);
+    cache.delete(key);
+  } else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestVal = cache.get(oldestKey);
+      if (oldestVal !== undefined) closeTextureSource(oldestVal);
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, value);
+}
+
+function pixelsToCanvas(pixels: Uint8ClampedArray, size: number): HTMLCanvasElement | null {
+  const built = createCanvas(size);
+  if (!built) return null;
+  const { canvas, ctx } = built;
+  const img = ctx.createImageData(size, size);
+  img.data.set(pixels);
+  ctx.putImageData(img, 0, 0);
+  return canvas;
 }
 
 function revokeBlobUrl(url: string): void {
@@ -365,7 +436,7 @@ export function getVinylSheenOverlayUrl(isDark = true, size?: number): string | 
 
 // ---------- Parallel Priority Web Worker Pool ----------
 
-function completeJob(job: PendingJob, url: string | null): void {
+function completeUrlJob(job: PendingJob, url: string | null): void {
   if (job.cache) {
     const fullKey = `${job.target}:${job.cacheKey}`;
     if (url !== null) {
@@ -378,21 +449,59 @@ function completeJob(job: PendingJob, url: string | null): void {
     }
     inFlight.delete(fullKey);
   }
-  job.resolve(url);
+  job.resolveUrl?.(url);
+}
+
+function completeBitmapJob(job: PendingJob, source: VinylTextureSource | null): void {
+  if (job.cache) {
+    const fullKey = `${job.target}:${job.cacheKey}`;
+    if (source !== null) {
+      const cache = getTargetBitmapCache(job.target);
+      if (job.target === "disc") {
+        lruBitmapSet(cache, job.cacheKey, source);
+      } else {
+        const existing = cache.get(job.cacheKey);
+        if (existing && existing !== source) closeTextureSource(existing);
+        cache.set(job.cacheKey, source);
+      }
+    }
+    inFlightBitmap.delete(fullKey);
+  }
+  job.resolveBitmap?.(source);
 }
 
 function handleWorkerMessage(slot: WorkerSlot, ev: MessageEvent): void {
   const job = slot.busyJob;
-  if (!job) return;
-  slot.busyJob = null;
-
   const data = ev.data as {
     id: number;
+    bitmap?: ImageBitmap;
     blob?: Blob;
     buffer?: ArrayBuffer;
     size?: number;
     error?: string;
   };
+  if (!job) {
+    if (data?.bitmap) closeTextureSource(data.bitmap);
+    return;
+  }
+  slot.busyJob = null;
+
+  if (job.output === "bitmap") {
+    let source: VinylTextureSource | null = null;
+    if (!data?.error) {
+      if (data.bitmap) {
+        source = data.bitmap;
+      } else if (data.buffer && data.size) {
+        source = pixelsToCanvas(new Uint8ClampedArray(data.buffer), data.size);
+      }
+    } else if (data.bitmap) {
+      closeTextureSource(data.bitmap);
+    }
+    completeBitmapJob(job, source);
+    pumpQueues();
+    return;
+  }
+
   let url: string | null = null;
   if (!data?.error) {
     if (data.blob && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
@@ -405,7 +514,8 @@ function handleWorkerMessage(slot: WorkerSlot, ev: MessageEvent): void {
       url = pixelsToDataUrl(new Uint8ClampedArray(data.buffer), data.size);
     }
   }
-  completeJob(job, url);
+  if (data?.bitmap) closeTextureSource(data.bitmap);
+  completeUrlJob(job, url);
   pumpQueues();
 }
 
@@ -419,21 +529,25 @@ function handleWorkerError(slot: WorkerSlot): void {
   pumpQueues();
 }
 
-function ensureWorkerPool(): boolean {
-  if (workersUnavailable) return false;
-  if (workerSlots.length > 0) return true;
-  if (typeof Worker === "undefined") {
-    workersUnavailable = true;
-    return false;
-  }
+function getMaxPoolSize(): number {
   const concurrency =
     typeof navigator !== "undefined" && typeof navigator.hardwareConcurrency === "number"
       ? navigator.hardwareConcurrency
       : 4;
-  const poolSize = Math.min(4, Math.max(2, Math.floor(concurrency / 2)));
+  return Math.min(4, Math.max(2, Math.floor(concurrency / 2)));
+}
+
+function spawnWorkersUpTo(targetCount: number): boolean {
+  if (workersUnavailable) return false;
+  if (typeof Worker === "undefined") {
+    workersUnavailable = true;
+    return false;
+  }
+  const desired = Math.min(getMaxPoolSize(), Math.max(WARM_WORKER_COUNT, targetCount));
+  if (workerSlots.length >= desired) return true;
 
   try {
-    for (let i = 0; i < poolSize; i++) {
+    while (workerSlots.length < desired) {
       const worker = new Worker(new URL("./vinylTexture.worker.ts", import.meta.url), {
         type: "module",
       });
@@ -445,13 +559,56 @@ function ensureWorkerPool(): boolean {
     ensurePagehideListener();
     return true;
   } catch {
+    if (workerSlots.length > 0) return true;
     workersUnavailable = true;
     return false;
   }
 }
 
+function ensureWorkerPool(priority: TexturePriority): boolean {
+  if (workersUnavailable) return false;
+  const maxPool = getMaxPoolSize();
+  if (workerSlots.length === 0) {
+    // Warm cold-boot low-priority work (shared overlays / hover prefetch) on 1 worker;
+    // scale straight to the full pool for high-priority active views.
+    return spawnWorkersUpTo(priority === "high" ? maxPool : WARM_WORKER_COUNT);
+  }
+  if (priority === "high" && workerSlots.length < maxPool) {
+    const freeSlots = workerSlots.filter((slot) => slot.busyJob === null).length;
+    if (freeSlots === 0) {
+      return spawnWorkersUpTo(maxPool);
+    }
+  }
+  return true;
+}
+
+function renderBitmapOnMainThread(job: PendingJob): VinylTextureSource | null {
+  try {
+    if (job.target === "disc" && job.disc) {
+      const pixels = renderDiscPixels({
+        disc: job.disc,
+        seed: job.seed ?? "",
+        size: job.size,
+        mini: Boolean(job.mini),
+        grooveless: Boolean(job.grooveless),
+      });
+      return pixelsToCanvas(pixels, job.size);
+    }
+    if (job.target === "grooves") {
+      return pixelsToCanvas(renderGroovesOverlayPixels(job.size), job.size);
+    }
+    return pixelsToCanvas(renderSheenOverlayPixels(Boolean(job.isDark), job.size), job.size);
+  } catch {
+    return null;
+  }
+}
+
 function scheduleMainThreadFallback(job: PendingJob): void {
   const run = () => {
+    if (job.output === "bitmap") {
+      completeBitmapJob(job, renderBitmapOnMainThread(job));
+      return;
+    }
     let url: string | null = null;
     try {
       if (job.target === "disc" && job.disc) {
@@ -471,7 +628,7 @@ function scheduleMainThreadFallback(job: PendingJob): void {
     } catch {
       url = null;
     }
-    completeJob(job, url);
+    completeUrlJob(job, url);
   };
   if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
     window.setTimeout(run, 0);
@@ -490,6 +647,7 @@ function pumpQueues(): void {
     slot.worker.postMessage({
       id: nextJob.id,
       kind: nextJob.target,
+      format: nextJob.output === "bitmap" ? "bitmap" : "blob",
       size: nextJob.size,
       disc: nextJob.disc,
       seed: nextJob.seed,
@@ -502,7 +660,7 @@ function pumpQueues(): void {
 }
 
 function enqueueJob(
-  spec: Omit<PendingJob, "id" | "resolve">,
+  spec: Omit<PendingJob, "id" | "output" | "resolveUrl" | "resolveBitmap">,
 ): Promise<string | null> {
   if (spec.cache) {
     const cache = getTargetCache(spec.target);
@@ -518,12 +676,13 @@ function enqueueJob(
       if (spec.priority === "high") {
         // Promote queued low-priority request straight to the front of highQueue
         const idx = lowQueue.findIndex(
-          (j) => j.cache && `${j.target}:${j.cacheKey}` === fullKey,
+          (j) => j.output === "url" && j.cache && `${j.target}:${j.cacheKey}` === fullKey,
         );
         if (idx !== -1) {
           const [promoted] = lowQueue.splice(idx, 1);
           promoted.priority = "high";
           highQueue.push(promoted);
+          ensureWorkerPool("high");
           pumpQueues();
         }
       }
@@ -541,11 +700,12 @@ function enqueueJob(
 
   const job: PendingJob = {
     ...spec,
+    output: "url",
     id: nextJobId++,
-    resolve: resolveFn,
+    resolveUrl: resolveFn,
   };
 
-  if (!ensureWorkerPool()) {
+  if (!ensureWorkerPool(job.priority)) {
     scheduleMainThreadFallback(job);
     return promise;
   }
@@ -558,14 +718,133 @@ function enqueueJob(
       const dropped = lowQueue.shift();
       if (dropped) {
         if (dropped.cache) {
-          inFlight.delete(`${dropped.target}:${dropped.cacheKey}`);
+          if (dropped.output === "bitmap") {
+            inFlightBitmap.delete(`${dropped.target}:${dropped.cacheKey}`);
+          } else {
+            inFlight.delete(`${dropped.target}:${dropped.cacheKey}`);
+          }
         }
-        dropped.resolve(null);
+        dropped.resolveUrl?.(null);
+        dropped.resolveBitmap?.(null);
       }
     }
   }
   pumpQueues();
   return promise;
+}
+
+function enqueueBitmapJob(
+  spec: Omit<PendingJob, "id" | "output" | "resolveUrl" | "resolveBitmap">,
+): Promise<VinylTextureSource | null> {
+  if (spec.cache) {
+    const cache = getTargetBitmapCache(spec.target);
+    const hit =
+      spec.target === "disc" ? lruBitmapGet(cache, spec.cacheKey) : cache.get(spec.cacheKey);
+    if (hit !== undefined) return Promise.resolve(hit);
+  }
+  if (!canRenderCanvasTextures()) return Promise.resolve(null);
+
+  const fullKey = `${spec.target}:${spec.cacheKey}`;
+  if (spec.cache) {
+    const existing = inFlightBitmap.get(fullKey);
+    if (existing) {
+      if (spec.priority === "high") {
+        const idx = lowQueue.findIndex(
+          (j) => j.output === "bitmap" && j.cache && `${j.target}:${j.cacheKey}` === fullKey,
+        );
+        if (idx !== -1) {
+          const [promoted] = lowQueue.splice(idx, 1);
+          promoted.priority = "high";
+          highQueue.push(promoted);
+          ensureWorkerPool("high");
+          pumpQueues();
+        }
+      }
+      return existing;
+    }
+  }
+
+  let resolveFn!: (source: VinylTextureSource | null) => void;
+  const promise = new Promise<VinylTextureSource | null>((resolve) => {
+    resolveFn = resolve;
+  });
+  if (spec.cache) {
+    inFlightBitmap.set(fullKey, promise);
+  }
+
+  const job: PendingJob = {
+    ...spec,
+    output: "bitmap",
+    id: nextJobId++,
+    resolveBitmap: resolveFn,
+  };
+
+  if (!ensureWorkerPool(job.priority)) {
+    scheduleMainThreadFallback(job);
+    return promise;
+  }
+
+  if (job.priority === "high") {
+    highQueue.push(job);
+  } else {
+    lowQueue.push(job);
+    while (lowQueue.length > MAX_LOW_QUEUE_DEPTH) {
+      const dropped = lowQueue.shift();
+      if (dropped) {
+        if (dropped.cache) {
+          if (dropped.output === "bitmap") {
+            inFlightBitmap.delete(`${dropped.target}:${dropped.cacheKey}`);
+          } else {
+            inFlight.delete(`${dropped.target}:${dropped.cacheKey}`);
+          }
+        }
+        dropped.resolveUrl?.(null);
+        dropped.resolveBitmap?.(null);
+      }
+    }
+  }
+  pumpQueues();
+  return promise;
+}
+
+export function canRequestVinylTextureBitmap(): boolean {
+  if (workersUnavailable || typeof Worker === "undefined") return false;
+  return (
+    (typeof OffscreenCanvas !== "undefined" || typeof createImageBitmap === "function") &&
+    canRenderCanvasTextures()
+  );
+}
+
+export function requestVinylDiscTextureBitmap(
+  opts: VinylTextureOptions,
+  priority: TexturePriority = "high",
+): Promise<VinylTextureSource | null> {
+  const { key, size, mini } = buildDiscTextureKey(opts);
+  return enqueueBitmapJob({
+    target: "disc",
+    cacheKey: key,
+    size,
+    disc: opts.disc,
+    seed: opts.seed,
+    mini,
+    grooveless: Boolean(opts.grooveless),
+    priority,
+    cache: opts.cache !== false,
+  });
+}
+
+export function requestVinylGroovesOverlayBitmap(
+  size?: number,
+  priority: TexturePriority = "high",
+): Promise<VinylTextureSource | null> {
+  const { key, size: s } = buildGroovesOverlayKey(size);
+  return enqueueBitmapJob({
+    target: "grooves",
+    cacheKey: key,
+    size: s,
+    priority,
+    cache: true,
+  });
 }
 
 export function requestVinylDiscTextureUrl(
@@ -632,7 +911,7 @@ export function prefetchReleaseVinylTextures(
 ): void {
   if (!canRenderCanvasTextures() || releaseId === undefined) return;
   const spec = resolveVinylPressing(formats, override);
-  spec.discs.forEach((disc, idx) => {
+  spec.discs.slice(0, MAX_STAGE_DISCS).forEach((disc, idx) => {
     if (disc.finish === "liquid" || disc.finish === "picture") return;
     const seed = `${releaseId}-${idx}`;
     void requestVinylDiscTextureUrl({ disc, seed, mini: false }, "low");
@@ -645,12 +924,19 @@ export function clearVinylTextureCache(): void {
   for (const url of discTextureCache.values()) revokeBlobUrl(url);
   for (const url of groovesOverlayCache.values()) revokeBlobUrl(url);
   for (const url of sheenOverlayCache.values()) revokeBlobUrl(url);
+  for (const src of discBitmapCache.values()) closeTextureSource(src);
+  for (const src of groovesBitmapCache.values()) closeTextureSource(src);
+  for (const src of sheenBitmapCache.values()) closeTextureSource(src);
   discTextureCache.clear();
   groovesOverlayCache.clear();
   sheenOverlayCache.clear();
+  discBitmapCache.clear();
+  groovesBitmapCache.clear();
+  sheenBitmapCache.clear();
   highQueue.length = 0;
   lowQueue.length = 0;
   inFlight.clear();
+  inFlightBitmap.clear();
   cachedCanvasSupport = null;
   overlaysWarmed = false;
   workersUnavailable = false;

@@ -1,7 +1,10 @@
 import { renderStaticLiquidFrame } from "./liquidSim";
 import type { VinylDiscSpec } from "./vinylPressing";
 import {
+  canRequestVinylTextureBitmap,
+  requestVinylDiscTextureBitmap,
   requestVinylDiscTextureUrl,
+  requestVinylGroovesOverlayBitmap,
   requestVinylGroovesOverlayUrl,
 } from "./vinylTexture";
 
@@ -10,6 +13,11 @@ const CENTER = SPRITE_SIZE / 2;
 const OUTER_R = 62;
 const LABEL_R = OUTER_R * (46 / 129);
 const SPINDLE_R = 2.8;
+const MAX_UPGRADED_CACHE_ENTRIES = 600;
+
+export type DiscSpriteSource = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
+
+type Sprite2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 export interface DiscSpriteRequest {
   releaseId: number;
@@ -20,19 +28,74 @@ export interface DiscSpriteRequest {
   fallbackKey?: string;
 }
 
-const upgradedCache = new Map<string, HTMLCanvasElement>();
-const fallbackCache = new Map<string, HTMLCanvasElement>();
+const upgradedCache = new Map<string, DiscSpriteSource>();
+const fallbackCache = new Map<string, DiscSpriteSource>();
 const startedKeys = new Set<string>();
 const pendingListeners = new Map<string, Set<() => void>>();
 
+let compositeOffscreen: OffscreenCanvas | null = null;
+let compositeOffscreenCtx: OffscreenCanvasRenderingContext2D | null = null;
 let liquidQueueRunning = false;
 let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
 let cacheGeneration = 0;
 const liquidQueue: Array<{ key: string; req: DiscSpriteRequest; gen: number }> = [];
 
-function releaseCanvas(canvas: HTMLCanvasElement): void {
-  canvas.width = 0;
-  canvas.height = 0;
+function releaseSprite(sprite: DiscSpriteSource): void {
+  if ("close" in sprite && typeof (sprite as { close?: unknown }).close === "function") {
+    try {
+      (sprite as ImageBitmap).close();
+    } catch {
+      // Ignore already-closed ImageBitmap
+    }
+    return;
+  }
+  if (typeof HTMLCanvasElement !== "undefined" && sprite instanceof HTMLCanvasElement) {
+    sprite.width = 0;
+    sprite.height = 0;
+  }
+}
+
+function releaseCompositeOffscreen(): void {
+  if (compositeOffscreen) {
+    compositeOffscreen.width = 0;
+    compositeOffscreen.height = 0;
+    compositeOffscreen = null;
+    compositeOffscreenCtx = null;
+  }
+}
+
+function ensureCompositeOffscreen(): {
+  canvas: OffscreenCanvas;
+  ctx: OffscreenCanvasRenderingContext2D;
+} | null {
+  if (typeof OffscreenCanvas === "undefined") return null;
+  try {
+    if (!compositeOffscreen) {
+      compositeOffscreen = new OffscreenCanvas(SPRITE_SIZE, SPRITE_SIZE);
+      if (typeof compositeOffscreen.transferToImageBitmap !== "function") {
+        releaseCompositeOffscreen();
+        return null;
+      }
+      compositeOffscreenCtx = compositeOffscreen.getContext("2d");
+    } else if (
+      compositeOffscreen.width !== SPRITE_SIZE ||
+      compositeOffscreen.height !== SPRITE_SIZE
+    ) {
+      compositeOffscreen.width = SPRITE_SIZE;
+      compositeOffscreen.height = SPRITE_SIZE;
+      if (!compositeOffscreenCtx) {
+        compositeOffscreenCtx = compositeOffscreen.getContext("2d");
+      }
+    }
+    if (!compositeOffscreenCtx) {
+      releaseCompositeOffscreen();
+      return null;
+    }
+    return { canvas: compositeOffscreen, ctx: compositeOffscreenCtx };
+  } catch {
+    releaseCompositeOffscreen();
+    return null;
+  }
 }
 
 function revokeTempBlobUrl(url: string): void {
@@ -83,7 +146,7 @@ function createOffscreenCanvas(): {
   return { canvas, ctx };
 }
 
-function drawGrooveRings(ctx: CanvasRenderingContext2D): void {
+function drawGrooveRings(ctx: Sprite2DContext): void {
   ctx.save();
   for (let r = LABEL_R + 4; r < OUTER_R - 2; r += 3.2) {
     ctx.beginPath();
@@ -96,7 +159,7 @@ function drawGrooveRings(ctx: CanvasRenderingContext2D): void {
 }
 
 function drawLabelAndRim(
-  ctx: CanvasRenderingContext2D,
+  ctx: Sprite2DContext,
   labelColor: string,
   includeFullLabel = true,
 ): void {
@@ -223,13 +286,85 @@ function buildFallbackSprite(disc: VinylDiscSpec): HTMLCanvasElement | null {
   return canvas;
 }
 
-function finishUpgrade(key: string, canvas: HTMLCanvasElement): void {
-  upgradedCache.set(key, canvas);
+function finishUpgrade(key: string, sprite: DiscSpriteSource): void {
+  const existing = upgradedCache.get(key);
+  if (existing && existing !== sprite) {
+    releaseSprite(existing);
+    upgradedCache.delete(key);
+  } else if (!existing && upgradedCache.size >= MAX_UPGRADED_CACHE_ENTRIES) {
+    const oldestKey = upgradedCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestSprite = upgradedCache.get(oldestKey);
+      if (oldestSprite) releaseSprite(oldestSprite);
+      upgradedCache.delete(oldestKey);
+      startedKeys.delete(oldestKey);
+    }
+  }
+  upgradedCache.set(key, sprite);
   const listeners = pendingListeners.get(key);
   pendingListeners.delete(key);
   if (listeners) {
     listeners.forEach((cb) => cb());
   }
+}
+
+function compositeDiscTexture(
+  texSource: DiscSpriteSource,
+  groovesSource: DiscSpriteSource | null,
+  labelColor: string,
+): DiscSpriteSource | null {
+  const drawInto = (ctx: Sprite2DContext, clearFirst: boolean) => {
+    if (clearFirst && typeof ctx.clearRect === "function") {
+      ctx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(CENTER, CENTER, OUTER_R, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.drawImage(
+      texSource,
+      CENTER - OUTER_R,
+      CENTER - OUTER_R,
+      OUTER_R * 2,
+      OUTER_R * 2,
+    );
+    if (groovesSource) {
+      ctx.drawImage(
+        groovesSource,
+        CENTER - OUTER_R,
+        CENTER - OUTER_R,
+        OUTER_R * 2,
+        OUTER_R * 2,
+      );
+    }
+
+    // Crisp warm sheen wedge for physical vinyl dimensionality (zero blur)
+    ctx.beginPath();
+    ctx.moveTo(CENTER, CENTER);
+    ctx.arc(CENTER, CENTER, OUTER_R, -2.55, -1.98);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(255,255,255,0.1)";
+    ctx.fill();
+
+    ctx.restore();
+    drawLabelAndRim(ctx, labelColor, true);
+  };
+
+  const offscreen = ensureCompositeOffscreen();
+  if (offscreen) {
+    try {
+      drawInto(offscreen.ctx, true);
+      return offscreen.canvas.transferToImageBitmap();
+    } catch {
+      releaseCompositeOffscreen();
+    }
+  }
+
+  const built = createOffscreenCanvas();
+  if (!built) return null;
+  drawInto(built.ctx, false);
+  return built.canvas;
 }
 
 function addListener(key: string, onReady?: () => void): void {
@@ -282,7 +417,7 @@ function pumpLiquidQueue(): void {
 
         drawLabelAndRim(ctx, next.req.disc.labelColor, true);
         if (next.gen !== cacheGeneration) {
-          releaseCanvas(canvas);
+          releaseSprite(canvas);
           return;
         }
         finishUpgrade(next.key, canvas);
@@ -357,6 +492,41 @@ function startAsyncUpgrade(key: string, req: DiscSpriteRequest): void {
   }
 
   const seed = `${req.releaseId}-${req.discIdx}`;
+  if (canRequestVinylTextureBitmap()) {
+    Promise.all([
+      requestVinylDiscTextureBitmap({
+        disc: req.disc,
+        seed,
+        size: SPRITE_SIZE,
+        mini: true,
+        cache: false,
+      }),
+      requestVinylGroovesOverlayBitmap(SPRITE_SIZE),
+    ])
+      .then(([texSource, groovesSource]) => {
+        try {
+          if (!texSource || gen !== cacheGeneration) return;
+          const sprite = compositeDiscTexture(texSource, groovesSource, req.disc.labelColor);
+          if (!sprite) return;
+          if (gen !== cacheGeneration) {
+            releaseSprite(sprite);
+            return;
+          }
+          finishUpgrade(key, sprite);
+        } finally {
+          // texSource was requested uncached (cache: false), so release it once composited.
+          // groovesSource is cached/shared by vinylTexture.ts and must stay alive.
+          if (texSource) {
+            releaseSprite(texSource);
+          }
+        }
+      })
+      .catch(() => {
+        pendingListeners.delete(key);
+      });
+    return;
+  }
+
   Promise.all([
     requestVinylDiscTextureUrl({
       disc: req.disc,
@@ -376,43 +546,13 @@ function startAsyncUpgrade(key: string, req: DiscSpriteRequest): void {
           groovesUrl ? loadImage(groovesUrl).catch(() => null) : Promise.resolve(null),
         ]);
         if (gen !== cacheGeneration) return;
-        const built = createOffscreenCanvas();
-        if (!built) return;
-        const { canvas, ctx } = built;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(CENTER, CENTER, OUTER_R, 0, Math.PI * 2);
-        ctx.clip();
-
-        ctx.drawImage(
-          texImg,
-          CENTER - OUTER_R,
-          CENTER - OUTER_R,
-          OUTER_R * 2,
-          OUTER_R * 2,
-        );
-        if (groovesImg) {
-          ctx.drawImage(
-            groovesImg,
-            CENTER - OUTER_R,
-            CENTER - OUTER_R,
-            OUTER_R * 2,
-            OUTER_R * 2,
-          );
+        const sprite = compositeDiscTexture(texImg, groovesImg, req.disc.labelColor);
+        if (!sprite) return;
+        if (gen !== cacheGeneration) {
+          releaseSprite(sprite);
+          return;
         }
-
-        // Crisp warm sheen wedge for physical vinyl dimensionality (zero blur)
-        ctx.beginPath();
-        ctx.moveTo(CENTER, CENTER);
-        ctx.arc(CENTER, CENTER, OUTER_R, -2.55, -1.98);
-        ctx.closePath();
-        ctx.fillStyle = "rgba(255,255,255,0.1)";
-        ctx.fill();
-
-        ctx.restore();
-        drawLabelAndRim(ctx, req.disc.labelColor, true);
-        finishUpgrade(key, canvas);
+        finishUpgrade(key, sprite);
       } finally {
         revokeTempBlobUrl(texUrl);
       }
@@ -425,12 +565,17 @@ function startAsyncUpgrade(key: string, req: DiscSpriteRequest): void {
 export function getDiscSprite(
   req: DiscSpriteRequest,
   onSpriteReady?: () => void,
-): HTMLCanvasElement | null {
+): DiscSpriteSource | null {
   const fallbackKey = req.fallbackKey ?? buildDiscFallbackKey(req.disc);
   const isPatternFree = req.disc.finish === "black" || req.disc.finish === "solid";
   const key = isPatternFree ? fallbackKey : (req.cacheKey ?? buildDiscSpriteKey(req));
   const upgraded = upgradedCache.get(key);
-  if (upgraded) return upgraded;
+  if (upgraded) {
+    // Refresh LRU order on hit
+    upgradedCache.delete(key);
+    upgradedCache.set(key, upgraded);
+    return upgraded;
+  }
 
   let fallback = fallbackCache.get(fallbackKey);
   if (!fallback) {
@@ -463,12 +608,13 @@ export function scheduleDiscSpriteCacheCleanup(delayMs = 12_000): void {
 export function clearDiscSpriteCache(): void {
   cancelDiscSpriteCacheCleanup();
   cacheGeneration += 1;
-  for (const canvas of upgradedCache.values()) {
-    releaseCanvas(canvas);
+  for (const sprite of upgradedCache.values()) {
+    releaseSprite(sprite);
   }
-  for (const canvas of fallbackCache.values()) {
-    releaseCanvas(canvas);
+  for (const sprite of fallbackCache.values()) {
+    releaseSprite(sprite);
   }
+  releaseCompositeOffscreen();
   upgradedCache.clear();
   fallbackCache.clear();
   startedKeys.clear();

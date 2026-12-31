@@ -185,6 +185,10 @@ export function PhysicsPressingCrate({
   });
 
   const rafRef = useRef<number | null>(null);
+  const spriteRafRef = useRef<number | null>(null);
+  const cardSizeRef = useRef<{ width: number; height: number }>({ width: 288, height: 56 });
+  const canvasRectRef = useRef<{ left: number; top: number } | null>(null);
+  const canvasRectDirtyRef = useRef(true);
   const lastFrameMsRef = useRef<number>(0);
   const dropStartMsRef = useRef<number>(0);
   const sleepingRef = useRef<boolean>(false);
@@ -385,10 +389,20 @@ export function PhysicsPressingCrate({
   const startLoopRef = useRef<() => void>(() => {});
 
   const handleSpriteReady = useCallback(() => {
-    drawFrameRef.current();
+    // If the physics rAF loop is already running, its next tick paints all ready sprites.
+    // Otherwise coalesce arriving worker bitmaps to at most 1 drawFrame per rAF.
+    if (rafRef.current !== null || spriteRafRef.current !== null) return;
+    spriteRafRef.current = window.requestAnimationFrame(() => {
+      spriteRafRef.current = null;
+      drawFrameRef.current();
+    });
   }, []);
 
   const drawFrame = useCallback(() => {
+    if (spriteRafRef.current !== null) {
+      window.cancelAnimationFrame(spriteRafRef.current);
+      spriteRafRef.current = null;
+    }
     const canvas = canvasRef.current;
     const { width, height, dpr } = boundsRef.current;
     if (width <= 0 || height <= 0) return;
@@ -466,8 +480,7 @@ export function PhysicsPressingCrate({
           card.style.pointerEvents = "none";
           tether = null;
         } else {
-          const cardW = card.offsetWidth || 288;
-          const cardH = card.offsetHeight || 56;
+          const { width: cardW, height: cardH } = cardSizeRef.current;
           const discDrawR = selectedBody.r * 1.12;
           const isGrabbingSel = Boolean(
             grabTargetRef.current && grabTargetRef.current.id === selId,
@@ -907,6 +920,10 @@ export function PhysicsPressingCrate({
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    if (spriteRafRef.current !== null) {
+      window.cancelAnimationFrame(spriteRafRef.current);
+      spriteRafRef.current = null;
+    }
   }, []);
 
   const canAnimate = useCallback(
@@ -1056,6 +1073,24 @@ export function PhysicsPressingCrate({
   }, [visibleEntries, discMode]);
 
   useEffect(() => {
+    const card = floatingCardRef.current;
+    if (!card) return;
+    const syncCardSize = () => {
+      const w = card.offsetWidth || 288;
+      const h = card.offsetHeight || 56;
+      if (cardSizeRef.current.width !== w || cardSizeRef.current.height !== h) {
+        cardSizeRef.current = { width: w, height: h };
+        if (sleepingRef.current) drawFrameRef.current();
+      }
+    };
+    syncCardSize();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncCardSize);
+    ro.observe(card);
+    return () => ro.disconnect();
+  }, [selectedEntry]);
+
+  useEffect(() => {
     selectedIdRef.current = selectedId;
     drawFrameRef.current();
   }, [selectedId, selectedEntry]);
@@ -1080,6 +1115,7 @@ export function PhysicsPressingCrate({
       const prev = boundsRef.current;
       const sizeChanged = Math.abs(prev.width - width) > 4 || Math.abs(prev.height - height) > 4;
       boundsRef.current = { width, height, dpr };
+      canvasRectDirtyRef.current = true;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       if (sizeChanged) {
@@ -1088,6 +1124,12 @@ export function PhysicsPressingCrate({
         drawFrameRef.current();
       }
     };
+
+    const markCanvasRectDirty = () => {
+      canvasRectDirtyRef.current = true;
+    };
+    window.addEventListener("scroll", markCanvasRectDirty, { capture: true, passive: true });
+    window.addEventListener("resize", markCanvasRectDirty, { passive: true });
 
     const observer =
       typeof ResizeObserver !== "undefined"
@@ -1099,6 +1141,8 @@ export function PhysicsPressingCrate({
     observer?.observe(container);
 
     return () => {
+      window.removeEventListener("scroll", markCanvasRectDirty, { capture: true });
+      window.removeEventListener("resize", markCanvasRectDirty);
       observer?.disconnect();
     };
   }, [respawnCrate]);
@@ -1250,10 +1294,16 @@ export function PhysicsPressingCrate({
     });
   }, []);
 
-  const getCanvasPoint = useCallback((clientX: number, clientY: number) => {
+  const getCanvasPoint = useCallback((clientX: number, clientY: number, forceRefresh = false) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
+    let rect = canvasRectRef.current;
+    if (forceRefresh || !rect || canvasRectDirtyRef.current) {
+      const domRect = canvas.getBoundingClientRect();
+      rect = { left: domRect.left, top: domRect.top };
+      canvasRectRef.current = rect;
+      canvasRectDirtyRef.current = false;
+    }
     return {
       x: clientX - rect.left,
       y: clientY - rect.top,
@@ -1281,7 +1331,7 @@ export function PhysicsPressingCrate({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
-      const pt = getCanvasPoint(e.clientX, e.clientY);
+      const pt = getCanvasPoint(e.clientX, e.clientY, true);
       const hit = findHitBody(pt.x, pt.y);
       const now = performance.now();
       e.currentTarget.setPointerCapture?.(e.pointerId);

@@ -5,15 +5,20 @@ import vinylTextureCoreSource from "../lib/vinylTextureCore.ts?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import vinylTextureWorkerSource from "../lib/vinylTexture.worker.ts?raw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_GLOW_COLORS, type VinylDiscSpec } from "../lib/vinylPressing";
+import { DEFAULT_GLOW_COLORS, MAX_STAGE_DISCS, type VinylDiscSpec } from "../lib/vinylPressing";
 import {
   buildDiscTextureKey,
+  canRequestVinylTextureBitmap,
   clearVinylTextureCache,
   getVinylDiscTextureUrl,
   getVinylGroovesOverlayUrl,
   getVinylSheenOverlayUrl,
   peekVinylDiscTextureUrl,
+  prefetchReleaseVinylTextures,
+  requestVinylDiscTextureBitmap,
   requestVinylDiscTextureUrl,
+  requestVinylGroovesOverlayBitmap,
+  warmSharedVinylOverlays,
 } from "../lib/vinylTexture";
 import { renderDiscPixels } from "../lib/vinylTextureCore";
 
@@ -482,6 +487,192 @@ describe("vinylTexture", () => {
     window.dispatchEvent(new Event("pagehide"));
     for (let i = initialCount; i < mockWorkers.length; i++) {
       expect(mockWorkers[i].terminate).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("supports zero-copy ImageBitmap worker requests, caches grooves bitmaps, and closes bitmaps on clear", async () => {
+    installMockCanvas2D();
+    const createObjectUrlSpy = vi.fn(() => "blob:should-not-be-called");
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlSpy,
+    });
+
+    interface BitmapWorkerMsg {
+      id: number;
+      kind: string;
+      format?: string;
+      size: number;
+    }
+
+    const createdBitmaps: Array<{ width: number; height: number; close: ReturnType<typeof vi.fn> }> =
+      [];
+    const postedMsgs: BitmapWorkerMsg[] = [];
+    const mockWorkers: Array<{
+      terminate: ReturnType<typeof vi.fn>;
+      onmessage: ((ev: MessageEvent) => void) | null;
+      onerror: ((ev: Event) => void) | null;
+    }> = [];
+
+    class MockBitmapWorker {
+      terminate = vi.fn();
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+
+      constructor(_url: string | URL, _opts?: WorkerOptions) {
+        mockWorkers.push(this);
+      }
+
+      postMessage(msg: BitmapWorkerMsg): void {
+        postedMsgs.push(msg);
+        const bitmap = { width: msg.size, height: msg.size, close: vi.fn() };
+        createdBitmaps.push(bitmap);
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: { id: msg.id, bitmap },
+          } as MessageEvent);
+        });
+      }
+    }
+
+    vi.stubGlobal("Worker", MockBitmapWorker);
+    vi.stubGlobal("OffscreenCanvas", class MockOffscreenCanvas {});
+
+    expect(canRequestVinylTextureBitmap()).toBe(true);
+    const disc = ALL_FINISHES[4];
+    const [discBitmap, groovesA, groovesB] = await Promise.all([
+      requestVinylDiscTextureBitmap({ disc, seed: "bmp-1", size: 128, mini: true, cache: false }),
+      requestVinylGroovesOverlayBitmap(128),
+      requestVinylGroovesOverlayBitmap(128),
+    ]);
+
+    expect(discBitmap).toBeTruthy();
+    expect(groovesA).toBeTruthy();
+    expect(groovesB).toBe(groovesA);
+    expect(postedMsgs.every((m) => m.format === "bitmap")).toBe(true);
+    expect(postedMsgs.filter((m) => m.kind === "grooves")).toHaveLength(1);
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+    // Clearing the cache closes cached grooves bitmap (uncached disc bitmap is caller-owned)
+    const groovesMock = groovesA as unknown as { close: ReturnType<typeof vi.fn> };
+    const discMock = discBitmap as unknown as { close: ReturnType<typeof vi.fn> };
+    clearVinylTextureCache();
+    expect(groovesMock.close).toHaveBeenCalledTimes(1);
+    expect(discMock.close).not.toHaveBeenCalled();
+  });
+
+  it("warms shared overlays on 1 worker and caps prefetchReleaseVinylTextures to MAX_STAGE_DISCS", () => {
+    installMockCanvas2D();
+    const workers: Array<{ posted: Array<{ kind: string; seed?: string }>; terminate: ReturnType<typeof vi.fn> }> = [];
+    class MockWorker {
+      posted: Array<{ kind: string; seed?: string }> = [];
+      terminate = vi.fn();
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      constructor() {
+        workers.push(this);
+      }
+      postMessage(msg: { kind: string; seed?: string }) {
+        this.posted.push(msg);
+      }
+    }
+    vi.stubGlobal("Worker", MockWorker);
+
+    warmSharedVinylOverlays();
+    expect(workers).toHaveLength(1);
+
+    // Clear and verify a 12-LP boxset caps texture prefetch to MAX_STAGE_DISCS discs
+    clearVinylTextureCache();
+    workers.length = 0;
+
+    const delivered: Array<{ seed?: string; mini?: boolean }> = [];
+    class DrainingWorker {
+      terminate = vi.fn();
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      postMessage(msg: { id: number; seed?: string; mini?: boolean; size: number }) {
+        delivered.push({ seed: msg.seed, mini: msg.mini });
+        const buffer = new Uint8ClampedArray(msg.size * msg.size * 4).buffer;
+        this.onmessage?.({ data: { id: msg.id, buffer, size: msg.size } } as MessageEvent);
+      }
+    }
+    vi.stubGlobal("Worker", DrainingWorker);
+
+    prefetchReleaseVinylTextures(
+      [{ name: "Vinyl", qty: "12", text: "Red Splatter", descriptions: ["LP", "Box Set"] }],
+      null,
+      555,
+    );
+    const uniqueSeeds = new Set(delivered.map((d) => d.seed));
+    expect(uniqueSeeds.size).toBe(MAX_STAGE_DISCS);
+    expect(delivered).toHaveLength(MAX_STAGE_DISCS * 2);
+  });
+
+  it("worker transfers ImageBitmap via Transferable list and reuses persistent OffscreenCanvas", async () => {
+    const offscreenCreated: Array<{ width: number; height: number }> = [];
+    const transferredBatches: Array<{ msg: { id: number; bitmap?: unknown }; transfer?: Transferable[] }> = [];
+
+    class MockWorkerOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+        offscreenCreated.push(this);
+      }
+      getContext(kind: string) {
+        if (kind !== "2d") return null;
+        return { putImageData: vi.fn() };
+      }
+      transferToImageBitmap() {
+        return { width: this.width, height: this.height, close: vi.fn() };
+      }
+    }
+
+    class MockImageData {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data;
+        this.width = width;
+        this.height = height;
+      }
+    }
+
+    const origPostMessage = globalThis.postMessage;
+    const origOnMessage = (globalThis as unknown as { onmessage?: unknown }).onmessage;
+    vi.stubGlobal("OffscreenCanvas", MockWorkerOffscreenCanvas);
+    vi.stubGlobal("ImageData", MockImageData);
+    vi.stubGlobal("postMessage", (msg: { id: number; bitmap?: unknown }, transfer?: Transferable[]) => {
+      transferredBatches.push({ msg, transfer });
+    });
+
+    try {
+      vi.resetModules();
+      await import("../lib/vinylTexture.worker");
+      const handler = (globalThis as unknown as { onmessage?: (ev: MessageEvent) => Promise<void> })
+        .onmessage;
+      expect(typeof handler).toBe("function");
+
+      await handler!({
+        data: { id: 1, kind: "disc", format: "bitmap", size: 64, disc: ALL_FINISHES[1], seed: "w-1", mini: true },
+      } as MessageEvent);
+      await handler!({
+        data: { id: 2, kind: "grooves", format: "bitmap", size: 64 },
+      } as MessageEvent);
+
+      // Reused 1 persistent OffscreenCanvas across both worker messages
+      expect(offscreenCreated).toHaveLength(1);
+      expect(transferredBatches).toHaveLength(2);
+      for (const batch of transferredBatches) {
+        expect(batch.msg.bitmap).toBeTruthy();
+        expect(batch.transfer).toEqual([batch.msg.bitmap]);
+      }
+    } finally {
+      vi.stubGlobal("postMessage", origPostMessage);
+      (globalThis as unknown as { onmessage?: unknown }).onmessage = origOnMessage;
     }
   });
 });

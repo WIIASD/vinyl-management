@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
-const HOVER_INTENT_MS = 100;
+export const HOVER_INTENT_MS = 110;
 
 let prefetcher: ((releaseId: number) => void) | null = null;
 
@@ -13,10 +13,11 @@ export function setReleaseDetailPrefetcher(prefetch: ((releaseId: number) => voi
 }
 
 /**
- * Pointer and focus handlers that prefetch a release's detail once the user shows intent to open it:
- * after a short hover, or right away on focus or press (touch screens have no hover).
+ * Pointer and focus handlers that prefetch a release's detail (and optional texture work) once the
+ * user shows intent to open it: after a short hover delay (~110ms, cancelled on pointerleave/blur/
+ * click), or right away on focus or press (touch screens have no hover).
  */
-export function useReleaseDetailPrefetch(enabled = true) {
+export function useReleaseDetailPrefetch(detailEnabled = true, intentEnabled = detailEnabled) {
   const timerRef = useRef<number | null>(null);
   const cancel = useCallback(() => {
     if (timerRef.current !== null) {
@@ -28,20 +29,22 @@ export function useReleaseDetailPrefetch(enabled = true) {
 
   return useMemo(
     () => ({
-      hoverStart: (releaseId: number) => {
+      hoverStart: (releaseId: number, onIntent?: () => void) => {
         cancel();
-        if (!enabled) return;
+        if (!detailEnabled && !intentEnabled) return;
         timerRef.current = window.setTimeout(() => {
           timerRef.current = null;
-          prefetcher?.(releaseId);
+          if (detailEnabled) prefetcher?.(releaseId);
+          if (intentEnabled) onIntent?.();
         }, HOVER_INTENT_MS);
       },
       hoverEnd: cancel,
-      now: (releaseId: number) => {
+      now: (releaseId: number, onIntent?: () => void) => {
         cancel();
-        if (enabled) prefetcher?.(releaseId);
+        if (detailEnabled) prefetcher?.(releaseId);
+        if (intentEnabled) onIntent?.();
       },
     }),
-    [enabled, cancel],
+    [detailEnabled, intentEnabled, cancel],
   );
 }

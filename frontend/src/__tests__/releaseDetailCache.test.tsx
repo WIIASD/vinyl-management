@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReleaseCard } from "../components/ReleaseCard";
+import { ReleaseTable } from "../components/ReleaseTable";
 import { api } from "../lib/api";
 import { cachedReleaseDetail, loadReleaseDetail, prefetchReleaseDetail } from "../lib/releaseDetailCache";
+import * as vinylTexture from "../lib/vinylTexture";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { ReleaseDetail } from "../types";
 
@@ -223,6 +225,109 @@ describe("release detail prefetch", () => {
     await loadReleaseDetail(7001);
     prefetchReleaseDetail(7001);
     prefetchReleaseDetail(-101);
+    expect(getRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("debounces texture and detail prefetch across rapid shelf card sweeps and cancels on leave, blur, or click", () => {
+    vi.useFakeTimers();
+    const getRelease = vi.spyOn(api, "getRelease").mockResolvedValue(DEMO);
+    const texPrefetch = vi
+      .spyOn(vinylTexture, "prefetchReleaseVinylTextures")
+      .mockImplementation(() => {});
+
+    const items = [7101, 7102, 7103, 7104, 7105].map((id) => ({
+      release_id: id,
+      title: `Sweep Album ${id}`,
+      cover_image: null,
+      thumb: null,
+      formats: DEMO.formats,
+    }));
+
+    render(
+      <div>
+        {items.map((item) => (
+          <ReleaseCard key={item.release_id} item={item} onSelect={vi.fn()} />
+        ))}
+      </div>,
+    );
+
+    // Rapid cursor sweep across all 5 cards (<110ms each) fires 0 detail and 0 texture prefetches
+    for (const item of items) {
+      const btn = screen.getByRole("button", { name: item.title });
+      fireEvent.pointerEnter(btn);
+      act(() => vi.advanceTimersByTime(45));
+      fireEvent.pointerLeave(btn);
+    }
+    act(() => vi.advanceTimersByTime(250));
+    expect(getRelease).not.toHaveBeenCalled();
+    expect(texPrefetch).not.toHaveBeenCalled();
+
+    // Blur cancels a pending hover timer
+    const firstBtn = screen.getByRole("button", { name: items[0].title });
+    fireEvent.pointerEnter(firstBtn);
+    act(() => vi.advanceTimersByTime(50));
+    fireEvent.blur(firstBtn);
+    act(() => vi.advanceTimersByTime(200));
+    expect(getRelease).not.toHaveBeenCalled();
+    expect(texPrefetch).not.toHaveBeenCalled();
+
+    // Deliberate hover (>=110ms) fires both detail JSON and texture prefetch together
+    fireEvent.pointerEnter(firstBtn);
+    act(() => vi.advanceTimersByTime(115));
+    expect(getRelease).toHaveBeenCalledTimes(1);
+    expect(texPrefetch).toHaveBeenCalledTimes(1);
+    expect(texPrefetch).toHaveBeenLastCalledWith(DEMO.formats, undefined, 7101);
+
+    // Focus triggers immediate prefetch without waiting for the hover timer
+    const secondBtn = screen.getByRole("button", { name: items[1].title });
+    fireEvent.focus(secondBtn);
+    expect(getRelease).toHaveBeenCalledTimes(2);
+    expect(texPrefetch).toHaveBeenCalledTimes(2);
+    expect(texPrefetch).toHaveBeenLastCalledWith(DEMO.formats, undefined, 7102);
+  });
+
+  it("debounces hover texture prefetch in ReleaseTable for both dashboard and showcase modes", () => {
+    vi.useFakeTimers();
+    const getRelease = vi.spyOn(api, "getRelease").mockResolvedValue(DEMO);
+    const texPrefetch = vi
+      .spyOn(vinylTexture, "prefetchReleaseVinylTextures")
+      .mockImplementation(() => {});
+
+    const tableItem = {
+      release_id: 7201,
+      instance_id: 72010,
+      title: "Table Record",
+      artists: ["Table Artist"],
+      year: 2025,
+      styles: ["Ambient"],
+      formats: DEMO.formats,
+      thumb: null,
+      cover_image: null,
+    };
+
+    const { container, rerender } = render(
+      <ReleaseTable items={[tableItem]} onSelect={vi.fn()} showcase />,
+    );
+    const showcaseRow = container.querySelector('tr[data-release-card="7201"]')!;
+
+    fireEvent.pointerEnter(showcaseRow);
+    act(() => vi.advanceTimersByTime(50));
+    fireEvent.pointerLeave(showcaseRow);
+    act(() => vi.advanceTimersByTime(200));
+    expect(texPrefetch).not.toHaveBeenCalled();
+    expect(getRelease).not.toHaveBeenCalled();
+
+    fireEvent.pointerEnter(showcaseRow);
+    act(() => vi.advanceTimersByTime(120));
+    expect(texPrefetch).toHaveBeenCalledTimes(1);
+    expect(getRelease).not.toHaveBeenCalled();
+
+    // Dashboard mode triggers both after hover intent
+    rerender(<ReleaseTable items={[tableItem]} onSelect={vi.fn()} showcase={false} />);
+    const dashRow = container.querySelector('tr[data-release-card="7201"]')!;
+    fireEvent.pointerEnter(dashRow);
+    act(() => vi.advanceTimersByTime(120));
+    expect(texPrefetch).toHaveBeenCalledTimes(2);
     expect(getRelease).toHaveBeenCalledTimes(1);
   });
 });

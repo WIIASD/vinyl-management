@@ -392,4 +392,58 @@ describe("ColorSpectrumLab floating callout & sticky hover", () => {
     expect(onOpenRelease).toHaveBeenCalledTimes(2);
     expect(onOpenRelease).toHaveBeenLastCalledWith(expect.anything(), 19);
   });
+
+  it("caches SVG bounding rect across hover sweeps and invalidates cleanly on scroll", () => {
+    const { svg, hitArea, floatingCard } = setupMockedSvgWheel();
+    const rectSpy = vi.spyOn(svg, "getBoundingClientRect");
+    rectSpy.mockClear();
+
+    const getScreenCtmSpy = vi.fn(() => null);
+    Object.defineProperty(svg, "getScreenCTM", {
+      configurable: true,
+      value: getScreenCtmSpy,
+    });
+
+    // Sweep across 12 wedges on the wheel
+    const r = 190;
+    for (let i = 0; i < 12; i++) {
+      const rad = -Math.PI / 2 + ((i * 30 + 7.5) * Math.PI) / 180;
+      fireEvent(
+        hitArea,
+        makePointerEvent("pointermove", {
+          pointerType: "mouse",
+          clientX: 280 + r * Math.cos(rad),
+          clientY: 280 + r * Math.sin(rad),
+        }),
+      );
+    }
+
+    // Only 1 initial rect read to warm the cache across all 12 pointermove frames, 0 getScreenCTM calls
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    expect(getScreenCtmSpy).not.toHaveBeenCalled();
+
+    // After a scroll event shifts the wheel vertically, the next pointermove refreshes the cache once
+    rectSpy.mockReturnValue({
+      left: 0,
+      top: 100,
+      right: 560,
+      bottom: 660,
+      width: 560,
+      height: 560,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    } as DOMRect);
+    window.dispatchEvent(new Event("scroll"));
+
+    // 3:00 wedge in shifted coordinates (clientY = 280 + 100 = 380) -> Album 07
+    fireEvent(hitArea, makePointerEvent("pointermove", { pointerType: "mouse", clientX: 470, clientY: 380 }));
+    expect(rectSpy).toHaveBeenCalledTimes(2);
+    expect(floatingCard).toHaveTextContent("Album 07");
+
+    // Subsequent move without scroll reuses the refreshed cache
+    fireEvent(hitArea, makePointerEvent("pointermove", { pointerType: "mouse", clientX: 90, clientY: 380 }));
+    expect(rectSpy).toHaveBeenCalledTimes(2);
+    expect(floatingCard).toHaveTextContent("Album 19");
+  });
 });

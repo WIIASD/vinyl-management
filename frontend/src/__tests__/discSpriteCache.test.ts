@@ -221,4 +221,108 @@ describe("discSpriteCache", () => {
       vi.stubGlobal("Image", origImage);
     }
   });
+
+  it("uses zero-copy ImageBitmap path when available, closes transient worker bitmaps, and closes cached sprites on eviction", async () => {
+    installMockCanvas();
+
+    const transientTexBitmap = {
+      width: 128,
+      height: 128,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    const sharedGroovesBitmap = {
+      width: 128,
+      height: 128,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    const compositedBitmaps: Array<{ width: number; height: number; close: ReturnType<typeof vi.fn> }> =
+      [];
+
+    class MockOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+      }
+      getContext(kind: string) {
+        if (kind !== "2d") return null;
+        return {
+          clearRect: vi.fn(),
+          save: vi.fn(),
+          restore: vi.fn(),
+          beginPath: vi.fn(),
+          arc: vi.fn(),
+          moveTo: vi.fn(),
+          closePath: vi.fn(),
+          clip: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+        };
+      }
+      transferToImageBitmap() {
+        const bmp = { width: this.width, height: this.height, close: vi.fn() };
+        compositedBitmaps.push(bmp);
+        return bmp as unknown as ImageBitmap;
+      }
+    }
+
+    vi.stubGlobal("OffscreenCanvas", MockOffscreenCanvas);
+    vi.spyOn(vinylTexture, "canRequestVinylTextureBitmap").mockReturnValue(true);
+    const urlSpy = vi.spyOn(vinylTexture, "requestVinylDiscTextureUrl");
+    const bmpSpy = vi
+      .spyOn(vinylTexture, "requestVinylDiscTextureBitmap")
+      .mockResolvedValue(transientTexBitmap);
+    vi.spyOn(vinylTexture, "requestVinylGroovesOverlayBitmap").mockResolvedValue(
+      sharedGroovesBitmap,
+    );
+
+    try {
+      const splatterDisc: VinylDiscSpec = {
+        label: "Red Splatter",
+        finish: "splatter",
+        base: "#c4c9cf",
+        secondary: "#a82d31",
+        labelColor: "#c89648",
+      };
+
+      let readyCount = 0;
+      const initial = getDiscSprite({ releaseId: 301, discIdx: 0, disc: splatterDisc }, () => {
+        readyCount += 1;
+      });
+      expect(initial).not.toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(urlSpy).not.toHaveBeenCalled();
+      expect(bmpSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ seed: "301-0", size: 128, mini: true, cache: false }),
+      );
+      expect(readyCount).toBe(1);
+      // Transient worker texture bitmap is closed immediately; shared grooves bitmap stays open
+      expect((transientTexBitmap as unknown as { close: ReturnType<typeof vi.fn> }).close).toHaveBeenCalledTimes(1);
+      expect((sharedGroovesBitmap as unknown as { close: ReturnType<typeof vi.fn> }).close).not.toHaveBeenCalled();
+
+      const upgraded = getDiscSprite({ releaseId: 301, discIdx: 0, disc: splatterDisc });
+      expect(upgraded).toBe(compositedBitmaps[0]);
+
+      // Eviction / cache clear closes the cached ImageBitmap sprite
+      clearDiscSpriteCache();
+      expect(compositedBitmaps[0].close).toHaveBeenCalledTimes(1);
+
+      // In-flight bitmap arriving after clearDiscSpriteCache is closed instead of leaked
+      let resolveStale!: (bmp: ImageBitmap | null) => void;
+      const staleTexBitmap = { width: 128, height: 128, close: vi.fn() } as unknown as ImageBitmap;
+      bmpSpy.mockReturnValueOnce(new Promise((r) => (resolveStale = r)));
+      getDiscSprite({ releaseId: 302, discIdx: 0, disc: splatterDisc });
+      clearDiscSpriteCache();
+      resolveStale(staleTexBitmap);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect((staleTexBitmap as unknown as { close: ReturnType<typeof vi.fn> }).close).toHaveBeenCalledTimes(1);
+      expect(compositedBitmaps).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

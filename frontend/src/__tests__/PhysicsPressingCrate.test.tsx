@@ -440,4 +440,101 @@ describe("PhysicsPressingCrate", () => {
     expect(onOpenRelease).toHaveBeenLastCalledWith(card, 77);
     expect(onOpenRelease).toHaveBeenCalledTimes(2);
   });
+
+  it("coalesces bursts of sprite-ready callbacks to at most one drawFrame per animation frame", () => {
+    vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
+    const readyCallbacks: Array<() => void> = [];
+    const mockBitmapSprite = { width: 128, height: 128, close: vi.fn() } as unknown as ImageBitmap;
+    getDiscSpriteSpy.mockImplementation((_req: unknown, onReady?: unknown) => {
+      if (typeof onReady === "function") readyCallbacks.push(onReady as () => void);
+      return mockBitmapSprite as unknown as null;
+    });
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const drawImageSpy = vi.fn();
+    const mockCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      setTransform: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      drawImage: drawImageSpy,
+      setLineDash: vi.fn(),
+      fillText: vi.fn(),
+      clip: vi.fn(),
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      font: "",
+      textAlign: "left",
+      textBaseline: "alphabetic",
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((kind: string) =>
+      kind === "2d" ? mockCtx : origGetContext.call(document.createElement("canvas"), kind),
+    );
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const items = [
+      makeRelease(1, "Crimson Tide", "Red Splatter"),
+      makeRelease(2, "Golden Hour", "Translucent Gold"),
+      makeRelease(3, "Blue Swirl", "Blue Swirl"),
+    ];
+
+    render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
+
+    expect(readyCallbacks.length).toBeGreaterThanOrEqual(3);
+
+    // While the physics rAF loop is pending (rafRef.current !== null), sprite-ready bursts
+    // piggyback on the active rAF without scheduling extra animation frames.
+    const rafCallsAfterMount = rafSpy.mock.calls.length;
+    for (let i = 0; i < 10; i++) {
+      readyCallbacks[i % readyCallbacks.length]();
+    }
+    expect(rafSpy.mock.calls.length).toBe(rafCallsAfterMount);
+
+    // Drain the initial physics rAF(s) until the reduced-motion crate sleeps (rafRef.current === null)
+    let safety = 0;
+    while (rafQueue.length > 0 && safety < 10) {
+      safety += 1;
+      rafQueue.shift()!(performance.now() + safety * 16);
+    }
+
+    const drawCountBeforeBurst = drawImageSpy.mock.calls.length;
+    rafSpy.mockClear();
+
+    // Fire 15 sprite-ready notifications synchronously while sleeping
+    for (let i = 0; i < 15; i++) {
+      readyCallbacks[i % readyCallbacks.length]();
+    }
+
+    // Coalesced into a single rAF with zero synchronous redraws before rAF fires
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(drawImageSpy.mock.calls.length).toBe(drawCountBeforeBurst);
+
+    // Executing that single rAF repaints once with the ImageBitmap sprites
+    rafQueue.shift()!(performance.now() + 200);
+    expect(drawImageSpy.mock.calls.length).toBeGreaterThan(drawCountBeforeBurst);
+    expect(drawImageSpy).toHaveBeenCalledWith(
+      mockBitmapSprite,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+    );
+  });
 });
