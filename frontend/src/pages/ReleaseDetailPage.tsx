@@ -239,6 +239,7 @@ interface ReleaseDetailPageProps {
   discogsConfigured: boolean;
   onBack: () => void;
   onDiscFocusChange?: (focused: boolean) => void;
+  headerCollapsed?: boolean;
   isClosing?: boolean;
   baseScrollRef?: RefObject<HTMLDivElement>;
   onOpenAnimationEnd?: () => void;
@@ -291,6 +292,7 @@ export function ReleaseDetailPage({
   discogsConfigured,
   onBack,
   onDiscFocusChange,
+  headerCollapsed,
   isClosing = false,
   baseScrollRef,
   onOpenAnimationEnd,
@@ -376,12 +378,15 @@ export function ReleaseDetailPage({
   const rightGatefoldRef = useRef<HTMLDivElement>(null);
   const studioFlipSnapRef = useRef<{ stage: DOMRect | null; right: DOMRect | null } | null>(null);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
-  const mobileStackSnapRef = useRef<{ stageTop: number; sheetTop: number | null } | null>(null);
+  const mobileStackSnapRef = useRef<{
+    coverTop: number;
+    sheetTop: number | null;
+    wasSheetOpen: boolean;
+  } | null>(null);
   const vinylStageRef = useRef<VinylStageHandle>(null);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
   const siblingNavSeqRef = useRef(0);
   const recentRandomIdsRef = useRef<number[]>([]);
-  const prevActiveDiscIdxRef = useRef(-1);
   const preservePaletteOnSwitchRef = useRef(false);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
@@ -1345,6 +1350,8 @@ export function ReleaseDetailPage({
     committedChromeCollapsedRef.current = targetChromeCollapsed;
   }
   const sheetOpen = portalFlightActive ? committedSheetOpenRef.current : targetSheetOpen;
+  const sheetOpenRef = useRef(sheetOpen);
+  sheetOpenRef.current = sheetOpen;
   const chromeCollapsed = portalFlightActive
     ? committedChromeCollapsedRef.current
     : targetChromeCollapsed;
@@ -1355,7 +1362,7 @@ export function ReleaseDetailPage({
     ? Math.ceil(phys.baseH * stageScale) + 54
     : Math.ceil(phys.baseH * stageScale) + (viewportWidth >= 768 ? 216 : 210);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onDiscFocusChange?.(chromeCollapsed);
   }, [chromeCollapsed, onDiscFocusChange]);
   useEffect(() => () => onDiscFocusChange?.(false), [onDiscFocusChange]);
@@ -1436,8 +1443,9 @@ export function ReleaseDetailPage({
       return;
     }
     mobileStackSnapRef.current = {
-      stageTop: stageColumnRef.current.getBoundingClientRect().top,
+      coverTop: (heroCoverRef.current ?? stageColumnRef.current).getBoundingClientRect().top,
       sheetTop: mobileSheetRef.current ? mobileSheetRef.current.getBoundingClientRect().top : null,
+      wasSheetOpen: sheetOpenRef.current,
     };
   }, []);
 
@@ -1454,7 +1462,7 @@ export function ReleaseDetailPage({
   useLayoutEffect(() => {
     if (!sheetOpen || typeof window === "undefined" || window.innerWidth >= 1024) return;
     const scroller = pageRootRef.current?.closest<HTMLElement>(
-      '[data-testid="layout-overlay-scroll"]',
+      '[data-testid="layout-overlay-scroll"], .app-scroll',
     );
     if (scroller) {
       scroller.scrollTop = 0;
@@ -1463,34 +1471,58 @@ export function ReleaseDetailPage({
 
   useLayoutEffect(() => {
     const snap = mobileStackSnapRef.current;
-    mobileStackSnapRef.current = null;
-    if (
-      !snap ||
-      typeof window === "undefined" ||
-      window.innerWidth >= 1024 ||
-      prefersReducedMotion()
-    ) {
+    if (!snap) return;
+    if (onDiscFocusChange && headerCollapsed !== undefined && headerCollapsed !== chromeCollapsed) {
       return;
     }
-    const animateFlip = (el: HTMLElement | null, prevTop: number) => {
-      if (!el || typeof el.animate !== "function") return;
-      const nextTop = el.getBoundingClientRect().top;
-      const dy = prevTop - nextTop;
-      if (Math.abs(dy) < 2 || Math.abs(dy) > 460) return;
-      el.getAnimations?.().forEach((a) => a.cancel());
-      el.animate(
-        [
-          { transform: `translate3d(0, ${dy}px, 0)` },
-          { transform: "translate3d(0, 0, 0)" },
-        ],
-        { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-      );
-    };
-    animateFlip(stageColumnRef.current, snap.stageTop);
-    if (snap.sheetTop !== null && sheetOpen) {
-      animateFlip(mobileSheetRef.current, snap.sheetTop);
+    mobileStackSnapRef.current = null;
+    if (typeof window === "undefined" || window.innerWidth >= 1024 || prefersReducedMotion()) {
+      return;
     }
-  }, [sheetOpen, shownDiscIdx, showAllTracks]);
+    const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const stageEl = stageColumnRef.current;
+    if (stageEl && typeof stageEl.animate === "function") {
+      stageEl.getAnimations?.().forEach((a) => a.cancel());
+      const nextCoverTop = (heroCoverRef.current ?? stageEl).getBoundingClientRect().top;
+      const rawDy = snap.coverTop < -40 ? -36 : snap.coverTop - nextCoverTop;
+      const dy = Math.max(-460, Math.min(460, rawDy));
+      if (Math.abs(dy) >= 1.5) {
+        stageEl.animate(
+          [
+            { transform: `translate3d(0, ${dy}px, 0)` },
+            { transform: "translate3d(0, 0, 0)" },
+          ],
+          { duration: 300, easing: ease },
+        );
+      }
+    }
+    const sheetEl = mobileSheetRef.current;
+    if (snap.sheetTop !== null && sheetOpen && sheetEl && typeof sheetEl.animate === "function") {
+      sheetEl.getAnimations?.().forEach((a) => a.cancel());
+      const nextSheetTop = sheetEl.getBoundingClientRect().top;
+      const dy = snap.sheetTop - nextSheetTop;
+      if (Math.abs(dy) >= 1.5 && Math.abs(dy) <= 460) {
+        sheetEl.animate(
+          [
+            { transform: `translate3d(0, ${dy}px, 0)` },
+            { transform: "translate3d(0, 0, 0)" },
+          ],
+          { duration: 300, easing: ease },
+        );
+      }
+    }
+    const rightEl = rightGatefoldRef.current;
+    if (snap.wasSheetOpen && !sheetOpen && rightEl && typeof rightEl.animate === "function") {
+      rightEl.getAnimations?.().forEach((a) => a.cancel());
+      rightEl.animate(
+        [
+          { opacity: 0, transform: "translate3d(0, 14px, 0)" },
+          { opacity: 1, transform: "translate3d(0, 0, 0)" },
+        ],
+        { duration: 240, easing: ease },
+      );
+    }
+  }, [sheetOpen, chromeCollapsed, headerCollapsed, onDiscFocusChange, shownDiscIdx, showAllTracks]);
 
   useLayoutEffect(() => {
     const snap = studioFlipSnapRef.current;
@@ -1803,22 +1835,6 @@ export function ReleaseDetailPage({
     activeNowPlayingMeta,
     handleSelectDisc,
   ]);
-
-  // Scroll mobile viewport back to the top when pulling a disc forward so the stage clears the bottom sheet
-  useEffect(() => {
-    const prevIdx = prevActiveDiscIdxRef.current;
-    prevActiveDiscIdxRef.current = activeDiscIdx;
-    if (prevIdx === -1 && activeDiscIdx >= 0 && typeof window !== "undefined" && window.innerWidth < 1024) {
-      const scrollEl = pageRootRef.current?.closest<HTMLElement>(".app-scroll") ?? null;
-      if (scrollEl) {
-        if (typeof scrollEl.scrollTo === "function") {
-          scrollEl.scrollTo({ top: 0, behavior: "smooth" });
-        } else {
-          scrollEl.scrollTop = 0;
-        }
-      }
-    }
-  }, [activeDiscIdx]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -3021,7 +3037,7 @@ export function ReleaseDetailPage({
             {/* LEFT GATEFOLD: Multi-LP Spinning Disc Stage + Swatch Chips */}
             <div
               ref={stageColumnRef}
-              className={`flex flex-col items-center justify-start ${
+              className={`relative z-[1] flex flex-col items-center justify-start ${
                 studioOpen
                   ? sheetOpen
                     ? "shrink-0 gap-0 pt-0 lg:gap-3"

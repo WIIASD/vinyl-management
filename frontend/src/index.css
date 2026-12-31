@@ -2453,11 +2453,11 @@ body.is-vinyl-dragging * {
 @keyframes mobileSheetSlideUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 22px, 0) scale(0.985);
+    transform: translate3d(0, 40px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -2466,30 +2466,39 @@ body.is-vinyl-dragging * {
 }
 .layout-header-collapse,
 .focus-chrome-collapse {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transition:
-    grid-template-rows 260ms var(--ease-fluid),
-    opacity 190ms ease;
+  display: block;
+  position: relative;
+  flex-shrink: 0;
 }
 .layout-header-collapse[data-collapsed="true"],
 .focus-chrome-collapse[data-collapsed="true"] {
-  grid-template-rows: 0fr;
-  opacity: 0;
+  height: 0;
+  overflow: visible;
   pointer-events: none;
+}
+.focus-chrome-collapse[data-collapsed="true"] {
+  z-index: 0;
 }
 .layout-header-collapse > .collapse-inner,
 .focus-chrome-collapse > .collapse-inner {
-  min-height: 0;
-  overflow: hidden;
+  opacity: 1;
+  transform: none;
   visibility: visible;
-  transition: visibility 0ms linear 0ms;
+  transition:
+    opacity 180ms ease-out,
+    transform 220ms var(--ease-fluid),
+    visibility 0ms linear 0ms;
 }
 .layout-header-collapse[data-collapsed="true"] > .collapse-inner,
 .focus-chrome-collapse[data-collapsed="true"] > .collapse-inner {
+  opacity: 0;
+  transform: translate3d(0, -14px, 0);
+  pointer-events: none;
   visibility: hidden;
-  transition: visibility 0ms linear 260ms;
+  transition:
+    opacity 130ms ease-out,
+    transform 180ms var(--ease-fluid),
+    visibility 0ms linear 150ms;
 }
 @media (max-width: 1023px) {
   [data-testid="layout-overlay-scroll"]:has([data-mobile-sheet-open="true"]) {
@@ -2508,35 +2517,32 @@ body.is-vinyl-dragging * {
     min-height: 0;
   }
   .mobile-focus-collapse {
-    display: grid;
-    grid-template-rows: 1fr;
-    opacity: 1;
-    transition:
-      grid-template-rows 260ms var(--ease-fluid),
-      opacity 190ms ease;
+    display: block;
   }
   .mobile-focus-collapse[data-collapsed="true"] {
-    grid-template-rows: 0fr;
+    height: 0;
+    overflow: hidden;
     opacity: 0;
     pointer-events: none;
+    visibility: hidden;
   }
   .mobile-focus-collapse > .collapse-inner {
-    min-height: 0;
-    overflow: hidden;
-    visibility: visible;
-    transition: visibility 0ms linear 0ms;
+    opacity: 1;
+    transition: opacity 190ms ease-out 50ms;
   }
   .mobile-focus-collapse[data-collapsed="true"] > .collapse-inner {
-    visibility: hidden;
-    transition: visibility 0ms linear 260ms;
+    opacity: 0;
+    transition: none;
   }
 }
 .mobile-disc-sheet {
   min-height: 0;
   max-height: calc(100dvh - var(--focused-stage-clear, 248px));
+  contain: layout style paint;
 }
 .mobile-sheet-enter {
-  animation: mobileSheetSlideUp 260ms var(--ease-fluid) both;
+  animation: mobileSheetSlideUp 300ms var(--ease-fluid) both;
+  will-change: transform, opacity;
 }
 
 .gatefold-divider {

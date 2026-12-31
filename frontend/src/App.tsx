@@ -1619,10 +1619,13 @@ export function App() {
     }
   };
 
+  const hideHeader = discFocused && selectedReleaseId !== null && overlayState !== "closing";
+
   const releaseOverlay =
     selectedReleaseId !== null ? (
       <ReleaseDetailPage
         releaseId={selectedReleaseId}
+        headerCollapsed={hideHeader}
         initialSummary={selectedSummary}
         syncRunning={Boolean(syncStatus?.progress.running)}
         transitionOrigin={transitionOrigin}
@@ -1749,7 +1752,7 @@ export function App() {
       overlay={releaseOverlay}
       overlayScrollRef={overlayScrollRef}
       overlayState={overlayState}
-      hideHeader={discFocused && selectedReleaseId !== null && overlayState !== "closing"}
+      hideHeader={hideHeader}
       floatingPlayerVisible={showFloatingVinylPuck && puckCorner === "bottom-right"}
       authUsername={authStatus?.username}
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}

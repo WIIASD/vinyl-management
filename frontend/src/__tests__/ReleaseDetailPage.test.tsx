@@ -3872,4 +3872,178 @@ describe("ReleaseDetailPage", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("waits for headerCollapsed before running GPU FLIP on mobile using heroCover delta, cancels prior animations, and animates put-back in reverse", async () => {
+    const prevWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const prevAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+    const prevGetAnimations = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "getAnimations",
+    );
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/collection/500"
+          ? new Response(JSON.stringify(DETAIL), { status: 200 })
+          : new Response("Not found", { status: 404 }),
+      ),
+    );
+
+    const makeRect = (top: number, width = 200, height = 200): DOMRect =>
+      ({
+        top,
+        left: 20,
+        width,
+        height,
+        right: 20 + width,
+        bottom: top + height,
+        x: 20,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    let currentHeaderCollapsed = false;
+    const callOrder: string[] = [];
+    const cancelSpy = vi.fn(() => {
+      callOrder.push("cancel");
+    });
+    const animateCalls: Array<{
+      el: HTMLElement;
+      keyframes: Keyframe[];
+      options?: KeyframeAnimationOptions | number;
+    }> = [];
+    const animateMock = function (
+      this: HTMLElement,
+      keyframes: Keyframe[],
+      options?: KeyframeAnimationOptions | number,
+    ) {
+      callOrder.push(`animate:${this.contains(screen.queryByTestId("release-hero-cover")) ? "stage" : "other"}`);
+      animateCalls.push({ el: this, keyframes, options });
+      return {
+        cancel: cancelSpy,
+        finished: Promise.resolve(),
+      } as unknown as Animation;
+    };
+    const getAnimationsMock = vi.fn(function (this: HTMLElement) {
+      callOrder.push("getAnimations");
+      return [{ cancel: cancelSpy } as unknown as Animation];
+    });
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: animateMock,
+    });
+    Object.defineProperty(HTMLElement.prototype, "getAnimations", {
+      configurable: true,
+      writable: true,
+      value: getAnimationsMock,
+    });
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("data-testid") === "release-hero-cover") {
+          return makeRect(currentHeaderCollapsed ? 34 : 194, 200, 200);
+        }
+        if (this.querySelector?.('[data-testid="release-hero-cover"]') && this.classList.contains("relative")) {
+          return makeRect(currentHeaderCollapsed ? 20 : 100, 390, 260);
+        }
+        return makeRect(0, 0, 0);
+      });
+
+    const onDiscFocusChange = vi.fn();
+    const user = userEvent.setup();
+    const baseProps = {
+      releaseId: 500,
+      backLabel: "Collection",
+      folders: [{ folder_id: 1, name: "Uncategorized", count: 1 }],
+      fields: [],
+      retailers: ["HMV Japan"],
+      fxRates: { USD: 1 },
+      discogsConfigured: true,
+      onBack: vi.fn(),
+      onDiscFocusChange,
+      onSelectRelease: vi.fn(),
+      onChanged: vi.fn(),
+    };
+
+    try {
+      const { rerender } = render(<ReleaseDetailPage {...baseProps} headerCollapsed={false} />);
+      expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+
+      const heroCover = screen.getByTestId("release-hero-cover");
+      const stageCol = heroCover.closest("div.relative.z-\\[1\\]") as HTMLElement;
+      expect(stageCol).not.toBeNull();
+
+      animateCalls.length = 0;
+      callOrder.length = 0;
+      cancelSpy.mockClear();
+      getAnimationsMock.mockClear();
+
+      // Pull disc out while parent headerCollapsed is still false
+      await user.click(screen.getByRole("button", { name: /only$/i }));
+      expect(onDiscFocusChange).toHaveBeenLastCalledWith(true);
+      expect(animateCalls.filter((c) => c.el === stageCol)).toHaveLength(0);
+
+      // Parent synchronously commits headerCollapsed={true}
+      currentHeaderCollapsed = true;
+      rerender(<ReleaseDetailPage {...baseProps} headerCollapsed />);
+
+      const pullOutCalls = animateCalls.filter((c) => c.el === stageCol);
+      expect(pullOutCalls).toHaveLength(1);
+      expect(callOrder.indexOf("cancel")).toBeGreaterThanOrEqual(0);
+      expect(callOrder.indexOf("cancel")).toBeLessThan(callOrder.indexOf("animate:stage"));
+      expect(pullOutCalls[0].keyframes).toEqual([
+        { transform: "translate3d(0, 160px, 0)" },
+        { transform: "translate3d(0, 0, 0)" },
+      ]);
+      expect(pullOutCalls[0].options).toEqual({
+        duration: 300,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      });
+
+      // Put disc back while parent headerCollapsed is still true
+      animateCalls.length = 0;
+      callOrder.length = 0;
+      cancelSpy.mockClear();
+      await user.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
+      expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
+      expect(animateCalls.filter((c) => c.el === stageCol)).toHaveLength(0);
+
+      // Parent commits headerCollapsed={false}
+      currentHeaderCollapsed = false;
+      rerender(<ReleaseDetailPage {...baseProps} headerCollapsed={false} />);
+
+      const putBackCalls = animateCalls.filter((c) => c.el === stageCol);
+      expect(putBackCalls).toHaveLength(1);
+      expect(putBackCalls[0].keyframes).toEqual([
+        { transform: "translate3d(0, -160px, 0)" },
+        { transform: "translate3d(0, 0, 0)" },
+      ]);
+      expect(putBackCalls[0].options).toEqual({
+        duration: 300,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      });
+    } finally {
+      rectSpy.mockRestore();
+      if (prevWidth) Object.defineProperty(window, "innerWidth", prevWidth);
+      if (prevAnimate) Object.defineProperty(HTMLElement.prototype, "animate", prevAnimate);
+      else delete (HTMLElement.prototype as { animate?: unknown }).animate;
+      if (prevGetAnimations)
+        Object.defineProperty(HTMLElement.prototype, "getAnimations", prevGetAnimations);
+      else delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
+      vi.unstubAllGlobals();
+    }
+  });
 });

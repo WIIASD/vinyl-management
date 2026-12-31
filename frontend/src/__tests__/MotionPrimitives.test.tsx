@@ -1,3 +1,5 @@
+// @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
@@ -662,5 +664,131 @@ describe("MotionPrimitives", () => {
     );
     expect(btn).toHaveAttribute("data-visible", "false");
     expect(btn).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("Layout sets --app-header-h from .collapse-inner and avoids rewriting or removing it on hideHeader toggles", () => {
+    document.documentElement.style.removeProperty("--app-header-h");
+    const makeRect = (height: number): DOMRect =>
+      ({
+        top: 0,
+        left: 0,
+        width: 390,
+        height,
+        right: 390,
+        bottom: height,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("data-testid") === "layout-header-shell") {
+          return makeRect(this.getAttribute("data-collapsed") === "true" ? 0 : 84);
+        }
+        if (
+          this.classList.contains("collapse-inner") &&
+          this.parentElement?.getAttribute("data-testid") === "layout-header-shell"
+        ) {
+          return makeRect(84);
+        }
+        return makeRect(0);
+      });
+    const setPropSpy = vi.spyOn(document.documentElement.style, "setProperty");
+    const removePropSpy = vi.spyOn(document.documentElement.style, "removeProperty");
+
+    try {
+      const { rerender, unmount } = render(
+        <Layout
+          activeTab="collection"
+          onNavigate={vi.fn()}
+          inboxCount={0}
+          wantlistAlertCount={0}
+          syncStatus={null}
+          onQuickSync={vi.fn()}
+          hideHeader={false}
+        >
+          <div>Body</div>
+        </Layout>,
+      );
+
+      expect(document.documentElement.style.getPropertyValue("--app-header-h")).toBe("84px");
+      expect(
+        setPropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toEqual([["--app-header-h", "84px"]]);
+      expect(
+        removePropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toHaveLength(0);
+
+      rerender(
+        <Layout
+          activeTab="collection"
+          onNavigate={vi.fn()}
+          inboxCount={0}
+          wantlistAlertCount={0}
+          syncStatus={null}
+          onQuickSync={vi.fn()}
+          hideHeader
+        >
+          <div>Body</div>
+        </Layout>,
+      );
+
+      expect(document.documentElement.style.getPropertyValue("--app-header-h")).toBe("84px");
+      expect(
+        setPropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toHaveLength(1);
+      expect(
+        removePropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toHaveLength(0);
+
+      rerender(
+        <Layout
+          activeTab="collection"
+          onNavigate={vi.fn()}
+          inboxCount={0}
+          wantlistAlertCount={0}
+          syncStatus={null}
+          onQuickSync={vi.fn()}
+          hideHeader={false}
+        >
+          <div>Body</div>
+        </Layout>,
+      );
+
+      expect(document.documentElement.style.getPropertyValue("--app-header-h")).toBe("84px");
+      expect(
+        setPropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toHaveLength(1);
+      expect(
+        removePropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toHaveLength(0);
+
+      unmount();
+      expect(
+        removePropSpy.mock.calls.filter(([name]) => name === "--app-header-h"),
+      ).toHaveLength(1);
+    } finally {
+      rectSpy.mockRestore();
+      document.documentElement.style.removeProperty("--app-header-h");
+    }
+  });
+
+  it("src/index.css avoids grid-template-rows on focus collapse rules and isolates .mobile-disc-sheet", () => {
+    const css = readFileSync("src/index.css", "utf8");
+    const focusSliceMatch = css.match(/\.layout-header-collapse,[\s\S]*?\.mobile-sheet-enter\s*\{[^}]*\}/);
+    expect(focusSliceMatch).not.toBeNull();
+    const focusSlice = focusSliceMatch![0];
+
+    expect(focusSlice).not.toContain("grid-template-rows");
+    expect(focusSlice).toMatch(
+      /\.layout-header-collapse\[data-collapsed="true"\],\s*\.focus-chrome-collapse\[data-collapsed="true"\]\s*\{[^}]*height:\s*0;/,
+    );
+    expect(focusSlice).toMatch(
+      /\.mobile-focus-collapse\[data-collapsed="true"\]\s*\{[^}]*height:\s*0;/,
+    );
+    expect(focusSlice).toMatch(/\.mobile-disc-sheet\s*\{[^}]*contain:\s*layout style paint;/);
+    expect(css).toMatch(/@keyframes mobileSheetSlideUp\s*\{[\s\S]*?translate3d\(0,\s*40px,\s*0\)/);
   });
 });

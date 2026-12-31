@@ -1922,6 +1922,7 @@ export function ShowcaseApp() {
             <main className="min-h-full">
               <ShowcaseReleaseDetail
                 release={selectedRelease}
+                headerCollapsed={hideHeader}
                 navReleases={activeTab === "dna" ? items : filtered}
                 transitionOrigin={transitionOrigin}
                 isClosing={overlayState === "closing"}

@@ -72,15 +72,17 @@ export function Layout({
     wantlistAlertCount,
   ]);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const headerShellRef = useRef<HTMLDivElement | null>(null);
+  const headerInnerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const el = headerShellRef.current;
+    const el = headerInnerRef.current;
     if (!el) return undefined;
     const root = document.documentElement;
+    let lastH = 0;
     const syncHeaderHeight = () => {
       const h = Math.round(el.getBoundingClientRect().height);
-      if (h > 0) {
+      if (h > 0 && h !== lastH) {
+        lastH = h;
         root.style.setProperty("--app-header-h", `${h}px`);
       }
     };
@@ -96,7 +98,7 @@ export function Layout({
       window.removeEventListener("resize", syncHeaderHeight);
       root.style.removeProperty("--app-header-h");
     };
-  }, [hideHeader, topBanner]);
+  }, [topBanner]);
 
   useEffect(() => {
     setShowBackToTop(false);
@@ -125,12 +127,11 @@ export function Layout({
         className="detail-backdrop-slot pointer-events-none fixed inset-0 z-[18] overflow-hidden"
       />
       <div
-        ref={headerShellRef}
         data-testid="layout-header-shell"
         data-collapsed={hideHeader ? "true" : "false"}
         className="layout-header-collapse relative z-30 shrink-0"
       >
-        <div className="collapse-inner">
+        <div ref={headerInnerRef} className="collapse-inner">
           {topBanner}
           <header
             aria-hidden={hideHeader || undefined}
