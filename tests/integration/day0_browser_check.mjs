@@ -1151,10 +1151,16 @@ async function runUnconfigured(cdp, opts, jsErrors, screenshots, networkFailures
 
   await navigateAndWaitReady(cdp, {
     url: `${opts.dashboardUrl}/#/settings`,
-    description: "[data-testid='keyless-vs-ai-panel'] with 'Optional — Not Configured'",
+    description:
+      "[data-testid='keyless-vs-ai-panel'] and [data-testid='llm-settings-panel'] with 'Optional — Not Configured'",
     readyExpression: `(() => {
-      const panel = document.querySelector('[data-testid="keyless-vs-ai-panel"]');
-      return Boolean(panel && /optional\\s*[—–-]\\s*not configured/i.test(panel.innerText || ""));
+      const keyless = document.querySelector('[data-testid="keyless-vs-ai-panel"]');
+      const llm = document.querySelector('[data-testid="llm-settings-panel"]');
+      return Boolean(
+        keyless &&
+        llm &&
+        /optional\\s*[—–-]\\s*not configured/i.test(llm.innerText || "")
+      );
     })()`,
     jsErrors,
     networkFailures,
@@ -1166,13 +1172,13 @@ async function runUnconfigured(cdp, opts, jsErrors, screenshots, networkFailures
   const settingsText = await evalValue(
     cdp,
     `(() => {
-      const panel = document.querySelector('[data-testid="keyless-vs-ai-panel"]');
-      return panel ? (panel.innerText || "") : "";
+      const llm = document.querySelector('[data-testid="llm-settings-panel"]');
+      return llm ? (llm.innerText || "") : "";
     })()`,
   );
   assert(
     /optional\s*[—–-]\s*not configured/i.test(settingsText),
-    `Settings keyless-vs-ai-panel missing 'Optional — Not Configured' badge: ${settingsText.slice(0, 300)}`,
+    `Settings llm-settings-panel missing 'Optional — Not Configured' badge: ${settingsText.slice(0, 300)}`,
   );
 
   checks.settings = await auditLayoutAndBlur(cdp, "unconfigured-settings");
