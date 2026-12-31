@@ -139,7 +139,9 @@ describe("CoverPickerModal", () => {
     const panel2 = await screen.findByTestId("discogs-artwork-floating-panel");
     await user.click(within(panel2).getByRole("button", { name: "Discogs photo 1" }));
     await user.click(within(panel2).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument(),
+    );
     expect(apply).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -169,7 +171,7 @@ describe("CoverPickerModal", () => {
         onBackCoverChange={onBackCoverChange}
       />,
     );
-    await user.click(await screen.findByRole("button", { name: /Choose the back cover/ }));
+    await user.click(await screen.findByRole("button", { name: "Choose back cover from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     expect(setBack).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Apply Photo" }));
@@ -208,7 +210,7 @@ describe("CoverPickerModal", () => {
     };
     const user = userEvent.setup();
     const { rerender } = render(<CoverPickerModal {...props} />);
-    await user.click(await screen.findByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(await screen.findByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     expect(save).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Apply Photo" }));
@@ -237,16 +239,18 @@ describe("CoverPickerModal", () => {
     await user.click(screen.getByRole("tab", { name: "Gatefold" }));
     await user.click(screen.getByRole("button", { name: "Two photos" }));
     const submit = screen.getByRole("button", { name: "Save gatefold" });
-    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     // Split-panel mode uses requireConfirm={false} and closes cleanly after picking a panel
-    expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument(),
+    );
     expect(screen.getByRole("button", { name: "Right panel" })).toHaveAttribute("aria-pressed", "true");
     expect(submit).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     expect(submit).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 2" }));
     await user.click(screen.getByRole("button", { name: "Swap sides" }));
     expect(save).not.toHaveBeenCalled();
@@ -257,7 +261,7 @@ describe("CoverPickerModal", () => {
     expect(screen.getByRole("button", { name: "Left panel" }).querySelector("img")).toHaveAttribute("src", left);
     expect(screen.getByRole("button", { name: "Right panel" }).querySelector("img")).toHaveAttribute("src", right);
     await user.click(screen.getByRole("button", { name: "Full spread" }));
-    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(save).toHaveBeenLastCalledWith(500, right, undefined);
@@ -611,7 +615,7 @@ describe("CoverPickerModal", () => {
       /Matched by AI — pick another photo to change/i,
     );
 
-    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(save).toHaveBeenCalledWith(500, manual, undefined);

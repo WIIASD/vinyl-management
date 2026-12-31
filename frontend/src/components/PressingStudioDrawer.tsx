@@ -41,6 +41,7 @@ import { InnerSleeveEditor } from "./InnerSleeveEditor";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
 import { PressingOverrideEditor } from "./PressingOverrideEditor";
 import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
+import { StudioDrawerContext } from "./StudioFloatingPanel";
 
 export type PressingStudioTab = "sleeve" | "discs" | "previews";
 export type StudioQueueSection = "attention" | "photos" | "covers" | "previews";
@@ -1218,6 +1219,7 @@ export function PressingStudioDrawer({
   const pairAiButtons = canAiScan && canAutoCropAll;
 
   const drawerNode = (
+    <StudioDrawerContext.Provider value={open}>
     <div
       aria-hidden={exiting || undefined}
       className="fixed inset-0 z-[40] pointer-events-none"
@@ -1966,6 +1968,7 @@ export function PressingStudioDrawer({
         </div>
       </aside>
     </div>
+    </StudioDrawerContext.Provider>
   );
 
   return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;

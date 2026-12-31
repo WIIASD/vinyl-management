@@ -1,7 +1,10 @@
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
+
+export const StudioDrawerContext = createContext(true);
 
 export interface StudioFloatingPanelProps {
   open: boolean;
@@ -31,12 +34,15 @@ export function StudioFloatingPanel({
   children,
 }: StudioFloatingPanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const studioOpen = useContext(StudioDrawerContext);
+  const effectiveOpen = open && studioOpen;
+  const { mounted, exiting } = useAnimatedMount(effectiveOpen, 150);
   const centered = zIndexClass === "z-[60]";
 
-  useDialogFocus(open, panelRef);
+  useDialogFocus(effectiveOpen, panelRef);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!effectiveOpen) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (!canCloseOnEscape) return;
@@ -47,33 +53,38 @@ export function StudioFloatingPanel({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, canCloseOnEscape, onClose]);
+  }, [effectiveOpen, canCloseOnEscape, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
+
+  const panelMotionClass = `${centered ? "studio-floating-centered " : ""}${
+    exiting ? "studio-floating-exit pointer-events-none" : "studio-floating-enter pointer-events-auto"
+  }`;
 
   const panelClass = centered
-    ? "relative z-10 flex w-full max-w-[540px] max-h-[86dvh] flex-col overflow-hidden rounded-[3px] border border-[#d6a054]/45 bg-[#1a1612] text-[#f2ece1] shadow-[0_20px_54px_rgba(0,0,0,0.78)] pointer-events-auto focus:outline-none"
-    : "relative z-10 flex w-full max-w-[460px] max-h-[86dvh] flex-col overflow-hidden rounded-[3px] border border-[#d6a054]/45 bg-[#1a1612] text-[#f2ece1] shadow-[0_20px_54px_rgba(0,0,0,0.78)] pointer-events-auto focus:outline-none lg:fixed lg:right-[436px] xl:right-[492px] lg:top-[calc(var(--app-header-h,72px)+16px)] lg:max-h-[calc(100dvh-var(--app-header-h,72px)-32px)] lg:w-[392px] xl:w-[440px] lg:max-w-[calc(100vw-452px)] xl:max-w-[calc(100vw-508px)]";
+    ? `relative z-10 flex w-full max-w-[540px] max-h-[86dvh] flex-col overflow-hidden rounded-[3px] border border-[#d6a054]/45 bg-[#1a1612] text-[#f2ece1] shadow-[0_20px_54px_rgba(0,0,0,0.78)] focus:outline-none ${panelMotionClass}`
+    : `relative z-10 flex w-full max-w-[460px] max-h-[86dvh] flex-col overflow-hidden rounded-[3px] border border-[#d6a054]/45 bg-[#1a1612] text-[#f2ece1] shadow-[0_20px_54px_rgba(0,0,0,0.78)] focus:outline-none lg:fixed lg:right-[436px] xl:right-[492px] lg:top-[calc(var(--app-header-h,72px)+16px)] lg:max-h-[calc(100dvh-var(--app-header-h,72px)-32px)] lg:w-[392px] xl:w-[440px] lg:max-w-[calc(100vw-452px)] xl:max-w-[calc(100vw-508px)] ${panelMotionClass}`;
 
   const wrapperClass = centered
-    ? `fixed inset-0 ${zIndexClass} flex items-center justify-center p-3 sm:p-5`
+    ? `fixed inset-0 ${zIndexClass} flex items-center justify-center p-3 sm:p-5${exiting ? " pointer-events-none" : ""}`
     : `fixed inset-0 ${zIndexClass} pointer-events-none flex items-center justify-center p-3 sm:p-4 lg:block lg:p-0`;
+
+  const backdropClass = `${
+    centered ? "fixed inset-0 bg-[#0c0a08]/75" : "fixed inset-0 bg-[#0c0a08]/75 lg:hidden"
+  } ${exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter pointer-events-auto"}`;
 
   const node = (
     <div
       data-floating-panel="true"
-      data-floating-panel-blocking={centered ? "true" : undefined}
+      data-floating-panel-blocking={centered && !exiting ? "true" : undefined}
+      aria-hidden={exiting || undefined}
       className={wrapperClass}
     >
       <div
         aria-hidden="true"
         data-testid={testId ? `${testId}-backdrop` : undefined}
-        onClick={onClose}
-        className={
-          centered
-            ? "fixed inset-0 bg-[#0c0a08]/75 pointer-events-auto"
-            : "fixed inset-0 bg-[#0c0a08]/75 pointer-events-auto lg:hidden"
-        }
+        onClick={exiting ? undefined : onClose}
+        className={backdropClass}
       />
       <div
         ref={panelRef}

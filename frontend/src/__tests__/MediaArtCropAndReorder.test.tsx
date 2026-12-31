@@ -1,8 +1,9 @@
 import { StrictMode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaArtSlotsManager } from "../components/MediaArtSlotsManager";
+import { StudioDrawerContext, StudioFloatingPanel } from "../components/StudioFloatingPanel";
 import { api } from "../lib/api";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { MediaArtSlotsResponse, MediaArtStatusResponse, ReleaseDetail } from "../types";
@@ -142,16 +143,23 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     expect(screen.getByText(`Copies image from ${a.label} — other sides stay unchanged.`)).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
 
-    // Cancel discards without saving and closes panel
+    // Cancel discards without saving and plays exit animation before unmounting
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument();
+    const exitingPanel = screen.getByTestId("media-art-slot-floating-panel");
+    expect(exitingPanel).toHaveClass("studio-floating-exit", "pointer-events-none");
+    expect(exitingPanel.parentElement).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() =>
+      expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument(),
+    );
     expect(assign).not.toHaveBeenCalled();
 
     // Reopen, stage, Escape discards and closes cleanly
     await userEvent.click(tileBtn);
     await userEvent.click(screen.getByLabelText(`Use ${a.label} for ${c.label}`));
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument(),
+    );
     expect(assign).not.toHaveBeenCalled();
 
     // Reopen, stage, and Apply commits the assignment and keeps panel open for crop/Done
@@ -689,5 +697,152 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       await screen.findByText(/AI auto-cropped 4 sides \(3\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("exits StudioFloatingPanel immediately when StudioDrawerContext transitions true to false", async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <StudioDrawerContext.Provider value={true}>
+        <StudioFloatingPanel open testId="test-floating" title="Configure Side A" onClose={onClose}>
+          <p>Panel content</p>
+        </StudioFloatingPanel>
+      </StudioDrawerContext.Provider>,
+    );
+
+    const panel = screen.getByTestId("test-floating");
+    const backdrop = screen.getByTestId("test-floating-backdrop");
+    expect(panel).toHaveClass("studio-floating-enter", "pointer-events-auto");
+    expect(backdrop).toHaveClass("modal-backdrop-enter", "pointer-events-auto");
+    expect(panel.parentElement).not.toHaveAttribute("aria-hidden");
+
+    rerender(
+      <StudioDrawerContext.Provider value={false}>
+        <StudioFloatingPanel open testId="test-floating" title="Configure Side A" onClose={onClose}>
+          <p>Panel content</p>
+        </StudioFloatingPanel>
+      </StudioDrawerContext.Provider>,
+    );
+
+    expect(panel.parentElement).toHaveAttribute("aria-hidden", "true");
+    expect(panel).toHaveClass("studio-floating-exit", "pointer-events-none");
+    expect(backdrop).toHaveClass("modal-backdrop-exit", "pointer-events-none");
+
+    // While exiting, Escape must not trigger onClose
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("test-floating")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("supports one-pass Crop Selected for Detected Sides and Discogs Photos, preserving pendingChange on cancel", async () => {
+    const unusedSlot = {
+      slot: 9,
+      label: "Unused 1",
+      category: "labels" as const,
+      filename: "unused_1.jpg",
+      url: "/api/covers/700/media-art/unused_1.jpg?v=1",
+      source_url: "https://i.discogs.com/unused_1.jpg",
+      cx: 0.44,
+      cy: 0.56,
+      r: 0.36,
+      kind: "round_label_closeup",
+      unused: true,
+    };
+    const discogsUrl = "https://i.discogs.com/fresh-photo.jpg";
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({
+      ...BASE_SLOTS,
+      slots: [...BASE_SLOTS.slots, unusedSlot],
+    });
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url: discogsUrl, thumbnail: "https://i.discogs.com/fresh-thumb.jpg" },
+    ]);
+    const cropSpy = vi.spyOn(api, "cropMediaArtSlot").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: true,
+    });
+    const onUpdated = vi.fn();
+    const onToast = vi.fn();
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="crop-selected"
+        onUpdated={onUpdated}
+        onToast={onToast}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 2 · Side D"));
+    expect(screen.getByRole("button", { name: "Adjust circle for LP 2 · Side D" })).toHaveTextContent(
+      "Adjust Crop",
+    );
+
+    // Clear Image disables crop button
+    await userEvent.click(screen.getByLabelText("Clear LP 2 · Side D"));
+    expect(screen.getByRole("button", { name: "Adjust circle for LP 2 · Side D" })).toBeDisabled();
+    // Toggle clear off
+    await userEvent.click(screen.getByLabelText("Clear LP 2 · Side D"));
+
+    // Stage Unused 1 from Detected Sides
+    await userEvent.click(screen.getByLabelText("Use Unused 1 for LP 2 · Side D"));
+    const cropBtn = screen.getByRole("button", { name: "Crop selected image for LP 2 · Side D" });
+    expect(cropBtn).toHaveTextContent("Crop Selected");
+    expect(cropBtn).toBeEnabled();
+
+    await userEvent.click(cropBtn);
+    const modal = screen.getByTestId("media-art-crop-modal");
+    expect(modal).toHaveTextContent("LP 2 · Side D · Cropping Unused 1");
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.440 · cy 0.560 · r 0.360",
+    );
+
+    // Cancelling preserves pendingChange
+    await userEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("media-art-crop-modal")).not.toBeInTheDocument();
+    expect(screen.getByTestId("slot-staged-preview")).toBeInTheDocument();
+    expect(cropSpy).not.toHaveBeenCalled();
+
+    // Reopen and apply crop -> clears pendingChange and toasts Cropped and applied
+    await userEvent.click(screen.getByRole("button", { name: "Crop selected image for LP 2 · Side D" }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
+    await waitFor(() =>
+      expect(cropSpy).toHaveBeenCalledWith(700, {
+        category: "labels",
+        slot: 3,
+        source_url: unusedSlot.source_url,
+        cx: 0.44,
+        cy: 0.56,
+        r: 0.36,
+      }),
+    );
+    expect(screen.queryByTestId("slot-staged-preview")).not.toBeInTheDocument();
+    expect(onToast).toHaveBeenLastCalledWith("Cropped and applied to LP 2 · Side D");
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+
+    // Stage Discogs photo -> resets crop coordinates to default and applies staged url
+    await userEvent.click(screen.getByRole("tab", { name: /Discogs Photos/i }));
+    await userEvent.click(await screen.findByAltText("Discogs photo 1"));
+    await userEvent.click(screen.getByRole("button", { name: "Crop selected image for LP 2 · Side D" }));
+    expect(screen.getByTestId("media-art-crop-modal")).toHaveTextContent(
+      "LP 2 · Side D · Cropping Discogs photo",
+    );
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.500 · cy 0.500 · r 0.450",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
+    await waitFor(() =>
+      expect(cropSpy).toHaveBeenLastCalledWith(700, {
+        category: "labels",
+        slot: 3,
+        source_url: discogsUrl,
+        cx: 0.5,
+        cy: 0.5,
+        r: 0.45,
+      }),
+    );
+    expect(screen.queryByTestId("slot-staged-preview")).not.toBeInTheDocument();
+    expect(onToast).toHaveBeenLastCalledWith("Cropped and applied to LP 2 · Side D");
   });
 });

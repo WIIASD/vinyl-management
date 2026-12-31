@@ -9,7 +9,7 @@ import {
   Trash2,
   ZoomIn,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { MediaArtSlotInfo, MediaArtSlotsResponse } from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
@@ -29,7 +29,17 @@ interface MediaArtSlotsManagerProps {
 }
 
 type PendingSlotChange =
-  | { kind: "assign"; image: string; previewUrl: string; label: string; note: string }
+  | {
+      kind: "assign";
+      image: string;
+      previewUrl: string;
+      label: string;
+      note: string;
+      sourceUrl: string | null;
+      cx: number | null;
+      cy: number | null;
+      r: number | null;
+    }
   | { kind: "clear" }
   | null;
 
@@ -164,8 +174,12 @@ function ArtworkSlots({
   const [sourceTab, setSourceTab] = useState<SourceTab>("detected");
   const [pendingChange, setPendingChange] = useState<PendingSlotChange>(null);
   const [preview, setPreview] = useState<{ url: string; label: string } | null>(null);
-  const [editingSlot, setEditingSlot] = useState<MediaArtSlotInfo | null>(null);
+  const [editingState, setEditingState] = useState<{
+    slot: MediaArtSlotInfo;
+    sourceLabel?: string;
+  } | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const lastSelectedRef = useRef<MediaArtSlotInfo | null>(null);
 
   useEffect(() => {
     setPendingChange(null);
@@ -193,6 +207,20 @@ function ArtworkSlots({
   }, [releaseId, refreshKey]);
 
   const slots = data?.slots.filter((s) => !s.unused) ?? [];
+  const selected = slots.find((s) => s.slot === target);
+  if (selected) {
+    lastSelectedRef.current = selected;
+  }
+  const displaySlot = selected ?? lastSelectedRef.current;
+
+  useEffect(() => {
+    if (selected) return undefined;
+    const timer = window.setTimeout(() => {
+      lastSelectedRef.current = null;
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [selected]);
+
   if (!data || !slots.length) {
     return localError ? (
       <p role="alert" className="text-xs text-loss">
@@ -201,8 +229,7 @@ function ArtworkSlots({
     ) : null;
   }
 
-  const selected = slots.find((s) => s.slot === target);
-  const choices = selected ? getChoicesForSlot(data.slots, selected) : [];
+  const choices = displaySlot ? getChoicesForSlot(data.slots, displaySlot) : [];
   const busy = loading || saving || rescanning || autoCropping;
   const zoom = (url: string, label: string) => setPreview({ url, label });
 
@@ -318,23 +345,42 @@ function ArtworkSlots({
       : "Side Artwork Slots";
 
   const detectedTabLabel =
-    selected?.category === "shells"
+    displaySlot?.category === "shells"
       ? `Detected Shells (${choices.length})`
-      : selected?.category === "discs" && !selected.label.startsWith("LP ")
+      : displaySlot?.category === "discs" && !displaySlot.label.startsWith("LP ")
         ? `Detected Discs (${choices.length})`
         : `Detected Sides (${choices.length})`;
 
   const grid = embedded ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2 sm:grid-cols-4";
   const thumbShapeClass =
-    selected?.category === "shells"
+    displaySlot?.category === "shells"
       ? "h-14 w-[88px] rounded-[2px]"
       : "h-16 w-16 rounded-full";
   const zoomUrl =
-    pendingChange?.kind === "assign" ? pendingChange.previewUrl : selected?.url ?? null;
+    pendingChange?.kind === "assign" ? pendingChange.previewUrl : displaySlot?.url ?? null;
   const zoomLabel =
     pendingChange?.kind === "assign"
       ? `${pendingChange.label} (preview)`
-      : selected?.label ?? "";
+      : displaySlot?.label ?? "";
+
+  const isStagedAssign = pendingChange?.kind === "assign";
+  const handleOpenCrop = () => {
+    if (!selected || busy || pendingChange?.kind === "clear") return;
+    if (pendingChange?.kind === "assign") {
+      setEditingState({
+        slot: {
+          ...selected,
+          source_url: pendingChange.sourceUrl ?? selected.source_url,
+          cx: pendingChange.sourceUrl ? (pendingChange.cx ?? null) : selected.cx,
+          cy: pendingChange.sourceUrl ? (pendingChange.cy ?? null) : selected.cy,
+          r: pendingChange.sourceUrl ? (pendingChange.r ?? null) : selected.r,
+        },
+        sourceLabel: pendingChange.label,
+      });
+    } else {
+      setEditingState({ slot: selected });
+    }
+  };
 
   const statusText = saving
     ? "Saving artwork…"
@@ -421,23 +467,23 @@ function ArtworkSlots({
         </p>
       )}
 
-      {selected && (
+      {displaySlot && (
         <StudioFloatingPanel
-          open
+          open={Boolean(selected)}
           testId="media-art-slot-floating-panel"
-          ariaLabel={`Configure ${selected.label}`}
+          ariaLabel={`Configure ${displaySlot.label}`}
           eyebrow="Slot Artwork Configuration"
-          title={selected.label}
+          title={displaySlot.label}
           subtitle={
-            selected.kind
-              ? selected.kind.replace(/_/g, " ")
-              : selected.category === "shells"
+            displaySlot.kind
+              ? displaySlot.kind.replace(/_/g, " ")
+              : displaySlot.category === "shells"
                 ? "Cassette shell photo"
-                : selected.category === "discs"
+                : displaySlot.category === "discs"
                   ? "Disc face photo"
                   : "Center label photo"
           }
-          canCloseOnEscape={!editingSlot && !preview}
+          canCloseOnEscape={!editingState && !preview}
           onClose={closeFloatingPanel}
           footer={
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -465,8 +511,8 @@ function ArtworkSlots({
                 >
                   {saving && <Loader2 className="h-3 w-3 animate-spin" />}
                   {pendingChange?.kind === "clear"
-                    ? `Clear ${selected.label}`
-                    : `Apply to ${selected.label}`}
+                    ? `Clear ${displaySlot.label}`
+                    : `Apply to ${displaySlot.label}`}
                 </button>
               </div>
             </div>
@@ -483,10 +529,10 @@ function ArtworkSlots({
                   <span
                     className={`block overflow-hidden border border-ink/20 bg-canvas-deep ${thumbShapeClass}`}
                   >
-                    {selected.url ? (
+                    {displaySlot.url ? (
                       <img
-                        src={selected.url}
-                        alt={`Current artwork for ${selected.label}`}
+                        src={displaySlot.url}
+                        alt={`Current artwork for ${displaySlot.label}`}
                         className="h-full w-full object-cover"
                         draggable={false}
                       />
@@ -512,7 +558,7 @@ function ArtworkSlots({
                         >
                           <img
                             src={pendingChange.previewUrl}
-                            alt={`Selected replacement for ${selected.label}`}
+                            alt={`Selected replacement for ${displaySlot.label}`}
                             referrerPolicy="no-referrer"
                             className="h-full w-full object-cover"
                             draggable={false}
@@ -542,21 +588,25 @@ function ArtworkSlots({
                 {pendingChange?.kind === "assign"
                   ? pendingChange.note
                   : pendingChange?.kind === "clear"
-                    ? `Will clear artwork from ${selected.label}.`
+                    ? `Will clear artwork from ${displaySlot.label}.`
                     : "Preview an image below, then click Apply to save. Other sides stay unchanged."}
               </p>
 
               <div className="flex flex-wrap items-center gap-2 border-t border-ink/[0.1] pt-2.5">
-                {selected.category !== "shells" && (
+                {displaySlot.category !== "shells" && (
                   <button
                     type="button"
-                    aria-label={`Adjust circle for ${selected.label}`}
-                    disabled={busy}
-                    onClick={() => setEditingSlot(selected)}
-                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 bg-accent/10 px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent transition hover:border-accent hover:bg-accent/20 hover:text-[#f2ece1] disabled:opacity-45"
+                    aria-label={
+                      isStagedAssign
+                        ? `Crop selected image for ${displaySlot.label}`
+                        : `Adjust circle for ${displaySlot.label}`
+                    }
+                    disabled={busy || pendingChange?.kind === "clear"}
+                    onClick={handleOpenCrop}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 bg-accent/10 px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent transition hover:border-accent hover:bg-accent/20 hover:text-[#f2ece1] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Crop className="h-3.5 w-3.5" />
-                    Adjust Crop
+                    {isStagedAssign ? "Crop Selected" : "Adjust Crop"}
                   </button>
                 )}
                 {zoomUrl && (
@@ -570,15 +620,16 @@ function ArtworkSlots({
                     Zoom
                   </button>
                 )}
-                {selected.url && (
+                {displaySlot.url && (
                   <button
                     type="button"
-                    aria-label={`Clear ${selected.label}`}
+                    aria-label={`Clear ${displaySlot.label}`}
                     aria-pressed={pendingChange?.kind === "clear"}
                     disabled={busy}
-                    onClick={() =>
-                      setPendingChange((cur) => (cur?.kind === "clear" ? null : { kind: "clear" }))
-                    }
+                    onClick={() => {
+                      if (!selected || busy) return;
+                      setPendingChange((cur) => (cur?.kind === "clear" ? null : { kind: "clear" }));
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/20 bg-canvas-deep px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted transition hover:border-loss/60 hover:bg-loss/10 hover:text-loss aria-pressed:border-loss/70 aria-pressed:bg-loss/15 aria-pressed:text-loss disabled:opacity-45"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -638,20 +689,20 @@ function ArtworkSlots({
               ) : (
                 <div className="grid grid-cols-2 gap-2">
                   {choices.map((option) => {
-                    const isCurrent = option.filename === selected.filename;
+                    const isCurrent = option.filename === displaySlot.filename;
                     const isStaged =
                       pendingChange?.kind === "assign" && pendingChange.image === option.filename;
                     return (
                       <ArtworkTile
                         key={option.filename}
                         slot={option}
-                        action={`Use ${option.label} for ${selected.label}`}
+                        action={`Use ${option.label} for ${displaySlot.label}`}
                         selected={isCurrent}
                         staged={isStaged}
                         disabled={busy}
                         candidate
                         onClick={() => {
-                          if (!option.filename || !option.url) return;
+                          if (!selected || busy || !option.filename || !option.url) return;
                           if (isCurrent) {
                             setPendingChange(null);
                             return;
@@ -662,6 +713,10 @@ function ArtworkSlots({
                             previewUrl: option.url,
                             label: option.label,
                             note: `Copies image from ${option.label} — other sides stay unchanged.`,
+                            sourceUrl: option.source_url ?? null,
+                            cx: option.cx ?? null,
+                            cy: option.cy ?? null,
+                            r: option.r ?? null,
                           });
                         }}
                         onZoom={zoom}
@@ -679,9 +734,10 @@ function ArtworkSlots({
                 requireConfirm={false}
                 disabled={busy}
                 selected={
-                  pendingChange?.kind === "assign" ? pendingChange.image : selected.source_url
+                  pendingChange?.kind === "assign" ? pendingChange.image : displaySlot.source_url
                 }
                 onSelect={(url) => {
+                  if (!selected || busy) return;
                   if (url === selected.source_url) {
                     setPendingChange(null);
                     return;
@@ -692,6 +748,10 @@ function ArtworkSlots({
                     previewUrl: url,
                     label: "Discogs photo",
                     note: `Will apply selected Discogs photo to ${selected.label} — other sides stay unchanged.`,
+                    sourceUrl: url,
+                    cx: null,
+                    cy: null,
+                    r: null,
                   });
                 }}
                 onZoom={zoom}
@@ -709,18 +769,23 @@ function ArtworkSlots({
           onClose={() => setPreview(null)}
         />
       )}
-      {editingSlot && (
+      {editingState && (
         <MediaArtCircleCropModal
           releaseId={releaseId}
-          slot={editingSlot}
+          slot={editingState.slot}
+          sourceLabel={editingState.sourceLabel}
           llmConfigured={llmConfigured}
           aiModel={aiModel}
-          onClose={() => setEditingSlot(null)}
+          onClose={() => setEditingState(null)}
           onApplied={(res) => {
             setData(res);
             setPendingChange(null);
             onUpdated(res);
-            onToast?.(`Updated crop for ${editingSlot.label}`);
+            onToast?.(
+              editingState.sourceLabel
+                ? `Cropped and applied to ${editingState.slot.label}`
+                : `Updated crop for ${editingState.slot.label}`,
+            );
           }}
         />
       )}

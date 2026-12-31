@@ -22,6 +22,7 @@ import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 interface MediaArtCircleCropModalProps {
   releaseId: number;
   slot: MediaArtSlotInfo;
+  sourceLabel?: string;
   llmConfigured?: boolean;
   aiModel?: string | null;
   onClose: () => void;
@@ -45,6 +46,7 @@ function clamp(value: number, lo: number, hi: number): number {
 export function MediaArtCircleCropModal({
   releaseId,
   slot,
+  sourceLabel,
   llmConfigured = false,
   aiModel = null,
   onClose,
@@ -307,7 +309,11 @@ export function MediaArtCircleCropModal({
             </h2>
             <p className="mt-0.5 truncate text-xs text-[rgba(246,241,232,0.72)]">
               {slot.label}
-              {slot.kind ? ` · ${slot.kind.replace(/_/g, " ")}` : ""}
+              {sourceLabel
+                ? ` · Cropping ${sourceLabel}`
+                : slot.kind
+                  ? ` · ${slot.kind.replace(/_/g, " ")}`
+                  : ""}
             </p>
           </div>
           <button

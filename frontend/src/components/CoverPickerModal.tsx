@@ -183,7 +183,7 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, zInd
         releaseId={releaseId}
         disabled={disabled}
         selected={paired ? panels[side] : rightImage ? null : image}
-        browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
+        browseLabel="Choose gatefold from Discogs"
         onSelect={(url) => {
           if (!paired) return onSave(url);
           setPanels({ ...panels, [side]: url });
@@ -575,7 +575,7 @@ export function CoverPickerBody({
             releaseId={release.release_id}
             disabled={applying !== null}
             selected={backCoverImage}
-            browseLabel="Choose the back cover from this pressing's Discogs photos"
+            browseLabel="Choose back cover from Discogs"
             onSelect={(url) => saveSleevePhoto("back", url)}
             onZoom={zoom}
           />
@@ -600,7 +600,7 @@ export function CoverPickerBody({
               releaseId={release.release_id}
               disabled={applying !== null}
               selected={backCoverImage}
-              browseLabel="Choose the back cover from this pressing's Discogs photos"
+              browseLabel="Choose back cover from Discogs"
               onSelect={(url) => saveSleevePhoto("back", url)}
               onZoom={zoom}
             />

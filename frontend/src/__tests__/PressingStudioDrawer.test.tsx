@@ -511,6 +511,44 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
+  it("exits an open floating slot panel immediately when Release Studio begins closing", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+
+    await user.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    const floatingPanel = screen.getByTestId("media-art-slot-floating-panel");
+    expect(floatingPanel).toHaveClass("studio-floating-enter");
+
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    expect(floatingPanel).toHaveClass("studio-floating-exit", "pointer-events-none");
+    expect(floatingPanel.parentElement).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() =>
+      expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+  });
+
   it("supports ?studio=sleeve|discs|previews|audio deep-linking via App hash routing", async () => {
     stubDetailApis();
     vi.spyOn(api, "getAuthStatus").mockResolvedValue({
