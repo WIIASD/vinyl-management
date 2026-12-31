@@ -444,4 +444,48 @@ describe("liquidSim", () => {
     expect(sharedY).toEqual(Array.from(pSingle.y));
     hSingle.release();
   });
+
+  it("caps idle frame intervals, settles to sleep after calm period, and wakes immediately on pushLiquidMotion or flipLiquidSim", () => {
+    const seed = "idle-sleep-wake-seed";
+    const handle = acquireLiquidSim(seed, MAGENTA_BLUE_DISC);
+    const onWake = vi.fn();
+    const unsub = handle.subscribeWake(onWake);
+
+    // Initially active (60fps window)
+    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_ACTIVE_MS);
+    expect(handle.isIdleSettled()).toBe(false);
+
+    // Advance past active window (~1.5s) -> <= 30fps idle interval
+    for (let i = 0; i < 90; i++) {
+      handle.step(1 / 60);
+    }
+    expect(handle.getTargetFrameIntervalMs()).toBeGreaterThanOrEqual(33);
+    expect(handle.isIdleSettled()).toBe(false);
+    expect(handle.getKineticEnergy()).toBeGreaterThanOrEqual(0);
+
+    // Advance past sleep window (~6s total) -> enters idle sleep
+    for (let i = 0; i < 280; i++) {
+      handle.step(1 / 60);
+    }
+    expect(handle.isIdleSettled()).toBe(true);
+    expect(handle.getTargetFrameIntervalMs()).toBeGreaterThanOrEqual(66);
+
+    // pushLiquidMotion wakes immediately back into 60fps active window
+    pushLiquidMotion(seed, { discAccelX: 4, discAccelY: 0, kickX: 0.4 });
+    expect(onWake).toHaveBeenCalledTimes(1);
+    expect(handle.isIdleSettled()).toBe(false);
+    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_ACTIVE_MS);
+
+    // Settle again (decay + 5.5s calm window), then verify flipLiquidSim wakes immediately too
+    for (let i = 0; i < 460; i++) {
+      handle.step(1 / 60);
+    }
+    expect(handle.isIdleSettled()).toBe(true);
+    flipLiquidSim(seed, 1, true);
+    expect(onWake).toHaveBeenCalledTimes(2);
+    expect(handle.isIdleSettled()).toBe(false);
+
+    unsub();
+    handle.release();
+  });
 });

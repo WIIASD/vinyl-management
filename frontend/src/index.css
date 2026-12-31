@@ -895,10 +895,8 @@
    ========================================================= */
 .detail-ambient {
   position: fixed;
-  inset: -22%;
+  inset: 0;
   pointer-events: none;
-  transform-origin: 35% 48%;
-  will-change: opacity, transform;
 }
 
 .detail-backdrop-slot > .detail-ambient,
@@ -1020,8 +1018,6 @@
   box-shadow: var(--hero-cover-shadow);
   flex-shrink: 0;
   cursor: pointer;
-  transform: translateZ(0);
-  will-change: transform;
 }
 
 .hero-cover-clip {
@@ -1499,7 +1495,6 @@
   position: absolute;
   z-index: 1;
   pointer-events: none;
-  will-change: transform, opacity;
 }
 
 .pkg-2lp .pkg-edge-right {
@@ -1601,6 +1596,13 @@
   will-change: transform;
 }
 
+/* Pause tucked idle rotors and SVG liquid fallbacks behind the sleeve to eliminate idle 60Hz compositor ticks. */
+.vinyl-disc[data-disc-layer="sleeve"][data-disc-spinning="idle"] :is(.disc-rotor, .liquid-slosh, .liquid-drift),
+.vinyl-disc[data-disc-paused="true"] :is(.disc-rotor, .liquid-slosh, .liquid-drift) {
+  animation-play-state: paused;
+  will-change: auto;
+}
+
 @keyframes liquidSlosh {
   0% {
     transform: rotate(-4.5deg);
@@ -1620,7 +1622,6 @@
   transform-origin: 132px 132px;
   transform-box: view-box;
   animation: liquidSlosh 9.5s ease-in-out infinite;
-  will-change: transform;
 }
 
 @keyframes liquidDrift {
@@ -1642,7 +1643,6 @@
   transform-origin: 132px 132px;
   transform-box: view-box;
   animation: liquidDrift 13s ease-in-out infinite;
-  will-change: transform;
 }
 
 .vinyl-disc {
@@ -1650,12 +1650,34 @@
   pointer-events: none;
   opacity: 0;
   touch-action: none;
-  will-change: transform, opacity;
-  transition:
-    filter 200ms ease,
-    opacity 240ms ease;
+  transition: opacity 240ms ease;
   border-radius: 50%;
-  filter: drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58));
+}
+
+/* Static circular box-shadow layers crossfade via compositor-only opacity instead of per-frame drop-shadow filters. */
+.vinyl-disc::before,
+.vinyl-disc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 200ms ease;
+}
+
+.vinyl-disc::before {
+  box-shadow: 8px 6px 14px rgba(0, 0, 0, 0.58);
+  opacity: 1;
+}
+
+.vinyl-disc::after {
+  box-shadow: 0 24px 36px rgba(0, 0, 0, 0.74);
+  opacity: 0;
+}
+
+.vinyl-disc.is-dragging {
+  will-change: transform;
 }
 
 .vinyl-disc-surface {
@@ -1753,6 +1775,8 @@
 }
 
 .vinyl-disc-flip-scene {
+  position: relative;
+  z-index: 1;
   perspective: 1100px;
   width: 100%;
   height: 100%;
@@ -1762,7 +1786,6 @@
   width: 100%;
   height: 100%;
   transform-origin: center center;
-  will-change: transform;
 }
 .vinyl-disc svg {
   pointer-events: none;
@@ -1789,8 +1812,34 @@
   pointer-events: none;
   border-radius: 50%;
   transform-origin: center center;
-  will-change: transform, filter;
-  filter: drop-shadow(0 28px 44px rgba(0, 0, 0, 0.78));
+  will-change: transform;
+}
+.vinyl-drag-portal::before,
+.vinyl-drag-portal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 260ms ease-out;
+}
+.vinyl-drag-portal::before {
+  box-shadow: 8px 6px 14px rgba(0, 0, 0, 0.58);
+  opacity: 0;
+}
+.vinyl-drag-portal::after {
+  box-shadow: 0 24px 36px rgba(0, 0, 0, 0.74);
+  opacity: 1;
+}
+.vinyl-drag-portal[data-shadow-state="rest"]::before {
+  opacity: 1;
+}
+.vinyl-drag-portal[data-shadow-state="rest"]::after {
+  opacity: 0;
+}
+.vinyl-drag-portal > .vinyl-disc-surface {
+  z-index: 1;
 }
 .vinyl-drag-portal svg {
   width: 100%;
@@ -1805,17 +1854,23 @@ body.is-vinyl-dragging * {
   -webkit-user-select: none !important;
 }
 .vinyl-disc.is-retracting {
-  transition: filter 200ms ease;
+  transition: none;
 }
 .vinyl-disc.is-retracting .disc-hit {
   pointer-events: none;
   cursor: default;
 }
-.vinyl-disc.is-focused {
-  filter: drop-shadow(10px 8px 18px rgba(0, 0, 0, 0.72));
+.vinyl-disc.is-focused::before {
+  opacity: 0.75;
 }
-.vinyl-disc.is-front {
-  filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.74));
+.vinyl-disc.is-focused::after {
+  opacity: 0.55;
+}
+.vinyl-disc.is-front::before {
+  opacity: 0;
+}
+.vinyl-disc.is-front::after {
+  opacity: 1;
 }
 .vinyl-disc.is-fanned {
   opacity: 1;
@@ -1886,7 +1941,7 @@ body.is-vinyl-dragging * {
   overflow: visible;
   transform-origin: top left;
   border-radius: 1.5px;
-  will-change: transform, box-shadow;
+  will-change: transform;
 }
 .flip-clone.pkg-boxset {
   border-radius: 0 2px 2px 0;
@@ -1961,15 +2016,17 @@ body.is-vinyl-dragging * {
 }
 .swatch-mini.is-spinning {
   animation: vinylSpin 3.2s linear infinite;
-  will-change: transform;
   box-shadow: 0 0 0 1.5px var(--detail-accent, var(--accent));
+}
+.swatch-mini.is-spinning[data-spin-state="running"],
+.now-playing-mini-spin[data-spin-state="running"] {
+  will-change: transform;
 }
 .swatch-mini.is-liquid-playing {
   box-shadow: 0 0 0 1.5px var(--detail-accent, var(--accent));
 }
 .now-playing-mini-spin {
   animation: vinylSpin 3.2s linear infinite;
-  will-change: transform;
 }
 .now-playing-mini-spin[data-spin-state="paused"],
 .swatch-mini.is-spinning[data-spin-state="paused"] {
@@ -2075,7 +2132,6 @@ body.is-vinyl-dragging * {
   transform: translate3d(0, 0, 0);
   opacity: 1;
   transition: transform 280ms var(--ease-fluid);
-  will-change: transform;
 }
 .floating-puck-dock-shell[data-docked="true"][data-side="right"] {
   transform: translate3d(calc(25px + 16px + env(safe-area-inset-right, 0px)), 0, 0);
@@ -2164,7 +2220,6 @@ body.is-vinyl-dragging * {
     transform 280ms var(--ease-fluid),
     border-color 180ms ease,
     color 180ms ease;
-  will-change: transform, opacity;
 }
 .back-to-top-btn[data-lifted="true"] {
   --btt-lift: -62px;
@@ -2236,8 +2291,6 @@ body.is-vinyl-dragging * {
 .drawer-scroll {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  transform: translateZ(0);
-  will-change: scroll-position;
 }
 
 .drawer-chart-surface {
@@ -2648,12 +2701,10 @@ body.is-vinyl-dragging * {
 }
 .mobile-sheet-enter {
   animation: mobileSheetSlideUp 300ms var(--ease-fluid) both;
-  will-change: transform, opacity;
 }
 
 .gatefold-divider {
   transform-origin: center center;
-  will-change: transform, opacity;
 }
 .gatefold-divider-enter-morph {
   animation: gatefoldDividerIn 380ms var(--ease-disc) 140ms both;
@@ -2746,11 +2797,9 @@ body.is-vinyl-dragging * {
 }
 .studio-drawer-enter {
   animation: studioSheetIn 280ms var(--ease-fluid) both;
-  will-change: transform;
 }
 .studio-drawer-exit {
   animation: studioSheetOut 180ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-  will-change: transform;
 }
 @media (min-width: 1024px) {
   .studio-drawer-enter {
@@ -2762,19 +2811,15 @@ body.is-vinyl-dragging * {
 }
 .popover-panel-enter {
   animation: popoverIn 150ms var(--ease-fluid) both;
-  will-change: transform, opacity;
 }
 .popover-panel-exit {
   animation: popoverOut 130ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-  will-change: transform, opacity;
 }
 .studio-floating-enter {
   animation: studioFloatingIn 200ms var(--ease-fluid) both;
-  will-change: transform, opacity;
 }
 .studio-floating-exit {
   animation: studioFloatingOut 140ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-  will-change: transform, opacity;
 }
 @media (min-width: 1024px) {
   .studio-floating-enter:not(.studio-floating-centered) {

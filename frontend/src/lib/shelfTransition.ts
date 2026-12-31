@@ -465,13 +465,20 @@ export function runShelfTransition(
     onComplete();
   };
 
+  // Phase 1: Pure read-only measurement pass (zero live DOM mutations before all geometric reads complete).
   const visibleNewBlocks: Array<{
     blockEl: HTMLElement;
     blockRect: DOMRect;
     plankEl: HTMLElement;
     plankRect: DOMRect;
+    plankOffsetTop: number;
+    plankHeight: number;
     rowEl: HTMLElement;
+    rowLeft: number;
+    rowRight: number;
+    inCards: HTMLElement[];
     captionsEl: HTMLElement | null;
+    inCaptions: HTMLElement[];
   }> = [];
 
   for (const blockEl of queryRealShelfBlocks(stageEl)) {
@@ -481,15 +488,53 @@ export function runShelfTransition(
     const rowEl = blockEl.querySelector<HTMLElement>(":scope > .shelf-row");
     const plankEl = blockEl.querySelector<HTMLElement>(":scope > .walnut-plank");
     if (!rowEl || !plankEl) continue;
-    forceEagerImages(rowEl);
+    const plankRect = plankEl.getBoundingClientRect();
+    const plankOffsetTop =
+      plankRect.top !== 0 || blockRect.top !== 0
+        ? plankRect.top - blockRect.top
+        : plankEl.offsetTop;
+    const plankHeight = plankRect.height || plankEl.offsetHeight || 16;
+    const { rowLeft, rowRight, cards: inCards } = getRowHorizontalExtent(
+      rowEl,
+      blockRect.left,
+      blockRect.width || stageWidth,
+    );
+    const captionsEl = blockEl.querySelector<HTMLElement>(":scope > .shelf-captions");
+    const inCaptions = captionsEl
+      ? Array.from(captionsEl.children).filter(
+          (child): child is HTMLElement => child instanceof HTMLElement,
+        )
+      : [];
     visibleNewBlocks.push({
       blockEl,
       blockRect,
       plankEl,
-      plankRect: plankEl.getBoundingClientRect(),
+      plankRect,
+      plankOffsetTop,
+      plankHeight,
       rowEl,
-      captionsEl: blockEl.querySelector<HTMLElement>(":scope > .shelf-captions"),
+      rowLeft,
+      rowRight,
+      inCards,
+      captionsEl,
+      inCaptions,
     });
+  }
+
+  const visibleNewHeaders: HTMLElement[] = [];
+  for (const headerEl of queryRealHeaders(stageEl)) {
+    const rect = headerEl.getBoundingClientRect();
+    if (isInViewport(rect, vpTop, vpBottom)) {
+      visibleNewHeaders.push(headerEl);
+    }
+  }
+  const newSubEl = queryRealSubfilterBar(stageEl);
+  const emptyStateEls = Array.from(stageEl.querySelectorAll<HTMLElement>(".shelf-empty-state"));
+  const footerBlockEls = Array.from(stageEl.querySelectorAll<HTMLElement>(".shelf-footer-block"));
+
+  // Phase 2: Pure DOM mutation & WAAPI launch pass (zero layout reads below this line).
+  for (const newB of visibleNewBlocks) {
+    forceEagerImages(newB.rowEl);
   }
 
   // Match contiguous leading shelf blocks whose plank vertical displacement stays within clamp
@@ -506,12 +551,8 @@ export function runShelfTransition(
     const oldB = snapshot.blocks[k];
     const newB = visibleNewBlocks[k];
     const dy = oldB.plankRect.top - newB.plankRect.top;
-    const plankOffsetTop =
-      newB.plankRect.top !== 0 || newB.blockRect.top !== 0
-        ? newB.plankRect.top - newB.blockRect.top
-        : newB.plankEl.offsetTop;
-    const plankHeight = newB.plankRect.height || newB.plankEl.offsetHeight || 16;
-    const plankBottom = plankOffsetTop + plankHeight;
+    const plankOffsetTop = newB.plankOffsetTop;
+    const plankBottom = plankOffsetTop + newB.plankHeight;
 
     const prevZIndex = newB.rowEl.style.zIndex;
     modifiedBlocks.push({
@@ -570,19 +611,15 @@ export function runShelfTransition(
     const outCards = Array.from(oldB.rowClone.children).filter(
       (child): child is HTMLElement => child instanceof HTMLElement,
     );
-    const { rowLeft: newRowLeft, rowRight: newRowRight, cards: inCards } = getRowHorizontalExtent(
-      newB.rowEl,
-      newB.blockRect.left,
-      newB.blockRect.width || stageWidth,
-    );
+    const inCards = newB.inCards;
     const metrics = computeRowSweepMetrics({
       dir,
       stageWidth,
       outLeft: oldB.rowLeft,
       outRight: oldB.rowRight,
       outCount: outCards.length,
-      inLeft: newRowLeft,
-      inRight: newRowRight,
+      inLeft: newB.rowLeft,
+      inRight: newB.rowRight,
       inCount: inCards.length,
       rowIdx: k,
     });
@@ -666,10 +703,8 @@ export function runShelfTransition(
       );
     });
 
-    if (newB.captionsEl) {
-      const inCaptions = Array.from(newB.captionsEl.children).filter(
-        (child): child is HTMLElement => child instanceof HTMLElement,
-      );
+    if (newB.inCaptions.length > 0) {
+      const inCaptions = newB.inCaptions;
       inCaptions.forEach((cap, i) => {
         const leadIdx = dir === 1 ? i : Math.max(0, inCaptions.length - 1 - i);
         animateSafe(
@@ -722,19 +757,15 @@ export function runShelfTransition(
       },
     );
 
-    const { rowLeft: newRowLeft, rowRight: newRowRight, cards: inCards } = getRowHorizontalExtent(
-      newB.rowEl,
-      newB.blockRect.left,
-      newB.blockRect.width || stageWidth,
-    );
+    const inCards = newB.inCards;
     const inMetrics = computeRowSweepMetrics({
       dir,
       stageWidth,
       outLeft: stageWidth,
       outRight: 0,
       outCount: 0,
-      inLeft: newRowLeft,
-      inRight: newRowRight,
+      inLeft: newB.rowLeft,
+      inRight: newB.rowRight,
       inCount: inCards.length,
       rowIdx: k,
     });
@@ -761,10 +792,8 @@ export function runShelfTransition(
       );
     });
 
-    if (newB.captionsEl) {
-      const inCaptions = Array.from(newB.captionsEl.children).filter(
-        (child): child is HTMLElement => child instanceof HTMLElement,
-      );
+    if (newB.inCaptions.length > 0) {
+      const inCaptions = newB.inCaptions;
       inCaptions.forEach((cap, i) => {
         const leadIdx = dir === 1 ? i : Math.max(0, inCaptions.length - 1 - i);
         animateSafe(
@@ -960,10 +989,8 @@ export function runShelfTransition(
     createdNodes.push(ghostLayer);
   }
 
-  // Incoming headers, sub-filter bar, empty state, and footer blocks
-  queryRealHeaders(stageEl).forEach((headerEl, idx) => {
-    const rect = headerEl.getBoundingClientRect();
-    if (!isInViewport(rect, vpTop, vpBottom)) return;
+  // Incoming headers, sub-filter bar, empty state, and footer blocks (pre-queried in Phase 1)
+  visibleNewHeaders.forEach((headerEl, idx) => {
     animateSafe(
       anims,
       headerEl,
@@ -980,7 +1007,6 @@ export function runShelfTransition(
     );
   });
 
-  const newSubEl = queryRealSubfilterBar(stageEl);
   if (newSubEl) {
     animateSafe(
       anims,
@@ -993,7 +1019,7 @@ export function runShelfTransition(
     );
   }
 
-  stageEl.querySelectorAll<HTMLElement>(".shelf-empty-state").forEach((el) => {
+  emptyStateEls.forEach((el) => {
     animateSafe(
       anims,
       el,
@@ -1005,7 +1031,7 @@ export function runShelfTransition(
     );
   });
 
-  stageEl.querySelectorAll<HTMLElement>(".shelf-footer-block").forEach((el) => {
+  footerBlockEls.forEach((el) => {
     animateSafe(anims, el, [{ opacity: 0 }, { opacity: 1 }], {
       duration: 240,
       delay: 180,

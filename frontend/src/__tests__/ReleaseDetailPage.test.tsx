@@ -1063,6 +1063,141 @@ describe("ReleaseDetailPage", () => {
     }
   });
 
+  it("uses direct transform-only WAAPI for cover open FLIP with zero box-shadow transition and zero 2-frame delay (F-07)", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const animCalls: Array<{ el: Element; keyframes: Keyframe[] }> = [];
+    const origAnimate = Element.prototype.animate;
+    Element.prototype.animate = vi.fn(function (
+      this: Element,
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+    ): Animation {
+      animCalls.push({ el: this, keyframes: Array.isArray(keyframes) ? keyframes : [] });
+      return {
+        cancel: vi.fn(),
+        finished: Promise.resolve({} as Animation),
+        onfinish: null,
+      } as unknown as Animation;
+    });
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("data-testid") === "release-hero-cover") {
+          return {
+            top: 90,
+            left: 40,
+            width: 256,
+            height: 256,
+            right: 296,
+            bottom: 346,
+            x: 40,
+            y: 90,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          top: 0,
+          left: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(DETAIL), { status: 200 })),
+    );
+
+    const summary: ReleaseSummary = {
+      instance_id: DETAIL.instance_id,
+      release_id: DETAIL.release_id,
+      folder_id: DETAIL.folder_id,
+      date_added: DETAIL.date_added,
+      rating: DETAIL.rating,
+      title: DETAIL.title,
+      artists: DETAIL.artists,
+      year: DETAIL.year,
+      genres: DETAIL.genres,
+      styles: DETAIL.styles,
+      labels: DETAIL.labels,
+      formats: DETAIL.formats,
+      cover_image: null,
+      thumb: null,
+      master_id: DETAIL.master_id,
+      media_condition: DETAIL.media_condition,
+      sleeve_condition: DETAIL.sleeve_condition,
+      notes_text: DETAIL.notes_text,
+      lowest_price: DETAIL.lowest_price,
+      num_for_sale: DETAIL.num_for_sale,
+      price_updated_at: DETAIL.price_updated_at,
+      track_titles: DETAIL.track_titles,
+      purchase: DETAIL.purchase,
+      valuation: DETAIL.valuation,
+    };
+
+    const origin: ReleaseTransitionOrigin = {
+      releaseId: 500,
+      cardRect: { top: 200, left: 60, width: 180, height: 260 },
+      coverRect: { top: 210, left: 70, width: 160, height: 160 },
+    };
+
+    const onOpenAnimationEnd = vi.fn();
+    try {
+      render(
+        <ReleaseDetailPage
+          releaseId={500}
+          initialSummary={summary}
+          transitionOrigin={origin}
+          onOpenAnimationEnd={onOpenAnimationEnd}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+
+      const cover = screen.getByTestId("release-hero-cover");
+      const coverCalls = animCalls.filter((c) => c.el === cover);
+      // Starts immediately on frame 0 without waiting for 2 rAFs
+      expect(coverCalls).toHaveLength(1);
+      expect(coverCalls[0].keyframes[0].transform).toContain("translate3d(30px, 120px, 0)");
+      expect(coverCalls[0].keyframes[1].transform).toBe("translate3d(0, 0, 0) scale(1)");
+      expect(coverCalls[0].keyframes[0].boxShadow).toBeUndefined();
+      expect(coverCalls[0].keyframes[1].boxShadow).toBeUndefined();
+      expect(cover.style.boxShadow).toBe("");
+
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(onOpenAnimationEnd).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.animate = origAnimate;
+      rectSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("plays in-place reverse close FLIP with eager cover art, disc tuck, and content fade", async () => {
     vi.useFakeTimers();
     const rafCallbacks: FrameRequestCallback[] = [];
@@ -1674,21 +1809,18 @@ describe("ReleaseDetailPage", () => {
 
       const newCover = screen.getByTestId("release-hero-cover");
       const newDisc = screen.getByTestId("release-hero-vinyl-peek");
-      expect(newCover.style.transform).toContain("translate3d(");
-      expect(newCover.style.transform).not.toContain("translate3d(-");
+      const enterCoverAnims = animRecords.filter(
+        (r) => r.el === newCover && r !== exitCoverAnim,
+      );
+      expect(enterCoverAnims.length).toBeGreaterThanOrEqual(1);
+      const enterCoverAnim = enterCoverAnims[enterCoverAnims.length - 1]!;
+      expect(String(enterCoverAnim.keyframes[0]?.transform)).toContain("translate3d(");
+      expect(String(enterCoverAnim.keyframes[0]?.transform)).not.toContain("translate3d(-");
+      expect(enterCoverAnim.keyframes[1]?.transform).toBe("translate3d(0, 0, 0) scale(1)");
+      expect(enterCoverAnim.keyframes[0]?.boxShadow).toBeUndefined();
+      expect(enterCoverAnim.keyframes[1]?.boxShadow).toBeUndefined();
       expect(newDisc.style.visibility).toBe("hidden");
       expect(newDisc.style.opacity).toBe("0");
-
-      // Advance rAF1 + rAF2 -> glides in, then Beat 4 reveals discs after 310ms
-      act(() => {
-        let guard = 0;
-        while (rafCallbacks.length > 0 && guard < 10) {
-          guard += 1;
-          const batch = rafCallbacks.splice(0, rafCallbacks.length);
-          for (const cb of batch) cb(guard * 16);
-        }
-      });
-      expect(newCover.style.transform).toBe("translate3d(0, 0, 0) scale(1)");
 
       act(() => {
         vi.advanceTimersByTime(360);
@@ -1892,7 +2024,7 @@ describe("ReleaseDetailPage", () => {
       for (let i = 0; i < 5; i++) {
         const el = stage.querySelector<HTMLElement>(`[data-disc-idx="${i}"]`)!;
         expect(el.style.zIndex).toBe(String(14 - i));
-        expect(el.style.transition).toBe("filter 200ms ease");
+        expect(el.style.transition).toBe("none");
         expect(Number(el.style.opacity)).toBeGreaterThan(0);
         const retractRec = animRecords.slice(retractStartCount).find((r) => r.el === el)!;
         expect(retractRec.options.fill).toBe("both");

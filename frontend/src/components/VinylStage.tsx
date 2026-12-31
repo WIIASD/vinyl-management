@@ -102,7 +102,7 @@ interface DragPortalState {
   disc: VinylDiscSpec;
   size: number;
   initialTransform: string;
-  initialFilter: string;
+  shadowState: "lifted" | "front" | "rest";
   rotorTime: CSSNumberish | null;
   playbackRate: number;
   sideLabel?: string;
@@ -133,6 +133,8 @@ interface ActiveDragState {
   portalSize: number;
   grabOffsetX: number;
   grabOffsetY: number;
+  rightReturnThreshold: number;
+  coverNudgedForReturn: boolean;
   lastCenterX: number;
   lastCenterY: number;
   lastMoveTime: number;
@@ -226,20 +228,31 @@ const JEWEL_HINGE_PX = 40;
 
 /** Slides the stage's standing tape shells straight back down into their case before it flies off. */
 function sinkCassetteShells(stageEl: HTMLElement | null, g: CassetteStageGeometry): Promise<void> {
-  const shells = Array.from(stageEl?.querySelectorAll<HTMLElement>(".cassette-shell") ?? []).filter(
-    (el) => canAnimate(el) && getComputedStyle(el).visibility !== "hidden",
-  );
-  if (shells.length === 0 || prefersReducedMotion()) return Promise.resolve();
+  const allShells = Array.from(stageEl?.querySelectorAll<HTMLElement>(".cassette-shell") ?? []);
+  if (allShells.length === 0 || prefersReducedMotion()) return Promise.resolve();
+  // Batch all style reads before launching WAAPI animations.
+  const entries = allShells
+    .filter((el) => canAnimate(el))
+    .map((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        el,
+        hidden: cs.visibility === "hidden",
+        opacity: Number(cs.opacity || "1"),
+        startTf: liveTransform(el, "translateY(0px)"),
+        i: Number(el.dataset.shellIdx) || 0,
+      };
+    })
+    .filter((entry) => !entry.hidden);
+  if (entries.length === 0) return Promise.resolve();
   return Promise.all(
-    shells.map(
-      (el) =>
+    entries.map(
+      ({ el, opacity, startTf, i }) =>
         new Promise<void>((resolve) => {
-          const i = Number(el.dataset.shellIdx) || 0;
-          const cs = getComputedStyle(el);
           const sunk = `translateY(${g.rise + i * g.step}px)`;
           const anim = el.animate(
             [
-              { transform: liveTransform(el, "translateY(0px)"), opacity: Number(cs.opacity || "1") },
+              { transform: startTf, opacity },
               { transform: sunk, opacity: 1, offset: 0.85 },
               { transform: sunk, opacity: 0 },
             ],
@@ -275,19 +288,6 @@ function formatPortalTransform(
 ): string {
   const half = size / 2;
   return `translate3d(${(cx - half).toFixed(2)}px, ${(cy - half).toFixed(2)}px, 0) scale(${scale}) rotate(${rotDeg.toFixed(2)}deg)`;
-}
-
-function formatDropShadow(
-  x: number,
-  y: number,
-  blur: number,
-  alpha: number,
-  scale = 1,
-): string {
-  const sx = Number((x * scale).toFixed(2));
-  const sy = Number((y * scale).toFixed(2));
-  const sb = Number((blur * scale).toFixed(2));
-  return `drop-shadow(${sx}px ${sy}px ${sb}px rgba(0, 0, 0, ${alpha}))`;
 }
 
 function readRotorTime(root: HTMLElement | null): CSSNumberish | null {
@@ -386,8 +386,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   // Keyed by release so the next record opens on its front; closing turns the cover back over.
   const backCoverKey = backCoverSrc ? `${releaseId}:${backCoverSrc}` : null;
   const [flippedCoverKey, setFlippedCoverKey] = useState<string | null>(null);
+  const [requestedBackCoverKey, setRequestedBackCoverKey] = useState<string | null>(null);
   const [zoom, setZoom] = useState<"cover" | "disc" | null>(null);
   const showingBackCover = backCoverKey !== null && flippedCoverKey === backCoverKey && !isClosing;
+  const backCoverMounted =
+    backCoverKey !== null && (showingBackCover || requestedBackCoverKey === backCoverKey);
   const isCassette = !pressing.hasDisc && pressing.unit === "Cassette";
   const cassette = useMemo(
     () =>
@@ -540,7 +543,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const portalLandingTimerRef = useRef<number | null>(null);
   const tugAnimRef = useRef<Animation | null>(null);
   const latestPortalTransformRef = useRef("");
-  const latestPortalFilterRef = useRef("");
   const dragStateRef = useRef<ActiveDragState | null>(null);
   const detachWindowListenersRef = useRef<(() => void) | null>(null);
   const hoverLiquidRef = useRef<{ idx: number; x: number; y: number; t: number } | null>(null);
@@ -1318,9 +1320,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (latestPortalTransformRef.current) {
         portalEl.style.transform = latestPortalTransformRef.current;
       }
-      if (latestPortalFilterRef.current) {
-        portalEl.style.filter = latestPortalFilterRef.current;
-      }
+      portalEl.dataset.shadowState = dragPortal.shadowState;
       applyRotorTime(portalEl, dragPortal.rotorTime, dragPortal.playbackRate);
     }
     if (inStageEl) {
@@ -1360,7 +1360,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     els.forEach((el, i) => {
       if (!el) return;
       const restTf = curRestTransform(i);
-      el.style.transition = "filter 200ms ease";
+      el.style.transition = "none";
       el.classList.remove("is-front", "is-focused", "is-retracting", "is-dragging");
       el.style.zIndex = String(14 - i);
 
@@ -1523,6 +1523,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     };
 
     if (isDragLanding) {
+      // Batch live transform reads before style/class writes to avoid interleaved reflows.
+      const landingLiveTfs = els.map((el, k) =>
+        el && k !== nextIdx && (k === prevIdx || k < nextIdx)
+          ? liveTransform(el, k === prevIdx ? frontTransform : restTransform(k))
+          : "",
+      );
       els.forEach((el, k) => {
         if (!el || k === nextIdx) return;
         el.style.transition = "";
@@ -1533,7 +1539,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         if (k === prevIdx || k < nextIdx) {
           animateOne(
             el,
-            liveTransform(el, k === prevIdx ? frontTransform : restTransform(k)),
+            landingLiveTfs[k],
             restTransform(k),
             380,
             EASE_CLICK_PULL_BEAT2,
@@ -1563,7 +1569,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       return;
     }
 
+    // Batch all computed transform reads BEFORE any style/class mutations or WAAPI starts.
     const coverLive = coverEl ? liveTransform(coverEl, "translateX(0px)") : "translateX(0px)";
+    const discLiveTransforms = els.map((el, i) =>
+      el ? liveTransform(el, i === prevIdx ? frontTransform : restTransform(i)) : "",
+    );
 
     if (prevIdx === -1 && nextIdx !== -1) {
       els.forEach((el, i) => {
@@ -1579,15 +1589,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       els.forEach((el, j) => {
         if (!el || j === nextIdx) return;
         if (j < nextIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 280, EASE_CLICK_PULL_BEAT1);
+          animateOne(el, discLiveTransforms[j], tuckTransform(j), 280, EASE_CLICK_PULL_BEAT1);
         } else if (j > nextIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 280, EASE_OUT);
+          animateOne(el, discLiveTransforms[j], restTransform(j), 280, EASE_OUT);
         }
       });
       const targetEl = els[nextIdx];
       if (targetEl) {
         const apexTf = apexTransform(nextIdx, -1);
-        animateOne(targetEl, liveTransform(targetEl, restTransform(nextIdx)), apexTf, 290, EASE_CLICK_PULL_BEAT1, 0, () => {
+        animateOne(targetEl, discLiveTransforms[nextIdx], apexTf, 290, EASE_CLICK_PULL_BEAT1, 0, () => {
           targetEl.style.zIndex = "30";
           targetEl.classList.add("is-front");
           animateOne(targetEl, apexTf, frontTransform, 390, EASE_CLICK_PULL_BEAT2);
@@ -1610,9 +1620,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       els.forEach((el, j) => {
         if (!el || j === prevIdx) return;
         if (j < prevIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 260, EASE_RETURN_COVER);
+          animateOne(el, discLiveTransforms[j], tuckTransform(j), 260, EASE_RETURN_COVER);
         } else if (j > prevIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 260, EASE_OUT);
+          animateOne(el, discLiveTransforms[j], restTransform(j), 260, EASE_OUT);
         }
       });
       const prevEl = els[prevIdx];
@@ -1620,7 +1630,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         prevEl.style.zIndex = "30";
         prevEl.classList.add("is-front");
         const apexTf = apexTransform(prevIdx, -1);
-        animateOne(prevEl, liveTransform(prevEl, frontTransform), apexTf, 270, EASE_RETURN_BEAT1, 0, () => {
+        animateOne(prevEl, discLiveTransforms[prevIdx], apexTf, 270, EASE_RETURN_BEAT1, 0, () => {
           prevEl.style.zIndex = String(14 - prevIdx);
           prevEl.classList.remove("is-front");
           animateOne(prevEl, apexTf, restTransform(prevIdx), 380, EASE_RETURN_BEAT2);
@@ -1651,7 +1661,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         prevEl.classList.add("is-front");
         const prevReturnApex = apexTransform(prevIdx, +1);
         const prevMidTarget = prevIdx < nextIdx ? tuckTransform(prevIdx) : restTransform(prevIdx);
-        animateOne(prevEl, liveTransform(prevEl, frontTransform), prevReturnApex, 240, EASE_RETURN_BEAT1, 0, () => {
+        animateOne(prevEl, discLiveTransforms[prevIdx], prevReturnApex, 240, EASE_RETURN_BEAT1, 0, () => {
           prevEl.style.zIndex = String(14 - prevIdx);
           prevEl.classList.remove("is-front");
           animateOne(prevEl, prevReturnApex, prevMidTarget, 260, EASE_RETURN_BEAT2);
@@ -1661,9 +1671,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       els.forEach((el, j) => {
         if (!el || j === prevIdx || j === nextIdx) return;
         if (j < nextIdx) {
-          animateOne(el, liveTransform(el, restTransform(j)), tuckTransform(j), 220, EASE_RETURN_COVER);
+          animateOne(el, discLiveTransforms[j], tuckTransform(j), 220, EASE_RETURN_COVER);
         } else {
-          animateOne(el, liveTransform(el, restTransform(j)), restTransform(j), 260, EASE_OUT);
+          animateOne(el, discLiveTransforms[j], restTransform(j), 260, EASE_OUT);
         }
       });
 
@@ -1671,7 +1681,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         nextEl.style.zIndex = String(14 - nextIdx);
         nextEl.classList.remove("is-front");
         const nextApex = apexTransform(nextIdx, -1);
-        animateOne(nextEl, liveTransform(nextEl, restTransform(nextIdx)), nextApex, 280, EASE_CLICK_PULL_BEAT1, 90, () => {
+        animateOne(nextEl, discLiveTransforms[nextIdx], nextApex, 280, EASE_CLICK_PULL_BEAT1, 90, () => {
+          const beat2Tfs = els.map((el, i) =>
+            el && i < nextIdx ? liveTransform(el, tuckTransform(i)) : "",
+          );
           nextEl.style.zIndex = "30";
           nextEl.classList.add("is-front");
           animateOne(nextEl, nextApex, frontTransform, 390, EASE_CLICK_PULL_BEAT2);
@@ -1679,7 +1692,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           els.forEach((el, i) => {
             if (!el) return;
             if (i < nextIdx) {
-              animateOne(el, liveTransform(el, tuckTransform(i)), restTransform(i), 390, EASE_CLICK_PULL_BEAT2);
+              animateOne(el, beat2Tfs[i], restTransform(i), 390, EASE_CLICK_PULL_BEAT2);
             }
           });
         });
@@ -1728,9 +1741,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const enterPortalPhase = useCallback(
     (drag: ActiveDragState, clientX: number, clientY: number, dx: number) => {
       const el = drag.el;
+      const stEl = stageRef.current;
+      const cov = heroCoverRef.current;
       const curRect = el.getBoundingClientRect();
-      const liveScale = measureLiveScale(stageRef.current, drag.liveScale);
+      const stRect = stEl ? stEl.getBoundingClientRect() : null;
+      const covRect = cov ? cov.getBoundingClientRect() : null;
+      const liveScale = measureLiveScale(stEl, drag.liveScale);
       const curPhys = physRef.current;
+      const baseLeft = el.offsetLeft;
       const baseW = el.offsetWidth > 0 ? el.offsetWidth : drag.baseW;
       const baseH = el.offsetHeight > 0 ? el.offsetHeight : drag.baseH;
       const portalSize = baseW * liveScale;
@@ -1743,12 +1761,23 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         ? rectCenterY + (clientY - drag.startClientY)
         : rectCenterY;
 
+      let rightReturnThreshold = Number.POSITIVE_INFINITY;
+      if (stRect) {
+        const frontCenterX =
+          stRect.left + (baseLeft + baseW / 2 + curPhys.frontX) * liveScale;
+        const coverRight =
+          covRect && covRect.width > 0 ? covRect.right : stRect.left + stRect.width * 0.55;
+        rightReturnThreshold = Math.max(coverRight, frontCenterX) + 36 * liveScale;
+      }
+
       drag.liveScale = liveScale;
       drag.baseW = baseW;
       drag.baseH = baseH;
       drag.portalSize = portalSize;
       drag.grabOffsetX = startCenterX - clientX;
       drag.grabOffsetY = startCenterY - clientY;
+      drag.rightReturnThreshold = rightReturnThreshold;
+      drag.coverNudgedForReturn = false;
       drag.lastCenterX = startCenterX;
       drag.lastCenterY = startCenterY;
       drag.phase = "portal";
@@ -1765,9 +1794,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         curPhys.frontScale,
         tilt,
       );
-      const initialFilter = formatDropShadow(0, 28, 44, 0.78, liveScale);
       latestPortalTransformRef.current = initialTransform;
-      latestPortalFilterRef.current = initialFilter;
 
       const discSpec = discSpecsRef.current[drag.idx];
       if (!discSpec) return;
@@ -1787,7 +1814,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           disc: discSpec,
           size: portalSize,
           initialTransform,
-          initialFilter,
+          shadowState: "lifted",
           rotorTime,
           playbackRate,
           sideLabel,
@@ -1795,7 +1822,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         });
       });
     },
-    [],
+    [heroCoverRef],
   );
 
   const handleDiscPointerDown = useCallback(
@@ -1873,6 +1900,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         portalSize: baseW * liveScale,
         grabOffsetX: 0,
         grabOffsetY: 0,
+        rightReturnThreshold: Number.POSITIVE_INFINITY,
+        coverNudgedForReturn: false,
         lastCenterX: rect.left + rect.width / 2,
         lastCenterY: rect.top + rect.height / 2,
         lastMoveTime: nowMs,
@@ -2029,24 +2058,18 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             portalElRef.current.style.transform = tf;
           }
           pushLiquid(cur.idx, { ...sample, tiltDeg: tilt });
+          // Zero DOM reads on pointermove: use rightReturnThreshold cached on enterPortalPhase.
           if (cur.wasFront) {
-            const cov = heroCoverRef.current;
-            const stEl = stageRef.current;
-            if (cov && stEl) {
-              const stRect = stEl.getBoundingClientRect();
-              const covRect = cov.getBoundingClientRect();
-              const liveScaleNow = measureLiveScale(stEl, cur.liveScale);
-              const baseLeft = cur.el.offsetLeft;
-              const baseWNow = cur.el.offsetWidth > 0 ? cur.el.offsetWidth : cur.baseW;
-              const frontCenterX =
-                stRect.left + (baseLeft + baseWNow / 2 + physRef.current.frontX) * liveScaleNow;
-              const coverRight = covRect.width > 0 ? covRect.right : stRect.left + stRect.width * 0.55;
-              const rightReturnThreshold = Math.max(coverRight, frontCenterX) + 36 * liveScaleNow;
-              clearElementAnims(cov);
-              cov.style.transform =
-                cx > rightReturnThreshold
+            const shouldNudge = cx > cur.rightReturnThreshold;
+            if (shouldNudge !== cur.coverNudgedForReturn) {
+              cur.coverNudgedForReturn = shouldNudge;
+              const cov = heroCoverRef.current;
+              if (cov) {
+                clearElementAnims(cov);
+                cov.style.transform = shouldNudge
                   ? `translateX(${-physRef.current.nudge * 0.6}px)`
                   : "";
+              }
             }
           }
         }
@@ -2148,8 +2171,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         const rightReturnThreshold = Math.max(coverRight, frontCenterX) + 36 * liveScaleNow;
         const shouldReturnToSleeve = cur.wasFront && cur.lastCenterX > rightReturnThreshold;
 
-        const liftedFilter =
-          latestPortalFilterRef.current || formatDropShadow(0, 28, 44, 0.78, liveScaleNow);
         const releaseTransform =
           latestPortalTransformRef.current ||
           formatPortalTransform(
@@ -2174,7 +2195,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const apexPortalTf = formatPortalTransform(apexCenterX, apexCenterY, portalSize, 1, 10);
           const apexStageTf = apexTransform(targetSlotIdx, -1);
           const restStageTf = restTransformRef.current(targetSlotIdx);
-          const restShadowFilter = formatDropShadow(8, 6, 14, 0.58, liveScaleNow);
           const distToApex = Math.hypot(
             apexCenterX - cur.lastCenterX,
             apexCenterY - cur.lastCenterY,
@@ -2182,8 +2202,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const beat1Dur = Math.round(clamp(280 + distToApex * 0.16, 290, 400));
 
           const cov = heroCoverRef.current;
+          const allDiscs = discRefs.current.slice(0, visibleCountRef.current);
+          // Batch live transform reads before mutating cover & blocking discs.
+          const covFrom = cov ? liveTransform(cov, "translateX(0px)") : "";
+          const otherFroms = allDiscs.map((other, j) =>
+            other && j < targetSlotIdx ? liveTransform(other, restTransformRef.current(j)) : "",
+          );
+
           if (cov) {
-            const covFrom = liveTransform(cov, "translateX(0px)");
             commitAndCancelAnimations(cov, { commitTransform: covFrom });
             if (canAnimate(cov)) {
               const covAnim = cov.animate(
@@ -2200,10 +2226,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             }
           }
 
-          const allDiscs = discRefs.current.slice(0, visibleCountRef.current);
           allDiscs.forEach((other, j) => {
             if (!other || j >= targetSlotIdx) return;
-            const from = liveTransform(other, restTransformRef.current(j));
+            const from = otherFroms[j];
             const to = tuckTransform(j);
             commitAndCancelAnimations(other, { commitTransform: from });
             if (canAnimate(other)) {
@@ -2312,12 +2337,18 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               pushLiquid(targetIdx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
             }
 
+            // Batch live transform reads for blocking discs before mutating Beat 2 animations.
+            const beat2OtherFroms = allDiscs.map((other, j) =>
+              other && j < targetSlotIdx && j !== localActiveIdxRef.current
+                ? liveTransform(other, tuckTransform(j))
+                : "",
+            );
             animateCoverToZero(420, EASE_RETURN_BEAT2);
             allDiscs.forEach((other, j) => {
               if (!other || j >= targetSlotIdx || j === localActiveIdxRef.current) {
                 return;
               }
-              const from = liveTransform(other, tuckTransform(j));
+              const from = beat2OtherFroms[j];
               const to = restTransformRef.current(j);
               commitAndCancelAnimations(other, { commitTransform: from });
               if (canAnimate(other)) {
@@ -2343,11 +2374,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             return;
           }
           portalEl.style.transform = releaseTransform;
-          portalEl.style.filter = liftedFilter;
+          portalEl.dataset.shadowState = "rest";
           const anim = portalEl.animate(
             [
-              { transform: releaseTransform, filter: liftedFilter },
-              { transform: apexPortalTf, filter: restShadowFilter },
+              { transform: releaseTransform },
+              { transform: apexPortalTf },
             ],
             { duration: beat1Dur, easing: EASE_RETURN_BEAT1, fill: "forwards" },
           );
@@ -2367,7 +2398,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           curPhysNow.frontScale,
           0,
         );
-        const landedFrontFilter = formatDropShadow(0, 24, 36, 0.74, liveScaleNow);
         const dist = Math.hypot(frontCenterX - cur.lastCenterX, frontCenterY - cur.lastCenterY);
         const dur = Math.round(clamp(360 + dist * 0.2, 380, 520));
 
@@ -2453,11 +2483,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         }
 
         portalEl.style.transform = releaseTransform;
-        portalEl.style.filter = liftedFilter;
+        portalEl.dataset.shadowState = "front";
         const anim = portalEl.animate(
           [
-            { transform: releaseTransform, filter: liftedFilter },
-            { transform: landTransform, filter: landedFrontFilter },
+            { transform: releaseTransform },
+            { transform: landTransform },
           ],
           { duration: dur, easing: EASE_CLICK_PULL_BEAT2, fill: "forwards" },
         );
@@ -2544,15 +2574,22 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       return Promise.resolve();
     }
 
+    // Batch all computed style reads before any style/class writes to eliminate per-disc reflows.
+    const snapshots = els.map((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        startTransform: cs.transform && cs.transform !== "none" ? cs.transform : "translateX(0px)",
+        startOpacity: Number(cs.opacity || "1"),
+        wasInFront: el.classList.contains("is-front") || el.style.zIndex === "30",
+      };
+    });
+
     const promises = els.map(
       (el, i) =>
         new Promise<void>((resolve) => {
-          const cs = getComputedStyle(el);
-          const startTransform = cs.transform && cs.transform !== "none" ? cs.transform : "translateX(0px)";
-          const startOpacity = Number(cs.opacity || "1");
-          const wasInFront = el.classList.contains("is-front") || el.style.zIndex === "30";
+          const { startTransform, startOpacity, wasInFront } = snapshots[i];
           // Disable CSS opacity transition before dropping .is-fanned so delayed discs never flash to 0
-          el.style.transition = "filter 200ms ease";
+          el.style.transition = "none";
           el.style.opacity = String(startOpacity);
           el.style.transform = startTransform;
           if (!wasInFront) {
@@ -2566,7 +2603,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const done = () => {
             if (settled) return;
             settled = true;
-            el.style.transition = "filter 200ms ease";
+            el.style.transition = "none";
             el.classList.remove("is-front", "is-fanned");
             el.style.zIndex = String(14 - i);
             el.style.visibility = "hidden";
@@ -2712,6 +2749,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             const isFlipped = shownFace === "back";
             const layer = slotIdx === localActiveIdx ? "foreground" : "sleeve";
             const spinningState = isPlayingPreview && localPlayingIdx === slotIdx ? "fast" : "idle";
+            const isDiscPaused =
+              dragPortal?.idx === i || (layer === "sleeve" && spinningState !== "fast");
             const handleHitClick = () => {
               if (isClosing || isRetractingRef.current) return;
               dismissInteractHint(true);
@@ -2731,6 +2770,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 data-disc-idx={i}
                 data-disc-layer={layer}
                 data-disc-spinning={spinningState}
+                data-disc-paused={isDiscPaused ? "true" : undefined}
                 data-packed={disc.medium}
                 data-disc-size={relativeDiscSize(disc, pressing.size)}
                 data-testid={slotIdx === 0 ? "release-hero-vinyl-peek" : undefined}
@@ -2759,7 +2799,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                           : undefined
                       }
                       isBackFace={isFlipped}
-                      paused={dragPortal?.idx === i}
+                      paused={isDiscPaused}
+                      playing={spinningState === "fast"}
                       onHitClick={handleHitClick}
                       onHitPointerDown={(e) => handleDiscPointerDown(slotIdx, i, e)}
                       onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
@@ -2834,14 +2875,16 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   />
                 </div>
                 <div className="hero-cover-clip hero-cover-face hero-cover-back">
-                  <img
-                    src={backCoverSrc}
-                    alt={`${title} (back cover)`}
-                    draggable={false}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-contain"
-                  />
+                  {backCoverMounted && (
+                    <img
+                      src={backCoverSrc}
+                      alt={`${title} (back cover)`}
+                      draggable={false}
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain"
+                    />
+                  )}
                 </div>
               </div>
             ) : (
@@ -2904,7 +2947,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   label={showingBackCover ? "Front cover" : "Back cover"}
                   aria-label={showingBackCover ? "Show front cover" : "Show back cover"}
                   aria-pressed={showingBackCover}
-                  onClick={() => setFlippedCoverKey(showingBackCover ? null : backCoverKey)}
+                  onClick={() => {
+                    if (!showingBackCover) setRequestedBackCoverKey(backCoverKey);
+                    setFlippedCoverKey(showingBackCover ? null : backCoverKey);
+                  }}
                 />
               )}
               {gatefoldSrc && (
@@ -3118,10 +3164,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                           patternSeed={`${releaseId}-${i}`}
                           coverSrc={coverSrc}
                           isBackFace={shownFace === "back"}
-                          liveLiquid
-                          miniSpinState={
-                            isLoadedPlaying ? (isSpinningPlaying ? "running" : "paused") : undefined
-                          }
+                          liveLiquid={false}
                           mini
                         />
                       </span>
@@ -3155,6 +3198,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             ref={portalElRef}
             data-testid="vinyl-drag-portal"
             data-disc-idx={dragPortal.idx}
+            data-shadow-state={dragPortal.shadowState}
             className="vinyl-drag-portal"
             style={{
               left: 0,
@@ -3162,7 +3206,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               width: `${dragPortal.size}px`,
               height: `${dragPortal.size}px`,
               transform: latestPortalTransformRef.current || dragPortal.initialTransform,
-              filter: latestPortalFilterRef.current || dragPortal.initialFilter,
             }}
           >
             <VinylDiscSvg

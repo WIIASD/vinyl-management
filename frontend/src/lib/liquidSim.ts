@@ -14,6 +14,11 @@ export interface LiquidSimHandle {
   stepAt(frameNowMs: number, dtSec: number): void;
   render(ctx: CanvasRenderingContext2D, size: number): void;
   applyMotion(input: LiquidMotionInput): void;
+  getKineticEnergy(): number;
+  getTargetFrameIntervalMs(): number;
+  isIdleSettled(): boolean;
+  wake(): void;
+  subscribeWake(cb: () => void): () => void;
   release(): void;
 }
 
@@ -38,6 +43,12 @@ const MAX_SPEED = 4.2;
 const MAX_INERTIAL_ACCEL = 24;
 const MAX_KICK = 5.5;
 const GRACE_PERIOD_MS = 400;
+const ACTIVE_WINDOW_SEC = 1.2;
+const IDLE_SLOW_AFTER_SEC = 3.5;
+const IDLE_SLEEP_AFTER_SEC = 5.5;
+const FRAME_INTERVAL_ACTIVE_MS = 16;
+const FRAME_INTERVAL_IDLE_MS = 33.3;
+const FRAME_INTERVAL_CALM_MS = 66.7;
 
 // Particle count for unified cohesive liquid pocket simulation.
 const LIQUID_PARTICLE_COUNT = 115;
@@ -281,8 +292,10 @@ class LiquidSimCore {
   private pendingKickX = 0;
   private pendingKickY = 0;
   private simTime = 0;
+  private quietSimSec = 0;
   private lastStepNow = Number.NEGATIVE_INFINITY;
   private fieldDirty = true;
+  private readonly wakeListeners = new Set<() => void>();
 
   // Offscreen metaball rasterizer buffers (lazily created only when rendering).
   private readonly field = new Float32Array(FIELD_PIXELS);
@@ -381,15 +394,28 @@ class LiquidSimCore {
     this.extAccelX = ix;
     this.extAccelY = iy;
 
+    let woke = mag > 0.05;
+
     if (input.tiltDeg !== undefined && Number.isFinite(input.tiltDeg)) {
-      this.tiltRad = (clamp(input.tiltDeg, -180, 180) * Math.PI) / 180;
+      const nextTiltRad = (clamp(input.tiltDeg, -180, 180) * Math.PI) / 180;
+      if (Math.abs(nextTiltRad - this.tiltRad) > 1e-3) {
+        woke = true;
+      }
+      this.tiltRad = nextTiltRad;
     }
 
     if (input.kickX !== undefined || input.kickY !== undefined) {
       const kx = finiteOr(input.kickX, 0);
       const ky = finiteOr(input.kickY, 0);
+      if (Math.abs(kx) > 1e-3 || Math.abs(ky) > 1e-3) {
+        woke = true;
+      }
       this.pendingKickX = clamp(this.pendingKickX + kx, -MAX_KICK, MAX_KICK);
       this.pendingKickY = clamp(this.pendingKickY + ky, -MAX_KICK, MAX_KICK);
+    }
+
+    if (woke) {
+      this.notifyWake();
     }
   }
 
@@ -406,6 +432,61 @@ class LiquidSimCore {
       this.pendingKickY = clamp(this.pendingKickY + 0.25, -MAX_KICK, MAX_KICK);
     }
     this.fieldDirty = true;
+    this.notifyWake();
+  }
+
+  wake(): void {
+    this.notifyWake();
+  }
+
+  subscribeWake(cb: () => void): () => void {
+    this.wakeListeners.add(cb);
+    return () => {
+      this.wakeListeners.delete(cb);
+    };
+  }
+
+  private notifyWake(): void {
+    this.quietSimSec = 0;
+    for (const cb of this.wakeListeners) {
+      cb();
+    }
+  }
+
+  getKineticEnergy(): number {
+    let sumSq = 0;
+    for (let i = 0; i < this.count; i++) {
+      const vxi = this.vx[i];
+      const vyi = this.vy[i];
+      sumSq += vxi * vxi + vyi * vyi;
+    }
+    return this.count > 0 ? sumSq / this.count : 0;
+  }
+
+  getTargetFrameIntervalMs(): number {
+    if (
+      this.extAccelX !== 0 ||
+      this.extAccelY !== 0 ||
+      this.pendingKickX !== 0 ||
+      this.pendingKickY !== 0 ||
+      this.quietSimSec < ACTIVE_WINDOW_SEC
+    ) {
+      return FRAME_INTERVAL_ACTIVE_MS;
+    }
+    if (this.quietSimSec < IDLE_SLOW_AFTER_SEC) {
+      return FRAME_INTERVAL_IDLE_MS;
+    }
+    return FRAME_INTERVAL_CALM_MS;
+  }
+
+  isIdleSettled(): boolean {
+    return (
+      this.quietSimSec >= IDLE_SLEEP_AFTER_SEC &&
+      this.extAccelX === 0 &&
+      this.extAccelY === 0 &&
+      this.pendingKickX === 0 &&
+      this.pendingKickY === 0
+    );
   }
 
   stepAt(frameNowMs: number, dtSec: number): void {
@@ -419,6 +500,11 @@ class LiquidSimCore {
   step(dtSec: number): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
     const clampedDt = Math.min(dtSec, MAX_DT);
+    const hadExternalMotion =
+      this.extAccelX !== 0 ||
+      this.extAccelY !== 0 ||
+      this.pendingKickX !== 0 ||
+      this.pendingKickY !== 0;
     const hStep = clampedDt / SUBSTEPS;
 
     for (let s = 0; s < SUBSTEPS; s++) {
@@ -431,6 +517,11 @@ class LiquidSimCore {
     this.extAccelY *= decay;
     if (Math.abs(this.extAccelX) < 1e-4) this.extAccelX = 0;
     if (Math.abs(this.extAccelY) < 1e-4) this.extAccelY = 0;
+    if (hadExternalMotion || this.extAccelX !== 0 || this.extAccelY !== 0) {
+      this.quietSimSec = 0;
+    } else {
+      this.quietSimSec += clampedDt;
+    }
     this.fieldDirty = true;
   }
 
@@ -1031,7 +1122,7 @@ class LiquidSimCore {
 
     ctx.imageSmoothingEnabled = true;
     if ("imageSmoothingQuality" in ctx) {
-      ctx.imageSmoothingQuality = "high";
+      ctx.imageSmoothingQuality = size <= 144 ? "medium" : "high";
     }
     ctx.drawImage(this.offscreenCanvas!, 0, 0, size, size);
     ctx.restore();
@@ -1093,6 +1184,21 @@ export function acquireLiquidSim(seed: string, disc: VinylDiscSpec): LiquidSimHa
     },
     applyMotion(input: LiquidMotionInput): void {
       entry.sim.applyMotion(input);
+    },
+    getKineticEnergy(): number {
+      return entry.sim.getKineticEnergy();
+    },
+    getTargetFrameIntervalMs(): number {
+      return entry.sim.getTargetFrameIntervalMs();
+    },
+    isIdleSettled(): boolean {
+      return entry.sim.isIdleSettled();
+    },
+    wake(): void {
+      entry.sim.wake();
+    },
+    subscribeWake(cb: () => void): () => void {
+      return entry.sim.subscribeWake(cb);
     },
     release(): void {
       if (released) return;
@@ -1167,6 +1273,12 @@ export const __LIQUID_SIM_INTERNALS = {
   R_PARTICLE_MAX,
   LIQUID_PARTICLE_COUNT,
   GRACE_PERIOD_MS,
+  ACTIVE_WINDOW_SEC,
+  IDLE_SLOW_AFTER_SEC,
+  IDLE_SLEEP_AFTER_SEC,
+  FRAME_INTERVAL_ACTIVE_MS,
+  FRAME_INTERVAL_IDLE_MS,
+  FRAME_INTERVAL_CALM_MS,
   getRegistrySize(): number {
     return simRegistry.size;
   },

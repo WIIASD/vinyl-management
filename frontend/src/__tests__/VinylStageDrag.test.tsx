@@ -518,7 +518,8 @@ describe("VinylStage drag pull-out", () => {
     // Target center: stageLeft(100) + baseLeft(16) + 114 + frontX(108) = 338 -> left = 338 - 114 = 224
     // Target centerY: stageTop(120) + baseTop(9) + 114 - 8 = 235 -> top = 235 - 114 = 121
     expect(portalLand!.keyframes[1].transform).toBe("translate3d(224.00px, 121.00px, 0) scale(1.09) rotate(0.00deg)");
-    expect(portalLand!.keyframes[1].filter).toBe("drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.74))");
+    expect(portalLand!.keyframes[1].filter).toBeUndefined();
+    expect(portal.dataset.shadowState).toBe("front");
 
     // Disc 2 click-arc did NOT re-run
     const disc2ClickArc = animRecords.slice(releaseAnimStart).find((r) => r.el === disc2);
@@ -575,7 +576,8 @@ describe("VinylStage drag pull-out", () => {
 
     const portalLand = animRecords.slice(releaseStart).find((r) => r.el === portal);
     expect(portalLand).toBeDefined();
-    expect(portalLand!.keyframes[1].filter).toBe("drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.74))");
+    expect(portalLand!.keyframes[1].filter).toBeUndefined();
+    expect(portal.dataset.shadowState).toBe("front");
     act(() => {
       portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
     });
@@ -618,10 +620,11 @@ describe("VinylStage drag pull-out", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(-1);
 
-    // Beat 1 animates portal to right-side apex with resting shadow
+    // Beat 1 animates portal transform to right-side apex while switching shadow state to rest (no filter animation)
     const beat1Anim = animRecords.slice(releaseStart).find((r) => r.el === portal);
     expect(beat1Anim).toBeDefined();
-    expect(beat1Anim!.keyframes[1].filter).toBe("drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58))");
+    expect(beat1Anim!.keyframes[1].filter).toBeUndefined();
+    expect(portal.dataset.shadowState).toBe("rest");
 
     // Blocking disc 0 stays opaque and tucks back
     expect(disc0.classList.contains("is-dimmed")).toBe(false);
@@ -1541,20 +1544,29 @@ describe("VinylStage drag pull-out", () => {
     rerender(<Harness initialActive={0} onSelectSpy={onSelect} backCoverSrc={back} />);
     const flipper = screen.getByTestId("hero-cover-flipper");
     expect(flipper).toHaveAttribute("data-cover-face", "front");
-    expect(screen.getByAltText("Test 3LP (back cover)")).toHaveAttribute("src", back);
+    // Lazy-mount F-12: hidden back-cover <img> is NOT mounted until the user flips the cover.
+    expect(screen.queryByAltText("Test 3LP (back cover)")).toBeNull();
     // The whole sleeve turns, spine edge included, so no bare board is left standing behind it.
     expect(flipper.closest(".hero-cover")).toHaveAttribute("data-turns", "true");
     expect(flipper.querySelector(".pkg-edge-right")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
     expect(flipper).toHaveAttribute("data-cover-face", "back");
+    expect(screen.getByAltText("Test 3LP (back cover)")).toHaveAttribute("src", back);
     expect(screen.getByRole("button", { name: "Show front cover" })).toHaveAttribute("aria-pressed", "true");
     expect(onSelect).not.toHaveBeenCalled();
 
+    // Flipping back to front keeps the already-requested back cover mounted for instant re-flips.
+    fireEvent.click(screen.getByRole("button", { name: "Show front cover" }));
+    expect(flipper).toHaveAttribute("data-cover-face", "front");
+    expect(screen.getByAltText("Test 3LP (back cover)")).toHaveAttribute("src", back);
+
+    // Navigating to another release resets lazy back-cover mount so the next album doesn't fetch eagerly.
     rerender(
       <Harness initialActive={0} onSelectSpy={onSelect} backCoverSrc={back} releaseId={42} />,
     );
     expect(screen.getByTestId("hero-cover-flipper")).toHaveAttribute("data-cover-face", "front");
+    expect(screen.queryByAltText("Test 3LP (back cover)")).toBeNull();
   });
 
   it("renders separate front and back backface-culled thickness wrappers on flippable sleeves", () => {
@@ -2292,5 +2304,65 @@ describe("VinylStage drag pull-out", () => {
     expect(
       viewCd.container.querySelector('[data-disc-idx="3"]')?.getAttribute("data-disc-size"),
     ).toBeNull();
+  });
+
+  it("pauses tucked idle discs (rotors & liquid), keeps foreground and playing tucked discs live, and renders static mini liquid swatches", () => {
+    const { container } = render(
+      <Harness releaseId={554433} pressing={PRESSING_LIQUID_1LP} />,
+    );
+    finishFanOut();
+
+    // 15x15 swatch pill must NOT mount a live 144x144 liquid canvas (F-01)
+    const swatch = container.querySelector('[data-swatch-idx="0"]')!;
+    expect(swatch.querySelector(".vinyl-liquid-canvas")).toBeNull();
+    expect(swatch.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
+
+    // Main tucked idle disc IS paused (F-01 / F-02)
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+    expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
+    expect(disc0).toHaveAttribute("data-disc-paused", "true");
+    expect(disc0.querySelector(".vinyl-liquid-canvas")).not.toBeNull();
+
+    // Pulling disc out to foreground unpauses it
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+    expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+
+    // Playing audio while tucked behind sleeve keeps disc unpaused and spinning fast
+    fireEvent.click(screen.getByTestId("ctrl-close"));
+    expect(disc0).toHaveAttribute("data-disc-paused", "true");
+    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
+    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+    expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+    expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+  });
+
+  it("performs zero getBoundingClientRect calls on pointermove during active foreground portal drag (F-09)", () => {
+    const { container } = render(<Harness />);
+    finishFanOut();
+
+    // Bring disc 0 to foreground
+    fireEvent.click(container.querySelector('[data-swatch-idx="0"]')!);
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const pullAnims = animRecords.filter((r) => r.el === disc0 && !r.cancelled);
+    act(() => {
+      pullAnims[pullAnims.length - 1].anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+
+    const hit0 = container.querySelector('[data-disc-idx="0"] .disc-hit')!;
+    sendPointer(hit0, "pointerdown", { pointerId: 44, pointerType: "mouse", button: 0, clientX: 330, clientY: 235 });
+    // Enter portal phase
+    sendPointer(window, "pointermove", { pointerId: 44, pointerType: "mouse", clientX: 350, clientY: 235 });
+    expect(screen.getByTestId("vinyl-drag-portal")).toBeInTheDocument();
+
+    // Subsequent high-frequency pointermove events must perform ZERO layout reads
+    rectSpy.mockClear();
+    sendPointer(window, "pointermove", { pointerId: 44, pointerType: "mouse", clientX: 410, clientY: 245 });
+    sendPointer(window, "pointermove", { pointerId: 44, pointerType: "mouse", clientX: 520, clientY: 255 });
+    sendPointer(window, "pointermove", { pointerId: 44, pointerType: "mouse", clientX: 290, clientY: 240 });
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    sendPointer(window, "pointerup", { pointerId: 44, pointerType: "mouse", clientX: 290, clientY: 240 });
   });
 });

@@ -74,9 +74,6 @@ import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
 
-const LIFTED_COVER_SHADOW =
-  "0 24px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(242, 236, 225, 0.14)";
-
 function getEffectiveElementScale(el: HTMLElement, rect: DOMRect): number {
   return el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
 }
@@ -862,13 +859,17 @@ export function ShowcaseReleaseDetail({
     const currentPhys = physRef.current;
     const currentPkg = packagingRef.current;
 
+    let coverAnim: Animation | null = null;
     const clearFlightStyles = () => {
+      if (coverAnim) {
+        coverAnim.cancel();
+        coverAnim = null;
+      }
       if (!coverEl) return;
       coverEl.style.transform = "";
       coverEl.style.transition = "";
       coverEl.style.transformOrigin = "";
       coverEl.style.opacity = "";
-      coverEl.style.boxShadow = "";
       coverEl.style.willChange = "";
       coverEl.style.zIndex = "";
     };
@@ -893,35 +894,45 @@ export function ShowcaseReleaseDetail({
         origin.coverRect.height > 0
       ) {
         const sourceCard = findReleaseCardInSafeViewport(baseScrollRef?.current, releaseId, false);
-        setCardCoverHidden(sourceCard, true);
-
         const effectiveScale = getEffectiveElementScale(coverEl, destCover);
         const dx = (origin.coverRect.left - destCover.left) / effectiveScale;
         const dy = (origin.coverRect.top - destCover.top) / effectiveScale;
         const coverScale = origin.coverRect.width / destCover.width;
-        coverEl.style.transition = "none";
-        coverEl.style.transformOrigin = "top left";
-        coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${coverScale})`;
-        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
-        coverEl.style.willChange = "transform";
-        coverEl.style.zIndex = "30";
-        void coverEl.offsetWidth;
+        const fromTf = `translate3d(${dx}px, ${dy}px, 0) scale(${coverScale})`;
+        const toTf = "translate3d(0, 0, 0) scale(1)";
 
+        setCardCoverHidden(sourceCard, true);
         setCoverFlightActive(true);
         setEnterMode("morph");
         setGradientVisible(false);
         animateThicknessChildren(coverEl, currentPkg, "open", currentPhys.openMs);
 
+        let raf1 = 0;
         let raf2 = 0;
         let landTimer = 0;
-        const raf1 = window.requestAnimationFrame(() => {
-          raf2 = window.requestAnimationFrame(() => {
-            coverEl.style.transition = `transform ${currentPhys.openMs}ms ${currentPhys.openEase}, box-shadow ${currentPhys.openMs}ms ease-out`;
-            coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
-            coverEl.style.boxShadow = "";
-            landTimer = window.setTimeout(() => setCoverFlightActive(false), currentPhys.openMs);
+        if (typeof coverEl.animate === "function") {
+          coverEl.style.transformOrigin = "top left";
+          coverEl.style.willChange = "transform";
+          coverEl.style.zIndex = "30";
+          coverAnim = coverEl.animate(
+            [{ transform: fromTf }, { transform: toTf }],
+            { duration: currentPhys.openMs, easing: currentPhys.openEase, fill: "both" },
+          );
+          landTimer = window.setTimeout(() => setCoverFlightActive(false), currentPhys.openMs);
+        } else {
+          coverEl.style.transition = "none";
+          coverEl.style.transformOrigin = "top left";
+          coverEl.style.transform = fromTf;
+          coverEl.style.willChange = "transform";
+          coverEl.style.zIndex = "30";
+          raf1 = window.requestAnimationFrame(() => {
+            raf2 = window.requestAnimationFrame(() => {
+              coverEl.style.transition = `transform ${currentPhys.openMs}ms ${currentPhys.openEase}`;
+              coverEl.style.transform = toTf;
+              landTimer = window.setTimeout(() => setCoverFlightActive(false), currentPhys.openMs);
+            });
           });
-        });
+        }
         const fallbackTimer = window.setTimeout(() => {
           clearFlightStyles();
           setCoverFlightActive(false);
@@ -929,7 +940,7 @@ export function ShowcaseReleaseDetail({
           onOpenAnimationEndRef.current?.();
         }, currentPhys.openMs + 30);
         return () => {
-          window.cancelAnimationFrame(raf1);
+          if (raf1) window.cancelAnimationFrame(raf1);
           if (raf2) window.cancelAnimationFrame(raf2);
           if (landTimer) window.clearTimeout(landTimer);
           window.clearTimeout(fallbackTimer);
@@ -943,45 +954,60 @@ export function ShowcaseReleaseDetail({
       coverEl?.getAnimations?.().forEach((a) => a.cancel());
       clearFlightStyles();
       const dirSign = navDir === "next" ? 1 : -1;
+      setCoverFlightActive(true);
+      setEnterMode(navDir === "next" ? "slide-next" : "slide-prev");
+
+      let raf1 = 0;
+      let raf2 = 0;
+      let landTimer = 0;
       if (coverEl) {
         const rect = coverEl.getBoundingClientRect();
         const effectiveScale = getEffectiveElementScale(coverEl, rect);
         const slidePx =
           Math.min(340, Math.round((window.innerWidth || 1024) * 0.44)) / effectiveScale;
         const liftPx = -10 / effectiveScale;
-        coverEl.style.transition = "none";
-        coverEl.style.transformOrigin = "center center";
-        coverEl.style.transform = `translate3d(${dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`;
-        coverEl.style.opacity = "0";
-        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
-        coverEl.style.willChange = "transform, opacity";
-        coverEl.style.zIndex = "30";
-        void coverEl.offsetWidth;
-      }
-      setCoverFlightActive(true);
-      setEnterMode(navDir === "next" ? "slide-next" : "slide-prev");
+        const fromTf = `translate3d(${dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`;
+        const toTf = "translate3d(0, 0, 0) scale(1)";
 
-      let raf2 = 0;
-      let landTimer = 0;
-      const raf1 = window.requestAnimationFrame(() => {
-        raf2 = window.requestAnimationFrame(() => {
-          if (coverEl) {
-            coverEl.style.transition =
-              "transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease-out, box-shadow 340ms ease-out";
-            coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
-            coverEl.style.opacity = "1";
-            coverEl.style.boxShadow = "";
-          }
+        if (typeof coverEl.animate === "function") {
+          coverEl.style.transformOrigin = "center center";
+          coverEl.style.willChange = "transform, opacity";
+          coverEl.style.zIndex = "30";
+          coverAnim = coverEl.animate(
+            [
+              { transform: fromTf, opacity: 0 },
+              { transform: toTf, opacity: 1 },
+            ],
+            { duration: 340, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+          );
           landTimer = window.setTimeout(() => setCoverFlightActive(false), 310);
-        });
-      });
+        } else {
+          coverEl.style.transition = "none";
+          coverEl.style.transformOrigin = "center center";
+          coverEl.style.transform = fromTf;
+          coverEl.style.opacity = "0";
+          coverEl.style.willChange = "transform, opacity";
+          coverEl.style.zIndex = "30";
+          raf1 = window.requestAnimationFrame(() => {
+            raf2 = window.requestAnimationFrame(() => {
+              coverEl.style.transition =
+                "transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease-out";
+              coverEl.style.transform = toTf;
+              coverEl.style.opacity = "1";
+              landTimer = window.setTimeout(() => setCoverFlightActive(false), 310);
+            });
+          });
+        }
+      } else {
+        landTimer = window.setTimeout(() => setCoverFlightActive(false), 310);
+      }
       const cleanupTimer = window.setTimeout(() => {
         clearFlightStyles();
         setCoverFlightActive(false);
         onOpenAnimationEndRef.current?.();
       }, 360);
       return () => {
-        window.cancelAnimationFrame(raf1);
+        if (raf1) window.cancelAnimationFrame(raf1);
         if (raf2) window.cancelAnimationFrame(raf2);
         if (landTimer) window.clearTimeout(landTimer);
         window.clearTimeout(cleanupTimer);
@@ -1011,10 +1037,20 @@ export function ShowcaseReleaseDetail({
     let raf1 = 0;
     let raf2 = 0;
     let doneTimer = 0;
+    let closeCoverAnim: Animation | null = null;
+    let closeBaseAnim: Animation | null = null;
     const currentPhys = physRef.current;
     const currentPkg = packagingRef.current;
     const baseMain = baseScrollRef?.current?.querySelector<HTMLElement>("main") ?? null;
     const clearBaseMain = () => {
+      if (closeCoverAnim) {
+        closeCoverAnim.cancel();
+        closeCoverAnim = null;
+      }
+      if (closeBaseAnim) {
+        closeBaseAnim.cancel();
+        closeBaseAnim = null;
+      }
       if (!baseMain) return;
       baseMain.style.transition = "";
       baseMain.style.transform = "";
@@ -1048,37 +1084,54 @@ export function ShowcaseReleaseDetail({
         destCoverRect.height > 0 &&
         coverVisible
       ) {
-        setCloseKind("morph");
-        setCardCoverHidden(destCard, true);
-        if (baseMain) {
-          baseMain.style.transition = "none";
-          baseMain.style.transform = "scale(0.978)";
-          baseMain.style.willChange = "transform";
-        }
-        coverEl.style.transition = "none";
-        coverEl.style.transformOrigin = "top left";
-        coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
-        coverEl.style.boxShadow = LIFTED_COVER_SHADOW;
-        coverEl.style.willChange = "transform";
-        coverEl.style.zIndex = "30";
-        void coverEl.offsetWidth;
-        animateThicknessChildren(coverEl, currentPkg, "close", currentPhys.closeMs);
-
         const effectiveScale = getEffectiveElementScale(coverEl, fromCoverRect);
         const dx = (destCoverRect.left - fromCoverRect.left) / effectiveScale;
         const dy = (destCoverRect.top - fromCoverRect.top) / effectiveScale;
         const scale = destCoverRect.width / fromCoverRect.width;
+        const toTf = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
 
-        raf1 = window.requestAnimationFrame(() => {
-          raf2 = window.requestAnimationFrame(() => {
-            coverEl.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}, box-shadow ${currentPhys.closeMs}ms ease-out`;
-            coverEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
-            if (baseMain) {
-              baseMain.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}`;
-              baseMain.style.transform = "scale(1)";
-            }
+        setCloseKind("morph");
+        setCardCoverHidden(destCard, true);
+        animateThicknessChildren(coverEl, currentPkg, "close", currentPhys.closeMs);
+
+        if (typeof coverEl.animate === "function") {
+          coverEl.style.transformOrigin = "top left";
+          coverEl.style.willChange = "transform";
+          coverEl.style.zIndex = "30";
+          closeCoverAnim = coverEl.animate(
+            [{ transform: "translate3d(0, 0, 0) scale(1)" }, { transform: toTf }],
+            { duration: currentPhys.closeMs, easing: currentPhys.closeEase, fill: "forwards" },
+          );
+          if (baseMain && typeof baseMain.animate === "function") {
+            baseMain.style.willChange = "transform";
+            closeBaseAnim = baseMain.animate(
+              [{ transform: "scale(0.978)" }, { transform: "scale(1)" }],
+              { duration: currentPhys.closeMs, easing: currentPhys.closeEase, fill: "forwards" },
+            );
+          }
+        } else {
+          if (baseMain) {
+            baseMain.style.transition = "none";
+            baseMain.style.transform = "scale(0.978)";
+            baseMain.style.willChange = "transform";
+          }
+          coverEl.style.transition = "none";
+          coverEl.style.transformOrigin = "top left";
+          coverEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+          coverEl.style.willChange = "transform";
+          coverEl.style.zIndex = "30";
+
+          raf1 = window.requestAnimationFrame(() => {
+            raf2 = window.requestAnimationFrame(() => {
+              coverEl.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}`;
+              coverEl.style.transform = toTf;
+              if (baseMain) {
+                baseMain.style.transition = `transform ${currentPhys.closeMs}ms ${currentPhys.closeEase}`;
+                baseMain.style.transform = "scale(1)";
+              }
+            });
           });
-        });
+        }
 
         doneTimer = window.setTimeout(() => {
           clearBaseMain();
@@ -1176,19 +1229,16 @@ export function ShowcaseReleaseDetail({
             {
               transform: "translate3d(0, 0, 0) scale(1)",
               opacity: 1,
-              boxShadow: LIFTED_COVER_SHADOW,
               offset: 0,
             },
             {
               transform: `translate3d(${-dirSign * slidePx * 0.12}px, ${liftPx}px, 0) scale(0.99)`,
               opacity: 1,
-              boxShadow: LIFTED_COVER_SHADOW,
               offset: 0.25,
             },
             {
               transform: `translate3d(${-dirSign * slidePx}px, ${liftPx}px, 0) scale(0.94)`,
               opacity: 0,
-              boxShadow: LIFTED_COVER_SHADOW,
               offset: 1,
             },
           ],
@@ -1623,14 +1673,14 @@ export function ShowcaseReleaseDetail({
       <div
         data-testid="release-hero-gradient"
         aria-hidden="true"
-        className={`detail-ambient z-[1] transition-[opacity,transform] ${
+        className={`detail-ambient z-[1] transition-opacity ${
           isClosing
-            ? "duration-[480ms] [transition-timing-function:cubic-bezier(0.45,0,0.55,1)] opacity-0 scale-[0.84]"
+            ? "duration-[480ms] [transition-timing-function:cubic-bezier(0.45,0,0.55,1)] opacity-0"
             : siblingExitDir !== null
-              ? "opacity-45 scale-[0.94] [transition-timing-function:cubic-bezier(0.4,0,0.2,1)]"
+              ? "opacity-45 [transition-timing-function:cubic-bezier(0.4,0,0.2,1)]"
               : gradientVisible
-                ? "opacity-100 scale-100 [transition-timing-function:cubic-bezier(0.37,0,0.2,1)]"
-                : "opacity-0 scale-[0.84]"
+                ? "opacity-100 [transition-timing-function:cubic-bezier(0.37,0,0.2,1)]"
+                : "opacity-0"
         }`}
         style={{
           ...heroGradientStyle,

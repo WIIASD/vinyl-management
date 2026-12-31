@@ -431,4 +431,74 @@ describe("CollectionPage shelf transitions", () => {
       animMock.restore();
     }
   });
+
+  it("batches all getBoundingClientRect reads before any live DOM mutations in runShelfTransition (F-09)", async () => {
+    window.localStorage.clear();
+    installMatchMedia(false);
+    const animMock = installAnimateMock();
+    const user = userEvent.setup();
+    const events: string[] = [];
+
+    const origAppendChild = Node.prototype.appendChild;
+    const appendSpy = vi.spyOn(Node.prototype, "appendChild").mockImplementation(function <T extends Node>(
+      this: Node,
+      child: T,
+    ): T {
+      if (
+        child instanceof HTMLElement &&
+        (child.classList.contains("shelf-outgoing-overlay") ||
+          child.classList.contains("shelf-stage-ghosts"))
+      ) {
+        events.push(`write:${child.className}`);
+      }
+      return origAppendChild.call(this, child) as T;
+    });
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (events.length > 0 && this.closest('[data-testid="collection-shelf-stage"]')) {
+          events.push(`read:${this.className || this.tagName}`);
+        }
+        if (this.dataset.testid === "collection-shelf-stage") {
+          return makeRect(120, 40, 1088, 900);
+        }
+        if (this.classList.contains("walnut-shelf-block")) {
+          return makeRect(140, 40, 1088, 260);
+        }
+        if (this.classList.contains("walnut-plank")) {
+          return makeRect(337, 40, 1088, 16);
+        }
+        return makeRect(140, 66, 198, 198);
+      });
+
+    try {
+      render(
+        <CollectionPage
+          items={GROUPED_ITEMS}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      events.length = 0;
+      await user.click(screen.getByRole("button", { name: "By Franchise" }));
+
+      // Once runShelfTransition starts writing overlays/ghosts, ZERO getBoundingClientRect reads may follow.
+      const firstWriteIdx = events.findIndex((e) => e.startsWith("write:"));
+      expect(firstWriteIdx).toBeGreaterThanOrEqual(0);
+      const readsAfterWrite = events.slice(firstWriteIdx).filter((e) => e.startsWith("read:"));
+      expect(readsAfterWrite).toEqual([]);
+
+      await animMock.finishAll();
+    } finally {
+      appendSpy.mockRestore();
+      rectSpy.mockRestore();
+      animMock.restore();
+    }
+  });
 });

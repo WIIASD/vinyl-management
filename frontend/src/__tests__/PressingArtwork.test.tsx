@@ -471,4 +471,12 @@ it("composites disc rotors on HTML DIV layers with zero SVG rotors and unique ID
   expect(rotorRule).toContain("will-change: transform");
   const hintArrowRule = css.match(/\.vinyl-hint-arrow\s*\{[^}]*\}/)?.[0] ?? "";
   expect(hintArrowRule).toContain("will-change: transform");
+  // F-02: zero drop-shadow filter over spinning vinyl discs and paused tucked rotors
+  expect(css).not.toContain("drop-shadow(");
+  expect(css).toContain('.vinyl-disc[data-disc-layer="sleeve"][data-disc-spinning="idle"]');
+  expect(css).toContain("animation-play-state: paused");
+  // F-08: detail-ambient uses inset: 0 without permanent will-change VRAM lock
+  const ambientRule = css.match(/\.detail-ambient\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(ambientRule).toContain("inset: 0");
+  expect(ambientRule).not.toContain("will-change");
 });
