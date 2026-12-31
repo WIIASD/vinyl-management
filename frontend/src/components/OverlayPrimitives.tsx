@@ -326,15 +326,14 @@ export function OverlayDrawer({
       ? `${baseWrapperClass} pointer-events-none`
       : baseWrapperClass;
 
-  const panelCommonProps = {
+  const panelSharedProps = {
     role: "dialog" as const,
     "aria-modal": modal ? ("true" as const) : ("false" as const),
     "aria-label": ariaLabel,
     "aria-labelledby": ariaLabelledBy,
-    tabIndex: -1,
     "data-testid": panelTestId,
-    className: `focus:outline-none ${panelClassName} ${exiting ? exitClassName : enterClassName}`,
   };
+  const panelClass = `focus:outline-none ${panelClassName} ${exiting ? exitClassName : enterClassName}`;
 
   const drawerNode = (
     <OverlayDepthContext.Provider value={depth + 1}>
@@ -355,14 +354,18 @@ export function OverlayDrawer({
           {as === "div" ? (
             <div
               ref={resolvedPanelRef as RefObject<HTMLDivElement>}
-              {...panelCommonProps}
+              {...panelSharedProps}
+              tabIndex={-1}
+              className={panelClass}
             >
               {children}
             </div>
           ) : (
             <aside
               ref={resolvedPanelRef as RefObject<HTMLElement>}
-              {...panelCommonProps}
+              {...panelSharedProps}
+              tabIndex={-1}
+              className={panelClass}
             >
               {children}
             </aside>

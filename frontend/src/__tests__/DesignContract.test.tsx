@@ -380,10 +380,7 @@ describe("DESIGN.md contract guardrails", () => {
       "src/components/VinylStage.tsx",
       /vinyl-interact-hint[^"`']*?z-(?:\[(\d+)\]|(\d+))/,
     );
-    const header = readSingleZ(
-      "src/components/Layout.tsx",
-      /layout-header-collapse[^"`']*?z-(?:\[(\d+)\]|(\d+))/,
-    );
+    const header = findTestIdZ("layout-header-shell");
     const puckDropTarget = readSingleZ(
       "src/components/FloatingVinylPuck.tsx",
       /floating-puck-drop-target[\s\S]{0,350}?fixed\s+z-(?:\[(\d+)\]|(\d+))/,
@@ -434,7 +431,7 @@ describe("DESIGN.md contract guardrails", () => {
     );
     const coverPickerModal = readSingleZ(
       "src/components/CoverPickerModal.tsx",
-      /cover-picker-backdrop[\s\S]{0,300}?z-(?:\[(\d+)\]|(\d+))/,
+      /(?:fixed\s+inset-0\s+|zIndexClass\s*=\s*["'])z-(?:\[(\d+)\]|(\d+))/,
     );
     const restockToast = readSingleZ(
       "src/App.tsx",
