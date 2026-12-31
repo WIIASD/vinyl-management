@@ -1007,7 +1007,7 @@ export function FloatingVinylPuck({
                   aria-label={preview.isPlaying ? "Pause preview" : "Resume preview"}
                   title={preview.isPlaying ? "Pause preview" : "Resume preview"}
                   onClick={() => preview.toggleCurrent()}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--puck-accent)] bg-[var(--puck-accent)]/15 text-[var(--puck-accent)] transition hover:bg-[var(--puck-accent)] hover:text-[#15120f] active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)]"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--puck-accent)] bg-[color-mix(in_srgb,var(--puck-accent)_15%,transparent)] text-[var(--puck-accent)] transition hover:bg-[var(--puck-accent)] hover:text-[#15120f] active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)]"
                 >
                   {preview.isLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

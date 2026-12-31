@@ -1475,16 +1475,30 @@ export function ShowcaseReleaseDetail({
                 isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
               }
               onClick={() => handleSelectDisc(idx)}
+              style={
+                selected
+                  ? {
+                      borderColor: "var(--detail-accent)",
+                      backgroundColor:
+                        "color-mix(in srgb, var(--detail-accent) 20%, transparent)",
+                    }
+                  : isLoadedPlaying
+                    ? {
+                        borderColor:
+                          "color-mix(in srgb, var(--detail-accent) 55%, transparent)",
+                        backgroundColor:
+                          "color-mix(in srgb, var(--detail-accent) 10%, transparent)",
+                      }
+                    : undefined
+              }
               className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
                 isFocusedSwitcher
                   ? "gap-1 px-1.5 py-1 text-[9.5px]"
                   : "gap-1.5 px-2 py-1 text-[9.8px]"
               } ${
-                selected
-                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
-                  : isLoadedPlaying
-                    ? "border-[var(--detail-accent)]/55 bg-[var(--detail-accent)]/10 text-[#f6f1e8]"
-                    : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                selected || isLoadedPlaying
+                  ? "text-[#f6f1e8]"
+                  : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
               {!pressing.hasDisc ? null : isLoadedPlaying ? (
@@ -1519,11 +1533,20 @@ export function ShowcaseReleaseDetail({
               }
               setShowAllTracks(true);
             }}
+            style={
+              showAllTracks
+                ? {
+                    borderColor: "var(--detail-accent)",
+                    backgroundColor:
+                      "color-mix(in srgb, var(--detail-accent) 20%, transparent)",
+                  }
+                : undefined
+            }
             className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
               isFocusedSwitcher ? "px-1.5 py-1 text-[9.5px]" : "px-2 py-1 text-[9.8px]"
             } ${
               showAllTracks
-                ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                ? "text-[#f6f1e8]"
                 : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
             }`}
           >
@@ -1977,7 +2000,15 @@ export function ShowcaseReleaseDetail({
                             {discOfTotal(pressing, shownDiscIdx)}
                           </span>
                           {shownSidesLabel && (
-                            <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
+                            <span
+                              className="rounded-[2px] border px-1.5 py-px text-[9px]"
+                              style={{
+                                borderColor:
+                                  "color-mix(in srgb, var(--detail-accent) 40%, transparent)",
+                                backgroundColor:
+                                  "color-mix(in srgb, var(--detail-accent) 15%, transparent)",
+                              }}
+                            >
                               Side {shownSidesLabel}
                             </span>
                           )}

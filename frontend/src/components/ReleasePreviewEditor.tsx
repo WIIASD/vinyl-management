@@ -887,7 +887,7 @@ export function ReleasePreviewEditor({
       {/* External Listen Link Bar */}
       <form
         onSubmit={handleSaveExternalLink}
-        className="flex flex-wrap items-center gap-2 rounded-[2px] border border-ink/[0.1] bg-canvas-deep/55 px-2.5 py-2"
+        className="flex flex-wrap items-center gap-2 rounded-[2px] border border-ink/[0.1] bg-canvas-deep/55 px-2.5 py-2 transition focus-within:border-accent/55"
       >
         <Link2 className="h-3.5 w-3.5 shrink-0 text-dim" />
         <input

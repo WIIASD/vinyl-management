@@ -5203,12 +5203,12 @@ export function ReleaseDetailPage({
         onConfirm={handleDeleteRelease}
         onCancel={() => setConfirmDelete(false)}
         extra={
-          <label className="flex items-center gap-2 text-xs text-slate-300">
+          <label className="flex items-center gap-2 text-xs text-muted">
             <input
               type="checkbox"
               checked={deleteAlsoPurchase}
               onChange={(e) => setDeleteAlsoPurchase(e.target.checked)}
-              className="rounded border-slate-600 bg-slate-900 accent-[#d98276]"
+              className="rounded-[2px] border-ink/20 bg-canvas-deep accent-[#d98276]"
             />
             Also delete local purchase ledger record
           </label>

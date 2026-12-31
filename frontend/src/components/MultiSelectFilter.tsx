@@ -89,7 +89,7 @@ export function MultiSelectFilter({
               onChange={(e) => setFind(e.target.value)}
               placeholder={`Find ${label.toLowerCase()}…`}
               aria-label={`Find ${label.toLowerCase()}`}
-              className="w-full border-b border-[rgba(242,236,225,0.1)] bg-transparent px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] placeholder:text-[#796d5e] focus:outline-none"
+              className="w-full border-b border-[rgba(242,236,225,0.1)] bg-transparent px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] placeholder:text-[#796d5e] transition focus:border-[#d6a054] focus:outline-none"
             />
           )}
           <div className="max-h-48 overflow-y-auto py-1">
