@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -104,6 +105,8 @@ def test_showcase_nginx_config_and_compose_mount() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     nginx_conf = repo_root / "deploy" / "showcase-nginx.conf"
     compose_file = repo_root / "docker-compose.yml"
+    if not nginx_conf.is_file() and not compose_file.is_file():
+        pytest.skip("deploy/ and docker-compose.yml absent inside backend-test image")
 
     assert nginx_conf.is_file()
     nginx_text = nginx_conf.read_text(encoding="utf-8")
