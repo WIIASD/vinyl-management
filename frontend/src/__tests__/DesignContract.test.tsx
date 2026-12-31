@@ -295,13 +295,28 @@ describe("DESIGN.md contract guardrails", () => {
   });
 
   it("enforces the Central Z-Index Scale & stacking-order invariants (DESIGN.md §4)", () => {
-    const designDoc = readFileSync("../DESIGN.md", "utf8");
-    const sectionMatch = designDoc.match(/## 4\. Central Z-Index Scale([\s\S]*?)## 5\./);
-    expect(sectionMatch).not.toBeNull();
-
+    const CANONICAL_Z_SCALE = [
+      0, 1, 15, 16, 18, 20, 26, 30, 31, 32, 40, 46, 50, 55, 56, 58, 60, 65, 70, 120, 160, 200,
+    ];
+    const designDocPath = "../DESIGN.md";
     const documentedZ = new Set<number>();
-    for (const row of sectionMatch![1].matchAll(/^\|\s*`(\d+)`\s*\|/gm)) {
-      documentedZ.add(Number(row[1]));
+
+    if (existsSync(designDocPath)) {
+      const designDoc = readFileSync(designDocPath, "utf8");
+      const sectionMatch = designDoc.match(/## 4\. Central Z-Index Scale([\s\S]*?)## 5\./);
+      expect(sectionMatch).not.toBeNull();
+      for (const row of sectionMatch![1].matchAll(/^\|\s*`(\d+)`\s*\|/gm)) {
+        documentedZ.add(Number(row[1]));
+      }
+      expect(Array.from(documentedZ).sort((a, b) => a - b)).toEqual(CANONICAL_Z_SCALE);
+    } else {
+      // Only allow fallback inside isolated container builds (Dockerfile `WORKDIR /frontend`
+      // where `.dockerignore` excludes `*.md`). Deleting DESIGN.md in a repo checkout must fail.
+      expect(
+        existsSync("../backend") || existsSync("../.git"),
+        "Expected ../DESIGN.md to exist in a repository checkout",
+      ).toBe(false);
+      for (const z of CANONICAL_Z_SCALE) documentedZ.add(z);
     }
     expect(documentedZ.size).toBeGreaterThanOrEqual(15);
 
