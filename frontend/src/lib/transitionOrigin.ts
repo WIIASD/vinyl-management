@@ -17,6 +17,20 @@ function snapshotRect(rect: DOMRect): RectSnapshot {
   return { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
 }
 
+function isElementHiddenForTransition(el: HTMLElement): boolean {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return false;
+  }
+  const style = window.getComputedStyle(el);
+  return style.visibility === "hidden" || style.opacity === "0";
+}
+
+function resolveCoverElement(cardEl: HTMLElement): HTMLElement | null {
+  return cardEl.matches("[data-transition-cover]")
+    ? cardEl
+    : cardEl.querySelector<HTMLElement>("[data-transition-cover]");
+}
+
 export function getSafeScrollBounds(scrollEl: HTMLElement): { top: number; bottom: number } | null {
   const scrollRect = scrollEl.getBoundingClientRect();
   if (scrollRect.height <= 0) return null;
@@ -62,8 +76,8 @@ export function prepareTransitionFromElement(
   releaseId: number,
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void,
 ): void {
-  if (!cardEl || !onPrepareTransition) return;
-  const coverEl = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
+  if (!cardEl || !onPrepareTransition || isElementHiddenForTransition(cardEl)) return;
+  const coverEl = resolveCoverElement(cardEl);
   const cardRect = snapshotRect(cardEl.getBoundingClientRect());
   const coverRect = coverEl ? snapshotRect(coverEl.getBoundingClientRect()) : null;
   if (
@@ -71,7 +85,9 @@ export function prepareTransitionFromElement(
     cardRect.height > 0 &&
     coverRect &&
     coverRect.width > 0 &&
-    coverRect.height > 0
+    coverRect.height > 0 &&
+    coverRect.left + coverRect.width > -2000 &&
+    coverRect.top + coverRect.height > -2000
   ) {
     onPrepareTransition({
       releaseId,
@@ -159,10 +175,10 @@ export function findReleaseCardInSafeViewport(
   scrollIntoViewIfHidden: boolean,
 ): HTMLElement | null {
   if (!baseScrollEl) return null;
-  const candidates = Array.from(
+  const rawCandidates = Array.from(
     baseScrollEl.querySelectorAll<HTMLElement>(`[data-release-card="${releaseId}"]`),
   );
-  if (candidates.length === 0) return null;
+  if (rawCandidates.length === 0) return null;
 
   const scrollRect = baseScrollEl.getBoundingClientRect();
   const bounds = getSafeScrollBounds(baseScrollEl);
@@ -170,8 +186,18 @@ export function findReleaseCardInSafeViewport(
   const safeTop = bounds ? bounds.top : scrollRect.top;
   const safeBottom = bounds ? bounds.bottom : scrollRect.bottom;
 
+  const candidates = rawCandidates.filter((el) => {
+    if (isElementHiddenForTransition(el)) return false;
+    const coverEl = resolveCoverElement(el) ?? el;
+    const r = coverEl.getBoundingClientRect();
+    if (r.right < -2000 || r.bottom < -2000) return false;
+    if (hasViewport && (r.width <= 0 || r.height <= 0)) return false;
+    return true;
+  });
+  if (candidates.length === 0) return null;
+
   for (const el of candidates) {
-    const coverEl = el.querySelector<HTMLElement>("[data-transition-cover]") ?? el;
+    const coverEl = resolveCoverElement(el) ?? el;
     const r = coverEl.getBoundingClientRect();
     if (
       r.width > 0 &&
@@ -184,7 +210,7 @@ export function findReleaseCardInSafeViewport(
 
   const fallback = candidates[0];
   if (scrollIntoViewIfHidden) {
-    const coverEl = fallback.querySelector<HTMLElement>("[data-transition-cover]") ?? fallback;
+    const coverEl = resolveCoverElement(fallback) ?? fallback;
     const vr = coverEl.getBoundingClientRect();
     if (bounds && vr.width > 0 && vr.height > 0) {
       const partiallyVisible = vr.bottom > scrollRect.top && vr.top < scrollRect.bottom;
@@ -240,7 +266,8 @@ export function findVisibleReleaseOrigin(
     vRect && vRect.width > 0 ? Math.min(vw || vRect.right, vRect.right) : vw;
 
   for (const cardEl of candidates) {
-    const coverEl = cardEl.querySelector<HTMLElement>("[data-transition-cover]");
+    if (isElementHiddenForTransition(cardEl)) continue;
+    const coverEl = resolveCoverElement(cardEl);
     if (!coverEl) continue;
     const cardRect = snapshotRect(cardEl.getBoundingClientRect());
     const coverRect = snapshotRect(coverEl.getBoundingClientRect());
@@ -248,7 +275,9 @@ export function findVisibleReleaseOrigin(
       cardRect.width <= 0 ||
       cardRect.height <= 0 ||
       coverRect.width <= 0 ||
-      coverRect.height <= 0
+      coverRect.height <= 0 ||
+      coverRect.left + coverRect.width < -2000 ||
+      coverRect.top + coverRect.height < -2000
     ) {
       continue;
     }

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
 import { api } from "../lib/api";
 import type {
   AppSettings,
@@ -738,5 +739,83 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(
       within(panel).getByText('No releases match "zzz-no-match".'),
     ).toBeInTheDocument();
+  });
+
+  it("renders transition markers across all 4 tabs and calls onPrepareTransition before opening Studio or from lightbox", async () => {
+    mockAppApis();
+    const onOpenRecordStudio = vi.fn();
+    const onPrepareTransition = vi.fn();
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        top: 120,
+        left: 80,
+        width: 40,
+        height: 40,
+        right: 120,
+        bottom: 160,
+        x: 80,
+        y: 120,
+        toJSON: () => ({}),
+      } as DOMRect);
+    const user = userEvent.setup();
+
+    render(
+      <MediaAiQueuePanel
+        items={[REL_1, REL_2, REL_3]}
+        discogsConfigured
+        onOpenRecordStudio={onOpenRecordStudio}
+        onPrepareTransition={onPrepareTransition}
+      />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    const assertRowAndOpen = async (testId: string, releaseId: number, expectedTab: string) => {
+      onPrepareTransition.mockClear();
+      onOpenRecordStudio.mockClear();
+      const row = await within(panel).findByTestId(testId);
+      expect(row).toHaveAttribute("data-release-card", String(releaseId));
+      expect(row.querySelector("[data-transition-cover]")).not.toBeNull();
+      expect(row.querySelector("[data-transition-cover-media]")).not.toBeNull();
+      await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+      expect(onPrepareTransition).toHaveBeenCalledTimes(1);
+      expect(onPrepareTransition).toHaveBeenCalledWith(
+        expect.objectContaining({ releaseId }),
+      );
+      expect(onOpenRecordStudio).toHaveBeenCalledWith(
+        releaseId,
+        expectedTab,
+        expect.any(Array),
+      );
+      expect(onPrepareTransition.mock.invocationCallOrder[0]).toBeLessThan(
+        onOpenRecordStudio.mock.invocationCallOrder[0],
+      );
+    };
+
+    // Tab 1: Needs Attention
+    await assertRowAndOpen("media-queue-row-1001", 1001, "sleeve");
+
+    // Tab 2: AI Photos + Lightbox Open button
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    await assertRowAndOpen("ai-review-item-1001", 1001, "discs");
+    onPrepareTransition.mockClear();
+    onOpenRecordStudio.mockClear();
+    const aiRow = within(panel).getByTestId("ai-review-item-1001");
+    await user.click(within(aiRow).getByRole("button", { name: "Preview Nocturne Echoes side 1" }));
+    const lightbox = await screen.findByTestId("ai-review-lightbox");
+    await user.click(within(lightbox).getByRole("button", { name: "Open" }));
+    expect(onPrepareTransition).toHaveBeenCalledWith(expect.objectContaining({ releaseId: 1001 }));
+    expect(onOpenRecordStudio).toHaveBeenCalledWith(1001, "discs", [1001]);
+
+    // Tab 3: Covers
+    const filterGroup = within(panel).getByRole("group", { name: "Media and AI queue filter" });
+    await user.click(within(filterGroup).getByRole("button", { name: /^Covers/i }));
+    await assertRowAndOpen("media-cover-row-1001", 1001, "sleeve");
+
+    // Tab 4: Track Previews
+    await user.click(within(filterGroup).getByRole("button", { name: /^Track Previews/i }));
+    await assertRowAndOpen("media-preview-row-1002", 1002, "previews");
+
+    rectSpy.mockRestore();
   });
 });

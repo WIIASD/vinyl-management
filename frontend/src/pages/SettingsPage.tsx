@@ -15,6 +15,7 @@ import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
 import type { PressingStudioTab, StudioQueueSection } from "../components/PressingStudioDrawer";
 import { api } from "../lib/api";
+import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
@@ -23,6 +24,7 @@ import type {
   MediaArtStatusResponse,
   PriceRefreshMode,
   ReleaseSummary,
+  ReleaseTransitionOrigin,
   SettingsSubTab,
   SyncRunRecord,
   SyncStatus,
@@ -42,6 +44,7 @@ interface SettingsPageProps {
   onSelectSubTab?: (subTab: SettingsSubTab) => void;
   initialMediaQueueSection?: StudioQueueSection;
   onOpenRecordStudio?: (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onChanged?: () => void;
   sandboxEnabled?: boolean;
   sandboxCount?: number;
@@ -91,6 +94,7 @@ export function SettingsPage({
   onSelectSubTab,
   initialMediaQueueSection = "attention",
   onOpenRecordStudio,
+  onPrepareTransition,
   onChanged,
   sandboxEnabled = false,
   sandboxCount = 0,
@@ -140,6 +144,7 @@ export function SettingsPage({
     right: false,
   });
   const toastTimerRef = useRef<number | null>(null);
+  const mediaQueueRootRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = useCallback((message: string) => {
     if (toastTimerRef.current !== null) {
@@ -498,6 +503,18 @@ export function SettingsPage({
   const visibleRuns = showAllRuns ? runs : runs.slice(0, DEFAULT_RUNS_PREVIEW);
   const hasMoreRuns = runs.length > DEFAULT_RUNS_PREVIEW;
 
+  const primeStudioTransition = useCallback(
+    (releaseId: number) => {
+      if (!onPrepareTransition) return;
+      const rowEl =
+        mediaQueueRootRef.current?.querySelector<HTMLElement>(
+          `[data-release-card="${releaseId}"]`,
+        ) ?? null;
+      prepareTransitionFromElement(rowEl, releaseId, onPrepareTransition);
+    },
+    [onPrepareTransition],
+  );
+
   const handleRequestOpenRecordStudio = useCallback(
     (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => {
       if (!onOpenRecordStudio) return;
@@ -505,9 +522,10 @@ export function SettingsPage({
         setPendingStudioNav({ releaseId, tab, queueIds });
         return;
       }
+      primeStudioTransition(releaseId);
       onOpenRecordStudio(releaseId, tab, queueIds);
     },
-    [onOpenRecordStudio, dirtyGroups.length],
+    [onOpenRecordStudio, dirtyGroups.length, primeStudioTransition],
   );
 
   const tabMaskStyle = useMemo<CSSProperties | undefined>(() => {
@@ -1782,14 +1800,17 @@ export function SettingsPage({
             </form>
           )}
 
-          <MediaAiQueuePanel
-            initialSection={initialMediaQueueSection}
-            items={items}
-            discogsConfigured={Boolean(syncStatus?.discogs_configured)}
-            defaultAiModel={savedForm?.media_art_ai_model ?? null}
-            onOpenRecordStudio={onOpenRecordStudio ? handleRequestOpenRecordStudio : undefined}
-            onChanged={onChanged}
-          />
+          <div ref={mediaQueueRootRef}>
+            <MediaAiQueuePanel
+              initialSection={initialMediaQueueSection}
+              items={items}
+              discogsConfigured={Boolean(syncStatus?.discogs_configured)}
+              defaultAiModel={savedForm?.media_art_ai_model ?? null}
+              onOpenRecordStudio={onOpenRecordStudio ? handleRequestOpenRecordStudio : undefined}
+              onPrepareTransition={dirtyGroups.length === 0 ? onPrepareTransition : undefined}
+              onChanged={onChanged}
+            />
+          </div>
         </div>
       )}
 
@@ -2115,6 +2136,7 @@ export function SettingsPage({
           setPendingStudioNav(null);
           handleDiscard();
           if (target && onOpenRecordStudio) {
+            primeStudioTransition(target.releaseId);
             onOpenRecordStudio(target.releaseId, target.tab, target.queueIds);
           }
         }}

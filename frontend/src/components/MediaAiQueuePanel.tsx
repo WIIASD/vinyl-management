@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import type {
   MediaArtAIReviewCategory,
   MediaArtAIReviewItem,
@@ -19,6 +20,7 @@ import type {
   PreviewReleaseOverview,
   PreviewStatusResponse,
   ReleaseSummary,
+  ReleaseTransitionOrigin,
 } from "../types";
 import { CoverArt } from "./CoverArt";
 import { CoverAuditModal } from "./CoverAuditModal";
@@ -31,6 +33,7 @@ export interface MediaAiQueuePanelProps {
   discogsConfigured: boolean;
   defaultAiModel?: string | null;
   onOpenRecordStudio?: (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onChanged?: () => void;
 }
 
@@ -91,6 +94,7 @@ export function MediaAiQueuePanel({
   discogsConfigured,
   defaultAiModel = null,
   onOpenRecordStudio,
+  onPrepareTransition,
   onChanged,
 }: MediaAiQueuePanelProps) {
   const [section, setSection] = useState<StudioQueueSection>(initialSection);
@@ -115,7 +119,25 @@ export function MediaAiQueuePanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const panelRef = useRef<HTMLElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const openStudioFromRow = useCallback(
+    (
+      releaseId: number,
+      tab: PressingStudioTab,
+      queueIds: number[],
+      sourceEl?: HTMLElement | null,
+    ) => {
+      if (!onOpenRecordStudio) return;
+      const rowEl =
+        sourceEl ??
+        panelRef.current?.querySelector<HTMLElement>(`[data-release-card="${releaseId}"]`) ??
+        null;
+      prepareTransitionFromElement(rowEl, releaseId, onPrepareTransition);
+      onOpenRecordStudio(releaseId, tab, queueIds);
+    },
+    [onOpenRecordStudio, onPrepareTransition],
+  );
   const activeModel =
     defaultAiModel || mediaArtStatus?.ai_model || "google/gemini-3.5-flash-lite";
   const activeModelRef = useRef(activeModel);
@@ -516,6 +538,7 @@ export function MediaAiQueuePanel({
 
   return (
     <section
+      ref={panelRef}
       data-testid="media-ai-queue-panel"
       aria-label="Bulk Scans & Triage Queue"
       className="space-y-4"
@@ -822,14 +845,22 @@ export function MediaAiQueuePanel({
                   <div
                     key={row.releaseId}
                     data-testid={`media-queue-row-${row.releaseId}`}
+                    data-release-card={row.releaseId}
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <CoverArt
-                        src={row.coverImage}
-                        title={row.title}
-                        className="h-10 w-10 shrink-0 rounded-[2px] ring-1 ring-ink/10"
-                      />
+                      <div
+                        data-transition-cover
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                      >
+                        <div data-transition-cover-media className="h-full w-full">
+                          <CoverArt
+                            src={row.coverImage}
+                            title={row.title}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -865,7 +896,14 @@ export function MediaAiQueuePanel({
                     {onOpenRecordStudio && (
                       <button
                         type="button"
-                        onClick={() => onOpenRecordStudio(row.releaseId, row.defaultTab, queueIds)}
+                        onClick={(e) =>
+                          openStudioFromRow(
+                            row.releaseId,
+                            row.defaultTab,
+                            queueIds,
+                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                          )
+                        }
                         className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                       >
                         Open in Studio →
@@ -908,14 +946,22 @@ export function MediaAiQueuePanel({
                   <div
                     key={item.release_id}
                     data-testid={`ai-review-item-${item.release_id}`}
+                    data-release-card={item.release_id}
                     className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <CoverArt
-                        src={item.cover_image}
-                        title={item.title}
-                        className="h-10 w-10 shrink-0 rounded-[2px] ring-1 ring-ink/10"
-                      />
+                      <div
+                        data-transition-cover
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                      >
+                        <div data-transition-cover-media className="h-full w-full">
+                          <CoverArt
+                            src={item.cover_image}
+                            title={item.title}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{item.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -1058,7 +1104,14 @@ export function MediaAiQueuePanel({
                       {onOpenRecordStudio && (
                         <button
                           type="button"
-                          onClick={() => onOpenRecordStudio(item.release_id, "discs", queueIds)}
+                          onClick={(e) =>
+                            openStudioFromRow(
+                              item.release_id,
+                              "discs",
+                              queueIds,
+                              e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                            )
+                          }
                           className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                         >
                           Open in Studio →
@@ -1089,14 +1142,22 @@ export function MediaAiQueuePanel({
                   <div
                     key={item.release_id}
                     data-testid={`media-cover-row-${item.release_id}`}
+                    data-release-card={item.release_id}
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <CoverArt
-                        src={item.cover_image || item.thumb}
-                        title={item.title}
-                        className="h-10 w-10 shrink-0 rounded-[2px] ring-1 ring-ink/10"
-                      />
+                      <div
+                        data-transition-cover
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                      >
+                        <div data-transition-cover-media className="h-full w-full">
+                          <CoverArt
+                            src={item.cover_image || item.thumb}
+                            title={item.title}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{item.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -1133,7 +1194,14 @@ export function MediaAiQueuePanel({
                     {onOpenRecordStudio && (
                       <button
                         type="button"
-                        onClick={() => onOpenRecordStudio(item.release_id, "sleeve", queueIds)}
+                        onClick={(e) =>
+                          openStudioFromRow(
+                            item.release_id,
+                            "sleeve",
+                            queueIds,
+                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                          )
+                        }
                         className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                       >
                         Open in Studio →
@@ -1163,14 +1231,22 @@ export function MediaAiQueuePanel({
                   <div
                     key={rel.release_id}
                     data-testid={`media-preview-row-${rel.release_id}`}
+                    data-release-card={rel.release_id}
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <CoverArt
-                        src={item?.cover_image ?? item?.thumb ?? null}
-                        title={rel.title}
-                        className="h-10 w-10 shrink-0 rounded-[2px] ring-1 ring-ink/10"
-                      />
+                      <div
+                        data-transition-cover
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                      >
+                        <div data-transition-cover-media className="h-full w-full">
+                          <CoverArt
+                            src={item?.cover_image ?? item?.thumb ?? null}
+                            title={rel.title}
+                            className="h-full w-full"
+                          />
+                        </div>
+                      </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{rel.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -1206,7 +1282,14 @@ export function MediaAiQueuePanel({
                     {onOpenRecordStudio && (
                       <button
                         type="button"
-                        onClick={() => onOpenRecordStudio(rel.release_id, "previews", queueIds)}
+                        onClick={(e) =>
+                          openStudioFromRow(
+                            rel.release_id,
+                            "previews",
+                            queueIds,
+                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                          )
+                        }
                         className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                       >
                         Open in Studio →
@@ -1230,6 +1313,19 @@ export function MediaAiQueuePanel({
           item={lightboxItem}
           initialIndex={lightboxState.index}
           onClose={() => setLightboxState(null)}
+          onOpenRelease={
+            onOpenRecordStudio
+              ? (releaseId) => {
+                  const rowEl =
+                    panelRef.current?.querySelector<HTMLElement>(
+                      `[data-release-card="${releaseId}"]`,
+                    ) ?? null;
+                  const queueIds = filteredAiItems.map((it) => it.release_id);
+                  setLightboxState(null);
+                  openStudioFromRow(releaseId, "discs", queueIds, rowEl);
+                }
+              : undefined
+          }
           onRescan={(releaseId) => void handleRescanRelease(releaseId)}
           rescanning={rescanningReleaseId === lightboxItem.release_id}
           canRescan={Boolean(discogsConfigured && llmConfigured)}

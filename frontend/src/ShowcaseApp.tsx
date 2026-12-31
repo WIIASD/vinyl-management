@@ -1076,7 +1076,14 @@ export function ShowcaseApp() {
     if (isViewingPlayingAlbum) {
       setFocusPlayingDiscSeq((s) => s + 1);
     } else {
-      pendingOriginRef.current = null;
+      pendingOriginRef.current =
+        selectedReleaseIdRef.current === null
+          ? findVisibleReleaseOrigin(
+              globalPreview.meta.releaseId,
+              scrollContainerRef.current,
+              scrollContainerRef.current,
+            )
+          : null;
       openRelease(globalPreview.meta.releaseId);
     }
   };

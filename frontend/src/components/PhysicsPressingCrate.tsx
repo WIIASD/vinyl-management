@@ -142,7 +142,6 @@ export function PhysicsPressingCrate({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const floatingCardRef = useRef<HTMLDivElement | null>(null);
-  const openBtnRef = useRef<HTMLButtonElement | null>(null);
   const userDismissedRef = useRef(false);
 
   const boundsRef = useRef<{ width: number; height: number; dpr: number }>({
@@ -1387,14 +1386,20 @@ export function PhysicsPressingCrate({
 
           if (isQuickTap) {
             body.throwArmed = false;
-            body.vy -= 140;
-            body.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, body.omega + 4));
-            startLoopRef.current();
             if (ds.wasAlreadySelected) {
               const entry = entryMapRef.current.get(body.id);
               if (entry) {
-                onOpenRelease(openBtnRef.current, entry.item.release_id);
+                if (Math.hypot(body.vx, body.vy) <= CARD_SHOW_SPEED) {
+                  cardHiddenByMotionRef.current = false;
+                  stillSinceMsRef.current = null;
+                }
+                drawFrameRef.current();
+                onOpenRelease(floatingCardRef.current, entry.item.release_id);
               }
+            } else {
+              body.vy -= 140;
+              body.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, body.omega + 4));
+              startLoopRef.current();
             }
           } else if (!cancelled && ds.samples.length >= 2) {
             const first = ds.samples[0];
@@ -1855,6 +1860,7 @@ export function PhysicsPressingCrate({
           {selectedEntry && (
             <div
               ref={floatingCardRef}
+              data-release-card={selectedEntry.item.release_id}
               style={{
                 transform: "translate3d(-9999px, -9999px, 0)",
                 visibility: "hidden",
@@ -1864,38 +1870,48 @@ export function PhysicsPressingCrate({
               }}
               className="absolute left-0 top-0 z-20 flex w-[288px] max-w-[calc(100%-16px)] items-center gap-2 rounded-[3px] border border-[#f4c26b]/55 bg-[#19140f] p-1.5 shadow-[0_6px_0_rgba(0,0,0,0.35)] sm:w-[336px]"
             >
-              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
-                <CoverArt
-                  src={resolveCoverSrc(selectedEntry.item.cover_image)}
-                  title={selectedEntry.item.title}
-                  className="h-full w-full"
-                  eager
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="truncate font-serif text-[12.5px] leading-tight text-ink">
-                  {selectedEntry.item.title}
-                </h3>
-                <div className="mt-0.5 flex min-w-0 items-center gap-1 font-mono text-[9.5px] text-dim">
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full ring-1 ring-ink/20"
-                    style={{ backgroundColor: FINISH_COLORS[selectedEntry.bucket] }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{selectedEntry.disc.label}</span>
-                  {(selectedEntry.badge || siblingCount > 1) && (
-                    <span className="shrink-0 whitespace-nowrap rounded-[1px] border border-accent/40 bg-accent/10 px-1 py-0 text-[8px] uppercase tracking-[0.04em] text-accent tabular-nums">
-                      {siblingCount > 1
-                        ? `${selectedEntry.badge ?? `${siblingCount}LP`} · ${siblingCount}-disc set`
-                        : selectedEntry.badge}
-                    </span>
-                  )}
-                </div>
-              </div>
               <button
-                ref={openBtnRef}
                 type="button"
-                onClick={(e) => onOpenRelease(e.currentTarget, selectedEntry.item.release_id)}
+                onClick={() => onOpenRelease(floatingCardRef.current, selectedEntry.item.release_id)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
+                <div
+                  data-transition-cover
+                  className="h-9 w-9 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
+                >
+                  <div data-transition-cover-media className="h-full w-full">
+                    <CoverArt
+                      src={resolveCoverSrc(selectedEntry.item.cover_image)}
+                      title={selectedEntry.item.title}
+                      className="h-full w-full"
+                      eager
+                    />
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate font-serif text-[12.5px] leading-tight text-ink">
+                    {selectedEntry.item.title}
+                  </h3>
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1 font-mono text-[9.5px] text-dim">
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full ring-1 ring-ink/20"
+                      style={{ backgroundColor: FINISH_COLORS[selectedEntry.bucket] }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{selectedEntry.disc.label}</span>
+                    {(selectedEntry.badge || siblingCount > 1) && (
+                      <span className="shrink-0 whitespace-nowrap rounded-[1px] border border-accent/40 bg-accent/10 px-1 py-0 text-[8px] uppercase tracking-[0.04em] text-accent tabular-nums">
+                        {siblingCount > 1
+                          ? `${selectedEntry.badge ?? `${siblingCount}LP`} · ${siblingCount}-disc set`
+                          : selectedEntry.badge}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenRelease(floatingCardRef.current, selectedEntry.item.release_id)}
                 className="inline-flex shrink-0 items-center gap-0.5 rounded-[2px] border border-accent/55 bg-accent/15 px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.05em] text-accent transition hover:bg-accent/25"
               >
                 <span>Open</span>

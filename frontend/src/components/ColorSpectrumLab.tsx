@@ -460,8 +460,19 @@ export function ColorSpectrumLab({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const wheelWrapRef = useRef<HTMLDivElement | null>(null);
   const floatingCardRef = useRef<HTMLElement | null>(null);
+  const mobileDockCardRef = useRef<HTMLDivElement | null>(null);
   const hitAreaRef = useRef<HTMLDivElement | null>(null);
-  const openOriginRef = useRef<HTMLDivElement | null>(null);
+  const getVisibleOriginCard = useCallback((): HTMLElement | null => {
+    const desktopCard = floatingCardRef.current;
+    if (desktopCard && desktopCard.getBoundingClientRect().width > 0) {
+      return desktopCard;
+    }
+    const mobileCard = mobileDockCardRef.current;
+    if (mobileCard && mobileCard.getBoundingClientRect().width > 0) {
+      return mobileCard;
+    }
+    return desktopCard ?? mobileCard ?? wheelWrapRef.current;
+  }, []);
   const hasItems = items.length > 0;
   const [calloutMetrics, setCalloutMetrics] = useState({
     stageW: 1088,
@@ -1335,7 +1346,7 @@ export function ColorSpectrumLab({
         const hubR = faceMode === "color" ? PRISM_HUB_R : WHEEL_HUB_R;
         const d = Math.hypot(pt.x - WHEEL_CENTER, pt.y - WHEEL_CENTER);
         if (d <= hubR && activeEntry) {
-          onOpenRelease(openOriginRef.current ?? wheelWrapRef.current, activeEntry.item.release_id);
+          onOpenRelease(getVisibleOriginCard(), activeEntry.item.release_id);
         }
         return;
       }
@@ -1366,7 +1377,7 @@ export function ColorSpectrumLab({
       setHoverId(e.pointerType === "mouse" ? null : hitId);
       setSelectedId(hitId);
     },
-    [clearPendingDwell, clientToSvgPoint, hitTestCell, faceMode, activeEntry, onOpenRelease, selectedId],
+    [clearPendingDwell, clientToSvgPoint, hitTestCell, faceMode, activeEntry, getVisibleOriginCard, onOpenRelease, selectedId],
   );
 
   const handleWheelPointerMove = useCallback(
@@ -1519,10 +1530,10 @@ export function ColorSpectrumLab({
       setHoverId(null);
 
       if (shouldOpen && openId !== null) {
-        onOpenRelease(openOriginRef.current ?? wheelWrapRef.current, openId);
+        onOpenRelease(getVisibleOriginCard(), openId);
       }
     },
-    [onOpenRelease],
+    [getVisibleOriginCard, onOpenRelease],
   );
 
   const handleWheelPointerLeave = useCallback(
@@ -2253,6 +2264,7 @@ export function ColorSpectrumLab({
           <aside
             ref={floatingCardRef}
             data-testid="color-wheel-floating-card"
+            data-release-card={activeEntry.item.release_id}
             data-side={calloutLayout.side}
             onPointerEnter={clearPendingDwell}
             className="hidden lg:block absolute left-0 top-0 z-20 w-[248px] xl:w-[268px]"
@@ -2265,17 +2277,23 @@ export function ColorSpectrumLab({
             }}
           >
             <div className="space-y-3 rounded-[3px] border border-[#d6a054]/55 bg-[#19140f] p-3.5 shadow-[0_6px_0_rgba(0,0,0,0.35)]">
-              <div className="flex items-start gap-3">
+              <button
+                type="button"
+                onClick={() => onOpenRelease(getVisibleOriginCard(), activeEntry.item.release_id)}
+                className="flex w-full items-start gap-3 text-left"
+              >
                 <div
-                  ref={openOriginRef}
+                  data-transition-cover
                   className="h-14 w-14 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
                 >
-                  <CoverArt
-                    src={resolveCoverSrc(activeEntry.item.cover_image)}
-                    title={activeEntry.item.title}
-                    className="h-full w-full"
-                    eager
-                  />
+                  <div data-transition-cover-media className="h-full w-full">
+                    <CoverArt
+                      src={resolveCoverSrc(activeEntry.item.cover_image)}
+                      title={activeEntry.item.title}
+                      className="h-full w-full"
+                      eager
+                    />
+                  </div>
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-[9px] uppercase tracking-[0.09em] text-accent">
@@ -2292,7 +2310,7 @@ export function ColorSpectrumLab({
                     {activeArtists}
                   </p>
                 </div>
-              </div>
+              </button>
 
               {/* Hue / Saturation readout */}
               <div className="flex items-center justify-between border-y border-ink/[0.1] py-2 font-mono text-[9.5px] tabular-nums">
@@ -2361,9 +2379,11 @@ export function ColorSpectrumLab({
                 </div>
               )}
 
-              <div
+              <button
+                type="button"
                 data-testid="color-wheel-click-hint"
-                className="flex items-center justify-center gap-1.5 rounded-[2px] border border-accent/35 bg-accent/[0.09] px-2.5 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent"
+                onClick={() => onOpenRelease(getVisibleOriginCard(), activeEntry.item.release_id)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-accent/35 bg-accent/[0.09] px-2.5 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent transition hover:border-accent/60 hover:bg-accent/15"
               >
                 <MousePointerClick className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>
@@ -2371,27 +2391,41 @@ export function ColorSpectrumLab({
                     ? "Click highlighted bar to open"
                     : "Click highlighted cover to open"}
                 </span>
-              </div>
+              </button>
             </div>
           </aside>
         )}
 
         {/* Mobile / iPad compact horizontal Spotlight Dock (< lg) */}
         {activeEntry && (
-          <div className="space-y-2 rounded-[3px] border border-ink/[0.14] bg-surface/85 p-2.5 lg:hidden">
+          <div
+            ref={mobileDockCardRef}
+            data-release-card={activeEntry.item.release_id}
+            className="space-y-2 rounded-[3px] border border-ink/[0.14] bg-surface/85 p-2.5 lg:hidden"
+          >
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
+                onClick={() =>
+                  onOpenRelease(
+                    mobileDockCardRef.current ?? getVisibleOriginCard(),
+                    activeEntry.item.release_id,
+                  )
+                }
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
-                  <CoverArt
-                    src={resolveCoverSrc(activeEntry.item.cover_image)}
-                    title={activeEntry.item.title}
-                    className="h-full w-full"
-                    eager
-                  />
+                <div
+                  data-transition-cover
+                  className="h-12 w-12 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
+                >
+                  <div data-transition-cover-media className="h-full w-full">
+                    <CoverArt
+                      src={resolveCoverSrc(activeEntry.item.cover_image)}
+                      title={activeEntry.item.title}
+                      className="h-full w-full"
+                      eager
+                    />
+                  </div>
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-serif text-[14px] leading-tight text-ink">
@@ -2421,7 +2455,12 @@ export function ColorSpectrumLab({
               </button>
               <button
                 type="button"
-                onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
+                onClick={() =>
+                  onOpenRelease(
+                    mobileDockCardRef.current ?? getVisibleOriginCard(),
+                    activeEntry.item.release_id,
+                  )
+                }
                 className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-2.5 py-2 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:bg-accent/25"
               >
                 <span>Open</span>

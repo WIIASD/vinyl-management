@@ -44,6 +44,7 @@ import {
   type PageTransitionSnapshot,
   runPageTransition,
 } from "./lib/pageTransition";
+import { findVisibleReleaseOrigin } from "./lib/transitionOrigin";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
@@ -1074,6 +1075,13 @@ export function App() {
       if (typeof window !== "undefined" && window.innerWidth < 640) {
         setSandboxDrawerOpen(false);
       }
+      if (selectedReleaseIdRef.current === null && activeTabRef.current === "collection") {
+        pendingOriginRef.current = findVisibleReleaseOrigin(
+          releaseId,
+          scrollContainerRef.current,
+          scrollContainerRef.current,
+        );
+      }
       setStudioQueueIds([]);
       openRelease(releaseId, "collection");
     },
@@ -1613,7 +1621,14 @@ export function App() {
     if (isViewingPlayingAlbum) {
       setFocusPlayingDiscSeq((s) => s + 1);
     } else {
-      pendingOriginRef.current = null;
+      pendingOriginRef.current =
+        selectedReleaseIdRef.current === null
+          ? findVisibleReleaseOrigin(
+              globalPreview.meta.releaseId,
+              scrollContainerRef.current,
+              scrollContainerRef.current,
+            )
+          : null;
       const fallbackTab: NavTab =
         selectedReleaseId !== null ? returnTab : activeTabRef.current;
       setStudioQueueIds([]);
@@ -1816,7 +1831,7 @@ export function App() {
               onOpenTriage={handleOpenTriage}
               activeSubTab={statsSubTab}
               onSelectSubTab={navigateStatsSubTab}
-              overlayOpen={overlayState === "open"}
+              overlayOpen={overlayState !== "closed"}
               extraPalettes={sandboxPalettes}
               sandboxReplaceMode={sandboxReplaceMode}
               onOpenSandboxDrawer={handleOpenSandboxDrawer}
@@ -1865,6 +1880,7 @@ export function App() {
               onSelectSubTab={navigateSettingsSubTab}
               initialMediaQueueSection={mediaQueueSection}
               onOpenRecordStudio={handleOpenRecordStudio}
+              onPrepareTransition={handlePrepareTransition}
               onChanged={loadAll}
               sandboxEnabled={sandboxState.enabled}
               sandboxCount={sandboxReleases.length}

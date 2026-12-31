@@ -418,4 +418,26 @@ describe("PhysicsPressingCrate", () => {
     const img = screen.getByRole("img", { name: "Picture Pressing" });
     expect(img).toHaveAttribute("src", "./covers/thumbs/42_w160.jpg?v=1");
   });
+
+  it("exposes transition origin markers on the floating card and passes the card element when clicking Open or cover/title", () => {
+    vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
+    const onOpenRelease = vi.fn();
+    const items = [makeRelease(77, "Velvet Groove", "Red Splatter")];
+
+    const { container } = render(
+      <PhysicsPressingCrate items={items} onOpenRelease={onOpenRelease} />,
+    );
+
+    const card = container.querySelector<HTMLElement>('[data-release-card="77"]');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector("[data-transition-cover]")).not.toBeNull();
+    expect(card!.querySelector("[data-transition-cover-media]")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Open$/i }));
+    expect(onOpenRelease).toHaveBeenLastCalledWith(card, 77);
+
+    fireEvent.click(screen.getByRole("heading", { name: "Velvet Groove" }));
+    expect(onOpenRelease).toHaveBeenLastCalledWith(card, 77);
+    expect(onOpenRelease).toHaveBeenCalledTimes(2);
+  });
 });

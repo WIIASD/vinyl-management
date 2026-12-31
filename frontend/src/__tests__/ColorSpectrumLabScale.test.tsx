@@ -204,4 +204,53 @@ describe("ColorSpectrumLab scaling modes", () => {
     expect(afterClips).toHaveLength(96);
     expect(afterClips.join(",")).not.toBe(beforeClips.join(","));
   });
+
+  it("exposes transition origin markers on desktop floating card and mobile Spotlight Dock and passes the card element on click", () => {
+    const { items, palettes } = buildDataset(4, [20, 110, 210, 320], 0);
+    const onOpenRelease = vi.fn();
+    const { container } = render(
+      <ColorSpectrumLab
+        items={items}
+        palettes={palettes}
+        paletteStatus="ready"
+        onOpenRelease={onOpenRelease}
+      />,
+    );
+
+    const desktopCard = container.querySelector<HTMLElement>(
+      '[data-testid="color-wheel-floating-card"]',
+    );
+    expect(desktopCard).not.toBeNull();
+    const releaseId = Number(desktopCard!.getAttribute("data-release-card"));
+    expect(releaseId).toBeGreaterThan(0);
+    expect(desktopCard!.querySelector("[data-transition-cover]")).not.toBeNull();
+    expect(desktopCard!.querySelector("[data-transition-cover-media]")).not.toBeNull();
+
+    const cards = Array.from(
+      container.querySelectorAll<HTMLElement>(`[data-release-card="${releaseId}"]`),
+    );
+    expect(cards).toHaveLength(2);
+    const mobileDock = cards.find((el) => el !== desktopCard)!;
+    expect(mobileDock.querySelector("[data-transition-cover]")).not.toBeNull();
+    expect(mobileDock.querySelector("[data-transition-cover-media]")).not.toBeNull();
+
+    // Hint button and desktop cover/title button call onOpenRelease with a card containing [data-transition-cover]
+    const hintBtn = screen.getByTestId("color-wheel-click-hint");
+    expect(hintBtn.tagName).toBe("BUTTON");
+    fireEvent.click(hintBtn);
+    const hintArg = onOpenRelease.mock.calls[0][0] as HTMLElement | null;
+    expect(hintArg?.querySelector("[data-transition-cover]")).not.toBeNull();
+
+    const desktopHeaderBtn = desktopCard!.querySelector<HTMLButtonElement>("button")!;
+    fireEvent.click(desktopHeaderBtn);
+    const headerArg = onOpenRelease.mock.calls[1][0] as HTMLElement | null;
+    expect(headerArg?.querySelector("[data-transition-cover]")).not.toBeNull();
+
+    // Mobile Open button passes the mobile dock element specifically
+    const mobileOpenBtn = Array.from(mobileDock.querySelectorAll("button")).find((b) =>
+      /^\s*Open\s*$/i.test(b.textContent || ""),
+    )!;
+    fireEvent.click(mobileOpenBtn);
+    expect(onOpenRelease).toHaveBeenLastCalledWith(mobileDock, releaseId);
+  });
 });

@@ -17,6 +17,7 @@ interface MediaArtReviewLightboxProps {
   item: MediaArtAIReviewItem;
   initialIndex: number;
   onClose: () => void;
+  onOpenRelease?: (releaseId: number) => void;
   onRescan?: (releaseId: number) => void;
   rescanning?: boolean;
   canRescan?: boolean;
@@ -39,6 +40,7 @@ export function MediaArtReviewLightbox({
   item,
   initialIndex,
   onClose,
+  onOpenRelease,
   onRescan,
   rescanning = false,
   canRescan = false,
@@ -190,14 +192,25 @@ export function MediaArtReviewLightbox({
                 <ExternalLink className="h-3 w-3" />
                 Discogs
               </a>
-              <a
-                href={`#/release/${item.release_id}`}
-                onClick={onClose}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Open
-              </a>
+              {onOpenRelease ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenRelease(item.release_id)}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open
+                </button>
+              ) : (
+                <a
+                  href={`#/release/${item.release_id}`}
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open
+                </a>
+              )}
             </div>
           </div>
         </div>

@@ -194,8 +194,9 @@ export function PurchasesPage({
     };
   }, [queueState?.running, refreshQueue]);
 
-  const handleConfirmInbox = async (item: InboxItem) => {
+  const handleConfirmInbox = async (item: InboxItem, cardEl: HTMLElement | null) => {
     if (item.hint.suggested_price_usd === null || !item.hint.suggested_retailer) {
+      prepareTransitionFromElement(cardEl, item.release_id, onPrepareTransition);
       onSelectRelease(item.release_id);
       return;
     }
@@ -483,18 +484,29 @@ export function PurchasesPage({
                       data-release-card={item.release_id}
                       className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center"
                     >
-                      <div
-                        data-transition-cover
-                        className="h-14 w-14 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+                      <button
+                        type="button"
+                        aria-label={`Open ${item.title}`}
+                        onClick={(e) => {
+                          prepareTransitionFromElement(
+                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                            item.release_id,
+                            onPrepareTransition,
+                          );
+                          onSelectRelease(item.release_id);
+                        }}
+                        className="h-14 w-14 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10 transition hover:ring-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                       >
-                        <div data-transition-cover-media className="h-full w-full">
-                          <CoverArt
-                            src={item.cover_image}
-                            title={item.title}
-                            className="h-full w-full"
-                          />
+                        <div data-transition-cover className="h-full w-full">
+                          <div data-transition-cover-media className="h-full w-full">
+                            <CoverArt
+                              src={item.cover_image}
+                              title={item.title}
+                              className="h-full w-full"
+                            />
+                          </div>
                         </div>
-                      </div>
+                      </button>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="truncate font-serif text-[15px] text-ink">
                           {item.title}
@@ -541,7 +553,12 @@ export function PurchasesPage({
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => handleConfirmInbox(item)}
+                              onClick={(e) =>
+                                handleConfirmInbox(
+                                  item,
+                                  e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                                )
+                              }
                               className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66]"
                             >
                               <Check className="h-3.5 w-3.5" />

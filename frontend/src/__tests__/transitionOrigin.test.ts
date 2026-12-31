@@ -5,6 +5,7 @@ import {
   findReleaseCardInSafeViewport,
   findVisibleReleaseOrigin,
   getSafeScrollBounds,
+  prepareTransitionFromElement,
   revealAndSelectRelease,
 } from "../lib/transitionOrigin";
 
@@ -233,5 +234,80 @@ describe("transitionOrigin safe viewport helpers", () => {
       cardRect: { top: 90, left: 100, width: 180, height: 180 },
       coverRect: { top: 160, left: 100, width: 180, height: 180 },
     });
+  });
+
+  it("prepareTransitionFromElement accepts a cover element directly and ignores hidden or offscreen-parked cards", () => {
+    const onPrepare = vi.fn();
+    const cardEl = document.createElement("div");
+    const coverEl = document.createElement("div");
+    coverEl.dataset.transitionCover = "";
+    cardEl.appendChild(coverEl);
+    document.body.appendChild(cardEl);
+
+    vi.spyOn(cardEl, "getBoundingClientRect").mockReturnValue(makeRect(100, 120, 200, 80));
+    vi.spyOn(coverEl, "getBoundingClientRect").mockReturnValue(makeRect(108, 128, 56, 56));
+
+    // Works when passed [data-transition-cover] directly
+    prepareTransitionFromElement(coverEl, 77, onPrepare);
+    expect(onPrepare).toHaveBeenCalledTimes(1);
+    expect(onPrepare).toHaveBeenLastCalledWith({
+      releaseId: 77,
+      cardRect: { top: 108, left: 128, width: 56, height: 56 },
+      coverRect: { top: 108, left: 128, width: 56, height: 56 },
+    });
+
+    // Ignores visibility: hidden card
+    onPrepare.mockClear();
+    cardEl.style.visibility = "hidden";
+    prepareTransitionFromElement(cardEl, 77, onPrepare);
+    expect(onPrepare).not.toHaveBeenCalled();
+
+    // Ignores opacity: 0 card
+    cardEl.style.visibility = "visible";
+    cardEl.style.opacity = "0";
+    prepareTransitionFromElement(cardEl, 77, onPrepare);
+    expect(onPrepare).not.toHaveBeenCalled();
+
+    // Ignores -9999px parked floating card
+    cardEl.style.opacity = "1";
+    vi.spyOn(cardEl, "getBoundingClientRect").mockReturnValue(makeRect(-9999, -9999, 288, 56));
+    vi.spyOn(coverEl, "getBoundingClientRect").mockReturnValue(makeRect(-9991, -9991, 36, 36));
+    prepareTransitionFromElement(cardEl, 77, onPrepare);
+    expect(onPrepare).not.toHaveBeenCalled();
+  });
+
+  it("findReleaseCardInSafeViewport skips 0x0 desktop duplicates and returns null when only hidden/parked candidates exist", () => {
+    const scrollEl = document.createElement("div");
+    vi.spyOn(scrollEl, "getBoundingClientRect").mockReturnValue(makeRect(0, 0, 390, 844));
+
+    const desktopHidden = document.createElement("aside");
+    desktopHidden.dataset.releaseCard = "99";
+    const desktopCover = document.createElement("div");
+    desktopCover.dataset.transitionCover = "";
+    desktopHidden.appendChild(desktopCover);
+    vi.spyOn(desktopCover, "getBoundingClientRect").mockReturnValue(makeRect(0, 0, 0, 0));
+
+    const mobileDock = document.createElement("div");
+    mobileDock.dataset.releaseCard = "99";
+    const mobileCover = document.createElement("div");
+    mobileCover.dataset.transitionCover = "";
+    mobileDock.appendChild(mobileCover);
+    vi.spyOn(mobileCover, "getBoundingClientRect").mockReturnValue(makeRect(520, 16, 48, 48));
+
+    scrollEl.appendChild(desktopHidden);
+    scrollEl.appendChild(mobileDock);
+    document.body.appendChild(scrollEl);
+
+    expect(findReleaseCardInSafeViewport(scrollEl, 99, true)).toBe(mobileDock);
+
+    // When all candidates are visibility: hidden or offscreen-parked, return null
+    desktopHidden.style.visibility = "hidden";
+    mobileDock.style.visibility = "hidden";
+    expect(findReleaseCardInSafeViewport(scrollEl, 99, true)).toBeNull();
+
+    mobileDock.style.visibility = "visible";
+    vi.spyOn(mobileCover, "getBoundingClientRect").mockReturnValue(makeRect(-9999, -9999, 48, 48));
+    expect(findReleaseCardInSafeViewport(scrollEl, 99, true)).toBeNull();
+    expect(findVisibleReleaseOrigin(99, scrollEl, scrollEl)).toBeNull();
   });
 });
