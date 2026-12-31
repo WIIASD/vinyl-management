@@ -214,3 +214,107 @@ describe("SeriesManagerModal Save all", () => {
     expect(screen.getByRole("button", { name: "Save all (1)" })).toBeEnabled();
   });
 });
+
+describe("SeriesManagerModal confirmation guards", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("gates Re-tag AI Entries behind ConfirmDialog showing affected scope", async () => {
+    vi.spyOn(api, "getSeriesStatus").mockResolvedValue({
+      ...makeStatus(),
+      llm_configured: true,
+      llm_model: "test-model",
+      total_releases: 5,
+      tagged_count: 3,
+      manual_count: 2,
+      untagged_count: 2,
+    });
+    const autoTagSpy = vi.spyOn(api, "autoTagSeries").mockResolvedValue({
+      processed: 3,
+      tagged: 2,
+      standalone: 1,
+      skipped_manual: 2,
+      series_count: 2,
+      assignments: [],
+      usage: {
+        prompt_tokens: 10,
+        completion_tokens: 10,
+        total_tokens: 20,
+        cost_usd: 0.001,
+        model: "test-model",
+      },
+    });
+
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    const retagBtn = await screen.findByRole("button", { name: "Re-tag AI Entries" });
+    await user.click(retagBtn);
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("dialog").find((d) => d.textContent?.includes("Re-tag AI Entries?")),
+      ).toBeTruthy(),
+    );
+    const dialog = screen
+      .getAllByRole("dialog")
+      .find((d) => d.textContent?.includes("Re-tag AI Entries?"))!;
+    expect(dialog).toHaveTextContent("Re-tag AI Entries?");
+    expect(dialog).toHaveTextContent("3 AI-tagged or untagged releases");
+    expect(dialog).toHaveTextContent("2 manual tags will be preserved");
+    expect(autoTagSpy).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(autoTagSpy).not.toHaveBeenCalled();
+
+    await user.click(retagBtn);
+    const confirmDialog = (await screen.findAllByRole("dialog")).find((d) =>
+      d.textContent?.includes("Re-tag AI Entries?"),
+    )!;
+    await user.click(within(confirmDialog).getByRole("button", { name: "Re-tag AI" }));
+    await waitFor(() => expect(autoTagSpy).toHaveBeenCalledTimes(1));
+    expect(autoTagSpy).toHaveBeenCalledWith("retag_ai");
+  });
+
+  it("gates group Clear Tag behind ConfirmDialog showing series name and count", async () => {
+    const group: SeriesGroupSummary = {
+      name: "Star Wars",
+      media_type: "movie",
+      count: 3,
+      manual_count: 1,
+    };
+    vi.spyOn(api, "getSeriesStatus").mockResolvedValue(makeStatus([group]));
+    const renameSpy = vi.spyOn(api, "renameSeries").mockResolvedValue({
+      old_name: "Star Wars",
+      new_name: "",
+      updated: 3,
+    } satisfies SeriesRenameResponse);
+
+    const user = userEvent.setup();
+    render(<Harness initialRenameSeries="Star Wars" />);
+
+    const clearTagBtn = await screen.findByRole("button", { name: "Clear Tag" });
+    await user.click(clearTagBtn);
+    const confirmDialog = (await screen.findAllByRole("dialog")).find((d) =>
+      d.textContent?.includes("Clear Franchise Tag?"),
+    )!;
+    expect(confirmDialog).toHaveTextContent("Star Wars");
+    expect(confirmDialog).toHaveTextContent("3 releases");
+    expect(renameSpy).not.toHaveBeenCalled();
+
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    expect(renameSpy).not.toHaveBeenCalled();
+
+    await user.click(clearTagBtn);
+    const reopened = (await screen.findAllByRole("dialog")).find((d) =>
+      d.textContent?.includes("Clear Franchise Tag?"),
+    )!;
+    await user.click(within(reopened).getByRole("button", { name: "Clear Tag" }));
+    await waitFor(() => expect(renameSpy).toHaveBeenCalledTimes(1));
+    expect(renameSpy).toHaveBeenCalledWith({
+      old_name: "Star Wars",
+      new_name: "",
+      media_type: null,
+    });
+  });
+});

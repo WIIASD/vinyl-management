@@ -9,6 +9,7 @@ import type {
   ReleaseSummary,
   UnassignedRecord,
 } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ReleasePickerModal } from "./ReleasePickerModal";
 
 function resolveOrderType(po: PreorderRecord): OrderType {
@@ -53,6 +54,11 @@ export function OrdersPanel({
   const [uaNotes, setUaNotes] = useState("");
 
   const [pickerTarget, setPickerTarget] = useState<
+    | { kind: "preorder"; item: PreorderRecord }
+    | { kind: "unassigned"; item: UnassignedRecord }
+    | null
+  >(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<
     | { kind: "preorder"; item: PreorderRecord }
     | { kind: "unassigned"; item: UnassignedRecord }
     | null
@@ -168,6 +174,16 @@ export function OrdersPanel({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteTarget) return;
+    if (confirmDeleteTarget.kind === "preorder") {
+      await handleDeletePreorder(confirmDeleteTarget.item.id);
+    } else {
+      await handleDeleteUnassigned(confirmDeleteTarget.item.id);
+    }
+    setConfirmDeleteTarget(null);
   };
 
   const handlePickRelease = async (rel: ReleaseSummary) => {
@@ -499,7 +515,7 @@ export function OrdersPanel({
                   )}
                   <button
                     type="button"
-                    onClick={() => handleDeletePreorder(po.id)}
+                    onClick={() => setConfirmDeleteTarget({ kind: "preorder", item: po })}
                     aria-label={`Delete order ${po.title}`}
                     className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
                   >
@@ -652,7 +668,7 @@ export function OrdersPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDeleteUnassigned(ua.id)}
+                      onClick={() => setConfirmDeleteTarget({ kind: "unassigned", item: ua })}
                       aria-label={`Delete unassigned ${ua.title}`}
                       className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
                     >
@@ -683,6 +699,31 @@ export function OrdersPanel({
         releases={releases}
         onPick={handlePickRelease}
         onClose={() => setPickerTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteTarget !== null}
+        title={
+          confirmDeleteTarget?.kind === "preorder"
+            ? resolveOrderType(confirmDeleteTarget.item) === "preorder"
+              ? "Delete Pre-order?"
+              : "Delete Order?"
+            : "Delete Unassigned Purchase?"
+        }
+        description={
+          confirmDeleteTarget
+            ? confirmDeleteTarget.kind === "preorder"
+              ? `This will permanently remove "${confirmDeleteTarget.item.title}" (${formatUsd(confirmDeleteTarget.item.price_usd)} · ${confirmDeleteTarget.item.retailer}) from your orders list.`
+              : `This will permanently remove "${confirmDeleteTarget.item.title}" (${formatUsd(confirmDeleteTarget.item.price_usd)} · ${confirmDeleteTarget.item.retailer}) from unassigned purchases.`
+            : ""
+        }
+        confirmLabel="Delete"
+        danger
+        busy={busy}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => {
+          if (!busy) setConfirmDeleteTarget(null);
+        }}
       />
     </div>
   );

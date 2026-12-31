@@ -582,6 +582,12 @@ export function ReleaseDetailPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteAlsoPurchase, setDeleteAlsoPurchase] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmClearPurchase, setConfirmClearPurchase] = useState(false);
+  const [confirmClearEdition, setConfirmClearEdition] = useState(false);
+  const [confirmRemoveReceipt, setConfirmRemoveReceipt] = useState<{
+    receipt_id: number;
+    filename: string;
+  } | null>(null);
   const [removingReceiptId, setRemovingReceiptId] = useState<number | null>(null);
   const [editingReceiptId, setEditingReceiptId] = useState<number | null>(null);
   const [savingReceiptId, setSavingReceiptId] = useState<number | null>(null);
@@ -2140,6 +2146,34 @@ export function ReleaseDetailPage({
       setError(err instanceof Error ? err.message : "Failed to clear purchase");
     } finally {
       setSavingPurchase(false);
+      setConfirmClearPurchase(false);
+    }
+  };
+
+  const handleRemoveReceipt = async () => {
+    if (!activeDetail || !confirmRemoveReceipt) return;
+    const { receipt_id } = confirmRemoveReceipt;
+    setRemovingReceiptId(receipt_id);
+    setError(null);
+    try {
+      await api.deleteReleaseReceipt(activeDetail.release_id, receipt_id);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              receipts: (prev.receipts ?? []).filter((r) => r.receipt_id !== receipt_id),
+            }
+          : prev,
+      );
+      if (editingReceiptId === receipt_id) {
+        setEditingReceiptId(null);
+      }
+      showToast("Receipt unlinked");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to unlink receipt");
+    } finally {
+      setRemovingReceiptId(null);
+      setConfirmRemoveReceipt(null);
     }
   };
 
@@ -2532,6 +2566,7 @@ export function ReleaseDetailPage({
       setError(err instanceof Error ? err.message : "Failed to clear edition");
     } finally {
       setSavingEdition(false);
+      setConfirmClearEdition(false);
     }
   };
 
@@ -4135,9 +4170,9 @@ export function ReleaseDetailPage({
                           {activeDetail.purchase ? (
                             <button
                               type="button"
-                              onClick={handleClearPurchase}
+                              onClick={() => setConfirmClearPurchase(true)}
                               disabled={savingPurchase}
-                              className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#d98276] hover:underline"
+                              className="rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f0b4ab] transition hover:border-[#d98276] hover:bg-[#d98276]/20 disabled:opacity-50"
                             >
                               Clear purchase entry
                             </button>
@@ -4370,38 +4405,12 @@ export function ReleaseDetailPage({
                                           disabled={
                                             removingReceiptId !== null || savingReceiptId !== null
                                           }
-                                          onClick={async () => {
-                                            setRemovingReceiptId(receipt.receipt_id);
-                                            setError(null);
-                                            try {
-                                              await api.deleteReleaseReceipt(
-                                                activeDetail.release_id,
-                                                receipt.receipt_id,
-                                              );
-                                              setDetail((prev) =>
-                                                prev
-                                                  ? {
-                                                      ...prev,
-                                                      receipts: (prev.receipts ?? []).filter(
-                                                        (r) => r.receipt_id !== receipt.receipt_id,
-                                                      ),
-                                                    }
-                                                  : prev,
-                                              );
-                                              if (editingReceiptId === receipt.receipt_id) {
-                                                setEditingReceiptId(null);
-                                              }
-                                              showToast("Receipt unlinked");
-                                            } catch (err) {
-                                              setError(
-                                                err instanceof Error
-                                                  ? err.message
-                                                  : "Failed to unlink receipt",
-                                              );
-                                            } finally {
-                                              setRemovingReceiptId(null);
-                                            }
-                                          }}
+                                          onClick={() =>
+                                            setConfirmRemoveReceipt({
+                                              receipt_id: receipt.receipt_id,
+                                              filename: receipt.filename,
+                                            })
+                                          }
                                           className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.16)] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#a39686] hover:border-[#d98276]/50 hover:text-[#d98276] disabled:opacity-40"
                                         >
                                           <Trash2 className="h-3 w-3" />
@@ -4768,7 +4777,7 @@ export function ReleaseDetailPage({
                               <button
                                 type="button"
                                 disabled={savingEdition}
-                                onClick={handleClearEdition}
+                                onClick={() => setConfirmClearEdition(true)}
                                 className="rounded-[2px] border border-[#d98276]/45 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[#d98276] transition hover:bg-[#d98276]/10 disabled:opacity-50"
                               >
                                 Clear edition
@@ -5202,6 +5211,59 @@ export function ReleaseDetailPage({
             Also delete local purchase ledger record
           </label>
         }
+      />
+
+      <ConfirmDialog
+        open={confirmClearPurchase}
+        title="Clear Purchase Entry?"
+        description={
+          activeDetail?.purchase
+            ? `This will remove the purchase ledger entry (${formatUsd(activeDetail.purchase.price_usd)}${activeDetail.purchase.retailer ? ` from ${activeDetail.purchase.retailer}` : ""}) for "${activeDetail.title}". Discogs collection data and archived receipts will not be affected.`
+            : `This will remove the purchase ledger entry for "${activeDetail?.title ?? heroItem?.title ?? ""}".`
+        }
+        confirmLabel="Clear Entry"
+        danger
+        busy={savingPurchase}
+        onConfirm={() => void handleClearPurchase()}
+        onCancel={() => {
+          if (!savingPurchase) setConfirmClearPurchase(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmRemoveReceipt !== null}
+        title="Remove Archived Receipt?"
+        description={
+          confirmRemoveReceipt
+            ? `This will unlink "${confirmRemoveReceipt.filename}" from "${activeDetail?.title ?? heroItem?.title ?? ""}".`
+            : ""
+        }
+        confirmLabel="Remove"
+        danger
+        busy={removingReceiptId !== null}
+        onConfirm={() => void handleRemoveReceipt()}
+        onCancel={() => {
+          if (removingReceiptId === null) setConfirmRemoveReceipt(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmClearEdition}
+        title="Clear Edition Info?"
+        description={(() => {
+          const stamp = activeDetail?.edition ? formatEditionStamp(activeDetail.edition) : null;
+          const releaseTitle = activeDetail?.title ?? heroItem?.title ?? "";
+          return stamp
+            ? `This will remove the saved edition info (${stamp}) for "${releaseTitle}". Discogs notes will not be modified.`
+            : `This will remove the saved edition info for "${releaseTitle}". Discogs notes will not be modified.`;
+        })()}
+        confirmLabel="Clear Edition"
+        danger
+        busy={savingEdition}
+        onConfirm={() => void handleClearEdition()}
+        onCancel={() => {
+          if (!savingEdition) setConfirmClearEdition(false);
+        }}
       />
     </div>
   );

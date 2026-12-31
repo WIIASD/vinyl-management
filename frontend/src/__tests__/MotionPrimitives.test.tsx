@@ -96,6 +96,22 @@ describe("MotionPrimitives", () => {
     expect(screen.getByText("Delete record?")).toBeInTheDocument();
     const initialBackdrop = document.querySelector('[data-testid="confirm-dialog-backdrop"]');
     expect(initialBackdrop?.parentElement).toBe(document.body);
+    expect(initialBackdrop?.className).toContain("z-[65]");
+    expect(initialBackdrop?.className).not.toContain("z-[54]");
+
+    rerender(
+      <ConfirmDialog
+        open
+        title="Delete record?"
+        description="Confirm removal."
+        zIndexClass="z-[70]"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(document.querySelector('[data-testid="confirm-dialog-backdrop"]')?.className).toContain(
+      "z-[70]",
+    );
 
     rerender(
       <ConfirmDialog

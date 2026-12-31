@@ -536,12 +536,24 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(cancelAiSpy).toHaveBeenCalledTimes(1);
 
     await user.click(within(panel).getByRole("button", { name: /AI Re-scan All Photos/i }));
-    await waitFor(() =>
-      expect(aiScanSpy).toHaveBeenLastCalledWith({
-        scope: "all",
-        model: "google/gemini-3.5-flash-lite",
-      }),
+    const rescanDialog = await screen.findByRole("dialog");
+    expect(rescanDialog).toHaveTextContent("AI Re-scan All Photos?");
+    expect(rescanDialog).toHaveTextContent("Gemini 3.5 Flash-Lite");
+    expect(rescanDialog).toHaveTextContent("3 releases");
+    expect(aiScanSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(within(rescanDialog).getByRole("button", { name: "Cancel" }));
+    expect(aiScanSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(within(panel).getByRole("button", { name: /AI Re-scan All Photos/i }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Re-scan All" }),
     );
+    await waitFor(() => expect(aiScanSpy).toHaveBeenCalledTimes(2));
+    expect(aiScanSpy).toHaveBeenLastCalledWith({
+      scope: "all",
+      model: "google/gemini-3.5-flash-lite",
+    });
     await user.click(within(panel).getByRole("button", { name: /Scan Missing Track Previews \(2\)/i }));
     await waitFor(() => expect(previewBackfillSpy).toHaveBeenCalledWith(false));
 

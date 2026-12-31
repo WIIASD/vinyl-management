@@ -1953,4 +1953,71 @@ describe("PurchasesPage", () => {
       expect(enqueueBody?.images?.[0]?.image_data_url).toMatch(/^data:image\/jpeg;base64,/);
     });
   });
+
+  it("gates preorder and unassigned trash deletes behind ConfirmDialog", async () => {
+    const deleteCalls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE") {
+        deleteCalls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const unassignedItem: UnassignedRecord = {
+      id: 9,
+      title: "Mystery LP",
+      price_usd: 38.5,
+      retailer: "PlayAsia",
+      purchase_date: "2026-10-02",
+      notes: null,
+      created_at: "",
+      updated_at: "",
+    };
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={SAMPLE_PREORDERS}
+        unassigned={[unassignedItem]}
+        releases={RELEASES}
+        retailers={["Bandcamp", "PlayAsia"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("tab", { name: /Orders & Pre-orders/i }));
+
+    // Pre-order delete guard
+    await user.click(screen.getByRole("button", { name: "Delete order Future Boxset" }));
+    const poDialog = await screen.findByRole("dialog");
+    expect(poDialog).toHaveTextContent("Future Boxset");
+    expect(poDialog).toHaveTextContent("Bandcamp");
+    expect(deleteCalls).toHaveLength(0);
+
+    await user.click(within(poDialog).getByRole("button", { name: "Cancel" }));
+    expect(deleteCalls).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Delete order Future Boxset" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(deleteCalls).toEqual(["/api/preorders/1"]));
+
+    // Unassigned purchase delete guard
+    await user.click(screen.getByRole("button", { name: "Delete unassigned Mystery LP" }));
+    const uaDialog = await screen.findByRole("dialog");
+    expect(uaDialog).toHaveTextContent("Mystery LP");
+    expect(uaDialog).toHaveTextContent("PlayAsia");
+    expect(deleteCalls).toHaveLength(1);
+
+    await user.click(within(uaDialog).getByRole("button", { name: "Cancel" }));
+    expect(deleteCalls).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Delete unassigned Mystery LP" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(deleteCalls).toEqual(["/api/preorders/1", "/api/unassigned/9"]));
+  });
 });

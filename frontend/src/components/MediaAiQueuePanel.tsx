@@ -22,6 +22,7 @@ import type {
   ReleaseSummary,
   ReleaseTransitionOrigin,
 } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
 import { CoverAuditModal } from "./CoverAuditModal";
 import { MediaArtReviewLightbox } from "./MediaArtReviewLightbox";
@@ -109,6 +110,7 @@ export function MediaAiQueuePanel({
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
 
   const [startingAiScan, setStartingAiScan] = useState(false);
+  const [confirmRescanAllOpen, setConfirmRescanAllOpen] = useState(false);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
   const [rescanningReleaseId, setRescanningReleaseId] = useState<number | null>(null);
   const [togglingHiddenReleaseId, setTogglingHiddenReleaseId] = useState<number | null>(null);
@@ -528,6 +530,9 @@ export function MediaAiQueuePanel({
   const mediaArtEnabled = mediaArtStatus ? mediaArtStatus.enabled : true;
   const missingArtCount = mediaArtStatus?.missing_or_incomplete ?? 0;
   const activeModelShort = formatModelShort(activeModel, mediaArtStatus?.available_models);
+  const activeModelLabel =
+    mediaArtStatus?.available_models?.find((m) => m.id === activeModel)?.label || activeModelShort;
+  const totalReleasesCount = mediaArtStatus?.total_releases ?? items.length;
 
   const filterPills: Array<{ id: StudioQueueSection; label: string; count: number }> = [
     { id: "attention", label: "Needs Attention", count: attentionRows.length },
@@ -612,7 +617,7 @@ export function MediaAiQueuePanel({
                   !discogsConfigured ||
                   (mediaArtStatus?.total_releases ?? 0) === 0
                 }
-                onClick={() => void handleStartAiScan("all")}
+                onClick={() => setConfirmRescanAllOpen(true)}
                 className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
               >
                 <RefreshCw className="h-3 w-3 shrink-0" />
@@ -1307,6 +1312,21 @@ export function MediaAiQueuePanel({
         items={items}
         onRefresh={() => onChanged?.()}
         onClose={() => setCoverAuditOpen(false)}
+      />
+      <ConfirmDialog
+        open={confirmRescanAllOpen}
+        title="AI Re-scan All Photos?"
+        description={`This will re-run Vision AI (${activeModelLabel}) across all ${totalReleasesCount} release${totalReleasesCount === 1 ? "" : "s"} in your collection, replacing previously scanned Discogs gallery picks.`}
+        confirmLabel="Re-scan All"
+        danger
+        busy={startingAiScan}
+        onConfirm={async () => {
+          await handleStartAiScan("all");
+          setConfirmRescanAllOpen(false);
+        }}
+        onCancel={() => {
+          if (!startingAiScan) setConfirmRescanAllOpen(false);
+        }}
       />
       {lightboxState && lightboxItem && (
         <MediaArtReviewLightbox

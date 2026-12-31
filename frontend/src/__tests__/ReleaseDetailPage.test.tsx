@@ -599,11 +599,34 @@ describe("ReleaseDetailPage", () => {
     expect(await screen.findByText("Order #HMV-9999")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Remove receipt hmv-receipt.pdf" }));
+    const receiptDialog = await screen.findByRole("dialog");
+    expect(receiptDialog).toHaveTextContent("Remove Archived Receipt?");
+    expect(receiptDialog).toHaveTextContent("hmv-receipt.pdf");
+    expect(
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u) === "/api/collection/500/receipts/7" && (init as RequestInit)?.method === "DELETE",
+      ),
+    ).toHaveLength(0);
+
+    await user.click(within(receiptDialog).getByRole("button", { name: "Cancel" }));
+    expect(
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u) === "/api/collection/500/receipts/7" && (init as RequestInit)?.method === "DELETE",
+      ),
+    ).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Remove receipt hmv-receipt.pdf" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/collection/500/receipts/7",
-        expect.objectContaining({ method: "DELETE" }),
-      );
+      expect(
+        fetchMock.mock.calls.filter(
+          ([u, init]) =>
+            String(u) === "/api/collection/500/receipts/7" &&
+            (init as RequestInit)?.method === "DELETE",
+        ),
+      ).toHaveLength(1);
       expect(screen.queryByText("Archived Receipts & Order Details (1)")).not.toBeInTheDocument();
     });
   });
@@ -3740,11 +3763,36 @@ describe("ReleaseDetailPage", () => {
     // Clear edition via hero badge jump
     await user.click(screen.getByTestId("release-edition-badge"));
     await user.click(await screen.findByRole("button", { name: /Clear edition/i }));
+    const editionDialog = await screen.findByRole("dialog");
+    expect(editionDialog).toHaveTextContent("Clear Edition Info?");
+    expect(editionDialog).toHaveTextContent("#1311 / 2000");
+    expect(
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u) === "/api/collection/500/edition" && (init as RequestInit)?.method === "DELETE",
+      ),
+    ).toHaveLength(0);
+
+    await user.click(within(editionDialog).getByRole("button", { name: "Cancel" }));
+    expect(
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u) === "/api/collection/500/edition" && (init as RequestInit)?.method === "DELETE",
+      ),
+    ).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: /Clear edition/i }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear Edition" }),
+    );
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/collection/500/edition",
-        expect.objectContaining({ method: "DELETE" }),
-      );
+      expect(
+        fetchMock.mock.calls.filter(
+          ([u, init]) =>
+            String(u) === "/api/collection/500/edition" &&
+            (init as RequestInit)?.method === "DELETE",
+        ),
+      ).toHaveLength(1);
     });
     expect(screen.queryByTestId("release-edition-badge")).not.toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(2);
@@ -4130,5 +4178,78 @@ describe("ReleaseDetailPage", () => {
       else delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
       vi.unstubAllGlobals();
     }
+  });
+
+  it("gates Clear purchase entry behind ConfirmDialog with bordered danger styling", async () => {
+    let cleared = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            ...DETAIL,
+            cover_image: null,
+            thumb: null,
+            purchase: cleared ? null : DETAIL.purchase,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/collection/500/purchase" && init?.method === "DELETE") {
+        cleared = true;
+        return new Response(null, { status: 204 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+
+    const clearBtn = await screen.findByRole("button", { name: "Clear purchase entry" });
+    expect(clearBtn.className).toContain("border-[#d98276]/40");
+    expect(clearBtn.className).toContain("bg-[#d98276]/10");
+
+    const deleteCalls = () =>
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u) === "/api/collection/500/purchase" &&
+          (init as RequestInit)?.method === "DELETE",
+      );
+
+    await user.click(clearBtn);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Clear Purchase Entry?");
+    expect(dialog).toHaveTextContent("$45.00");
+    expect(dialog).toHaveTextContent("HMV Japan");
+    expect(deleteCalls()).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(deleteCalls()).toHaveLength(0);
+
+    await user.click(clearBtn);
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear Entry" }),
+    );
+    await waitFor(() => expect(deleteCalls()).toHaveLength(1));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });

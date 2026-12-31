@@ -6,6 +6,7 @@ import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, ReleaseSummary } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
 import { CoverPickerModal } from "./CoverPickerModal";
 
@@ -37,13 +38,14 @@ export function CoverAuditModal({
   const [scanProgress, setScanProgress] = useState({ current: 0, total: 0 });
   const [busyId, setBusyId] = useState<number | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [confirmAcceptAllOpen, setConfirmAcceptAllOpen] = useState(false);
   const [pickerItem, setPickerItem] = useState<ReleaseSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stopRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useBodyScrollLock(open);
-  useDialogFocus(open && !pickerItem, dialogRef);
+  useDialogFocus(open && !pickerItem && !confirmAcceptAllOpen, dialogRef);
   const { mounted, exiting } = useAnimatedMount(open, 150);
 
   useEffect(() => {
@@ -51,17 +53,18 @@ export function CoverAuditModal({
       stopRef.current = true;
       setScanning(false);
       setPickerItem(null);
+      setConfirmAcceptAllOpen(false);
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pickerItem) {
+      if (e.key === "Escape" && !pickerItem && !confirmAcceptAllOpen) {
         e.stopPropagation();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, pickerItem, onClose]);
+  }, [open, pickerItem, confirmAcceptAllOpen, onClose]);
 
   const summary = useMemo(() => {
     let flagged = 0;
@@ -176,6 +179,13 @@ export function CoverAuditModal({
     }
   };
 
+  const sampleSafeTitles = safeMatches
+    .slice(0, 4)
+    .map(({ item }) => item.title)
+    .join(", ");
+  const remainingSafeCount = Math.max(0, safeMatches.length - 4);
+  const acceptAllDescription = `Apply high-confidence replacement covers to ${safeMatches.length} release${safeMatches.length === 1 ? "" : "s"}: ${sampleSafeTitles}${remainingSafeCount > 0 ? ` + ${remainingSafeCount} more` : ""}.`;
+
   const modalNode = (
     <div
       aria-hidden={exiting || undefined}
@@ -257,7 +267,7 @@ export function CoverAuditModal({
                 <button
                   type="button"
                   disabled={batchBusy || scanning}
-                  onClick={handleAcceptAllSafe}
+                  onClick={() => setConfirmAcceptAllOpen(true)}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-gain/45 bg-gain/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-gain transition hover:bg-gain/20 disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
@@ -437,6 +447,21 @@ export function CoverAuditModal({
         release={pickerItem}
         onUpdated={onRefresh}
         onClose={() => setPickerItem(null)}
+      />
+      <ConfirmDialog
+        open={confirmAcceptAllOpen}
+        title={`Apply ${safeMatches.length} Safe Cover${safeMatches.length === 1 ? "" : "s"}?`}
+        description={acceptAllDescription}
+        confirmLabel={`Apply ${safeMatches.length}`}
+        danger
+        busy={batchBusy}
+        onConfirm={async () => {
+          await handleAcceptAllSafe();
+          setConfirmAcceptAllOpen(false);
+        }}
+        onCancel={() => {
+          if (!batchBusy) setConfirmAcceptAllOpen(false);
+        }}
       />
     </>
   );

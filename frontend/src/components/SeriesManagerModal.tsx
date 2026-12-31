@@ -12,6 +12,7 @@ import type {
   SeriesStatusResponse,
 } from "../types";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
 export { mediaTypeLabel };
 
@@ -59,6 +60,11 @@ export function SeriesManagerModal({
   const [draftMedia, setDraftMedia] = useState<Record<number, SeriesMediaType>>({});
   const [savingReleaseId, setSavingReleaseId] = useState<number | null>(null);
   const [savingAll, setSavingAll] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: "retag_ai" }
+    | { kind: "clear_group"; name: string; mediaType: SeriesMediaType; count: number }
+    | null
+  >(null);
 
   useBodyScrollLock(open);
   const { mounted, exiting } = useAnimatedMount(open, 150);
@@ -102,11 +108,11 @@ export function SeriesManagerModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !confirmAction) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, confirmAction, onClose]);
 
   const franchiseOptions = useMemo(
     () => (status?.series ?? []).map((s) => s.name),
@@ -257,6 +263,19 @@ export function SeriesManagerModal({
     }
   };
 
+  const handleConfirmAction = async () => {
+    if (!confirmAction) return;
+    if (confirmAction.kind === "retag_ai") {
+      await handleAutoTag("retag_ai");
+    } else {
+      await handleSaveRename(confirmAction.name, "", confirmAction.mediaType);
+    }
+    setConfirmAction(null);
+  };
+
+  const nonManualCount = status ? Math.max(0, status.total_releases - status.manual_count) : 0;
+  const manualKeptCount = status?.manual_count ?? 0;
+
   const primaryLabel =
     status && status.tagged_count === 0 ? "Auto-Tag Collection (AI)" : "Auto-Tag Untagged (AI)";
 
@@ -337,7 +356,7 @@ export function SeriesManagerModal({
                 <button
                   type="button"
                   disabled={autoTagging || status.total_releases === 0}
-                  onClick={() => handleAutoTag("retag_ai")}
+                  onClick={() => setConfirmAction({ kind: "retag_ai" })}
                   title="Re-classify AI-tagged and untagged records while preserving manual edits"
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-50"
                 >
@@ -473,7 +492,14 @@ export function SeriesManagerModal({
                           <button
                             type="button"
                             disabled={renaming}
-                            onClick={() => handleSaveRename(group.name, "", group.media_type)}
+                            onClick={() =>
+                              setConfirmAction({
+                                kind: "clear_group",
+                                name: group.name,
+                                mediaType: group.media_type,
+                                count: group.count,
+                              })
+                            }
                             className="inline-flex items-center gap-1 rounded-[2px] border border-loss/40 bg-loss/10 px-2.5 py-1.5 font-mono text-[11px] text-loss transition hover:bg-loss/20 disabled:opacity-50"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -654,5 +680,31 @@ export function SeriesManagerModal({
     </div>
   );
 
-  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
+  return (
+    <>
+      {typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode}
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction?.kind === "retag_ai"
+            ? "Re-tag AI Entries?"
+            : "Clear Franchise Tag?"
+        }
+        description={
+          confirmAction?.kind === "retag_ai"
+            ? `This will re-classify ${nonManualCount} AI-tagged or untagged release${nonManualCount === 1 ? "" : "s"} with AI${manualKeptCount > 0 ? ` (${manualKeptCount} manual tag${manualKeptCount === 1 ? "" : "s"} will be preserved)` : ""}.`
+            : confirmAction
+              ? `This will remove the "${confirmAction.name}" franchise tag from ${confirmAction.count} release${confirmAction.count === 1 ? "" : "s"}.`
+              : ""
+        }
+        confirmLabel={confirmAction?.kind === "retag_ai" ? "Re-tag AI" : "Clear Tag"}
+        danger
+        busy={autoTagging || renaming}
+        onConfirm={() => void handleConfirmAction()}
+        onCancel={() => {
+          if (!autoTagging && !renaming) setConfirmAction(null);
+        }}
+      />
+    </>
+  );
 }

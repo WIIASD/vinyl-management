@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
@@ -347,17 +347,27 @@ describe("PreviewCurationPanel", () => {
       }),
     );
 
-    // Toggle to Replace All -> button flips and merge=false is sent
+    // Toggle to Replace All -> button flips, requires ConfirmDialog, and sends merge=false
     await user.click(screen.getByRole("button", { name: "Replace All" }));
     await user.click(screen.getByRole("button", { name: "Replace by Order" }));
-    await waitFor(() =>
-      expect(applySpy).toHaveBeenLastCalledWith(202, {
-        itunes_collection_id: 777,
-        storefront: "us",
-        match_mode: "order",
-        merge: false,
-      }),
+    const replaceDialog = await screen.findByRole("dialog");
+    expect(replaceDialog).toHaveTextContent("Replace All Track Previews?");
+    expect(applySpy).toHaveBeenCalledTimes(1);
+
+    await user.click(within(replaceDialog).getByRole("button", { name: "Cancel" }));
+    expect(applySpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Replace by Order" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace All" }),
     );
+    await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(2));
+    expect(applySpy).toHaveBeenLastCalledWith(202, {
+      itunes_collection_id: 777,
+      storefront: "us",
+      match_mode: "order",
+      merge: false,
+    });
   });
 
   it("supports per-track song search, assign, and remove", async () => {
@@ -1193,5 +1203,129 @@ describe("PreviewCurationPanel", () => {
     // Switching to "Various" release strips "Various" too
     await user.click(screen.getByText("Anthology Two"));
     await waitFor(() => expect(searchInput).toHaveValue("Anthology Two"));
+  });
+
+  it("gates Clear all previews, Replace Smart, and Replace with AI behind ConfirmDialog while keeping fill mode instant", async () => {
+    const llmStatus: PreviewStatusResponse = { ...SAMPLE_STATUS, llm_configured: true };
+    const trackResp = {
+      release_id: 202,
+      meta: {
+        release_id: 202,
+        status: "partial" as const,
+        provider: "itunes" as const,
+        itunes_collection_id: 700,
+        itunes_collection_name: "Existing Album",
+        storefront: "us",
+        matched_tracks: 1,
+        total_tracks: 2,
+        manual: true,
+        checked_at: "2026-12-23T00:00:00Z",
+      },
+      tracklist: [
+        {
+          position: "A1",
+          title: "Track One",
+          duration: "3:00",
+          type: "track" as const,
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t1.m4a",
+        },
+        { position: "B1", title: "Track Two", duration: "4:00", type: "track" as const },
+      ],
+    };
+    vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue(trackResp);
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(llmStatus);
+    vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
+      query: "Partial OST",
+      storefront: "us",
+      candidates: [
+        {
+          collection_id: 888,
+          collection_name: "Candidate OST",
+          artist_name: "Composer",
+          track_count: 2,
+          release_date: "2025-01-01",
+          artwork_url: null,
+          storefront: "us",
+          collection_view_url: null,
+        },
+      ],
+    });
+    const clearSpy = vi.spyOn(api, "clearReleasePreviews").mockResolvedValue({
+      ...trackResp,
+      meta: { ...trackResp.meta, status: "unchecked", matched_tracks: 0 },
+    });
+    const applySpy = vi.spyOn(api, "applyPreviewAlbum").mockResolvedValue(trackResp);
+
+    const user = userEvent.setup();
+    render(
+      <PreviewCurationPanel
+        status={llmStatus}
+        onStatusUpdated={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByText("Partial OST"));
+    await waitFor(() => expect(screen.getByText("1/2 tracks")).toBeInTheDocument());
+
+    // Clear all previews requires ConfirmDialog
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    const clearDialog = await screen.findByRole("dialog");
+    expect(clearDialog).toHaveTextContent("Clear All Track Previews?");
+    expect(clearSpy).not.toHaveBeenCalled();
+
+    await user.click(within(clearDialog).getByRole("button", { name: "Cancel" }));
+    expect(clearSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear All" }));
+    await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1));
+
+    // Search album candidates
+    await user.click(screen.getByRole("button", { name: /^Search$/i }));
+    await waitFor(() => expect(screen.getByText("Candidate OST")).toBeInTheDocument());
+
+    // Fill mode remains 1-click instant
+    await user.click(screen.getByRole("button", { name: "Fill Smart" }));
+    await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Switch to Replace All -> Replace Smart & Replace with AI both require ConfirmDialog
+    await user.click(screen.getByRole("button", { name: "Replace All" }));
+
+    await user.click(screen.getByRole("button", { name: "Replace Smart" }));
+    let dlg = await screen.findByRole("dialog");
+    expect(dlg).toHaveTextContent("Replace All Track Previews?");
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    await user.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    expect(applySpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Replace Smart" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace All" }));
+    await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(2));
+    expect(applySpy).toHaveBeenLastCalledWith(202, {
+      itunes_collection_id: 888,
+      storefront: "us",
+      match_mode: "smart",
+      merge: false,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Replace with AI" }));
+    dlg = await screen.findByRole("dialog");
+    expect(dlg).toHaveTextContent("Replace All Track Previews?");
+    expect(applySpy).toHaveBeenCalledTimes(2);
+    await user.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    expect(applySpy).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Replace with AI" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace All" }));
+    await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(3));
+    expect(applySpy).toHaveBeenLastCalledWith(202, {
+      itunes_collection_id: 888,
+      storefront: "us",
+      match_mode: "ai",
+      merge: false,
+    });
   });
 });

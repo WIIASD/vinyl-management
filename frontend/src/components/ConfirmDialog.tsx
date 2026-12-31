@@ -11,6 +11,7 @@ interface ConfirmDialogProps {
   danger?: boolean;
   busy?: boolean;
   extra?: ReactNode;
+  zIndexClass?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -23,6 +24,7 @@ export function ConfirmDialog({
   danger = true,
   busy = false,
   extra,
+  zIndexClass = "z-[65]",
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -49,7 +51,7 @@ export function ConfirmDialog({
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onCancel();
       }}
-      className={`fixed inset-0 z-[54] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >

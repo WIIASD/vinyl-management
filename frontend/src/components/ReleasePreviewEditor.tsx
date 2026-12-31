@@ -29,6 +29,7 @@ import type {
   ReleasePreviewMeta,
   TrackItem,
 } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { TracklistView } from "./TracklistView";
 
 type ApplyMode = "merge" | "replace";
@@ -206,6 +207,11 @@ export function ReleasePreviewEditor({
   const [songCandidates, setSongCandidates] = useState<ItunesSongCandidate[]>([]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: "clear" }
+    | { kind: "replace"; candidate: ItunesAlbumCandidate; matchMode: PreviewMatchMode }
+    | null
+  >(null);
   const [externalLinkDraft, setExternalLinkDraft] = useState(
     initialRelease?.external_listen_url ?? "",
   );
@@ -574,8 +580,9 @@ export function ReleasePreviewEditor({
   const handleApplyCandidate = async (
     candidate: ItunesAlbumCandidate,
     matchMode: PreviewMatchMode,
+    modeOverride: ApplyMode = applyMode,
   ) => {
-    const isMerge = applyMode === "merge";
+    const isMerge = modeOverride === "merge";
     const actionKey = `apply:${candidate.collection_id}:${matchMode}`;
     setBusyAction(actionKey);
     preview.stop();
@@ -597,6 +604,27 @@ export function ReleasePreviewEditor({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const requestApplyCandidate = (
+    candidate: ItunesAlbumCandidate,
+    matchMode: PreviewMatchMode,
+  ) => {
+    if (applyMode === "replace") {
+      setConfirmAction({ kind: "replace", candidate, matchMode });
+      return;
+    }
+    void handleApplyCandidate(candidate, matchMode, "merge");
+  };
+
+  const handleConfirmAction = async () => {
+    if (!confirmAction) return;
+    if (confirmAction.kind === "clear") {
+      await handleClear();
+    } else {
+      await handleApplyCandidate(confirmAction.candidate, confirmAction.matchMode, "replace");
+    }
+    setConfirmAction(null);
   };
 
   const openTrackPicker = (track: TrackItem, trackIndex: number) => {
@@ -845,7 +873,7 @@ export function ReleasePreviewEditor({
           <button
             type="button"
             disabled={busyAction !== null || Boolean(aiAssist?.running)}
-            onClick={handleClear}
+            onClick={() => setConfirmAction({ kind: "clear" })}
             className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-ink/[0.14] font-mono text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40 ${
               compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
             }`}
@@ -1030,7 +1058,7 @@ export function ReleasePreviewEditor({
                   <button
                     type="button"
                     disabled={busyAction !== null}
-                    onClick={() => handleApplyCandidate(cand, "smart")}
+                    onClick={() => requestApplyCandidate(cand, "smart")}
                     className="rounded-[2px] border border-ink/[0.18] px-2 py-1 font-mono text-[10px] text-ink/90 transition hover:border-accent hover:text-accent disabled:opacity-40"
                   >
                     {smartBusy
@@ -1043,7 +1071,7 @@ export function ReleasePreviewEditor({
                     type="button"
                     disabled={busyAction !== null}
                     title="Pairs tracks 1-to-1 in order — great for JP/English title differences"
-                    onClick={() => handleApplyCandidate(cand, "order")}
+                    onClick={() => requestApplyCandidate(cand, "order")}
                     className="rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/20 disabled:opacity-40"
                   >
                     {orderBusy
@@ -1057,7 +1085,7 @@ export function ReleasePreviewEditor({
                       type="button"
                       disabled={busyAction !== null}
                       title="Smart match first, then align remaining tracks across scripts with AI"
-                      onClick={() => handleApplyCandidate(cand, "ai")}
+                      onClick={() => requestApplyCandidate(cand, "ai")}
                       className="inline-flex items-center gap-1 rounded-[2px] border border-accent/60 bg-accent/15 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/25 disabled:opacity-40"
                     >
                       <Sparkles className="h-2.5 w-2.5" />
@@ -1533,6 +1561,29 @@ export function ReleasePreviewEditor({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction?.kind === "clear"
+            ? "Clear All Track Previews?"
+            : "Replace All Track Previews?"
+        }
+        description={
+          confirmAction?.kind === "clear"
+            ? `This will remove all matched track previews (${matchedDisplay}/${totalDisplay} tracks) from "${title}".`
+            : confirmAction
+              ? `All existing track previews on "${title}" will be replaced using "${confirmAction.candidate.collection_name}" (${confirmAction.matchMode === "order" ? "by track order" : confirmAction.matchMode === "ai" ? "smart + AI alignment" : "smart match"}).`
+              : ""
+        }
+        confirmLabel={confirmAction?.kind === "clear" ? "Clear All" : "Replace All"}
+        danger
+        busy={busyAction !== null}
+        onConfirm={() => void handleConfirmAction()}
+        onCancel={() => {
+          if (busyAction === null) setConfirmAction(null);
+        }}
+      />
     </div>
   );
 }
