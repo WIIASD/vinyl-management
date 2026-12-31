@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { LlmSettingsPanel } from "../components/LlmSettingsPanel";
 import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
 import type { PressingStudioTab, StudioQueueSection } from "../components/PressingStudioDrawer";
@@ -21,6 +22,7 @@ import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
   AppSettings,
   JobType,
+  LlmStatusResponse,
   MediaArtStatusResponse,
   PriceRefreshMode,
   ReleaseSummary,
@@ -30,7 +32,6 @@ import type {
   SyncStatus,
   TelegramNotificationStatus,
   TelegramTestResponse,
-  TriageStatusResponse,
 } from "../types";
 
 interface SettingsPageProps {
@@ -60,9 +61,10 @@ function normalizeSettings(s: AppSettings): AppSettings {
     ...s,
     archive_title: s.archive_title ?? "",
     show_non_vinyl: s.show_non_vinyl ?? false,
+    llm_model: s.llm_model ?? "",
     media_art_enabled: s.media_art_enabled ?? true,
     media_art_ai_fallback: s.media_art_ai_fallback ?? false,
-    media_art_ai_model: s.media_art_ai_model ?? "google/gemini-3.5-flash-lite",
+    media_art_ai_model: s.media_art_ai_model ?? "",
     wantlist_restock_only_alerts: s.wantlist_restock_only_alerts ?? true,
     wantlist_grail_tracked_low_alerts: s.wantlist_grail_tracked_low_alerts ?? true,
     telegram_enabled: s.telegram_enabled ?? true,
@@ -129,7 +131,7 @@ export function SettingsPage({
   const [error, setError] = useState<string | null>(null);
   const [showcaseStatus, setShowcaseStatus] = useState<ShowcaseStatusResponse | null>(null);
   const [exportingShowcase, setExportingShowcase] = useState(false);
-  const [triageStatus, setTriageStatus] = useState<TriageStatusResponse | null>(null);
+  const [llmStatus, setLlmStatus] = useState<LlmStatusResponse | null>(null);
   const [notifStatus, setNotifStatus] = useState<TelegramNotificationStatus | null>(null);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [telegramResult, setTelegramResult] = useState<TelegramTestResponse | null>(null);
@@ -180,6 +182,18 @@ export function SettingsPage({
       });
   }, []);
 
+  const refreshLlmStatus = useCallback(() => {
+    const fn = api.getLlmStatus;
+    if (typeof fn !== "function") return;
+    Promise.resolve(fn())
+      .then((res) => {
+        if (res) setLlmStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+  }, []);
+
   useEffect(() => {
     let active = true;
     api
@@ -190,14 +204,16 @@ export function SettingsPage({
       .catch(() => {
         // Ignore if unavailable in older mock environments
       });
-    api
-      .getTriageStatus()
-      .then((res) => {
-        if (active) setTriageStatus(res);
-      })
-      .catch(() => {
-        // Ignore if unavailable in older mock environments
-      });
+    const llmFn = api.getLlmStatus;
+    if (typeof llmFn === "function") {
+      Promise.resolve(llmFn())
+        .then((res) => {
+          if (active && res) setLlmStatus(res);
+        })
+        .catch(() => {
+          // Ignore if unavailable in older mock environments
+        });
+    }
     api
       .getWantlistNotificationStatus()
       .then((res) => {
@@ -211,13 +227,20 @@ export function SettingsPage({
     };
   }, []);
 
-  const selectedMediaArtModel = form?.media_art_ai_model ?? "google/gemini-3.5-flash-lite";
+  const selectedMediaArtModel = form?.media_art_ai_model ?? "";
+  const effectiveGlobalModel =
+    llmStatus?.effective_default_model ||
+    mediaArtStatus?.effective_default_model ||
+    mediaArtStatus?.ai_model ||
+    "";
+  const effectiveSelectedMediaArtModel = selectedMediaArtModel || effectiveGlobalModel;
 
   useEffect(() => {
     let active = true;
     const fn = api.getMediaArtStatus;
     if (typeof fn !== "function") return undefined;
-    Promise.resolve(fn(selectedMediaArtModel))
+    const queryModel = selectedMediaArtModel || llmStatus?.effective_default_model || undefined;
+    Promise.resolve(fn(queryModel))
       .then((res) => {
         if (active && res) setMediaArtStatus(res);
       })
@@ -227,7 +250,42 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [selectedMediaArtModel]);
+  }, [selectedMediaArtModel, llmStatus?.effective_default_model]);
+
+  const handleLlmStatusUpdated = useCallback(
+    (next: LlmStatusResponse) => {
+      setLlmStatus(next);
+      setForm((cur) =>
+        cur
+          ? {
+              ...cur,
+              llm_model: next.saved_default_model,
+              media_art_ai_model: next.media_art_model_override,
+              media_art_ai_fallback: next.media_art_ai_fallback,
+            }
+          : cur,
+      );
+      if (syncStatus?.settings) {
+        onSettingsSaved({
+          ...syncStatus.settings,
+          llm_model: next.saved_default_model,
+          media_art_ai_model: next.media_art_model_override,
+          media_art_ai_fallback: next.media_art_ai_fallback,
+        });
+      }
+      const mediaFn = api.getMediaArtStatus;
+      if (typeof mediaFn === "function") {
+        Promise.resolve(mediaFn(next.effective_media_art_model || undefined))
+          .then((res) => {
+            if (res) setMediaArtStatus(res);
+          })
+          .catch(() => {
+            // Ignore in partial test stubs
+          });
+      }
+    },
+    [syncStatus?.settings, onSettingsSaved],
+  );
 
   const handleExportShowcase = async () => {
     setExportingShowcase(true);
@@ -259,8 +317,7 @@ export function SettingsPage({
     const media =
       (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true) ||
       (form.media_art_ai_fallback ?? false) !== (savedForm.media_art_ai_fallback ?? false) ||
-      (form.media_art_ai_model ?? "google/gemini-3.5-flash-lite") !==
-        (savedForm.media_art_ai_model ?? "google/gemini-3.5-flash-lite");
+      (form.media_art_ai_model ?? "") !== (savedForm.media_art_ai_model ?? "");
     const sync =
       form.scheduler_enabled !== savedForm.scheduler_enabled ||
       form.daily_sync_hour !== savedForm.daily_sync_hour ||
@@ -307,6 +364,7 @@ export function SettingsPage({
       setForm(normalizeSettings(updated));
       onSettingsSaved(updated);
       refreshNotifStatus();
+      refreshLlmStatus();
       setTelegramError(null);
       setDiscordError(null);
       showToast("Settings saved");
@@ -315,7 +373,7 @@ export function SettingsPage({
     } finally {
       setSaving(false);
     }
-  }, [form, saving, onSettingsSaved, refreshNotifStatus, showToast]);
+  }, [form, saving, onSettingsSaved, refreshNotifStatus, refreshLlmStatus, showToast]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1707,14 +1765,24 @@ export function SettingsPage({
                 className="border-b border-ink/[0.12] pb-5 sm:pb-6"
               >
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                    Defaults
-                  </h2>
-                  {mediaArtStatus?.llm_configured && (
-                    <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
-                      AI Ready
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                      Defaults
+                    </h2>
+                    {mediaArtStatus?.llm_configured && (
+                      <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-gain">
+                        AI Ready
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="media-manage-ai-settings-btn"
+                    onClick={() => selectSubTab("integrations")}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                  >
+                    Manage AI &amp; provider settings →
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
@@ -1753,8 +1821,9 @@ export function SettingsPage({
                           Retries incomplete galleries with{" "}
                           <span className="text-ink/90">
                             {mediaArtStatus.available_models.find(
-                              (m) => m.id === selectedMediaArtModel,
-                            )?.label ?? selectedMediaArtModel}
+                              (m) => m.id === effectiveSelectedMediaArtModel,
+                            )?.label ??
+                              (effectiveSelectedMediaArtModel || "global AI default")}
                           </span>
                           .
                         </p>
@@ -1769,27 +1838,39 @@ export function SettingsPage({
                           htmlFor="settings-media-art-ai-model"
                           className="block font-mono text-[10px] uppercase tracking-[0.06em] text-dim"
                         >
-                          Default Vision AI model
+                          Discogs Photo Vision model
                         </label>
                         <select
                           id="settings-media-art-ai-model"
-                          aria-label="Default Vision AI model"
+                          aria-label="Discogs Photo Vision model"
                           value={selectedMediaArtModel}
                           onChange={(e) =>
                             setForm({ ...form, media_art_ai_model: e.target.value })
                           }
                           className="mt-1.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
                         >
+                          <option value="">
+                            Use global AI default ({effectiveGlobalModel || "server default"})
+                          </option>
                           {mediaArtStatus.available_models.map((opt) => (
                             <option key={opt.id} value={opt.id}>
                               {opt.hint ? `${opt.label} — ${opt.hint}` : opt.label}
                             </option>
                           ))}
+                          {selectedMediaArtModel &&
+                            !mediaArtStatus.available_models.some(
+                              (m) => m.id === selectedMediaArtModel,
+                            ) && (
+                              <option value={selectedMediaArtModel}>
+                                {selectedMediaArtModel} (custom)
+                              </option>
+                            )}
                         </select>
                       </div>
                     ) : (
                       <p className="text-[11px] leading-relaxed text-muted">
                         Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
+                        or <code className="font-mono text-[10.5px] text-ink/90">LLM_ENV_FILE</code>{" "}
                         to unlock optional vision-assisted disc, label, and back-cover detection.
                       </p>
                     )}
@@ -1804,7 +1885,12 @@ export function SettingsPage({
               initialSection={initialMediaQueueSection}
               items={items}
               discogsConfigured={Boolean(syncStatus?.discogs_configured)}
-              defaultAiModel={savedForm?.media_art_ai_model ?? null}
+              defaultAiModel={
+                (savedForm?.media_art_ai_model ?? "").trim() ||
+                llmStatus?.effective_media_art_model ||
+                null
+              }
+              onOpenIntegrations={() => selectSubTab("integrations")}
               onOpenRecordStudio={onOpenRecordStudio ? handleRequestOpenRecordStudio : undefined}
               onPrepareTransition={dirtyGroups.length === 0 ? onPrepareTransition : undefined}
               onChanged={onChanged}
@@ -1820,7 +1906,7 @@ export function SettingsPage({
             <h2 className="mb-4 font-serif text-lg font-medium text-ink sm:text-xl">
               Connection Status Overview
             </h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
@@ -1847,33 +1933,6 @@ export function SettingsPage({
                       ? "Daily scheduler active"
                       : "Daily scheduler paused"
                     : "Required for sync & wantlist"}
-                </p>
-              </div>
-
-              <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
-                    AI / LLM Add-ons
-                  </span>
-                  <span
-                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] ${
-                      triageStatus?.llm_configured
-                        ? "border-gain/35 bg-gain/10 text-gain"
-                        : "border-ink/[0.14] bg-canvas-deep text-muted"
-                    }`}
-                  >
-                    {triageStatus?.llm_configured ? "Configured" : "Optional"}
-                  </span>
-                </div>
-                <p className="mt-2 truncate font-mono text-[11px] text-ink/90">
-                  {triageStatus?.llm_configured
-                    ? triageStatus.llm_model || "Model active"
-                    : "Not configured"}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted">
-                  {triageStatus?.llm_configured
-                    ? "OCR, tagging, preview & photo assist"
-                    : "Optional via LLM_API_KEY"}
                 </p>
               </div>
 
@@ -1980,6 +2039,8 @@ export function SettingsPage({
             </div>
           </section>
 
+          <LlmSettingsPanel status={llmStatus} onStatusUpdated={handleLlmStatusUpdated} />
+
           <PlexSettingsPanel />
 
           <section data-testid="keyless-vs-ai-panel">
@@ -1993,16 +2054,6 @@ export function SettingsPage({
                   strictly opt-in.
                 </p>
               </div>
-              {triageStatus?.llm_configured ? (
-                <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-gain/35 bg-gain/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-gain">
-                  <Check className="h-3 w-3" />
-                  Configured ({triageStatus.llm_model})
-                </span>
-              ) : (
-                <span className="inline-flex items-center rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-muted">
-                  Optional — Not Configured
-                </span>
-              )}
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-[2px] border border-gain/25 bg-surface/45 px-4 py-3.5">
@@ -2050,9 +2101,17 @@ export function SettingsPage({
               </div>
               <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3.5">
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-accent">
-                  Optional AI Add-ons (LLM_API_KEY)
+                  Optional AI Add-ons (6 Features · LLM_API_KEY)
                 </p>
                 <ul className="mt-2.5 space-y-1.5 text-xs text-ink/90">
+                  <li className="flex items-start gap-2">
+                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                    <span>AI Discogs Photo Scan (Labels, Discs, Shells &amp; Back Covers)</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                    <span>AI Discogs Photo Auto-Fit &amp; Auto-Crop</span>
+                  </li>
                   <li className="flex items-start gap-2">
                     <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
                     <span>AI Receipt Intake &amp; Pre-order OCR</span>
@@ -2063,17 +2122,16 @@ export function SettingsPage({
                   </li>
                   <li className="flex items-start gap-2">
                     <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-                    <span>AI Preview Fallback</span>
+                    <span>AI Track Preview Fallback</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-                    <span>AI Discogs Photo Assist (Labels, Discs &amp; Back Covers)</span>
+                    <span>Year in Vinyl AI Liner Notes</span>
                   </li>
                 </ul>
                 <p className="mt-3 border-t border-ink/[0.08] pt-2.5 font-mono text-[10px] leading-relaxed text-dim">
-                  Supports OpenRouter, any OpenAI-compatible API, or local Ollama via{" "}
-                  <span className="text-muted">LLM_BASE_URL</span> &amp;{" "}
-                  <span className="text-muted">LLM_MODEL</span>.
+                  Manage active provider, default model, and photo override in{" "}
+                  <span className="text-muted">AI / LLM Provider &amp; Models</span> above.
                 </p>
               </div>
             </div>

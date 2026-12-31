@@ -22,6 +22,7 @@ interface MediaArtSlotsManagerProps {
   refreshKey: string;
   llmConfigured?: boolean;
   aiModel?: string | null;
+  aiModelLabel?: string | null;
   embedded?: boolean;
   onUpdated: (res: MediaArtSlotsResponse) => void;
   onToast?: (msg: string) => void;
@@ -160,6 +161,7 @@ function ArtworkSlots({
   refreshKey,
   llmConfigured = false,
   aiModel = null,
+  aiModelLabel = null,
   embedded = false,
   onUpdated,
   onToast,
@@ -776,6 +778,7 @@ function ArtworkSlots({
           sourceLabel={editingState.sourceLabel}
           llmConfigured={llmConfigured}
           aiModel={aiModel}
+          aiModelLabel={aiModelLabel}
           onClose={() => setEditingState(null)}
           onApplied={(res) => {
             setData(res);

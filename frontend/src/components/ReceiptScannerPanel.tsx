@@ -1691,9 +1691,10 @@ export function ReceiptScannerPanel({
           </p>
         ) : !llmConfigured ? (
           <p className="text-xs text-muted">
-            Set <code className="text-ink">LLM_ENV_FILE</code> or{" "}
-            <code className="text-ink">OPENROUTER_API_KEY</code> on the server to extract
-            order dates and archive details from buying-history screenshots or PDF receipts.
+            Set <code className="text-ink">LLM_API_KEY</code> or{" "}
+            <code className="text-ink">LLM_ENV_FILE</code> (check{" "}
+            <span className="text-ink/90">Settings → Integrations</span>) to extract order dates
+            and archive details from buying-history screenshots or PDF receipts.
           </p>
         ) : (
           <>

@@ -34,6 +34,7 @@ export interface MediaAiQueuePanelProps {
   items: ReleaseSummary[];
   discogsConfigured: boolean;
   defaultAiModel?: string | null;
+  onOpenIntegrations?: () => void;
   onOpenRecordStudio?: (releaseId: number, tab: PressingStudioTab, queueIds: number[]) => void;
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onChanged?: () => void;
@@ -97,6 +98,7 @@ export function MediaAiQueuePanel({
   items,
   discogsConfigured,
   defaultAiModel = null,
+  onOpenIntegrations,
   onOpenRecordStudio,
   onPrepareTransition,
   onChanged,
@@ -179,12 +181,12 @@ export function MediaAiQueuePanel({
     const fn = api.getMediaArtStatus;
     if (typeof fn !== "function") return;
     try {
-      const res = await fn(activeModelRef.current);
+      const res = await fn(defaultAiModel || undefined);
       if (res) setMediaArtStatus(res);
     } catch {
       // Ignore in partial test stubs
     }
-  }, []);
+  }, [defaultAiModel]);
 
   const fetchAiReview = useCallback(async () => {
     const fn = api.getMediaArtAiReview;
@@ -213,9 +215,12 @@ export function MediaAiQueuePanel({
 
   useEffect(() => {
     void fetchMediaArtStatus();
+  }, [fetchMediaArtStatus]);
+
+  useEffect(() => {
     void fetchAiReview();
     void fetchPreviewStatus();
-  }, [fetchMediaArtStatus, fetchAiReview, fetchPreviewStatus]);
+  }, [fetchAiReview, fetchPreviewStatus]);
 
   // Poll AI photo scan progress while active
   useEffect(() => {
@@ -683,9 +688,24 @@ export function MediaAiQueuePanel({
             </div>
           ) : (
             <span className="font-mono text-[10.5px] text-[#a39686]">
-              {mediaArtEnabled
-                ? "Bulk photo scans require AI"
-                : "Discogs photos disabled above"}
+              {mediaArtEnabled ? (
+                <>
+                  AI not configured —{" "}
+                  {onOpenIntegrations ? (
+                    <button
+                      type="button"
+                      onClick={onOpenIntegrations}
+                      className="text-[#d6a054] underline-offset-2 transition hover:underline"
+                    >
+                      Configure in Settings → Integrations
+                    </button>
+                  ) : (
+                    <span>configure in Settings → Integrations</span>
+                  )}
+                </>
+              ) : (
+                "Discogs photos disabled above"
+              )}
             </span>
           )}
 

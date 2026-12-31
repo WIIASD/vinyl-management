@@ -723,7 +723,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
 
     const defaults = await screen.findByTestId("settings-media-defaults-section");
     expect(within(defaults).getByText("Defaults")).toBeInTheDocument();
-    expect(await within(defaults).findByLabelText("Default Vision AI model")).toBeInTheDocument();
+    expect(await within(defaults).findByLabelText("Discogs Photo Vision model")).toBeInTheDocument();
     const panel = await screen.findByTestId("media-ai-queue-panel");
     expect(
       await within(panel).findByRole("button", { name: /AI Scan Missing Photos \(1\)/i }),
@@ -781,9 +781,11 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    // Model option deduplicated: no "(3.5 Flash-Lite)" duplicate suffix
+    // Model option deduplicated: first option inherits default, first preset has no "(3.5 Flash-Lite)" duplicate suffix
     const modelSelect = await within(drawer).findByLabelText("AI scan model");
-    expect(modelSelect.querySelector("option")?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    const options = Array.from(modelSelect.querySelectorAll("option"));
+    expect(options[0]?.textContent).toBe("Inherit default (3.5 Flash-Lite)");
+    expect(options[1]?.textContent).toBe("Gemini 3.5 Flash-Lite");
 
     // Sheet opens expanded full-screen by default on mobile/portrait; toggle collapses and re-expands
     const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
@@ -1071,7 +1073,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("Default Vision AI model");
+    const modelSelect = await screen.findByLabelText("Discogs Photo Vision model");
     await user.selectOptions(modelSelect, "openai/gpt-5-mini");
     expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
     expect(screen.getByTestId("media-queue-model-pill")).not.toHaveTextContent("GPT-5 Mini");
@@ -1097,7 +1099,9 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     const defaults = await screen.findByTestId("settings-media-defaults-section");
     expect(within(defaults).queryByText("Keyless Mode")).not.toBeInTheDocument();
-    expect(within(defaults).getByText(/Set/i)).toHaveTextContent("LLM_API_KEY");
+    expect(within(defaults).getByText(/to unlock optional vision-assisted/i)).toHaveTextContent(
+      "LLM_API_KEY",
+    );
     expect(screen.getByTestId("media-bulk-scan-bar")).not.toHaveTextContent("LLM_API_KEY");
   });
 
@@ -1299,10 +1303,11 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("Default Vision AI model");
-    const firstOpt = modelSelect.querySelector("option");
-    expect(firstOpt?.textContent).toBe("Gemini 3.5 Flash-Lite");
-    expect(firstOpt?.textContent).not.toContain("—");
+    const modelSelect = await screen.findByLabelText("Discogs Photo Vision model");
+    const options = Array.from(modelSelect.querySelectorAll("option"));
+    expect(options[0]?.textContent).toContain("Use global AI default");
+    expect(options[1]?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    expect(options[1]?.textContent).not.toContain("—");
 
     // Make Settings dirty, then click Open in Studio →
     await user.selectOptions(modelSelect, "openai/gpt-5-mini");
@@ -1613,7 +1618,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const detectionCard = within(drawer).getByTestId("studio-media-action-bar");
     expect(within(displayCard).getByText("Disc Artwork Display")).toBeInTheDocument();
     expect(within(detectionCard).getByText("Discogs Photo Detection")).toBeInTheDocument();
-    expect(within(detectionCard).getByText("Vision AI model")).toBeInTheDocument();
+    expect(within(detectionCard).getByText("Vision AI model (this session)")).toBeInTheDocument();
     expect(within(detectionCard).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
     expect(within(detectionCard).getByTestId("studio-media-art-provenance")).toBeInTheDocument();
     expect(await within(drawer).findByTestId("media-art-slots-manager")).toBeInTheDocument();

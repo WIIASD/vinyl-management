@@ -1761,21 +1761,43 @@ export function PressingStudioDrawer({
 
                         {showModelSelect && mediaArtStatus && (
                           <label className="block space-y-1">
-                            <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
-                              Vision AI model
+                            <span className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
+                              <span>Vision AI model (this session)</span>
+                              <span className="normal-case tracking-normal text-[#796d5e]">
+                                {selectedAiModel ? "Temporary override" : "Inherits Settings"}
+                              </span>
                             </span>
                             <select
                               aria-label="AI scan model"
                               disabled={anyMediaBusy}
-                              value={selectedAiModel || mediaArtStatus.ai_model}
+                              value={selectedAiModel}
                               onChange={(e) => onSelectAiModel(e.target.value)}
                               className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45"
                             >
+                              <option value="" className="bg-[#171310] text-[#f2ece1]">
+                                Inherit default (
+                                {formatShortModelLabel(
+                                  mediaArtStatus.ai_model,
+                                  mediaArtStatus.available_models,
+                                )}
+                                )
+                              </option>
                               {mediaArtStatus.available_models.map((opt) => (
                                 <option key={opt.id} value={opt.id} className="bg-[#171310] text-[#f2ece1]">
                                   {formatModelOptionLabel(opt)}
                                 </option>
                               ))}
+                              {selectedAiModel &&
+                                !mediaArtStatus.available_models.some(
+                                  (m) => m.id === selectedAiModel,
+                                ) && (
+                                  <option
+                                    value={selectedAiModel}
+                                    className="bg-[#171310] text-[#f2ece1]"
+                                  >
+                                    {selectedAiModel} (custom)
+                                  </option>
+                                )}
                             </select>
                           </label>
                         )}
@@ -1875,6 +1897,14 @@ export function PressingStudioDrawer({
                         refreshKey={slotsRefreshKey}
                         llmConfigured={llmReady}
                         aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
+                        aiModelLabel={
+                          selectedAiModel || mediaArtStatus?.ai_model
+                            ? formatShortModelLabel(
+                                selectedAiModel || mediaArtStatus?.ai_model || "",
+                                mediaArtStatus?.available_models,
+                              )
+                            : null
+                        }
                         onUpdated={onMediaArtUpdated}
                         onToast={onToast}
                         onError={onError}

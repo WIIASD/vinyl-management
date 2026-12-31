@@ -906,4 +906,79 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(sideImg).toHaveAttribute("loading", "lazy");
     expect(sideImg).toHaveAttribute("decoding", "async");
   });
+
+  it("refreshes status and missing count when saved defaultAiModel changes, and links to Integrations when unconfigured", async () => {
+    const statusSpy = vi
+      .spyOn(api, "getMediaArtStatus")
+      .mockResolvedValueOnce({
+        ...READY_MEDIA_STATUS,
+        ai_model: "google/gemini-3.5-flash-lite",
+        missing_or_incomplete: 3,
+      })
+      .mockResolvedValueOnce({
+        ...READY_MEDIA_STATUS,
+        ai_model: "openai/gpt-5-mini",
+        missing_or_incomplete: 1,
+        available_models: [
+          ...READY_MEDIA_STATUS.available_models,
+          {
+            id: "openai/gpt-5-mini",
+            label: "GPT-5 Mini",
+            short_label: "GPT-5 Mini",
+            tier: "balanced",
+            hint: "",
+          },
+        ],
+      });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue(AI_REVIEW);
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
+
+    const { rerender, unmount } = render(
+      <MediaAiQueuePanel
+        items={[makeRelease(10, "Album Ten")]}
+        discogsConfigured
+        defaultAiModel="google/gemini-3.5-flash-lite"
+      />,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /AI Scan Missing Photos \(3\)/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
+
+    rerender(
+      <MediaAiQueuePanel
+        items={[makeRelease(10, "Album Ten")]}
+        discogsConfigured
+        defaultAiModel="openai/gpt-5-mini"
+      />,
+    );
+
+    await waitFor(() => expect(statusSpy).toHaveBeenLastCalledWith("openai/gpt-5-mini"));
+    expect(
+      await screen.findByRole("button", { name: /AI Scan Missing Photos \(1\)/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("GPT-5 Mini");
+    unmount();
+
+    // Unconfigured state offers direct Integrations link
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      llm_configured: false,
+    });
+    const onOpenIntegrations = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MediaAiQueuePanel
+        items={[makeRelease(10, "Album Ten")]}
+        discogsConfigured
+        onOpenIntegrations={onOpenIntegrations}
+      />,
+    );
+    const linkBtn = await screen.findByRole("button", {
+      name: /Configure in Settings → Integrations/i,
+    });
+    await user.click(linkBtn);
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1);
+  });
 });

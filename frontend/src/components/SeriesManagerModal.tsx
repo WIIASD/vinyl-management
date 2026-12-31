@@ -365,6 +365,15 @@ function SeriesManagerModalContent({
 
             {status?.llm_configured ? (
               <div className="flex flex-wrap items-center gap-2">
+                {status.llm_model && (
+                  <span
+                    data-testid="series-ai-model-pill"
+                    title={`Active model: ${status.llm_model}`}
+                    className="rounded-[2px] border border-ink/[0.14] bg-surface px-2 py-1 font-mono text-[10px] text-muted"
+                  >
+                    Model: {status.llm_model}
+                  </span>
+                )}
                 <button
                   type="button"
                   disabled={autoTagging || (status.untagged_count === 0 && status.tagged_count > 0)}
@@ -387,8 +396,10 @@ function SeriesManagerModalContent({
               </div>
             ) : status ? (
               <span className="text-[11px] text-muted">
-                Manual tagging works anytime. Set <code className="text-ink">LLM_ENV_FILE</code>{" "}
-                or <code className="text-ink">LLM_API_KEY</code> to unlock AI auto-tagging.
+                Manual tagging works anytime. Set <code className="text-ink">LLM_API_KEY</code>{" "}
+                or <code className="text-ink">LLM_ENV_FILE</code> (check{" "}
+                <span className="text-ink/90">Settings → Integrations</span>) to unlock AI
+                auto-tagging.
               </span>
             ) : null}
           </div>

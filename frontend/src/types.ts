@@ -168,6 +168,8 @@ export interface MediaArtStatusResponse {
   llm_configured: boolean;
   ai_fallback_enabled: boolean;
   ai_model: string;
+  effective_default_model?: string;
+  media_art_model_override?: string;
   available_models: MediaArtAIModelOption[];
   total_releases: number;
   with_art: number;
@@ -994,6 +996,7 @@ export interface AppSettings {
   wantlist_drop_pct_threshold: number;
   wantlist_alert_cooldown_hours: number;
   show_non_vinyl?: boolean;
+  llm_model?: string;
   media_art_enabled?: boolean;
   media_art_ai_fallback?: boolean;
   media_art_ai_model?: string;
@@ -1697,4 +1700,56 @@ export interface YearInVinylResponse {
   narrative: YearInVinylNarrative | null;
   llm_configured: boolean;
   llm_model: string | null;
+}
+
+export type LlmFeatureId =
+  | "media_art_scan"
+  | "media_art_autofit"
+  | "receipt_ocr"
+  | "series_tagging"
+  | "track_previews"
+  | "year_in_vinyl";
+
+export interface LlmFeatureStatus {
+  id: LlmFeatureId;
+  label: string;
+  active_model: string;
+  uses_override: boolean;
+}
+
+export interface LlmModelOption {
+  id: string;
+  label: string;
+  short_label: string;
+}
+
+export interface LlmStatusResponse {
+  configured: boolean;
+  key_source: "env_file" | "LLM_API_KEY" | "OPENROUTER_API_KEY" | null;
+  provider_label: string;
+  base_url: string;
+  is_openrouter: boolean;
+  env_default_model: string;
+  saved_default_model: string;
+  effective_default_model: string;
+  media_art_model_override: string;
+  effective_media_art_model: string;
+  media_art_ai_fallback: boolean;
+  timeout_seconds: number;
+  available_models: LlmModelOption[];
+  features: LlmFeatureStatus[];
+}
+
+export interface LlmSettingsUpdateInput {
+  llm_model?: string;
+  media_art_ai_model?: string;
+  media_art_ai_fallback?: boolean;
+}
+
+export interface LlmTestResponse {
+  ok: boolean;
+  model: string;
+  provider_label: string;
+  latency_ms: number;
+  message: string;
 }

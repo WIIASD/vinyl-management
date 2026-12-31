@@ -16,6 +16,9 @@ import type {
   InboxItem,
   InnerSleeve,
   JobType,
+  LlmSettingsUpdateInput,
+  LlmStatusResponse,
+  LlmTestResponse,
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
@@ -609,6 +612,18 @@ export const api = {
     request<AppSettings>("/api/settings", {
       method: "PATCH",
       body: JSON.stringify(payload),
+    }),
+
+  getLlmStatus: () => request<LlmStatusResponse>("/api/llm/status"),
+  updateLlmSettings: (payload: LlmSettingsUpdateInput) =>
+    request<LlmStatusResponse>("/api/llm/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testLlmConnection: (model?: string) =>
+    request<LlmTestResponse>("/api/llm/test", {
+      method: "POST",
+      body: JSON.stringify(model ? { model } : {}),
     }),
 
   getSeriesStatus: () => request<SeriesStatusResponse>("/api/series/status"),

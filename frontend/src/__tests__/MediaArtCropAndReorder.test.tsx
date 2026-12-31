@@ -448,6 +448,10 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
 
     await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
     await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
+    // Active model badge is visible BEFORE clicking AI Auto-Fit
+    expect(screen.getByTestId("crop-autofit-model-badge")).toHaveTextContent(
+      "gemini-3.5-flash-lite",
+    );
     // Disc slot defaults target to Full Disc
     expect(screen.getByRole("button", { name: "Full Disc" })).toHaveAttribute(
       "aria-pressed",

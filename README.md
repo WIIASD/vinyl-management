@@ -138,7 +138,7 @@ Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens,
   - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDF batch intake (OpenRouter vision/PDF), direct **mobile camera receipt capture**, structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
   - **Orders & Pre-orders:** Unified view with an `order` / `preorder` type toggle, full CRUD, *Arrived → Link Release*, and *Match to Release* workflows.
 - **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, change-only price history charts, and optional **Telegram & Discord push notifications** (Telegram cover-art photo cards with automatic text fallback, Discord rich embeds with square cover thumbnails and automatic JSON fallback, direct **Buy on Discogs** links, optional dashboard links via `APP_PUBLIC_URL`, and forum/topic support).
-- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, **Telegram Push Alerts** (enable toggle, Chat ID / Thread ID overrides, delivery status, and **Send Test Alert**), **Discord Webhook Alerts** (enable toggle, Forum / Thread ID override, independent delivery status, and **Send Test Embed**), Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
+- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, unified **AI / LLM Provider & Models** control center in **Settings → Integrations** (connection status, live **Test Connection**, global default model, optional Discogs photo vision override, and 6-feature model breakdown), **Telegram Push Alerts** (enable toggle, Chat ID / Thread ID overrides, delivery status, and **Send Test Alert**), **Discord Webhook Alerts** (enable toggle, Forum / Thread ID override, independent delivery status, and **Send Test Embed**), Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
 
 ---
 
@@ -220,7 +220,7 @@ A **Discogs Personal Access Token** is the only credential required to run Vinyl
 | Tier | Features | Credentials |
 | :--- | :--- | :--- |
 | **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor, restock alerts & optional Telegram / Discord push alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only *(optional `TELEGRAM_BOT_TOKEN` / `DISCORD_WEBHOOK_URL` for push alerts)* |
-| **Optional AI Add-ons** | AI receipt intake & pre-order OCR · AI franchise auto-tagging · AI preview fallback | `LLM_API_KEY` (OpenRouter, any OpenAI-compatible endpoint, or local Ollama via `LLM_BASE_URL` & `LLM_MODEL`) |
+| **Optional AI Add-ons** | AI Discogs photo scan (labels, discs, shells & back covers) · AI Discogs photo auto-fit/auto-crop · AI receipt intake & pre-order OCR · AI franchise auto-tagging · AI track preview fallback · Year in Vinyl AI liner notes | `LLM_API_KEY` or `LLM_ENV_FILE` (OpenRouter, any OpenAI-compatible endpoint, or local Ollama — manage models & test connection in **Settings → Integrations**) |
 
 ---
 
@@ -262,7 +262,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `LLM_ENV_FILE` | Optional `.env` file providing `LLM_API_KEY` or `OPENROUTER_API_KEY` | — |
 | `LLM_API_KEY` | Optional API key for OpenRouter, OpenAI-compatible API, or local Ollama (falls back to `OPENROUTER_API_KEY`) | — |
 | `LLM_BASE_URL` | Optional OpenAI-compatible API base URL (e.g. `http://host.docker.internal:11434/v1` for Ollama) | `https://openrouter.ai/api/v1` |
-| `LLM_MODEL` | Optional model ID for AI receipt intake, franchise tagging & preview fallback | `google/gemini-2.5-flash-lite` |
+| `LLM_MODEL` | Optional default model ID for all 6 optional AI features (overridable in **Settings → Integrations**, with an optional separate Discogs photo vision override) | `google/gemini-2.5-flash-lite` |
 | `LLM_TIMEOUT_SECONDS` | Request timeout in seconds for LLM API calls | `45` |
 | `TELEGRAM_ENV_FILE` | Optional read-only `.env` file supplying `TELEGRAM_*` / `APP_PUBLIC_URL` values | — |
 | `TELEGRAM_BOT_TOKEN` | Optional Telegram Bot API token for wantlist deal alerts (env-only) | — |

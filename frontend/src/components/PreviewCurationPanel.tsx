@@ -274,6 +274,7 @@ export function PreviewCurationPanel({
             artists={selectedRelease.artists}
             initialRelease={selectedRelease}
             llmConfigured={Boolean(status.llm_configured)}
+            llmModel={status.llm_model ?? null}
             externalAiAssist={aiAssist}
             onAiAssistChange={(next) => {
               setAiAssist(next);

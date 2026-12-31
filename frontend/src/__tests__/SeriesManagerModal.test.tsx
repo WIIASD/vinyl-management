@@ -250,6 +250,7 @@ describe("SeriesManagerModal confirmation guards", () => {
     render(<Harness />);
 
     const retagBtn = await screen.findByRole("button", { name: "Re-tag AI Entries" });
+    expect(screen.getByTestId("series-ai-model-pill")).toHaveTextContent("Model: test-model");
     await user.click(retagBtn);
     await waitFor(() =>
       expect(

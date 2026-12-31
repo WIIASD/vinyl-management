@@ -741,11 +741,12 @@ describe("PreviewCurationPanel", () => {
       />,
     );
 
-    // Select Partial OST -> button says AI Find Missing (merge=true)
+    // Select Partial OST -> button says AI Find Missing (merge=true) and active model pill is visible
     await user.click(screen.getByText("Partial OST"));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "AI Find Missing" })).toBeInTheDocument(),
     );
+    expect(screen.getByTestId("preview-ai-model-pill")).toHaveTextContent("AI: fake-model");
     const callsAfterSelect = getTracksSpy.mock.calls.length;
 
     // Click AI Find Missing -> starts job, polls to done WITHOUT refreshing DB tracklist

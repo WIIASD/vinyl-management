@@ -46,6 +46,7 @@ export interface ReleasePreviewEditorProps {
   artists: string[];
   initialRelease?: PreviewReleaseOverview | null;
   llmConfigured?: boolean;
+  llmModel?: string | null;
   externalAiAssist?: AIAssistProgress | null;
   onAiAssistChange?: (next: AIAssistProgress | null) => void;
   compact?: boolean;
@@ -170,6 +171,7 @@ export function ReleasePreviewEditor({
   artists,
   initialRelease = null,
   llmConfigured,
+  llmModel,
   externalAiAssist,
   onAiAssistChange,
   compact = false,
@@ -187,6 +189,7 @@ export function ReleasePreviewEditor({
   const [detectedLlmConfigured, setDetectedLlmConfigured] = useState<boolean>(
     Boolean(llmConfigured),
   );
+  const [detectedLlmModel, setDetectedLlmModel] = useState<string | null>(llmModel ?? null);
 
   const [searchQuery, setSearchQuery] = useState(() =>
     defaultSearchQueryFor(title, artists),
@@ -236,6 +239,7 @@ export function ReleasePreviewEditor({
 
   const effectiveLlmConfigured =
     llmConfigured !== undefined ? llmConfigured : detectedLlmConfigured;
+  const effectiveLlmModel = llmModel !== undefined ? llmModel : detectedLlmModel;
 
   useEffect(() => {
     if (llmConfigured !== undefined) {
@@ -243,23 +247,33 @@ export function ReleasePreviewEditor({
     }
   }, [llmConfigured]);
 
-  // Self-load LLM availability only when parent didn't pass it
   useEffect(() => {
-    if (llmConfigured !== undefined) return undefined;
+    if (llmModel !== undefined) {
+      setDetectedLlmModel(llmModel);
+    }
+  }, [llmModel]);
+
+  // Self-load LLM availability/model when parent didn't pass them
+  useEffect(() => {
+    const needConfig = llmConfigured === undefined;
+    const needModel = llmModel === undefined && (needConfig || Boolean(llmConfigured));
+    if (!needConfig && !needModel) return undefined;
     const fn = api.getPreviewStatus;
     if (typeof fn !== "function") return undefined;
     let active = true;
     Promise.resolve(fn())
       .then((res) => {
-        if (active && res) setDetectedLlmConfigured(Boolean(res.llm_configured));
+        if (!active || !res) return;
+        if (needConfig) setDetectedLlmConfigured(Boolean(res.llm_configured));
+        if (needModel && res.llm_model) setDetectedLlmModel(res.llm_model);
       })
       .catch(() => {
-        // Leave false when unavailable
+        // Leave defaults when unavailable
       });
     return () => {
       active = false;
     };
-  }, [llmConfigured, releaseId]);
+  }, [llmConfigured, llmModel, releaseId]);
 
   // Self-load AI assist status when mounted standalone (e.g., inside PressingStudioDrawer)
   useEffect(() => {
@@ -808,6 +822,16 @@ export function ReleasePreviewEditor({
               </>
             )}
           </p>
+          {effectiveLlmConfigured && effectiveLlmModel && (
+            <span
+              data-testid="preview-ai-model-pill"
+              title={`Active AI model: ${effectiveLlmModel}`}
+              className="mt-1 inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] text-muted"
+            >
+              <Sparkles className="h-2.5 w-2.5 text-accent" />
+              AI: {effectiveLlmModel}
+            </span>
+          )}
         </div>
         <div
           className={

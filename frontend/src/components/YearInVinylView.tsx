@@ -724,9 +724,17 @@ export function YearInVinylView({
               className="rounded-[2px] border border-ink/[0.14] border-l-2 border-l-accent bg-surface px-4 py-4 sm:px-6 sm:py-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.11em] text-accent">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.11em] text-accent">
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>AI Liner Notes</span>
+                  {data.llm_configured && data.llm_model && (
+                    <span
+                      data-testid="yiv-llm-model-pill"
+                      className="rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-px text-[9px] normal-case tracking-[0.02em] text-muted"
+                    >
+                      {data.llm_model}
+                    </span>
+                  )}
                   {data.narrative?.stale && (
                     <span className="rounded-[2px] border border-accent/45 bg-accent/10 px-1.5 py-px text-[9px] tracking-[0.06em] text-accent">
                       Collection updated

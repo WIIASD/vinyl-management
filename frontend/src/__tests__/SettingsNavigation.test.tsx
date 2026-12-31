@@ -82,6 +82,22 @@ function stubAuxApis() {
     llm_configured: false,
     llm_model: "",
   });
+  vi.spyOn(api, "getLlmStatus").mockResolvedValue({
+    configured: false,
+    key_source: null,
+    provider_label: "OpenRouter",
+    base_url: "https://openrouter.ai/api/v1",
+    is_openrouter: true,
+    env_default_model: "google/gemini-2.5-flash-lite",
+    saved_default_model: "",
+    effective_default_model: "google/gemini-2.5-flash-lite",
+    media_art_model_override: "",
+    effective_media_art_model: "google/gemini-2.5-flash-lite",
+    media_art_ai_fallback: false,
+    timeout_seconds: 45,
+    available_models: [],
+    features: [],
+  });
   vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
     enabled: true,
     llm_configured: false,
@@ -571,8 +587,8 @@ describe("SettingsPage navigation and sticky save bar", () => {
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("Default Vision AI model");
-    expect(modelSelect).toHaveValue("google/gemini-3.5-flash-lite");
+    const modelSelect = await screen.findByLabelText("Discogs Photo Vision model");
+    expect(modelSelect).toHaveValue("");
     const fallbackBox = screen.getByRole("checkbox", {
       name: /Auto-run AI fallback when keyless scan is incomplete/i,
     });

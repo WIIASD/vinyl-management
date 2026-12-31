@@ -363,8 +363,12 @@ describe("YearInVinylView", () => {
     await waitFor(() => expect(screen.getByText("2026 in Vinyl")).toBeInTheDocument());
     expect(genSpy).not.toHaveBeenCalled();
 
-    // Rich sections visible
-    expect(screen.getByTestId("yiv-narrative-card")).toBeInTheDocument();
+    // Rich sections visible (including active model pill before generating narrative)
+    const narrativeCard = screen.getByTestId("yiv-narrative-card");
+    expect(narrativeCard).toBeInTheDocument();
+    expect(within(narrativeCard).getByTestId("yiv-llm-model-pill")).toHaveTextContent(
+      RICH_RESPONSE.llm_model!,
+    );
     expect(screen.getByTestId("yiv-ledger-section")).toBeInTheDocument();
     expect(screen.getByTestId("yiv-retailers-section")).toBeInTheDocument();
     expect(screen.getByTestId("yiv-franchises-section")).toBeInTheDocument();

@@ -24,6 +24,7 @@ interface MediaArtCircleCropModalProps {
   sourceLabel?: string;
   llmConfigured?: boolean;
   aiModel?: string | null;
+  aiModelLabel?: string | null;
   onClose: () => void;
   onApplied: (res: MediaArtSlotsResponse) => void;
 }
@@ -42,12 +43,19 @@ function clamp(value: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, value));
 }
 
+function formatModelShort(modelId: string | null | undefined): string {
+  if (!modelId) return "";
+  const parts = modelId.split("/");
+  return (parts[parts.length - 1] || modelId).slice(0, 24);
+}
+
 export function MediaArtCircleCropModal({
   releaseId,
   slot,
   sourceLabel,
   llmConfigured = false,
   aiModel = null,
+  aiModelLabel = null,
   onClose,
   onApplied,
 }: MediaArtCircleCropModalProps) {
@@ -549,14 +557,16 @@ export function MediaArtCircleCropModal({
                       <Sparkles className="h-3 w-3" />
                       AI Auto-Fit
                     </span>
-                    {autofitResult && (
-                      <span
-                        data-testid="crop-autofit-model-badge"
-                        className="rounded-[2px] border border-[#d6a054]/40 bg-[#14100c] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.05em] text-[#e6c38d]"
-                      >
-                        {autofitResult.model_short_label}
-                      </span>
-                    )}
+                    <span
+                      data-testid="crop-autofit-model-badge"
+                      title={autofitResult?.model_used || aiModel || undefined}
+                      className="rounded-[2px] border border-[#d6a054]/40 bg-[#14100c] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.05em] text-[#e6c38d]"
+                    >
+                      {autofitResult?.model_short_label ||
+                        aiModelLabel ||
+                        formatModelShort(aiModel) ||
+                        "Default AI"}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5">
