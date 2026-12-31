@@ -2,6 +2,7 @@ import { Check, ImagePlus, RotateCcw, Search, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
@@ -44,12 +45,12 @@ export function CoverAuditModal({
   const stopRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useBodyScrollLock(open);
-  useDialogFocus(open && !pickerItem && !confirmAcceptAllOpen, dialogRef);
-  const { mounted, exiting } = useAnimatedMount(open, 150);
+  const { mounted, exiting, active } = useAnimatedMount(open, 150);
+  useBodyScrollLock(active);
+  useDialogFocus(active && !pickerItem && !confirmAcceptAllOpen, dialogRef);
 
   useEffect(() => {
-    if (!open) {
+    if (!active) {
       stopRef.current = true;
       setScanning(false);
       setPickerItem(null);
@@ -64,7 +65,7 @@ export function CoverAuditModal({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, pickerItem, confirmAcceptAllOpen, onClose]);
+  }, [active, pickerItem, confirmAcceptAllOpen, onClose]);
 
   const summary = useMemo(() => {
     let flagged = 0;
@@ -190,7 +191,7 @@ export function CoverAuditModal({
     <div
       aria-hidden={exiting || undefined}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !pickerItem) onClose();
+        if (e.target === e.currentTarget && !exiting && !pickerItem) onClose();
       }}
       className={`fixed inset-0 z-[55] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
@@ -440,7 +441,7 @@ export function CoverAuditModal({
   );
 
   return (
-    <>
+    <OverlayHostProvider active={active}>
       {typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode}
       <CoverPickerModal
         open={pickerItem !== null}
@@ -463,6 +464,6 @@ export function CoverAuditModal({
           if (!batchBusy) setConfirmAcceptAllOpen(false);
         }}
       />
-    </>
+    </OverlayHostProvider>
   );
 }

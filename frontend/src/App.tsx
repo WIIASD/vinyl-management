@@ -584,7 +584,6 @@ export function App() {
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
     hashHadStudioParamRef.current = false;
-    setStudioQueueIds([]);
     setPageDirection("none");
     setOverlayState("closing");
     setHashSilently(getReturnHash(returnTab));

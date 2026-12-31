@@ -2,6 +2,7 @@ import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Spar
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, CoverCandidatesResponse, InnerSleeve, ReleaseSummary } from "../types";
@@ -910,9 +911,9 @@ export function CoverPickerModal({
   backCoverImage = null,
   backCoverAutomatic = false,
 }: CoverPickerModalProps) {
-  useBodyScrollLock(open);
   const activeOpen = open && Boolean(release);
-  const { mounted, exiting } = useAnimatedMount(activeOpen, 150);
+  const { mounted, exiting, active } = useAnimatedMount(activeOpen, 150);
+  useBodyScrollLock(active);
   const lastReleaseRef = useRef<ReleaseSummary | null>(release);
   if (release) lastReleaseRef.current = release;
   const displayRelease = release ?? lastReleaseRef.current;
@@ -924,7 +925,7 @@ export function CoverPickerModal({
   }, [mounted]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (
@@ -939,16 +940,17 @@ export function CoverPickerModal({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
+  }, [active, onClose]);
 
   if (!mounted || !displayRelease) return null;
 
   const modalNode = (
+    <OverlayHostProvider active={active}>
     <div
       data-testid="cover-picker-backdrop"
       aria-hidden={exiting || undefined}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !exiting) onClose();
       }}
       className={`fixed inset-0 z-[58] flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
@@ -998,6 +1000,7 @@ export function CoverPickerModal({
         />
       </div>
     </div>
+    </OverlayHostProvider>
   );
 
   return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;

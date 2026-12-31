@@ -1,5 +1,6 @@
 import { BookOpen, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useCloseDialogOnHostExit } from "../lib/overlayHost";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import { StageControlButton } from "./StageControls";
 
@@ -24,6 +25,7 @@ export function GatefoldInterior({ title, interior, rightInterior, cover }: Gate
   const ready = loaded.right && (!rightInterior || loaded.left);
   const status = failed ? "error" : ready ? "ready" : "loading";
   useBodyScrollLock(open);
+  useCloseDialogOnHostExit(dialog);
 
   // Start on the fold, then let the browser handle touch and keyboard panning.
   useLayoutEffect(() => {

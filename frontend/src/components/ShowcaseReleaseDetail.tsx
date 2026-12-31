@@ -28,6 +28,7 @@ import {
   pickArtistWebsite,
 } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import {
   buildShowcaseShareUrl,
   pickRandomReleaseId,
@@ -1634,6 +1635,7 @@ export function ShowcaseReleaseDetail({
   );
 
   return (
+    <OverlayHostProvider active={!isClosing}>
     <div
       ref={pageRootRef}
       data-mobile-sheet-open={sheetOpen ? "true" : undefined}
@@ -2198,5 +2200,6 @@ export function ShowcaseReleaseDetail({
       </div>
 
     </div>
+    </OverlayHostProvider>
   );
 }

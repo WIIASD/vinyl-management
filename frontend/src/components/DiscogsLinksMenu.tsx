@@ -1,6 +1,7 @@
 import { ChevronDown, Disc3, ExternalLink, History, ShoppingBag } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 
 interface DiscogsLinksMenuProps {
   releaseId: number;
@@ -36,6 +37,7 @@ export function DiscogsLinksMenu({
   const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const { mounted, exiting, active } = useAnimatedMount(open && Boolean(menuPos), 140);
 
   useEffect(() => {
     setOpen(false);
@@ -47,7 +49,7 @@ export function DiscogsLinksMenu({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
 
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target;
@@ -88,7 +90,7 @@ export function DiscogsLinksMenu({
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [open]);
+  }, [active]);
 
   const handleToggle = () => {
     setOpen((prev) => {
@@ -133,7 +135,7 @@ export function DiscogsLinksMenu({
         ref={triggerRef}
         type="button"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={active}
         aria-label="Discogs links"
         title="Open on Discogs"
         onClick={handleToggle}
@@ -141,19 +143,22 @@ export function DiscogsLinksMenu({
       >
         <span>Discogs</span>
         <ChevronDown
-          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${active ? "rotate-180" : ""}`}
         />
       </button>
 
-      {open &&
+      {mounted &&
         menuPos &&
         createPortal(
           <div
             ref={menuRef}
             role="menu"
             aria-label="Discogs links"
+            aria-hidden={exiting || undefined}
             style={{ top: menuPos.top, right: menuPos.right }}
-            className="fixed z-[120] w-48 rounded-[2px] border border-[rgba(246,241,232,0.16)] bg-[#191512] py-1 shadow-[0_14px_34px_rgba(0,0,0,0.72)]"
+            className={`fixed z-[120] w-48 rounded-[2px] border border-[rgba(246,241,232,0.16)] bg-[#191512] py-1 shadow-[0_14px_34px_rgba(0,0,0,0.72)] ${
+              exiting ? "popover-panel-exit pointer-events-none" : "popover-panel-enter"
+            }`}
           >
             {items.map(({ label, href, Icon, accent }) => (
               <a

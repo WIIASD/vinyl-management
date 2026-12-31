@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { extractCleanArtists, formatUsd } from "../lib/format";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type {
@@ -66,8 +67,8 @@ export function SeriesManagerModal({
     | null
   >(null);
 
-  useBodyScrollLock(open);
-  const { mounted, exiting } = useAnimatedMount(open, 150);
+  const { mounted, exiting, active } = useAnimatedMount(open, 150);
+  useBodyScrollLock(active);
 
   // Saves refresh `items`; read them through a ref so a refresh doesn't re-run the open reset.
   const itemsRef = useRef(items);
@@ -89,7 +90,7 @@ export function SeriesManagerModal({
   }, []);
 
   useEffect(() => {
-    if (!open) {
+    if (!active) {
       setEditingOldName(null);
       setLastResult(null);
       setError(null);
@@ -103,16 +104,16 @@ export function SeriesManagerModal({
       const matched = itemsRef.current.find((i) => i.series?.name === initialRenameSeries);
       setRenameMediaType(matched?.series?.media_type ?? "other");
     }
-  }, [open, initialRenameSeries, loadStatus]);
+  }, [active, initialRenameSeries, loadStatus]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !confirmAction) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, confirmAction, onClose]);
+  }, [active, confirmAction, onClose]);
 
   const franchiseOptions = useMemo(
     () => (status?.series ?? []).map((s) => s.name),
@@ -288,9 +289,9 @@ export function SeriesManagerModal({
     >
       <div
         className={`fixed inset-0 bg-[#0c0a08]/80 ${
-          exiting ? "modal-backdrop-exit" : "modal-backdrop-enter"
+          exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
         }`}
-        onClick={onClose}
+        onClick={exiting ? undefined : onClose}
       />
       <div
         role="dialog"
@@ -681,7 +682,7 @@ export function SeriesManagerModal({
   );
 
   return (
-    <>
+    <OverlayHostProvider active={active}>
       {typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode}
       <ConfirmDialog
         open={confirmAction !== null}
@@ -705,6 +706,6 @@ export function SeriesManagerModal({
           if (!autoTagging && !renaming) setConfirmAction(null);
         }}
       />
-    </>
+    </OverlayHostProvider>
   );
 }

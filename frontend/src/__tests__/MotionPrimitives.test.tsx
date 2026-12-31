@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Layout } from "../components/Layout";
+import { OverlayHostProvider, useOverlayHostActive } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import { StatsPage } from "../pages/StatsPage";
@@ -35,18 +36,18 @@ describe("MotionPrimitives", () => {
       ({ open }: { open: boolean }) => useAnimatedMount(open, 150),
       { initialProps: { open: false } },
     );
-    expect(result.current).toEqual({ mounted: false, exiting: false });
+    expect(result.current).toEqual({ mounted: false, exiting: false, active: false });
 
     rerender({ open: true });
-    expect(result.current).toEqual({ mounted: true, exiting: false });
+    expect(result.current).toEqual({ mounted: true, exiting: false, active: true });
 
     rerender({ open: false });
-    expect(result.current).toEqual({ mounted: true, exiting: true });
+    expect(result.current).toEqual({ mounted: true, exiting: true, active: false });
 
     act(() => {
       vi.advanceTimersByTime(150);
     });
-    expect(result.current).toEqual({ mounted: false, exiting: false });
+    expect(result.current).toEqual({ mounted: false, exiting: false, active: false });
   });
 
   it("useAnimatedMount unmounts immediately under prefers-reduced-motion", () => {
@@ -65,10 +66,85 @@ describe("MotionPrimitives", () => {
       ({ open }: { open: boolean }) => useAnimatedMount(open, 150),
       { initialProps: { open: true } },
     );
-    expect(result.current).toEqual({ mounted: true, exiting: false });
+    expect(result.current).toEqual({ mounted: true, exiting: false, active: true });
 
     rerender({ open: false });
-    expect(result.current).toEqual({ mounted: false, exiting: false });
+    expect(result.current).toEqual({ mounted: false, exiting: false, active: false });
+  });
+
+  it("OverlayHostProvider composes hierarchically and useAnimatedMount exits on frame 0 unless ignoreHost is true", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const Probe = ({ id }: { id: string }) => {
+      const hostActive = useOverlayHostActive();
+      const hosted = useAnimatedMount(true, 150);
+      const ignored = useAnimatedMount(true, 150, { ignoreHost: true });
+      return (
+        <div
+          data-testid={id}
+          data-host-active={String(hostActive)}
+          data-hosted-mounted={String(hosted.mounted)}
+          data-hosted-exiting={String(hosted.exiting)}
+          data-hosted-active={String(hosted.active)}
+          data-ignored-exiting={String(ignored.exiting)}
+          data-ignored-active={String(ignored.active)}
+        />
+      );
+    };
+
+    const { rerender } = render(
+      <OverlayHostProvider active={false}>
+        <OverlayHostProvider active={true}>
+          <Probe id="nested-closed" />
+        </OverlayHostProvider>
+      </OverlayHostProvider>,
+    );
+    expect(screen.getByTestId("nested-closed")).toHaveAttribute("data-host-active", "false");
+    expect(screen.getByTestId("nested-closed")).toHaveAttribute("data-hosted-mounted", "false");
+
+    rerender(
+      <OverlayHostProvider active={true}>
+        <OverlayHostProvider active={true}>
+          <Probe id="nested-live" />
+        </OverlayHostProvider>
+      </OverlayHostProvider>,
+    );
+    const live = screen.getByTestId("nested-live");
+    expect(live).toHaveAttribute("data-host-active", "true");
+    expect(live).toHaveAttribute("data-hosted-mounted", "true");
+    expect(live).toHaveAttribute("data-hosted-exiting", "false");
+    expect(live).toHaveAttribute("data-hosted-active", "true");
+
+    rerender(
+      <OverlayHostProvider active={false}>
+        <OverlayHostProvider active={true}>
+          <Probe id="nested-live" />
+        </OverlayHostProvider>
+      </OverlayHostProvider>,
+    );
+    expect(live).toHaveAttribute("data-host-active", "false");
+    expect(live).toHaveAttribute("data-hosted-mounted", "true");
+    expect(live).toHaveAttribute("data-hosted-exiting", "true");
+    expect(live).toHaveAttribute("data-hosted-active", "false");
+    expect(live).toHaveAttribute("data-ignored-exiting", "false");
+    expect(live).toHaveAttribute("data-ignored-active", "true");
+
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(live).toHaveAttribute("data-hosted-mounted", "false");
+    expect(live).toHaveAttribute("data-hosted-exiting", "false");
+    expect(live).toHaveAttribute("data-ignored-active", "true");
   });
 
   it("ConfirmDialog hides exiting backdrop from accessibility tree and unmounts after exit", () => {

@@ -1,10 +1,9 @@
 import { X } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
-
-export const StudioDrawerContext = createContext(true);
 
 export interface StudioFloatingPanelProps {
   open: boolean;
@@ -34,9 +33,7 @@ export function StudioFloatingPanel({
   children,
 }: StudioFloatingPanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const studioOpen = useContext(StudioDrawerContext);
-  const effectiveOpen = open && studioOpen;
-  const { mounted, exiting } = useAnimatedMount(effectiveOpen, 150);
+  const { mounted, exiting, active: effectiveOpen } = useAnimatedMount(open, 150);
   const centered = zIndexClass === "z-[60]";
 
   useDialogFocus(effectiveOpen, panelRef);
@@ -120,12 +117,16 @@ export function StudioFloatingPanel({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
-          {children}
+          <OverlayHostProvider active={effectiveOpen}>
+            {children}
+          </OverlayHostProvider>
         </div>
 
         {footer && (
           <div className="shrink-0 border-t border-ink/[0.12] bg-[#15120f] px-4 py-3">
-            {footer}
+            <OverlayHostProvider active={effectiveOpen}>
+              {footer}
+            </OverlayHostProvider>
           </div>
         )}
       </div>

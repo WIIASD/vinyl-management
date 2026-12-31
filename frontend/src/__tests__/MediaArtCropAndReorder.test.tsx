@@ -3,8 +3,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaArtSlotsManager } from "../components/MediaArtSlotsManager";
-import { StudioDrawerContext, StudioFloatingPanel } from "../components/StudioFloatingPanel";
+import { StudioFloatingPanel } from "../components/StudioFloatingPanel";
 import { api } from "../lib/api";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { MediaArtSlotsResponse, MediaArtStatusResponse, ReleaseDetail } from "../types";
 
@@ -699,41 +700,55 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
-  it("exits StudioFloatingPanel immediately when StudioDrawerContext transitions true to false", async () => {
+  it("exits StudioFloatingPanel immediately when OverlayHostProvider transitions true to false (including 3-level nesting)", async () => {
     const onClose = vi.fn();
     const { rerender } = render(
-      <StudioDrawerContext.Provider value={true}>
-        <StudioFloatingPanel open testId="test-floating" title="Configure Side A" onClose={onClose}>
-          <p>Panel content</p>
-        </StudioFloatingPanel>
-      </StudioDrawerContext.Provider>,
+      <OverlayHostProvider active={true}>
+        <OverlayHostProvider active={true}>
+          <StudioFloatingPanel open testId="test-floating" title="Configure Side A" onClose={onClose}>
+            <StudioFloatingPanel open testId="test-nested-floating" title="Nested Panel" onClose={onClose}>
+              <p>Nested content</p>
+            </StudioFloatingPanel>
+          </StudioFloatingPanel>
+        </OverlayHostProvider>
+      </OverlayHostProvider>,
     );
 
     const panel = screen.getByTestId("test-floating");
     const backdrop = screen.getByTestId("test-floating-backdrop");
+    const nested = screen.getByTestId("test-nested-floating");
     expect(panel).toHaveClass("studio-floating-enter", "pointer-events-auto");
     expect(backdrop).toHaveClass("modal-backdrop-enter", "pointer-events-auto");
+    expect(nested).toHaveClass("studio-floating-enter", "pointer-events-auto");
     expect(panel.parentElement).not.toHaveAttribute("aria-hidden");
 
+    // Closing the outermost host (page) cascades immediately through studio -> floating panel -> nested panel
     rerender(
-      <StudioDrawerContext.Provider value={false}>
-        <StudioFloatingPanel open testId="test-floating" title="Configure Side A" onClose={onClose}>
-          <p>Panel content</p>
-        </StudioFloatingPanel>
-      </StudioDrawerContext.Provider>,
+      <OverlayHostProvider active={false}>
+        <OverlayHostProvider active={true}>
+          <StudioFloatingPanel open testId="test-floating" title="Configure Side A" onClose={onClose}>
+            <StudioFloatingPanel open testId="test-nested-floating" title="Nested Panel" onClose={onClose}>
+              <p>Nested content</p>
+            </StudioFloatingPanel>
+          </StudioFloatingPanel>
+        </OverlayHostProvider>
+      </OverlayHostProvider>,
     );
 
     expect(panel.parentElement).toHaveAttribute("aria-hidden", "true");
     expect(panel).toHaveClass("studio-floating-exit", "pointer-events-none");
     expect(backdrop).toHaveClass("modal-backdrop-exit", "pointer-events-none");
+    expect(nested.parentElement).toHaveAttribute("aria-hidden", "true");
+    expect(nested).toHaveClass("studio-floating-exit", "pointer-events-none");
 
     // While exiting, Escape must not trigger onClose
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
 
-    await waitFor(() =>
-      expect(screen.queryByTestId("test-floating")).not.toBeInTheDocument(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("test-floating")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("test-nested-floating")).not.toBeInTheDocument();
+    });
   });
 
   it("supports one-pass Crop Selected for Detected Sides and Discogs Photos, preserving pendingChange on cancel", async () => {

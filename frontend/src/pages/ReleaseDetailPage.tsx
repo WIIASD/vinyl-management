@@ -43,6 +43,7 @@ import {
 } from "../components/PressingStudioDrawer";
 import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import {
   ALLOWED_RECEIPT_IMAGE_TYPES,
@@ -2973,6 +2974,7 @@ export function ReleaseDetailPage({
   );
 
   return (
+    <OverlayHostProvider active={!isClosing}>
     <div
       ref={pageRootRef}
       data-mobile-sheet-open={sheetOpen ? "true" : undefined}
@@ -5266,5 +5268,6 @@ export function ReleaseDetailPage({
         }}
       />
     </div>
+    </OverlayHostProvider>
   );
 }

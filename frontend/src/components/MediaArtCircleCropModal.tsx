@@ -10,6 +10,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
+import { OverlayHostProvider } from "../lib/overlayHost";
+import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import type {
   MediaArtAutofitResponse,
@@ -77,10 +79,12 @@ export function MediaArtCircleCropModal({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragMode | null>(null);
+  const { mounted, exiting, active } = useAnimatedMount(true, 160);
 
-  useDialogFocus(true, dialogRef);
+  useDialogFocus(active, dialogRef);
 
   useEffect(() => {
+    if (!active) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -89,15 +93,16 @@ export function MediaArtCircleCropModal({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [active, onClose]);
 
   useEffect(() => {
+    if (!active) return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, []);
+  }, [active]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -282,13 +287,19 @@ export function MediaArtCircleCropModal({
 
   const maskId = `crop-mask-${releaseId}-${slot.slot}`;
 
+  if (!mounted) return null;
+
   const modalNode = (
+    <OverlayHostProvider active={active}>
     <div
       data-testid="media-art-crop-modal-backdrop"
+      aria-hidden={exiting || undefined}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting && !autofitting) onClose();
+        if (e.target === e.currentTarget && !exiting && !submitting && !autofitting) onClose();
       }}
-      className="fixed inset-0 z-[55] flex items-center justify-center bg-black/80 p-3 sm:p-5"
+      className={`fixed inset-0 z-[55] flex items-center justify-center bg-black/80 p-3 sm:p-5 ${
+        exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
+      }`}
     >
       <div
         ref={dialogRef}
@@ -297,7 +308,9 @@ export function MediaArtCircleCropModal({
         aria-labelledby="media-art-crop-title"
         tabIndex={-1}
         data-testid="media-art-crop-modal"
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] text-[#f6f1e8] focus:outline-none"
+        className={`flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] text-[#f6f1e8] focus:outline-none ${
+          exiting ? "modal-panel-exit" : "modal-panel-enter"
+        }`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.12)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
@@ -743,6 +756,7 @@ export function MediaArtCircleCropModal({
         </div>
       </div>
     </div>
+    </OverlayHostProvider>
   );
 
   return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;

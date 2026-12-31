@@ -1,5 +1,6 @@
 import { FlipHorizontal2, Image as ImageIcon, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { useCloseDialogOnHostExit } from "../lib/overlayHost";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { InnerSleeve } from "../types";
 import { StageControlButton } from "./StageControls";
@@ -18,6 +19,7 @@ export function InnerSleeveViewer({ title, sleeves, activeDiscIdx }: Props) {
   const available = sleeves.flatMap((s, i) => s.front || s.back ? [i] : []);
   const hasSleeve = available.includes(activeDiscIdx);
   useBodyScrollLock(index !== null && hasSleeve);
+  useCloseDialogOnHostExit(dialog);
   if (!hasSleeve) return null;
   const disc = index !== null && available.includes(index) ? index : activeDiscIdx;
   const sleeve = sleeves[disc];

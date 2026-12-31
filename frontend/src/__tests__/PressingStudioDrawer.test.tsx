@@ -2109,4 +2109,120 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     expect(within(deepDrawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
   });
+
+  it("cascades host close immediately to Studio drawer, floating panel, crop modal, and Discogs menu while preserving FLIP padding", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const mediaArtDetail = {
+      ...BASE_DETAIL,
+      media_art: {
+        labels: ["/api/covers/901/media-art/rel_901_label_0.jpg?v=1"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+    };
+    vi.spyOn(api, "getRelease").mockResolvedValue(mediaArtDetail);
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 901, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({
+      release_id: 901,
+      media_art: mediaArtDetail.media_art,
+      media_art_hidden: false,
+      manual: false,
+      slots: [
+        {
+          slot: 0,
+          label: "LP 1 · Side A",
+          category: "labels",
+          filename: "rel_901_label_0.jpg",
+          url: "/api/covers/901/media-art/rel_901_label_0.jpg?v=1",
+          source_url: "https://i.discogs.com/side_a.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.4,
+          kind: "round_label_closeup",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    const onCloseAnimationEnd = vi.fn();
+
+    const { rerender, container } = render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        initialStudioTab="discs"
+        onBack={vi.fn()}
+        onCloseAnimationEnd={onCloseAnimationEnd}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(document.body.dataset.studioOpen).toBe("true");
+    const contentColumn = container.querySelector('[class*="lg:pr-[420px]"]') as HTMLElement;
+    expect(contentColumn).not.toBeNull();
+
+    // Open Discogs links popover menu inside ReleaseDetailPage
+    const discogsBtn = screen.getByRole("button", { name: "Discogs links" });
+    await user.click(discogsBtn);
+    const discogsMenu = await screen.findByRole("menu", { name: "Discogs links" });
+    expect(discogsMenu).toHaveClass("popover-panel-enter");
+
+    // Open floating slot panel and nested circle crop modal inside Studio
+    await user.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    const floatingPanel = await screen.findByTestId("media-art-slot-floating-panel");
+    await user.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
+    const cropModal = await screen.findByTestId("media-art-crop-modal");
+
+    // Begin host close
+    rerender(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        initialStudioTab="discs"
+        isClosing
+        onBack={vi.fn()}
+        onCloseAnimationEnd={onCloseAnimationEnd}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    // Frame-0 exit state: all portaled overlays animate out immediately, dataset cleared, FLIP padding kept
+    expect(drawer).toHaveClass("studio-drawer-exit", "pointer-events-none");
+    expect(floatingPanel).toHaveClass("studio-floating-exit", "pointer-events-none");
+    expect(cropModal).toHaveClass("modal-panel-exit");
+    expect(discogsMenu).toHaveClass("popover-panel-exit", "pointer-events-none");
+    expect(document.body.dataset.studioOpen).toBeUndefined();
+    expect(contentColumn.className).toContain("lg:pr-[420px]");
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu", { name: "Discogs links" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("media-art-crop-modal")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument();
+    });
+  });
 });

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShowcaseApp } from "../ShowcaseApp";
+import { ShowcaseReleaseDetail } from "../components/ShowcaseReleaseDetail";
 import {
   applyDocumentThemeColor,
   buildReleaseThemeColor,
@@ -2903,6 +2904,54 @@ describe("ShowcaseApp", () => {
       expect(window.localStorage.getItem("vinyl_puck_docked_v1")).toBe("0");
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("ShowcaseReleaseDetail closes an open native GatefoldInterior dialog when isClosing flips true", async () => {
+    const origShowModal = HTMLDialogElement.prototype.showModal;
+    const origClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    };
+
+    try {
+      const releaseWithGatefold = {
+        ...MOCK_DATA.items[0],
+        gatefold_image: "https://example.invalid/gatefold.jpg",
+      };
+      const user = userEvent.setup();
+      const { rerender } = render(
+        <ShowcaseReleaseDetail
+          release={releaseWithGatefold}
+          navReleases={[releaseWithGatefold]}
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Open gatefold" }));
+      const dialog = screen.getByRole("dialog", { name: /gatefold interior/i }) as HTMLDialogElement;
+      expect(dialog.open).toBe(true);
+
+      rerender(
+        <ShowcaseReleaseDetail
+          release={releaseWithGatefold}
+          navReleases={[releaseWithGatefold]}
+          isClosing
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => expect(dialog.open).toBe(false));
+    } finally {
+      HTMLDialogElement.prototype.showModal = origShowModal;
+      HTMLDialogElement.prototype.close = origClose;
     }
   });
 });

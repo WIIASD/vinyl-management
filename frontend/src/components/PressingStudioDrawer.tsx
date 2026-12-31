@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
@@ -41,7 +42,6 @@ import { InnerSleeveEditor } from "./InnerSleeveEditor";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
 import { PressingOverrideEditor } from "./PressingOverrideEditor";
 import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
-import { StudioDrawerContext } from "./StudioFloatingPanel";
 
 export type PressingStudioTab = "sleeve" | "discs" | "previews";
 export type StudioQueueSection = "attention" | "photos" | "covers" | "previews";
@@ -1001,17 +1001,17 @@ export function PressingStudioDrawer({
   const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
-  const { mounted, exiting } = useAnimatedMount(open, 240);
+  const { mounted, exiting, active: effectiveOpen } = useAnimatedMount(open, 195);
 
-  useDialogFocus(open, drawerRef);
+  useDialogFocus(effectiveOpen, drawerRef);
 
   useEffect(() => {
-    if (open) {
+    if (effectiveOpen) {
       setActiveTab(normalizePressingStudioTab(initialTab));
       setSheetExpanded(true);
       setPendingNav(null);
     }
-  }, [open, initialTab]);
+  }, [effectiveOpen, initialTab]);
 
   useEffect(() => {
     setPendingNav(null);
@@ -1025,25 +1025,25 @@ export function PressingStudioDrawer({
   }, [draftPressing]);
 
   useEffect(() => {
-    if (!open || typeof document === "undefined") return undefined;
+    if (!effectiveOpen || typeof document === "undefined") return undefined;
     document.body.dataset.studioOpen = "true";
     return () => {
       delete document.body.dataset.studioOpen;
       delete document.body.dataset.studioSheet;
     };
-  }, [open]);
+  }, [effectiveOpen]);
 
   useEffect(() => {
-    if (!open || typeof document === "undefined") return;
+    if (!effectiveOpen || typeof document === "undefined") return;
     document.body.dataset.studioSheet = sheetExpanded
       ? "expanded"
       : pendingNav
         ? "banner"
         : "compact";
-  }, [open, sheetExpanded, pendingNav]);
+  }, [effectiveOpen, sheetExpanded, pendingNav]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!effectiveOpen) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const openDialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
@@ -1060,7 +1060,7 @@ export function PressingStudioDrawer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, pendingNav]);
+  }, [effectiveOpen, onClose, pendingNav]);
 
   const isVinyl = pressing.isVinyl;
   const isOptical = pressing.hasDisc && !pressing.isVinyl;
@@ -1219,7 +1219,7 @@ export function PressingStudioDrawer({
   const pairAiButtons = canAiScan && canAutoCropAll;
 
   const drawerNode = (
-    <StudioDrawerContext.Provider value={open}>
+    <OverlayHostProvider active={effectiveOpen}>
     <div
       aria-hidden={exiting || undefined}
       className="fixed inset-0 z-[40] pointer-events-none"
@@ -1231,7 +1231,7 @@ export function PressingStudioDrawer({
         aria-label="Close Release Studio"
         aria-hidden={sheetExpanded || undefined}
         tabIndex={sheetExpanded ? -1 : undefined}
-        onClick={onClose}
+        onClick={exiting ? undefined : onClose}
         className={`fixed inset-x-0 top-[var(--app-header-h,72px)] bg-[#0c0a08]/35 transition-[bottom,opacity] duration-200 lg:hidden ${scrimBottomClass} ${
           sheetExpanded
             ? "opacity-0 pointer-events-none"
@@ -1968,7 +1968,7 @@ export function PressingStudioDrawer({
         </div>
       </aside>
     </div>
-    </StudioDrawerContext.Provider>
+    </OverlayHostProvider>
   );
 
   return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { formatRelativeTime, formatUsd } from "../lib/format";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock, useScrollPointerGuard } from "../lib/useDrawerBehavior";
 import {
@@ -47,9 +48,9 @@ export function WantlistDrawer({
   const [checking, setChecking] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  useBodyScrollLock(releaseId !== null);
-  useScrollPointerGuard(scrollRef, releaseId !== null);
-  const { mounted, exiting } = useAnimatedMount(releaseId !== null, 210);
+  const { mounted, exiting, active } = useAnimatedMount(releaseId !== null, 210);
+  useBodyScrollLock(active);
+  useScrollPointerGuard(scrollRef, active);
   const lastReleaseIdRef = useRef<number | null>(releaseId);
   if (releaseId !== null) lastReleaseIdRef.current = releaseId;
   const displayReleaseId = releaseId ?? lastReleaseIdRef.current;
@@ -113,13 +114,13 @@ export function WantlistDrawer({
   }, [mounted]);
 
   useEffect(() => {
-    if (releaseId === null) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [releaseId, onClose]);
+  }, [active, onClose]);
 
   if (!mounted || displayReleaseId === null) return null;
 
@@ -165,15 +166,16 @@ export function WantlistDrawer({
   const historyUrl = `https://www.discogs.com/sell/history/${displayReleaseId}`;
 
   const drawerNode = (
+    <OverlayHostProvider active={active}>
     <div
       aria-hidden={exiting || undefined}
       className={`fixed inset-0 z-40 flex justify-end ${exiting ? "pointer-events-none" : ""}`}
     >
       <div
         className={`fixed inset-0 bg-[#0c0a08]/75 ${
-          exiting ? "modal-backdrop-exit" : "modal-backdrop-enter"
+          exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
         }`}
-        onClick={onClose}
+        onClick={exiting ? undefined : onClose}
       />
       <aside
         className={`drawer-panel relative z-10 flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-ink/[0.14] bg-surface shadow-[-12px_0_40px_rgba(0,0,0,0.62)] ${
@@ -476,6 +478,7 @@ export function WantlistDrawer({
         </div>
       </aside>
     </div>
+    </OverlayHostProvider>
   );
 
   return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;

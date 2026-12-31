@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import type { ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
@@ -23,7 +24,7 @@ export function ReleasePickerModal({
   onClose,
 }: ReleasePickerModalProps) {
   const [query, setQuery] = useState("");
-  const { mounted, exiting } = useAnimatedMount(open, 150);
+  const { mounted, exiting, active } = useAnimatedMount(open, 150);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -39,7 +40,7 @@ export function ReleasePickerModal({
   }, [query, releases]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -48,15 +49,16 @@ export function ReleasePickerModal({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
+  }, [active, onClose]);
 
   if (!mounted) return null;
 
   const modalNode = (
+    <OverlayHostProvider active={active}>
     <div
       aria-hidden={exiting || undefined}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !exiting) onClose();
       }}
       className={`fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
@@ -134,6 +136,7 @@ export function ReleasePickerModal({
         </div>
       </div>
     </div>
+    </OverlayHostProvider>
   );
 
   return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;

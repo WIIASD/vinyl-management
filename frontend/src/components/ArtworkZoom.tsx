@@ -1,5 +1,6 @@
 import { X, ZoomIn, ZoomOut } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useCloseDialogOnHostExit } from "../lib/overlayHost";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 
 interface ArtworkZoomProps {
@@ -21,6 +22,7 @@ export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoo
   const showPhoto = src && src !== failedSrc;
   const description = `${title} (${label})`;
   useBodyScrollLock(true);
+  useCloseDialogOnHostExit(dialog);
 
   useLayoutEffect(() => {
     dialog.current?.showModal();

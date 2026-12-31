@@ -1,6 +1,7 @@
 import { AlertTriangle, X } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 
 interface ConfirmDialogProps {
@@ -28,10 +29,10 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  const { mounted, exiting } = useAnimatedMount(open, 150);
+  const { mounted, exiting, active } = useAnimatedMount(open, 150);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) {
         e.stopPropagation();
@@ -40,16 +41,17 @@ export function ConfirmDialog({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, busy, onCancel]);
+  }, [active, busy, onCancel]);
 
   if (!mounted) return null;
 
   const modalNode = (
+    <OverlayHostProvider active={active}>
     <div
       data-testid="confirm-dialog-backdrop"
       aria-hidden={exiting || undefined}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onCancel();
+        if (e.target === e.currentTarget && !exiting && !busy) onCancel();
       }}
       className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#0c0a08]/80 p-4 ${
         exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
@@ -106,6 +108,7 @@ export function ConfirmDialog({
         </div>
       </div>
     </div>
+    </OverlayHostProvider>
   );
 
   return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;

@@ -1,4 +1,9 @@
 import { useEffect, useState } from "react";
+import { useOverlayHostActive } from "./overlayHost";
+
+export interface UseAnimatedMountOptions {
+  ignoreHost?: boolean;
+}
 
 export function prefersReducedMotion(): boolean {
   return (
@@ -11,12 +16,15 @@ export function prefersReducedMotion(): boolean {
 export function useAnimatedMount(
   open: boolean,
   exitMs = 150,
-): { mounted: boolean; exiting: boolean } {
-  const [mounted, setMounted] = useState(open);
+  options?: UseAnimatedMountOptions,
+): { mounted: boolean; exiting: boolean; active: boolean } {
+  const hostActive = useOverlayHostActive();
+  const effectiveOpen = options?.ignoreHost ? open : open && hostActive;
+  const [mounted, setMounted] = useState(effectiveOpen);
   const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
-    if (open) {
+    if (effectiveOpen) {
       setMounted(true);
       setExiting(false);
       return undefined;
@@ -35,10 +43,13 @@ export function useAnimatedMount(
       setExiting(false);
     }, exitMs);
     return () => window.clearTimeout(timer);
-  }, [open, mounted, exitMs]);
+  }, [effectiveOpen, mounted, exitMs]);
+
+  const shouldAnimateExit = !effectiveOpen && mounted && exitMs > 0 && !prefersReducedMotion();
 
   return {
-    mounted: open || mounted,
-    exiting: !open && mounted && exiting,
+    mounted: effectiveOpen || mounted,
+    exiting: !effectiveOpen && mounted && (exiting || shouldAnimateExit),
+    active: effectiveOpen,
   };
 }
