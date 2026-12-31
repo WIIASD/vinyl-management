@@ -1,5 +1,6 @@
 import type { ReleaseDetail } from "../types";
 import { api } from "./api";
+import { withMediaArtWidth } from "./coverUrl";
 import { setReleaseDetailPrefetcher } from "./releaseDetailPrefetch";
 
 const MAX_CACHED_DETAILS = 200;
@@ -74,8 +75,8 @@ export function warmReleaseImages(detail: ReleaseDetail): void {
   const art = detail.media_art_hidden ? null : detail.media_art;
   const urls = [
     detail.back_cover_image,
-    ...(art?.labels ?? []),
-    ...(art?.discs ?? []),
+    ...(art?.labels ?? []).map((u) => withMediaArtWidth(u, 256) ?? u),
+    ...(art?.discs ?? []).map((u) => withMediaArtWidth(u, 384) ?? u),
     ...(art?.shells ?? []),
   ].filter((url): url is string => Boolean(url));
   for (const url of [...new Set(urls)].slice(0, MAX_WARMED_IMAGES_PER_RELEASE)) {

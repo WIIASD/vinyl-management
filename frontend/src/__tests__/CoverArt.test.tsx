@@ -244,7 +244,7 @@ describe("VinylStage cover placeholder derivation", () => {
     cleanup();
   });
 
-  it("auto-derives w=512 placeholder for local /api/covers URLs on both front-cover paths", () => {
+  it("auto-derives w=512 placeholder and w=1200 stage cover for local /api/covers URLs on both front-cover paths", () => {
     const heroCoverRef = createRef<HTMLDivElement>();
     const { container, rerender } = render(
       <VinylStage
@@ -262,7 +262,7 @@ describe("VinylStage cover placeholder derivation", () => {
     const plainClipImgs = container.querySelectorAll(".hero-cover-clip img");
     expect(plainClipImgs).toHaveLength(2);
     expect(plainClipImgs[0]).toHaveAttribute("src", "/api/covers/42/image?v=1&w=512");
-    expect(plainClipImgs[1]).toHaveAttribute("src", "/api/covers/42/image?v=1");
+    expect(plainClipImgs[1]).toHaveAttribute("src", "/api/covers/42/image?v=1&w=1200");
     expect(plainClipImgs[1]).toHaveAttribute("fetchpriority", "high");
     expect(plainClipImgs[1]).toHaveAttribute("decoding", "async");
 
@@ -283,7 +283,7 @@ describe("VinylStage cover placeholder derivation", () => {
     const frontFaceImgs = container.querySelectorAll(".hero-cover-face:not(.hero-cover-back) img");
     expect(frontFaceImgs).toHaveLength(2);
     expect(frontFaceImgs[0]).toHaveAttribute("src", "/api/covers/42/image?v=1&w=512");
-    expect(frontFaceImgs[1]).toHaveAttribute("src", "/api/covers/42/image?v=1");
+    expect(frontFaceImgs[1]).toHaveAttribute("src", "/api/covers/42/image?v=1&w=1200");
     expect(frontFaceImgs[1]).toHaveAttribute("fetchpriority", "high");
     expect(frontFaceImgs[1]).toHaveAttribute("decoding", "async");
   });

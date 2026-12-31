@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { withCoverWidth } from "../lib/coverUrl";
+import { withCoverWidth, withMediaArtWidth } from "../lib/coverUrl";
 import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import type {
   MediaArtAIReviewCategory,
@@ -1081,7 +1081,7 @@ export function MediaAiQueuePanel({
                                 }`}
                               >
                                 <img
-                                  src={url}
+                                  src={withMediaArtWidth(url, 256) ?? url}
                                   alt={`${item.title} cropped side ${idx + 1}`}
                                   loading="lazy"
                                   decoding="async"

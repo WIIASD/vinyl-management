@@ -2697,8 +2697,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const flipTargetLabel = activeLabels?.[activeDiscFace === "front" ? "back" : "front"];
   const activeFace = displayedFaces[activeDiscIdx] ?? "front";
   const shownCover = showingBackCover ? backCoverSrc : coverSrc;
+  const stageCoverSrc = !__IS_SHOWCASE__
+    ? (withCoverWidth(coverSrc, 1200) ?? coverSrc)
+    : coverSrc;
   const resolvedCoverPlaceholder =
     coverPlaceholderSrc ?? (!__IS_SHOWCASE__ ? withCoverWidth(coverSrc, 512) : null);
+  const handleStageCoverSettled = useCallback(
+    (settled: string | null) => {
+      onCoverSettled?.(settled ? coverSrc : null);
+    },
+    [onCoverSettled, coverSrc],
+  );
   const canZoomCover = shownCover && !holdForFlight && !isClosing;
   const hasSleeveControls = backCoverKey !== null || Boolean(gatefoldSrc);
   // Vinyl comes in a sleeve; CDs, cassettes and other media come in a case.
@@ -2866,10 +2875,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 <div className="hero-cover-clip hero-cover-face">
                   <CoverArt
                     eager
-                    src={coverSrc}
+                    src={stageCoverSrc}
                     placeholderSrc={resolvedCoverPlaceholder}
                     fetchPriority="high"
-                    onSettled={onCoverSettled}
+                    onSettled={handleStageCoverSettled}
                     title={title}
                     className="h-full w-full"
                   />
@@ -2891,10 +2900,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               <div className="hero-cover-clip">
                 <CoverArt
                   eager
-                  src={coverSrc}
+                  src={stageCoverSrc}
                   placeholderSrc={resolvedCoverPlaceholder}
                   fetchPriority="high"
-                  onSettled={onCoverSettled}
+                  onSettled={handleStageCoverSettled}
                   title={title}
                   className="h-full w-full"
                 />

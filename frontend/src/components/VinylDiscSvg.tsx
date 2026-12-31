@@ -11,6 +11,7 @@ import {
   renderStaticLiquidFrame,
 } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { withMediaArtWidth } from "../lib/coverUrl";
 import { getDiscFaceImage, type VinylDiscSpec } from "../lib/vinylPressing";
 import { OpticalDiscSvg } from "./OpticalDiscSvg";
 import {
@@ -723,6 +724,9 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const [failedArt, setFailedArt] = useState<string | null>(null);
   const selectedArt = getDiscFaceImage(disc, isBackFace ? "back" : "front");
   const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
+  const labelArtSrc = sideArt
+    ? (!__IS_SHOWCASE__ ? (withMediaArtWidth(sideArt, 256) ?? sideArt) : sideArt)
+    : undefined;
   const isFullDiscFaceArt = !isPicture && activeArtMode === "full" && Boolean(sideArt);
   const pictureSrc = isBlankFace
     ? undefined
@@ -731,7 +735,12 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
       : isFullDiscFaceArt
         ? sideArt
         : undefined;
-  const usePictureCover = Boolean(pictureSrc);
+  const pictureArtSrc = pictureSrc
+    ? (!__IS_SHOWCASE__
+        ? (withMediaArtWidth(pictureSrc, mini ? 256 : 384) ?? pictureSrc)
+        : pictureSrc)
+    : undefined;
+  const usePictureCover = Boolean(pictureArtSrc);
   const isGrooveless = isSingleSidedBack && !isPicture;
   const isGlow = disc.finish === "glow";
   const showHalo = isGlow && !mini;
@@ -2434,7 +2443,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             <>
               <circle cx={c} cy={c} r={R} fill="#181614" />
               <image
-                href={pictureSrc!}
+                href={pictureArtSrc!}
                 onError={sideArt ? () => setFailedArt(sideArt) : undefined}
                 x={3}
                 y={3}
@@ -2500,7 +2509,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 <circle cx={c} cy={c} r={labelR} />
               </clipPath>
               <image
-                href={sideArt}
+                href={labelArtSrc}
                 x={c - labelR}
                 y={c - labelR}
                 width={labelR * 2}
@@ -2678,7 +2687,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               <>
                 <circle cx={c} cy={c} r={R} fill="#181614" />
                 <image
-                  href={pictureSrc!}
+                  href={pictureArtSrc!}
                   onError={sideArt ? () => setFailedArt(sideArt) : undefined}
                   x={3}
                   y={3}
@@ -2736,7 +2745,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               {/* Flat drawn label stays underneath until the photo loads and covers it. */}
               {drawnLabelRotating}
               <image
-                href={sideArt}
+                href={labelArtSrc}
                 x={c - labelR}
                 y={c - labelR}
                 width={labelR * 2}
