@@ -348,4 +348,7 @@ async def create_year_in_vinyl_narrative(
         highlights=generated["highlights"],
         model=generated["model"],
     )
+    exporter = getattr(request.app.state, "showcase_exporter", None)
+    if exporter is not None:
+        exporter.schedule_export()
     return YearInVinylNarrative(**saved, stale=False)

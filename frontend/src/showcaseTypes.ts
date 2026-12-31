@@ -8,6 +8,12 @@ import type {
   SeriesMediaType,
   TrackItem,
   VideoItem,
+  YearInVinylCountItem,
+  YearInVinylFootprint,
+  YearInVinylFranchiseItem,
+  YearInVinylFranchiseSummary,
+  YearInVinylListeningSummary,
+  YearInVinylPaletteSwatch,
 } from "./types";
 
 export type ShowcaseSortKey =
@@ -103,4 +109,117 @@ export interface ShowcaseStatusResponse {
   stub_count?: number;
   last_exported_at: string | null;
   last_error: string | null;
+}
+
+export interface ShowcaseYearNarrative {
+  headline: string;
+  summary: string;
+  highlights: string[];
+  created_at: string;
+}
+
+export interface ShowcaseYearReleaseRef {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  cover_image: string | null;
+  acquired_date: string | null;
+  dominant_color: string | null;
+  hue_bucket: string | null;
+  have: number | null;
+  want: number | null;
+  want_have_ratio: number | null;
+  edition_stamp: string | null;
+  pressing_label: string | null;
+  is_non_vinyl: boolean;
+}
+
+export interface ShowcaseYearMonthPoint {
+  month: string;
+  label: string;
+  count: number;
+  discs: number;
+}
+
+export interface ShowcaseYearPressingBucket {
+  label: string;
+  count: number;
+  pct: number;
+}
+
+export interface ShowcaseYearPressingSummary {
+  colored_count: number;
+  classic_black_count: number;
+  colored_pct: number;
+  top_finish: string | null;
+  by_finish: ShowcaseYearPressingBucket[];
+  by_disc_config: ShowcaseYearPressingBucket[];
+}
+
+export interface ShowcaseYearTasteSummary {
+  oldest_release: ShowcaseYearReleaseRef | null;
+  newest_release: ShowcaseYearReleaseRef | null;
+  median_release_year: number | null;
+  by_decade: YearInVinylCountItem[];
+  top_styles: YearInVinylCountItem[];
+  top_genres: YearInVinylCountItem[];
+  top_artists: YearInVinylCountItem[];
+  top_labels: YearInVinylCountItem[];
+  new_artists_count: number;
+  returning_artists_count: number;
+  new_artists_sample: string[];
+}
+
+export interface ShowcaseYearRaritySummary {
+  tracked_count: number;
+  median_have: number;
+  rarest_pickup: ShowcaseYearReleaseRef | null;
+  most_wanted_pickup: ShowcaseYearReleaseRef | null;
+  off_market_count: number;
+  off_market_sample: ShowcaseYearReleaseRef[];
+}
+
+export interface ShowcaseYearEditionSummary {
+  numbered_count: number;
+  tracked_number_count: number;
+  lowest_numbered: ShowcaseYearReleaseRef | null;
+}
+
+export type {
+  YearInVinylCountItem,
+  YearInVinylFootprint,
+  YearInVinylFranchiseItem,
+  YearInVinylFranchiseSummary,
+  YearInVinylListeningSummary,
+  YearInVinylPaletteSwatch,
+};
+
+export interface ShowcaseYearRecap {
+  selected_year: number | null;
+  available_years: number[];
+  footprint: YearInVinylFootprint;
+  first_pickup: ShowcaseYearReleaseRef | null;
+  last_pickup: ShowcaseYearReleaseRef | null;
+  records: ShowcaseYearReleaseRef[];
+  months: ShowcaseYearMonthPoint[];
+  peak_month: ShowcaseYearMonthPoint | null;
+  active_months: number;
+  longest_month_streak: number;
+  longest_dry_spell_days: number | null;
+  palette_swatches: YearInVinylPaletteSwatch[];
+  pressing: ShowcaseYearPressingSummary;
+  listening: YearInVinylListeningSummary;
+  taste: ShowcaseYearTasteSummary;
+  rarity: ShowcaseYearRaritySummary | null;
+  franchises: YearInVinylFranchiseSummary | null;
+  editions: ShowcaseYearEditionSummary | null;
+  narrative: ShowcaseYearNarrative | null;
+}
+
+export interface ShowcaseYearInVinylData {
+  generated_at: string;
+  available_years: number[];
+  default_year: number | null;
+  years: Record<string, ShowcaseYearRecap>;
 }

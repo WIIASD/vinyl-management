@@ -766,3 +766,139 @@ def test_showcase_split_shelf_and_release_details_with_pruning(tmp_path: Path) -
     mtime_before = detail_101_path.stat().st_mtime_ns
     exporter.export_now()
     assert detail_101_path.stat().st_mtime_ns == mtime_before
+
+
+def test_showcase_year_in_vinyl_sanitized_export_and_narrative_gate(tmp_path: Path) -> None:
+    store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
+    # Add a 2025 release with an UNSAFE cached narrative (mentions spend/$)
+    store.upsert_releases_bulk(
+        [
+            {
+                "instance_id": 1003,
+                "release_id": 303,
+                "folder_id": 7,
+                "date_added": "2025-07-14T00:00:00Z",
+                "rating": 5,
+                "title": "Past Era LP",
+                "artists": ["Composer C"],
+                "year": 2019,
+                "genres": ["Electronic"],
+                "styles": ["Ambient"],
+                "labels": [{"name": "Warp", "catno": "WAP-303"}],
+                "formats": [
+                    {"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["LP"]}
+                ],
+                "cover_image": "/api/covers/303/image",
+                "thumb": "/api/covers/303/image",
+                "lowest_price": 77.77,
+                "num_for_sale": 0,
+                "tracklist": [{"position": "A1", "title": "Drift", "duration": "4:00"}],
+                "community": {"have": 50, "want": 180},
+            }
+        ]
+    )
+    store.upsert_purchase(
+        303,
+        price_usd=42.0,
+        retailer="CANARY_SHOP_2025",
+        purchase_date="2025-07-14",
+        notes="CANARY_NOTE_2025",
+    )
+    store.upsert_cover_palette(
+        303,
+        source_key="303.jpg",
+        primary="#c9535c",
+        secondary="#201012",
+        accent="#f0a0a0",
+        is_monochrome=False,
+    )
+    # Safe narrative for 2026
+    store.upsert_year_narrative(
+        2026,
+        "all",
+        fingerprint="fp-2026",
+        headline="Translucent Wax and Game Scores",
+        summary="A crisp shelf year defined by numbered game soundtracks and clear sleeves.",
+        highlights=["One numbered 2LP joined the collection."],
+        model="secret/model-name",
+    )
+    # Unsafe narrative for 2025 (contains $ and spend)
+    store.upsert_year_narrative(
+        2025,
+        "all",
+        fingerprint="fp-2025",
+        headline="Big Spend Year",
+        summary="Spent $420 across two retailers.",
+        highlights=["Strong market gain."],
+        model="secret/model-name",
+    )
+
+    exporter = ShowcaseExporter(
+        store,
+        covers_dir=covers_dir,
+        dist_dir=dist_dir,
+        export_dir=export_dir,
+        title="Year Showcase",
+    )
+    status = exporter.export_now()
+    assert status["last_error"] is None
+
+    year_path = export_dir / "data" / "year-in-vinyl.json"
+    assert year_path.is_file()
+    raw_text = year_path.read_text("utf-8")
+
+    # Zero forbidden keys, paths, or canary values anywhere in exported year JSON
+    for forbidden in (
+        "ledger",
+        "retailers",
+        "preorders",
+        "ratings",
+        "price_usd",
+        "market_value_usd",
+        "gain_usd",
+        "gain_pct",
+        "spend_usd",
+        "value_usd",
+        "priced_count",
+        "peak_spend_month",
+        "wait_days",
+        "used_fallback_date",
+        "undated_count",
+        "fallback_dated_count",
+        "date_mode",
+        "fingerprint",
+        "llm_configured",
+        "llm_model",
+        "/api/",
+        "987.65",
+        "123.45",
+        "77.77",
+        "CANARY_",
+        "secret/model-name",
+        "Big Spend Year",
+    ):
+        assert forbidden not in raw_text, (
+            f"Forbidden token leaked in year-in-vinyl.json: {forbidden}"
+        )
+
+    parsed = json.loads(raw_text)
+    assert parsed["available_years"] == [2026, 2025]
+    assert parsed["default_year"] == 2026
+
+    y2026 = parsed["years"]["2026"]
+    assert y2026["selected_year"] == 2026
+    assert y2026["narrative"] is not None
+    assert set(y2026["narrative"].keys()) == {"headline", "summary", "highlights", "created_at"}
+    assert y2026["narrative"]["headline"] == "Translucent Wax and Game Scores"
+    assert y2026["editions"]["lowest_numbered"]["edition_stamp"] == "#0042 / 1000"
+    assert y2026["editions"]["lowest_numbered"]["cover_image"].startswith("./covers/")
+    assert y2026["rarity"]["rarest_pickup"]["have"] == 999
+    assert y2026["franchises"]["top_franchises"][0]["name"] == "Zebra Series"
+    for month in y2026["months"]:
+        assert set(month.keys()) == {"month", "label", "count", "discs"}
+
+    y2025 = parsed["years"]["2025"]
+    assert y2025["narrative"] is None
+    assert y2025["rarity"]["off_market_count"] == 1
+    # Any /api/ cover path on non-exported/fallback refs must be stripped to None
+    assert y2025["first_pickup"]["cover_image"] is None

@@ -1289,20 +1289,48 @@ def compute_year_in_vinyl(
     return result
 
 
-def _build_narrative_prompt_payload(summary: dict[str, Any]) -> dict[str, Any]:
-    """Build a compact, privacy-safe summary for LLM liner-notes generation.
+_UNSAFE_NARRATIVE_SYMBOL_RE = re.compile(r"[$€£¥]")
+_UNSAFE_NARRATIVE_TERM_RE = re.compile(
+    r"\b(?:usd|eur|jpy|cny|gbp|spend|spent|spending|price|priced|priciest|cost|costs|"
+    r"bargain|gain|gains|profit|roi|retailer|retailers|preorder|preorders|pre-order|"
+    r"receipt|receipts)\b",
+    re.IGNORECASE,
+)
 
-    Excludes raw notes, receipts, emails, identifiers, or secrets.
+
+def is_narrative_public_safe(narrative: dict[str, Any] | None) -> bool:
+    """Return True only when cached liner notes contain no private financial/retailer terms."""
+    if not isinstance(narrative, dict) or not narrative:
+        return False
+    headline = str(narrative.get("headline") or "").strip()
+    summary = str(narrative.get("summary") or "").strip()
+    raw_highlights = narrative.get("highlights")
+    highlights = (
+        [str(item or "").strip() for item in raw_highlights if str(item or "").strip()]
+        if isinstance(raw_highlights, list)
+        else []
+    )
+    if not headline and not summary and not highlights:
+        return False
+
+    for text in (headline, summary, *highlights):
+        if _UNSAFE_NARRATIVE_SYMBOL_RE.search(text) or _UNSAFE_NARRATIVE_TERM_RE.search(text):
+            return False
+    return True
+
+
+def _build_narrative_prompt_payload(summary: dict[str, Any]) -> dict[str, Any]:
+    """Build a compact, public-safe summary for LLM liner-notes generation.
+
+    Excludes prices, spending, gains, retailers, preorders, raw notes, receipts,
+    emails, identifiers, and secrets so cached notes stay safe for the public showcase.
     """
     fp = summary.get("footprint") or {}
     pr = summary.get("pressing") or {}
     taste = summary.get("taste") or {}
     rarity = summary.get("rarity") or None
-    ledger = summary.get("ledger") or None
     franchises = summary.get("franchises") or None
     editions = summary.get("editions") or None
-    preorders = summary.get("preorders") or None
-    retailers = summary.get("retailers") or None
 
     first_p = summary.get("first_pickup")
     last_p = summary.get("last_pickup")
@@ -1353,16 +1381,6 @@ def _build_narrative_prompt_payload(summary: dict[str, Any]) -> dict[str, Any]:
             "title": editions["lowest_numbered"]["title"],
             "stamp": editions["lowest_numbered"].get("edition_stamp"),
         }
-    if preorders and preorders.get("longest_wait"):
-        payload["longest_preorder_wait_days"] = preorders["longest_wait"].get("wait_days")
-    if retailers:
-        payload["retailer_count"] = retailers.get("total_retailers", 0)
-        payload["new_retailers_count"] = retailers.get("new_retailers_count", 0)
-    if ledger:
-        payload["currencies"] = [c["code"] for c in (ledger.get("currencies") or [])]
-        payload["cohort_gain_pct"] = ledger.get("cohort_gain_pct")
-        if ledger.get("biggest_gainer"):
-            payload["biggest_gainer"] = ledger["biggest_gainer"]["title"]
     return payload
 
 
@@ -1380,7 +1398,10 @@ async def generate_year_narrative(
             "role": "system",
             "content": (
                 "You write warm, sharp, editorial liner-note recaps for a vinyl record collector's "
-                "annual shelf summary. Return JSON only with: "
+                "annual shelf summary. Focus strictly on the records, music, wax finishes, "
+                "sleeve palette, artists, eras, editions, and rarity — never mention prices, "
+                "spending, store names, preorders, receipts, or financial gains. "
+                "Return JSON only with: "
                 "headline (4 to 8 words, evocative, no quotes or emojis), "
                 "summary (2 to 3 crisp sentences weaving the collector's year together, "
                 "no fabricated facts), "

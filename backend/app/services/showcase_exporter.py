@@ -46,6 +46,7 @@ from app.services.preview_service import (
     is_valid_preview_url,
 )
 from app.services.valuation import extract_clean_artists, extract_format_tags
+from app.services.year_in_vinyl import compute_year_in_vinyl, is_narrative_public_safe
 
 logger = logging.getLogger(__name__)
 
@@ -785,6 +786,362 @@ def build_showcase_shelf_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _sanitize_public_year_ref(
+    ref: dict[str, Any] | None,
+    items_by_rid: dict[int, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return a strict allowlist public release reference with zero financial or rating fields."""
+    if not isinstance(ref, dict):
+        return None
+    raw_rid = ref.get("release_id")
+    rid = int(raw_rid) if isinstance(raw_rid, int) and not isinstance(raw_rid, bool) else 0
+    exported_item = items_by_rid.get(rid)
+    cover_image: str | None = None
+    if exported_item is not None:
+        candidate = (
+            exported_item.get("cover_thumb_160")
+            or exported_item.get("cover_thumb_512")
+            or exported_item.get("cover_image")
+        )
+        if isinstance(candidate, str):
+            cleaned = candidate.strip()
+            if cleaned and not cleaned.startswith("/api/"):
+                cover_image = cleaned
+    else:
+        raw_cover = ref.get("cover_image")
+        if isinstance(raw_cover, str):
+            cleaned = raw_cover.strip()
+            if cleaned and not cleaned.startswith("/api/"):
+                cover_image = cleaned
+
+    return {
+        "release_id": rid,
+        "title": str(ref.get("title") or ""),
+        "artists": [str(a) for a in (ref.get("artists") or []) if str(a).strip()],
+        "year": ref.get("year")
+        if isinstance(ref.get("year"), int) and not isinstance(ref.get("year"), bool)
+        else None,
+        "cover_image": cover_image,
+        "acquired_date": str(ref["acquired_date"]) if ref.get("acquired_date") else None,
+        "dominant_color": str(ref["dominant_color"]) if ref.get("dominant_color") else None,
+        "hue_bucket": str(ref["hue_bucket"]) if ref.get("hue_bucket") else None,
+        "have": ref.get("have")
+        if isinstance(ref.get("have"), int) and not isinstance(ref.get("have"), bool)
+        else None,
+        "want": ref.get("want")
+        if isinstance(ref.get("want"), int) and not isinstance(ref.get("want"), bool)
+        else None,
+        "want_have_ratio": float(ref["want_have_ratio"])
+        if isinstance(ref.get("want_have_ratio"), (int, float))
+        and not isinstance(ref.get("want_have_ratio"), bool)
+        else None,
+        "edition_stamp": str(ref["edition_stamp"]) if ref.get("edition_stamp") else None,
+        "pressing_label": str(ref["pressing_label"]) if ref.get("pressing_label") else None,
+        "is_non_vinyl": bool(ref.get("is_non_vinyl", False)),
+    }
+
+
+def _sanitize_public_year_month(month: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(month, dict):
+        return None
+    return {
+        "month": str(month.get("month") or ""),
+        "label": str(month.get("label") or ""),
+        "count": int(month.get("count") or 0),
+        "discs": int(month.get("discs") or 0),
+    }
+
+
+def _sanitize_public_pressing(pressing: dict[str, Any] | None) -> dict[str, Any]:
+    pr = pressing or {}
+    return {
+        "colored_count": int(pr.get("colored_count") or 0),
+        "classic_black_count": int(pr.get("classic_black_count") or 0),
+        "colored_pct": float(pr.get("colored_pct") or 0.0),
+        "top_finish": str(pr["top_finish"]) if pr.get("top_finish") else None,
+        "by_finish": [
+            {
+                "label": str(b.get("label") or ""),
+                "count": int(b.get("count") or 0),
+                "pct": float(b.get("pct") or 0.0),
+            }
+            for b in (pr.get("by_finish") or [])
+            if isinstance(b, dict)
+        ],
+        "by_disc_config": [
+            {
+                "label": str(b.get("label") or ""),
+                "count": int(b.get("count") or 0),
+                "pct": float(b.get("pct") or 0.0),
+            }
+            for b in (pr.get("by_disc_config") or [])
+            if isinstance(b, dict)
+        ],
+    }
+
+
+def _sanitize_public_year_recap(
+    summary: dict[str, Any],
+    *,
+    items_by_rid: dict[int, dict[str, Any]],
+    narrative: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Project a Year in Vinyl summary onto the strict public showcase allowlist."""
+    taste_raw = summary.get("taste") or {}
+    rarity_raw = summary.get("rarity")
+    franchises_raw = summary.get("franchises")
+    editions_raw = summary.get("editions")
+
+    rarity_out: dict[str, Any] | None = None
+    if isinstance(rarity_raw, dict):
+        rarity_out = {
+            "tracked_count": int(rarity_raw.get("tracked_count") or 0),
+            "median_have": int(rarity_raw.get("median_have") or 0),
+            "rarest_pickup": _sanitize_public_year_ref(
+                rarity_raw.get("rarest_pickup"), items_by_rid
+            ),
+            "most_wanted_pickup": _sanitize_public_year_ref(
+                rarity_raw.get("most_wanted_pickup"), items_by_rid
+            ),
+            "off_market_count": int(rarity_raw.get("off_market_count") or 0),
+            "off_market_sample": [
+                sanitized
+                for r in (rarity_raw.get("off_market_sample") or [])
+                if (sanitized := _sanitize_public_year_ref(r, items_by_rid)) is not None
+            ],
+        }
+
+    franchises_out: dict[str, Any] | None = None
+    if isinstance(franchises_raw, dict):
+        franchises_out = {
+            "tagged_count": int(franchises_raw.get("tagged_count") or 0),
+            "tagged_pct": float(franchises_raw.get("tagged_pct") or 0.0),
+            "media_split": [
+                {
+                    "label": str(m.get("label") or ""),
+                    "count": int(m.get("count") or 0),
+                    "is_new": bool(m.get("is_new", False)),
+                }
+                for m in (franchises_raw.get("media_split") or [])
+                if isinstance(m, dict)
+            ],
+            "top_franchises": [
+                {
+                    "name": str(f.get("name") or ""),
+                    "media_type": str(f.get("media_type") or "other"),
+                    "count": int(f.get("count") or 0),
+                    "sample_release_ids": [
+                        int(rid)
+                        for rid in (f.get("sample_release_ids") or [])
+                        if isinstance(rid, int) and not isinstance(rid, bool)
+                    ],
+                }
+                for f in (franchises_raw.get("top_franchises") or [])
+                if isinstance(f, dict)
+            ],
+        }
+
+    editions_out: dict[str, Any] | None = None
+    if isinstance(editions_raw, dict):
+        editions_out = {
+            "numbered_count": int(editions_raw.get("numbered_count") or 0),
+            "tracked_number_count": int(editions_raw.get("tracked_number_count") or 0),
+            "lowest_numbered": _sanitize_public_year_ref(
+                editions_raw.get("lowest_numbered"), items_by_rid
+            ),
+        }
+
+    narrative_out: dict[str, Any] | None = None
+    if is_narrative_public_safe(narrative) and isinstance(narrative, dict):
+        raw_highlights = narrative.get("highlights")
+        narrative_out = {
+            "headline": str(narrative.get("headline") or "").strip(),
+            "summary": str(narrative.get("summary") or "").strip(),
+            "highlights": [
+                str(item).strip()
+                for item in (raw_highlights if isinstance(raw_highlights, list) else [])
+                if str(item or "").strip()
+            ],
+            "created_at": str(narrative.get("created_at") or "").strip(),
+        }
+
+    return {
+        "selected_year": summary.get("selected_year"),
+        "available_years": [int(y) for y in (summary.get("available_years") or [])],
+        "footprint": dict(summary.get("footprint") or {}),
+        "first_pickup": _sanitize_public_year_ref(summary.get("first_pickup"), items_by_rid),
+        "last_pickup": _sanitize_public_year_ref(summary.get("last_pickup"), items_by_rid),
+        "records": [
+            sanitized
+            for r in (summary.get("records") or [])
+            if (sanitized := _sanitize_public_year_ref(r, items_by_rid)) is not None
+        ],
+        "months": [
+            sanitized
+            for m in (summary.get("months") or [])
+            if (sanitized := _sanitize_public_year_month(m)) is not None
+        ],
+        "peak_month": _sanitize_public_year_month(summary.get("peak_month")),
+        "active_months": int(summary.get("active_months") or 0),
+        "longest_month_streak": int(summary.get("longest_month_streak") or 0),
+        "longest_dry_spell_days": summary.get("longest_dry_spell_days"),
+        "palette_swatches": [
+            {
+                "key": str(s.get("key") or ""),
+                "hex": str(s.get("hex") or ""),
+                "label": str(s.get("label") or ""),
+                "count": int(s.get("count") or 0),
+                "pct": float(s.get("pct") or 0.0),
+                "release_ids": [
+                    int(rid)
+                    for rid in (s.get("release_ids") or [])
+                    if isinstance(rid, int) and not isinstance(rid, bool)
+                ],
+            }
+            for s in (summary.get("palette_swatches") or [])
+            if isinstance(s, dict)
+        ],
+        "pressing": _sanitize_public_pressing(summary.get("pressing")),
+        "listening": dict(summary.get("listening") or {}),
+        "taste": {
+            "oldest_release": _sanitize_public_year_ref(
+                taste_raw.get("oldest_release"), items_by_rid
+            ),
+            "newest_release": _sanitize_public_year_ref(
+                taste_raw.get("newest_release"), items_by_rid
+            ),
+            "median_release_year": taste_raw.get("median_release_year"),
+            "by_decade": [
+                {
+                    "label": str(d.get("label") or ""),
+                    "count": int(d.get("count") or 0),
+                    "is_new": bool(d.get("is_new", False)),
+                }
+                for d in (taste_raw.get("by_decade") or [])
+                if isinstance(d, dict)
+            ],
+            "top_styles": [
+                {
+                    "label": str(s.get("label") or ""),
+                    "count": int(s.get("count") or 0),
+                    "is_new": bool(s.get("is_new", False)),
+                }
+                for s in (taste_raw.get("top_styles") or [])
+                if isinstance(s, dict)
+            ],
+            "top_genres": [
+                {
+                    "label": str(g.get("label") or ""),
+                    "count": int(g.get("count") or 0),
+                    "is_new": bool(g.get("is_new", False)),
+                }
+                for g in (taste_raw.get("top_genres") or [])
+                if isinstance(g, dict)
+            ],
+            "top_artists": [
+                {
+                    "label": str(a.get("label") or ""),
+                    "count": int(a.get("count") or 0),
+                    "is_new": bool(a.get("is_new", False)),
+                }
+                for a in (taste_raw.get("top_artists") or [])
+                if isinstance(a, dict)
+            ],
+            "top_labels": [
+                {
+                    "label": str(lb.get("label") or ""),
+                    "count": int(lb.get("count") or 0),
+                    "is_new": bool(lb.get("is_new", False)),
+                }
+                for lb in (taste_raw.get("top_labels") or [])
+                if isinstance(lb, dict)
+            ],
+            "new_artists_count": int(taste_raw.get("new_artists_count") or 0),
+            "returning_artists_count": int(taste_raw.get("returning_artists_count") or 0),
+            "new_artists_sample": [
+                str(n) for n in (taste_raw.get("new_artists_sample") or []) if str(n).strip()
+            ],
+        },
+        "rarity": rarity_out,
+        "franchises": franchises_out,
+        "editions": editions_out,
+        "narrative": narrative_out,
+    }
+
+
+def build_showcase_year_in_vinyl_payload(
+    store: VinylStore,
+    *,
+    covers_dir: Path,
+    items_by_rid: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the strictly sanitized public Year in Vinyl JSON payload for all years."""
+    app_settings = store.get_settings()
+    floor = float(app_settings.get("price_floor_usd", 2.0))
+    true_palettes = load_true_palettes_cache(covers_dir.parent / TRUE_PALETTES_CACHE_NAME)
+    releases = shelf_releases(
+        store.list_releases(),
+        show_non_vinyl=bool(app_settings.get("show_non_vinyl")),
+    )
+    purchases = store.list_purchases()
+    release_series = store.list_release_series()
+    release_editions = store.list_release_editions()
+    pressing_overrides = store.list_pressing_overrides()
+    cover_overrides = store.list_cover_overrides()
+    cover_palettes = store.list_cover_palettes()
+
+    discovery = compute_year_in_vinyl(
+        releases=releases,
+        purchases_by_rid=purchases,
+        last_known_prices={},
+        preorders=[],
+        release_series=release_series,
+        release_editions=release_editions,
+        pressing_overrides=pressing_overrides,
+        cover_overrides=cover_overrides,
+        cover_palettes=cover_palettes,
+        true_palettes=true_palettes,
+        year=None,
+        confirmed_only=False,
+        floor=floor,
+    )
+    available_years = [int(y) for y in (discovery.get("available_years") or [])]
+    years_map: dict[str, dict[str, Any]] = {}
+    for y in available_years:
+        summary = (
+            discovery
+            if discovery.get("selected_year") == y
+            else compute_year_in_vinyl(
+                releases=releases,
+                purchases_by_rid=purchases,
+                last_known_prices={},
+                preorders=[],
+                release_series=release_series,
+                release_editions=release_editions,
+                pressing_overrides=pressing_overrides,
+                cover_overrides=cover_overrides,
+                cover_palettes=cover_palettes,
+                true_palettes=true_palettes,
+                year=y,
+                confirmed_only=False,
+                floor=floor,
+            )
+        )
+        cached_narrative = store.get_year_narrative(y, "all")
+        years_map[str(y)] = _sanitize_public_year_recap(
+            summary,
+            items_by_rid=items_by_rid,
+            narrative=cached_narrative,
+        )
+
+    return {
+        "generated_at": utc_now_iso(),
+        "available_years": available_years,
+        "default_year": available_years[0] if available_years else None,
+        "years": years_map,
+    }
+
+
 class ShowcaseExporter:
     """Exports the zero-API static showcase bundle, covers, and allowlisted metadata."""
 
@@ -1017,6 +1374,19 @@ class ShowcaseExporter:
                     "utf-8"
                 )
                 _atomic_write_bytes(target_dir / "data" / "collection.json", encoded)
+
+                items_by_rid = {int(i["release_id"]): i for i in payload["items"]}
+                year_payload = build_showcase_year_in_vinyl_payload(
+                    self.store,
+                    covers_dir=self.covers_dir,
+                    items_by_rid=items_by_rid,
+                )
+                year_encoded = json.dumps(
+                    year_payload,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                _atomic_write_bytes(target_dir / "data" / "year-in-vinyl.json", year_encoded)
 
                 self._bundle_synced = bundle_synced
                 self._record_count = int(payload["total_records"])

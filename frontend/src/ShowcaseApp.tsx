@@ -74,10 +74,12 @@ import type {
   ShowcaseRelease,
   ShowcaseShelfData,
   ShowcaseSortKey,
+  ShowcaseYearInVinylData,
 } from "./showcaseTypes";
 import type { CollectionGroupMode, ReleaseTransitionOrigin, SeriesMediaType } from "./types";
 
 const ShowcaseDnaView = lazy(() => import("./components/ShowcaseDnaView"));
+const ShowcaseYearView = lazy(() => import("./components/ShowcaseYearView"));
 
 type ShowcaseReleaseDetailModule = {
   default: typeof import("./components/ShowcaseReleaseDetail").ShowcaseReleaseDetail;
@@ -163,7 +165,7 @@ function findCardReleaseId(target: EventTarget | null): number | null {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-type ShowcaseTab = "shelf" | "dna";
+type ShowcaseTab = "shelf" | "dna" | "year";
 
 const VARIOUS_ARTIST_NAMES = new Set(["various", "various artists"]);
 const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }> = [
@@ -234,6 +236,7 @@ function getIsMobileViewport(): boolean {
 function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
   tab: ShowcaseTab;
   releaseId: number | null;
+  year: number | null;
 } {
   const parts = window.location.hash
     .replace(/^#\/?/, "")
@@ -243,13 +246,24 @@ function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
   if (parts[0] === "release" && parts[1]) {
     const parsed = Number.parseInt(parts[1], 10);
     if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === parts[1]) {
-      return { tab: currentTab, releaseId: parsed };
+      return { tab: currentTab, releaseId: parsed, year: null };
     }
   }
   if (parts[0] === "dna" || (parts[0] === "stats" && parts[1] === "dna")) {
-    return { tab: "dna", releaseId: null };
+    return { tab: "dna", releaseId: null, year: null };
   }
-  return { tab: "shelf", releaseId: null };
+  if (parts[0] === "year") {
+    const parsedYear = parts[1] ? Number.parseInt(parts[1], 10) : NaN;
+    const validYear =
+      Number.isInteger(parsedYear) &&
+      parsedYear >= 1900 &&
+      parsedYear <= 2100 &&
+      String(parsedYear) === parts[1]
+        ? parsedYear
+        : null;
+    return { tab: "year", releaseId: null, year: validYear };
+  }
+  return { tab: "shelf", releaseId: null, year: null };
 }
 
 function hashPath(hash: string): string {
@@ -406,6 +420,8 @@ export function ShowcaseApp() {
 
   const initialRoute = useMemo(() => parseShowcaseHash("shelf"), []);
   const [activeTab, setActiveTab] = useState<ShowcaseTab>(initialRoute.tab);
+  const [selectedYear, setSelectedYear] = useState<number | null>(initialRoute.year);
+  const [yearData, setYearData] = useState<ShowcaseYearInVinylData | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(
     initialRoute.releaseId,
   );
@@ -464,6 +480,8 @@ export function ShowcaseApp() {
   const lastWrittenHashRef = useRef<string | null>(null);
   const activeTabRef = useRef<ShowcaseTab>(activeTab);
   activeTabRef.current = activeTab;
+  const selectedYearRef = useRef<number | null>(selectedYear);
+  selectedYearRef.current = selectedYear;
   const selectedReleaseIdRef = useRef<number | null>(selectedReleaseId);
   selectedReleaseIdRef.current = selectedReleaseId;
   const overlayStateRef = useRef(overlayState);
@@ -761,11 +779,20 @@ export function ShowcaseApp() {
     void fetchReleaseDetail(selectedReleaseId);
   }, [selectedReleaseId, data, fetchReleaseDetail]);
 
+  const tabHashPath = useCallback((tab: ShowcaseTab, yearOverride?: number | null) => {
+    if (tab === "dna") return "#/dna";
+    if (tab === "year") {
+      const targetYear = yearOverride !== undefined ? yearOverride : selectedYearRef.current;
+      return targetYear !== null ? `#/year/${targetYear}` : "#/year";
+    }
+    return "#/";
+  }, []);
+
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
     setOverlayState("closing");
-    setHashSilently(activeTabRef.current === "dna" ? "#/dna" : "#/");
-  }, [setHashSilently]);
+    setHashSilently(tabHashPath(activeTabRef.current));
+  }, [setHashSilently, tabHashPath]);
 
   const handleTabSwitch = useCallback(
     (nextTab: ShowcaseTab) => {
@@ -781,12 +808,33 @@ export function ShowcaseApp() {
       }
       activeTabRef.current = nextTab;
       setActiveTab(nextTab);
-      setHashSilently(nextTab === "dna" ? "#/dna" : "#/");
+      setHashSilently(tabHashPath(nextTab));
       const scrollEl = scrollContainerRef.current;
       if (scrollEl) scrollEl.scrollTop = 0;
     },
+    [setHashSilently, tabHashPath],
+  );
+
+  const handleSelectYear = useCallback(
+    (year: number) => {
+      selectedYearRef.current = year;
+      setSelectedYear(year);
+      if (activeTabRef.current === "year") {
+        setHashSilently(`#/year/${year}`);
+      }
+    },
     [setHashSilently],
   );
+
+  const handleYearDataLoaded = useCallback((payload: ShowcaseYearInVinylData) => {
+    setYearData(payload);
+    setSelectedYear((cur) => {
+      if (cur !== null && payload.years[String(cur)]) return cur;
+      const fallback = payload.default_year ?? payload.available_years[0] ?? null;
+      selectedYearRef.current = fallback;
+      return fallback;
+    });
+  }, []);
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -818,6 +866,10 @@ export function ShowcaseApp() {
       }
       activeTabRef.current = next.tab;
       setActiveTab(next.tab);
+      if (next.tab === "year" && next.year !== null) {
+        selectedYearRef.current = next.year;
+        setSelectedYear(next.year);
+      }
       if (overlayStateRef.current !== "closing") {
         setDiscFocused(false);
         setOverlayState("closed");
@@ -1245,6 +1297,19 @@ export function ShowcaseApp() {
     onPrepareTransition: guardedPrepareTransition,
   });
 
+  const handleOpenYearRelease = handleOpenDnaRelease;
+
+  const yearNavReleases = useMemo(() => {
+    if (!yearData || selectedYear === null) return items;
+    const recap = yearData.years[String(selectedYear)];
+    if (!recap || recap.records.length === 0) return items;
+    const byId = new Map(items.map((it) => [it.release_id, it]));
+    const matched = recap.records
+      .map((r) => byId.get(r.release_id))
+      .filter((it): it is ShowcaseRelease => it !== undefined);
+    return matched.length > 0 ? matched : items;
+  }, [items, yearData, selectedYear]);
+
   const handleRandomSpin = useCallback(() => {
     if (isShelfTransitioningRef.current || filtered.length === 0) return;
     const pickedId = pickRandomReleaseId(
@@ -1475,8 +1540,8 @@ export function ShowcaseApp() {
             data-immersive={immersiveHeader ? "true" : "false"}
             className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
           >
-            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-3 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 sm:gap-4 md:pb-3.5 md:pt-5">
-              <div className="flex min-w-0 items-baseline gap-3 sm:gap-4">
+            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-2 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 sm:gap-4 md:pb-3.5 md:pt-5">
+              <div className="flex min-w-0 items-baseline gap-2.5 sm:gap-4">
                 <button
                   type="button"
                   onClick={() => {
@@ -1493,7 +1558,7 @@ export function ShowcaseApp() {
                     }
                     scrollContainerRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
                   }}
-                  className="truncate whitespace-nowrap font-serif text-[20px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] sm:text-[23px] md:text-[25px]"
+                  className="truncate whitespace-nowrap font-serif text-[19px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] sm:text-[23px] md:text-[25px]"
                 >
                   {data?.title || "Vinyl Archive"}
                 </button>
@@ -1518,11 +1583,11 @@ export function ShowcaseApp() {
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-3 sm:gap-5">
+              <div className="flex shrink-0 items-center gap-2 sm:gap-5">
                 <nav
                   ref={navPillRef}
                   aria-label="Primary"
-                  className="relative flex items-center gap-3 sm:gap-5"
+                  className="relative flex items-center gap-2.5 sm:gap-5"
                 >
                   {navPill.width > 0 && (
                     <span
@@ -1574,6 +1639,25 @@ export function ShowcaseApp() {
                     <span className="sm:hidden">DNA</span>
                     <span className="hidden sm:inline">Collector DNA</span>
                   </button>
+                  <button
+                    ref={setNavItemRef("year")}
+                    type="button"
+                    aria-label="Year in Vinyl"
+                    aria-current={activeTab === "year" ? "page" : undefined}
+                    onClick={() => handleTabSwitch("year")}
+                    className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition active:scale-[0.97] sm:text-[10.5px] sm:tracking-[0.08em] ${
+                      activeTab === "year"
+                        ? immersiveHeader
+                          ? "text-[#f6f1e8]"
+                          : "text-[#f2ece1]"
+                        : immersiveHeader
+                          ? "text-[rgba(246,241,232,0.68)] hover:text-[#f6f1e8]"
+                          : "text-[#a39686] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    <span className="sm:hidden">Year</span>
+                    <span className="hidden sm:inline">Year in Vinyl</span>
+                  </button>
                 </nav>
                 <RoomLightControl
                   toneClassName={
@@ -1613,7 +1697,13 @@ export function ShowcaseApp() {
             <ShowcaseReleaseDetail
               release={selectedRelease}
               headerCollapsed={hideHeader}
-              navReleases={activeTab === "dna" ? items : filtered}
+              navReleases={
+                activeTab === "dna"
+                  ? items
+                  : activeTab === "year"
+                    ? yearNavReleases
+                    : filtered
+              }
               transitionOrigin={transitionOrigin}
               isClosing={overlayState === "closing"}
               baseScrollRef={scrollContainerRef}
@@ -1622,7 +1712,13 @@ export function ShowcaseApp() {
               }
               onCloseAnimationEnd={finishCloseRelease}
               onBack={requestCloseRelease}
-              backLabel={activeTab === "dna" ? "Collector DNA" : "Collection"}
+              backLabel={
+                activeTab === "dna"
+                  ? "Collector DNA"
+                  : activeTab === "year"
+                    ? "Year in Vinyl"
+                    : "Collection"
+              }
               onDiscFocusChange={setDiscFocused}
               onSelectRelease={openRelease}
               onFilterSeries={(name) => {
@@ -1726,6 +1822,23 @@ export function ShowcaseApp() {
                   />
                 </Suspense>
               )
+            ) : activeTab === "year" ? (
+              <Suspense
+                fallback={
+                  <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
+                    Loading Year in Vinyl…
+                  </div>
+                }
+              >
+                <ShowcaseYearView
+                  selectedYear={selectedYear}
+                  onSelectYear={handleSelectYear}
+                  cachedData={yearData}
+                  onDataLoaded={handleYearDataLoaded}
+                  onOpenRelease={handleOpenYearRelease}
+                  formatCoverSrc={formatSmallCoverSrc}
+                />
+              </Suspense>
             ) : (
               <div className="space-y-6">
               <div

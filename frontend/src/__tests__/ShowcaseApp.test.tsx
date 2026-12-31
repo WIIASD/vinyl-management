@@ -8,7 +8,7 @@ import {
   buildReleaseThemeColor,
   DEFAULT_ROOM_THEME_COLOR,
 } from "../lib/releaseGradient";
-import type { ShowcaseCollectionData } from "../showcaseTypes";
+import type { ShowcaseCollectionData, ShowcaseYearInVinylData } from "../showcaseTypes";
 
 /** Flip and put-back buttons live in the stage control block under the sleeve, not in the tracklist panels. */
 const stageDiscControls = () => within(screen.getByTestId("stage-controls-disc"));
@@ -3047,5 +3047,370 @@ describe("ShowcaseApp", () => {
     await waitFor(() =>
       expect(detailFetches.some((u) => u.includes("302.json"))).toBe(true),
     );
+  });
+
+  it("routes #/year and #/year/2025, fetches year-in-vinyl.json lazily, filters cover wall by hue, and opens release detail with Back to Year in Vinyl", async () => {
+    const mockYearData: ShowcaseYearInVinylData = {
+      generated_at: "2026-12-23T09:00:00Z",
+      available_years: [2026, 2025],
+      default_year: 2026,
+      years: {
+        "2026": {
+          selected_year: 2026,
+          available_years: [2026, 2025],
+          footprint: {
+            total_records: 2,
+            total_discs: 4,
+            vinyl_count: 2,
+            non_vinyl_count: 0,
+            unit_counts: ["4 LPs"],
+            shelf_width_cm: 16.5,
+            kallax_cubes: 0.5,
+            weight_kg: 1.2,
+          },
+          first_pickup: {
+            release_id: 301,
+            title: "Clair Obscur OST",
+            artists: ["Lorien Testard"],
+            year: 2025,
+            cover_image: "https://example.invalid/301.jpg",
+            acquired_date: "2026-02-10",
+            dominant_color: "#c9535c",
+            hue_bucket: "crimson",
+            have: 120,
+            want: 360,
+            want_have_ratio: 3.0,
+            edition_stamp: "#007 / 500",
+            pressing_label: "2×LP · Marble",
+            is_non_vinyl: false,
+          },
+          last_pickup: {
+            release_id: 302,
+            title: "Nier Automata",
+            artists: ["Keiichi Okabe"],
+            year: 2017,
+            cover_image: "https://example.invalid/302.jpg",
+            acquired_date: "2026-08-20",
+            dominant_color: "#5b89c4",
+            hue_bucket: "cobalt",
+            have: 900,
+            want: 400,
+            want_have_ratio: 0.44,
+            edition_stamp: null,
+            pressing_label: "2×LP · Classic Black",
+            is_non_vinyl: false,
+          },
+          records: [
+            {
+              release_id: 301,
+              title: "Clair Obscur OST",
+              artists: ["Lorien Testard"],
+              year: 2025,
+              cover_image: "https://example.invalid/301.jpg",
+              acquired_date: "2026-02-10",
+              dominant_color: "#c9535c",
+              hue_bucket: "crimson",
+              have: 120,
+              want: 360,
+              want_have_ratio: 3.0,
+              edition_stamp: "#007 / 500",
+              pressing_label: "2×LP · Marble",
+              is_non_vinyl: false,
+            },
+            {
+              release_id: 302,
+              title: "Nier Automata",
+              artists: ["Keiichi Okabe"],
+              year: 2017,
+              cover_image: "https://example.invalid/302.jpg",
+              acquired_date: "2026-08-20",
+              dominant_color: "#5b89c4",
+              hue_bucket: "cobalt",
+              have: 900,
+              want: 400,
+              want_have_ratio: 0.44,
+              edition_stamp: null,
+              pressing_label: "2×LP · Classic Black",
+              is_non_vinyl: false,
+            },
+          ],
+          months: [
+            { month: "01", label: "Jan", count: 0, discs: 0 },
+            { month: "02", label: "Feb", count: 1, discs: 2 },
+            { month: "03", label: "Mar", count: 0, discs: 0 },
+            { month: "04", label: "Apr", count: 0, discs: 0 },
+            { month: "05", label: "May", count: 0, discs: 0 },
+            { month: "06", label: "Jun", count: 0, discs: 0 },
+            { month: "07", label: "Jul", count: 0, discs: 0 },
+            { month: "08", label: "Aug", count: 1, discs: 2 },
+            { month: "09", label: "Sep", count: 0, discs: 0 },
+            { month: "10", label: "Oct", count: 0, discs: 0 },
+            { month: "11", label: "Nov", count: 0, discs: 0 },
+            { month: "12", label: "Dec", count: 0, discs: 0 },
+          ],
+          peak_month: { month: "02", label: "Feb", count: 1, discs: 2 },
+          active_months: 2,
+          longest_month_streak: 1,
+          longest_dry_spell_days: 191,
+          palette_swatches: [
+            { key: "crimson", hex: "#c9535c", label: "Crimson & Rose", count: 1, pct: 50, release_ids: [301] },
+            { key: "cobalt", hex: "#5b89c4", label: "Cobalt & Slate", count: 1, pct: 50, release_ids: [302] },
+          ],
+          pressing: {
+            colored_count: 1,
+            classic_black_count: 1,
+            colored_pct: 50,
+            top_finish: "Marble / Swirl / Galaxy",
+            by_finish: [
+              { label: "Marble / Swirl / Galaxy", count: 1, pct: 50 },
+              { label: "Classic Black", count: 1, pct: 50 },
+            ],
+            by_disc_config: [{ label: "2×LP", count: 2, pct: 100 }],
+          },
+          listening: {
+            total_tracks: 3,
+            timed_tracks: 3,
+            total_duration_seconds: 822,
+            total_sides: 6,
+          },
+          taste: {
+            oldest_release: null,
+            newest_release: null,
+            median_release_year: 2021,
+            by_decade: [{ label: "2020s", count: 1, is_new: false }],
+            top_styles: [{ label: "Video Game Music", count: 2, is_new: false }],
+            top_genres: [{ label: "Stage & Screen", count: 2, is_new: false }],
+            top_artists: [{ label: "Lorien Testard", count: 1, is_new: true }],
+            top_labels: [{ label: "Laced Records", count: 1, is_new: false }],
+            new_artists_count: 1,
+            returning_artists_count: 1,
+            new_artists_sample: ["Lorien Testard"],
+          },
+          rarity: {
+            tracked_count: 2,
+            median_have: 510,
+            rarest_pickup: {
+              release_id: 301,
+              title: "Clair Obscur OST",
+              artists: ["Lorien Testard"],
+              year: 2025,
+              cover_image: "https://example.invalid/301.jpg",
+              acquired_date: "2026-02-10",
+              dominant_color: "#c9535c",
+              hue_bucket: "crimson",
+              have: 120,
+              want: 360,
+              want_have_ratio: 3.0,
+              edition_stamp: "#007 / 500",
+              pressing_label: "2×LP · Marble",
+              is_non_vinyl: false,
+            },
+            most_wanted_pickup: null,
+            off_market_count: 1,
+            off_market_sample: [
+              {
+                release_id: 301,
+                title: "Clair Obscur OST",
+                artists: ["Lorien Testard"],
+                year: 2025,
+                cover_image: "https://example.invalid/301.jpg",
+                acquired_date: "2026-02-10",
+                dominant_color: "#c9535c",
+                hue_bucket: "crimson",
+                have: 120,
+                want: 360,
+                want_have_ratio: 3.0,
+                edition_stamp: "#007 / 500",
+                pressing_label: "2×LP · Marble",
+                is_non_vinyl: false,
+              },
+            ],
+          },
+          franchises: null,
+          editions: {
+            numbered_count: 1,
+            tracked_number_count: 1,
+            lowest_numbered: {
+              release_id: 301,
+              title: "Clair Obscur OST",
+              artists: ["Lorien Testard"],
+              year: 2025,
+              cover_image: "https://example.invalid/301.jpg",
+              acquired_date: "2026-02-10",
+              dominant_color: "#c9535c",
+              hue_bucket: "crimson",
+              have: 120,
+              want: 360,
+              want_have_ratio: 3.0,
+              edition_stamp: "#007 / 500",
+              pressing_label: "2×LP · Marble",
+              is_non_vinyl: false,
+            },
+          },
+          narrative: {
+            headline: "Crimson Sleeves and Marble Wax",
+            summary: "Two standout game scores shaped the shelf this year.",
+            highlights: ["Half the pickups arrived on colored vinyl."],
+            created_at: "2026-12-23T08:00:00Z",
+          },
+        },
+        "2025": {
+          selected_year: 2025,
+          available_years: [2026, 2025],
+          footprint: {
+            total_records: 1,
+            total_discs: 2,
+            vinyl_count: 1,
+            non_vinyl_count: 0,
+            unit_counts: ["2 LPs"],
+            shelf_width_cm: 8.2,
+            kallax_cubes: 0.25,
+            weight_kg: 0.6,
+          },
+          first_pickup: {
+            release_id: 302,
+            title: "Nier Automata",
+            artists: ["Keiichi Okabe"],
+            year: 2017,
+            cover_image: "https://example.invalid/302.jpg",
+            acquired_date: "2025-05-01",
+            dominant_color: "#5b89c4",
+            hue_bucket: "cobalt",
+            have: 900,
+            want: 400,
+            want_have_ratio: 0.44,
+            edition_stamp: null,
+            pressing_label: "2×LP · Classic Black",
+            is_non_vinyl: false,
+          },
+          last_pickup: null,
+          records: [
+            {
+              release_id: 302,
+              title: "Nier Automata",
+              artists: ["Keiichi Okabe"],
+              year: 2017,
+              cover_image: "https://example.invalid/302.jpg",
+              acquired_date: "2025-05-01",
+              dominant_color: "#5b89c4",
+              hue_bucket: "cobalt",
+              have: 900,
+              want: 400,
+              want_have_ratio: 0.44,
+              edition_stamp: null,
+              pressing_label: "2×LP · Classic Black",
+              is_non_vinyl: false,
+            },
+          ],
+          months: [
+            { month: "01", label: "Jan", count: 0, discs: 0 },
+            { month: "02", label: "Feb", count: 0, discs: 0 },
+            { month: "03", label: "Mar", count: 0, discs: 0 },
+            { month: "04", label: "Apr", count: 0, discs: 0 },
+            { month: "05", label: "May", count: 1, discs: 2 },
+            { month: "06", label: "Jun", count: 0, discs: 0 },
+            { month: "07", label: "Jul", count: 0, discs: 0 },
+            { month: "08", label: "Aug", count: 0, discs: 0 },
+            { month: "09", label: "Sep", count: 0, discs: 0 },
+            { month: "10", label: "Oct", count: 0, discs: 0 },
+            { month: "11", label: "Nov", count: 0, discs: 0 },
+            { month: "12", label: "Dec", count: 0, discs: 0 },
+          ],
+          peak_month: { month: "05", label: "May", count: 1, discs: 2 },
+          active_months: 1,
+          longest_month_streak: 1,
+          longest_dry_spell_days: null,
+          palette_swatches: [],
+          pressing: {
+            colored_count: 0,
+            classic_black_count: 1,
+            colored_pct: 0,
+            top_finish: "Classic Black",
+            by_finish: [{ label: "Classic Black", count: 1, pct: 100 }],
+            by_disc_config: [{ label: "2×LP", count: 1, pct: 100 }],
+          },
+          listening: {
+            total_tracks: 1,
+            timed_tracks: 1,
+            total_duration_seconds: 345,
+            total_sides: 2,
+          },
+          taste: {
+            oldest_release: null,
+            newest_release: null,
+            median_release_year: 2017,
+            by_decade: [{ label: "2010s", count: 1, is_new: false }],
+            top_styles: [{ label: "Soundtrack", count: 1, is_new: false }],
+            top_genres: [{ label: "Stage & Screen", count: 1, is_new: false }],
+            top_artists: [{ label: "Keiichi Okabe", count: 1, is_new: true }],
+            top_labels: [{ label: "Square Enix", count: 1, is_new: false }],
+            new_artists_count: 1,
+            returning_artists_count: 0,
+            new_artists_sample: ["Keiichi Okabe"],
+          },
+          rarity: null,
+          franchises: null,
+          editions: null,
+          narrative: null,
+        },
+      },
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "./data/shelf.json") {
+        return { ok: true, status: 200, json: async () => MOCK_DATA } as Response;
+      }
+      if (url === "./data/year-in-vinyl.json") {
+        return { ok: true, status: 200, json: async () => mockYearData } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const user = userEvent.setup();
+    window.location.hash = "#/year/2025";
+    render(<ShowcaseApp />);
+
+    // Deep-linked #/year/2025 fetches year-in-vinyl.json lazily and renders 2025
+    expect(await screen.findByRole("heading", { name: "2025 in Vinyl" })).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledWith("./data/year-in-vinyl.json", { cache: "no-cache" });
+    expect(screen.queryByTestId("showcase-year-narrative")).not.toBeInTheDocument();
+
+    // Switching year updates hash and content without refetching
+    await user.click(screen.getByRole("button", { name: "2026" }));
+    expect(await screen.findByRole("heading", { name: "2026 in Vinyl" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/year/2026");
+    expect(screen.getByTestId("showcase-year-narrative")).toHaveTextContent(
+      "Crimson Sleeves and Marble Wax",
+    );
+    expect(
+      fetchSpy.mock.calls.filter(([url]) => String(url) === "./data/year-in-vinyl.json"),
+    ).toHaveLength(1);
+
+    // Clicking a hue swatch filters the Cover Wall
+    const wall = screen.getByTestId("showcase-year-cover-wall");
+    expect(within(wall).getAllByRole("button")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: /Crimson & Rose 1/i }));
+    expect(within(wall).getAllByRole("button")).toHaveLength(1);
+    expect(within(wall).getByRole("button", { name: /Clair Obscur OST/i })).toBeInTheDocument();
+
+    // Clicking a cover opens ShowcaseReleaseDetail with backLabel="Year in Vinyl"
+    await user.click(within(wall).getByRole("button", { name: /Clair Obscur OST/i }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    const backBtn = screen.getByRole("button", { name: /Back to Year in Vinyl/i });
+    await user.click(backBtn);
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+    );
+    expect(window.location.hash).toBe("#/year/2026");
+
+    // 3rd nav button switches from Shelf -> Year without re-fetching
+    await user.click(screen.getByRole("button", { name: "Shelf" }));
+    expect(await screen.findByTestId("collection-utility-bar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Year in Vinyl" }));
+    expect(await screen.findByRole("heading", { name: "2026 in Vinyl" })).toBeInTheDocument();
+    expect(
+      fetchSpy.mock.calls.filter(([url]) => String(url) === "./data/year-in-vinyl.json"),
+    ).toHaveLength(1);
   });
 });

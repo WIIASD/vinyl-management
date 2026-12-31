@@ -9,7 +9,12 @@ from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
 from app.services.llm_client import LLMError
-from app.services.year_in_vinyl import compute_year_in_vinyl, parse_date_parts
+from app.services.year_in_vinyl import (
+    _build_narrative_prompt_payload,
+    compute_year_in_vinyl,
+    is_narrative_public_safe,
+    parse_date_parts,
+)
 
 
 class FakeLLMClient:
@@ -29,13 +34,13 @@ class FakeLLMClient:
             raise LLMError("upstream boom")
         return (
             {
-                "headline": "Amber Wax and Patient Waitlists",
+                "headline": "Amber Wax and Collector Pressings",
                 "summary": (
                     "A focused year anchored by colored soundtracks and one quiet spring pause."
                 ),
                 "highlights": [
                     "Colored pressings outnumbered classic black sleeves.",
-                    "A long preorder wait paid off with an off-market arrival.",
+                    "A rare off-market soundtrack joined the shelf.",
                 ],
             },
             {"model": self.default_model},
@@ -511,12 +516,16 @@ def test_year_in_vinyl_api_and_narrative_lifecycle(tmp_path: Path):
             json={"confirmed_only": False, "force": False},
         )
         assert gen1.status_code == 200
-        assert gen1.json()["headline"] == "Amber Wax and Patient Waitlists"
+        assert gen1.json()["headline"] == "Amber Wax and Collector Pressings"
         assert gen1.json()["stale"] is False
         assert len(llm.calls) == 1
-        # Verify privacy: raw Discogs notes never leave the server
+        # Verify privacy: raw Discogs notes and financial/retailer/preorder fields stay local
         sent_text = str(llm.calls[0])
         assert "SECRET RAW NOTE DO NOT SEND TO LLM" not in sent_text
+        assert "Northside" not in sent_text
+        assert "retailer_count" not in sent_text
+        assert "cohort_gain_pct" not in sent_text
+        assert "longest_preorder_wait_days" not in sent_text
 
         # Cache hit avoids calling LLM again
         gen2 = client.post(
@@ -568,3 +577,89 @@ def test_year_in_vinyl_narrative_unconfigured_returns_503(tmp_path: Path):
             json={"confirmed_only": False, "force": False},
         )
         assert resp.status_code == 503
+
+
+def test_narrative_prompt_payload_excludes_private_fields():
+    summary = {
+        "selected_year": 2026,
+        "date_mode": "all",
+        "footprint": {"total_records": 3, "total_discs": 5, "unit_counts": ["5 LPs"]},
+        "pressing": {"colored_pct": 66.7, "top_finish": "Splatter"},
+        "active_months": 2,
+        "peak_month": {"label": "May", "count": 2, "spend_usd": 120.0},
+        "longest_month_streak": 2,
+        "longest_dry_spell_days": 30,
+        "first_pickup": {"title": "First LP"},
+        "last_pickup": {"title": "Last LP"},
+        "palette_swatches": [{"label": "Crimson & Rose", "count": 2}],
+        "taste": {
+            "top_styles": [{"label": "Soundtrack"}],
+            "top_artists": [{"label": "Composer A", "count": 2, "is_new": True}],
+            "new_artists_count": 2,
+            "oldest_release": {"year": 1999},
+            "newest_release": {"year": 2026},
+            "median_release_year": 2022,
+        },
+        "rarity": {
+            "rarest_pickup": {"title": "Rare LP", "have": 40, "want": 120},
+            "off_market_count": 1,
+        },
+        "franchises": {"top_franchises": [{"name": "Starlight Saga"}]},
+        "editions": {"lowest_numbered": {"title": "Rare LP", "edition_stamp": "#004 / 100"}},
+        "ledger": {
+            "currencies": [{"code": "USD"}],
+            "cohort_gain_pct": 42.5,
+            "biggest_gainer": {"title": "Secret Gainer"},
+        },
+        "retailers": {"total_retailers": 3, "new_retailers_count": 2},
+        "preorders": {"longest_wait": {"wait_days": 145}},
+    }
+    prompt_payload = _build_narrative_prompt_payload(summary)
+    assert prompt_payload["rarest_pickup"]["title"] == "Rare LP"
+    assert prompt_payload["lowest_numbered"]["stamp"] == "#004 / 100"
+    assert prompt_payload["top_franchises"] == ["Starlight Saga"]
+    for private_key in (
+        "retailer_count",
+        "new_retailers_count",
+        "currencies",
+        "cohort_gain_pct",
+        "biggest_gainer",
+        "longest_preorder_wait_days",
+        "spend_usd",
+    ):
+        assert private_key not in prompt_payload
+
+
+def test_is_narrative_public_safe_filters_financial_and_retailer_terms():
+    clean = {
+        "headline": "Amber Sleeves and Rare Pressings",
+        "summary": (
+            "Against a quiet spring, colored wax dominated the shelf with numbered "
+            "soundtrack editions and costume-drama scores."
+        ),
+        "highlights": [
+            "Splatter pressings outnumbered classic black records.",
+            "Median release year settled in the 2020s.",
+        ],
+    }
+    assert is_narrative_public_safe(clean) is True
+    assert is_narrative_public_safe(None) is False
+    assert is_narrative_public_safe({}) is False
+    assert is_narrative_public_safe({"headline": "", "summary": "", "highlights": []}) is False
+
+    unsafe_samples = [
+        {"headline": "Spending Surge", "summary": "Good year.", "highlights": []},
+        {"headline": "Good year", "summary": "Paid $450 total.", "highlights": []},
+        {"headline": "Good year", "summary": "Imported at €40.", "highlights": []},
+        {"headline": "Good year", "summary": "Found for £30.", "highlights": []},
+        {"headline": "Good year", "summary": "Ordered in ¥5000.", "highlights": []},
+        {"headline": "Good year", "summary": "Top USD haul.", "highlights": []},
+        {"headline": "Good year", "summary": "Big gain this year.", "highlights": []},
+        {"headline": "Good year", "summary": "Fine.", "highlights": ["A great bargain pickup."]},
+        {"headline": "Good year", "summary": "New retailer added.", "highlights": []},
+        {"headline": "Good year", "summary": "A long preorder wait.", "highlights": []},
+        {"headline": "Good year", "summary": "A long pre-order wait.", "highlights": []},
+        {"headline": "Good year", "summary": "Filed every receipt.", "highlights": []},
+    ]
+    for sample in unsafe_samples:
+        assert is_narrative_public_safe(sample) is False, f"Expected unsafe: {sample}"
