@@ -27,6 +27,7 @@ from app.services.media import (
 )
 from app.services.media_art import (
     effective_back_cover,
+    effective_gatefold,
     effective_inner_sleeves,
     media_art_enabled,
     media_art_files,
@@ -644,11 +645,9 @@ def build_showcase_payload(
         purchase_date = raw_pdate or None
 
         media_row = media_rows.get(rid)
-        gatefold, gatefold_right = gatefold_interiors.get(rid, (None, None))
-        if not discogs_image_url(gatefold) or (
-            gatefold_right is not None and not discogs_image_url(gatefold_right)
-        ):
-            gatefold = gatefold_right = None
+        gatefold, gatefold_right, _ = effective_gatefold(
+            gatefold_interiors.get(rid), media_row
+        )
         back_cover, _ = effective_back_cover(back_covers.get(rid), media_row)
         media_art = media_art_urls(rid, media_row, "./covers/media/", media_dir=media_dir)
         for names in (media_art_files(rid, media_row, media_dir=media_dir) or {}).values():

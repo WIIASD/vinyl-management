@@ -520,9 +520,14 @@ class MediaArtAIScanResponse(BaseModel):
     media_art_hidden: bool = False
     back_cover_image: str | None = None
     back_cover_automatic: bool = False
+    gatefold_image: str | None = None
+    gatefold_right_image: str | None = None
+    gatefold_automatic: bool = False
     model_used: str
     matched_sides: int = 0
     back_cover_found: bool = False
+    gatefold_found: bool = False
+    inner_sleeves_found: int = 0
 
 
 class MediaArtAIReviewItem(BaseModel):
@@ -597,6 +602,7 @@ class GatefoldResponse(BaseModel):
     release_id: int
     gatefold_image: str | None = None
     gatefold_right_image: str | None = None
+    gatefold_automatic: bool = False
     inner_sleeves: list[InnerSleeve]
 
 
@@ -615,6 +621,7 @@ class ReleaseDetail(ReleaseSummary):
     external_listen_label: str | None = None
     gatefold_image: str | None = None
     gatefold_right_image: str | None = None
+    gatefold_automatic: bool = False
     plex_url: str | None = None
     plex_app_url: str | None = None
     edition_hint: EditionHint | None = None

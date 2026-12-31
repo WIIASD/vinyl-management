@@ -20,7 +20,7 @@ import math
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,7 @@ from app.services.media_art_llm import (
     crop_llm_media_image_with_meta,
     describe_release_discs,
     encode_autofit_jpeg,
+    extract_format_descriptions,
     format_media_art_model_short_label,
     parse_circle_autofit_box,
     resolve_media_art_ai_model,
@@ -109,6 +110,19 @@ class FoundDisc:
 
     face: tuple[float, float, float] | None
     label: tuple[float, float, float] | None
+
+
+@dataclass(frozen=True)
+class _LLMDetectionResult:
+    art: dict[str, list[str]]
+    back_cover: str | None
+    matched_sides: int
+    back_cover_found: bool
+    sources: dict[str, dict[str, Any]]
+    gatefold: str | None = None
+    gatefold_right: str | None = None
+    gatefold_found: bool = False
+    inner_sleeves: list[str] = field(default_factory=list)
 
 
 def _detection_image(data: bytes) -> Image.Image:
@@ -1131,16 +1145,18 @@ class MediaArtService:
         gallery_hash: str,
         model: str,
         previous_back: str | None,
+        details: dict[str, Any] | None = None,
     ) -> tuple[dict[str, list[str]], str | None, int, bool]:
-        art, bc, matched, bc_found, _sources = await self._detect_with_llm_with_sources(
+        res = await self._detect_with_llm_with_sources(
             release,
             kind,
             photos,
             gallery_hash=gallery_hash,
             model=model,
             previous_back=previous_back,
+            details=details,
         )
-        return art, bc, matched, bc_found
+        return res.art, res.back_cover, res.matched_sides, res.back_cover_found
 
     async def _detect_with_llm_with_sources(
         self,
@@ -1151,7 +1167,8 @@ class MediaArtService:
         gallery_hash: str,
         model: str,
         previous_back: str | None,
-    ) -> tuple[dict[str, list[str]], str | None, int, bool, dict[str, dict[str, Any]]]:
+        details: dict[str, Any] | None = None,
+    ) -> _LLMDetectionResult:
         if self.llm_client is None or not self.llm_client.is_configured:
             raise LLMNotConfiguredError(
                 "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
@@ -1161,7 +1178,13 @@ class MediaArtService:
         preserved_back = previous_back if previous_back in gallery_urls else None
         discs = describe_release_discs(release.get("formats"), kind)
         if not photos or not discs:
-            return empty_media_art(), preserved_back, 0, False, {}
+            return _LLMDetectionResult(
+                art=empty_media_art(),
+                back_cover=preserved_back,
+                matched_sides=0,
+                back_cover_found=False,
+                sources={},
+            )
 
         client = self._http_client or httpx.AsyncClient(
             timeout=15.0,
@@ -1190,10 +1213,24 @@ class MediaArtService:
                 thumbs_valid.append(thumb)
 
             if not photos_valid:
-                return empty_media_art(), preserved_back, 0, False, {}
+                return _LLMDetectionResult(
+                    art=empty_media_art(),
+                    back_cover=preserved_back,
+                    matched_sides=0,
+                    back_cover_found=False,
+                    sources={},
+                )
 
             sheets_jpeg, tiles_meta = await asyncio.to_thread(
                 build_contact_sheets, photos_valid, thumbs_valid
+            )
+            prompt_formats = (
+                (details or {}).get("formats") or release.get("formats") or []
+            )
+            # Only pass public Discogs release notes, never owner collection notes_text.
+            prompt_notes = (details or {}).get("notes")
+            prompt_tracklist = (
+                (details or {}).get("tracklist") or release.get("tracklist") or []
             )
             prompt = build_media_art_prompt(
                 title=str(release.get("title") or f"Release {release_id}"),
@@ -1201,6 +1238,9 @@ class MediaArtService:
                 discs=discs,
                 tiles_meta=tiles_meta,
                 num_sheets=len(sheets_jpeg),
+                format_descriptions=extract_format_descriptions(prompt_formats),
+                notes=prompt_notes if isinstance(prompt_notes, str) else None,
+                tracklist=prompt_tracklist if isinstance(prompt_tracklist, list) else None,
             )
             content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
             for sheet_bytes in sheets_jpeg:
@@ -1347,7 +1387,49 @@ class MediaArtService:
             bc_tile = validated["back_cover"]
             back_cover_found = bc_tile is not None
             back_cover = photos_valid[bc_tile - 1].url if bc_tile is not None else preserved_back
-            return art, back_cover, matched_sides, back_cover_found, sources
+
+            gf = validated.get("gatefold") or {}
+            gf_spread = gf.get("spread")
+            gf_left = gf.get("left")
+            gf_right = gf.get("right")
+            gatefold: str | None = None
+            gatefold_right: str | None = None
+            gatefold_found = False
+            if gf_spread is not None:
+                gatefold = photos_valid[int(gf_spread) - 1].url
+                gatefold_found = True
+            elif gf_left is not None:
+                gatefold = photos_valid[int(gf_left) - 1].url
+                gatefold_right = (
+                    photos_valid[int(gf_right) - 1].url if gf_right is not None else None
+                )
+                gatefold_found = True
+
+            llm_inner_sleeves: list[str] = []
+            if kind == "vinyl":
+                flat_sleeves = [""] * (2 * len(discs))
+                for srow in validated.get("inner_sleeves") or []:
+                    dnum = int(srow["disc"])
+                    for off, face_key in ((0, "front"), (1, "back")):
+                        tnum = srow.get(face_key)
+                        if tnum is not None:
+                            flat_sleeves[(dnum - 1) * 2 + off] = photos_valid[
+                                int(tnum) - 1
+                            ].url
+                if any(flat_sleeves):
+                    llm_inner_sleeves = flat_sleeves
+
+            return _LLMDetectionResult(
+                art=art,
+                back_cover=back_cover,
+                matched_sides=matched_sides,
+                back_cover_found=back_cover_found,
+                sources=sources,
+                gatefold=gatefold,
+                gatefold_right=gatefold_right,
+                gatefold_found=gatefold_found,
+                inner_sleeves=llm_inner_sleeves,
+            )
         finally:
             if self._http_client is None:
                 await client.aclose()
@@ -1371,6 +1453,8 @@ class MediaArtService:
             row = self.store.get_media_art(release_id)
             previous = row["art"] if row else empty_media_art()
             previous_back = row["back_cover"] if row else None
+            previous_gatefold = row.get("gatefold") if row else None
+            previous_gatefold_right = row.get("gatefold_right") if row else None
             previous_sources = dict(row.get("sources") or {}) if row else {}
             previous_manual = bool(row.get("manual")) if row else False
             previous_names = frozenset(n for names in previous.values() for n in names if n)
@@ -1384,20 +1468,29 @@ class MediaArtService:
                     and row_ver == LLM_VERSION
                     and row_hash == gallery_hash
                 ):
-                    sleeves = _inner_sleeve_photos(
-                        release, details, photos, previous, previous_sources, previous_back
+                    sleeves = (
+                        row["inner_sleeves"]
+                        if row_llm_model is not None and any(row["inner_sleeves"])
+                        else _inner_sleeve_photos(
+                            release, details, photos, previous, previous_sources, previous_back
+                        )
                     )
                     self.store.upsert_media_art(
                         release_id,
                         source_key=row["source_key"],
                         art=previous,
                         back_cover=previous_back,
+                        gatefold=previous_gatefold,
+                        gatefold_right=previous_gatefold_right,
                         inner_sleeves=sleeves,
                         sources=previous_sources,
                         manual=False,
                     )
                     return sleeves != row["inner_sleeves"]
             final_key = source_key
+            gatefold: str | None = None
+            gatefold_right: str | None = None
+            llm_sleeves: list[str] = []
             try:
                 art, back_cover, sources = await self._detect_with_sources(
                     release_id,
@@ -1419,21 +1512,21 @@ class MediaArtService:
                 ):
                     target_model = self._resolve_model(None)
                     try:
-                        (
-                            llm_art,
-                            llm_back,
-                            _matched,
-                            _bc_found,
-                            llm_sources,
-                        ) = await self._detect_with_llm_with_sources(
+                        llm_res = await self._detect_with_llm_with_sources(
                             release,
                             kind,
                             photos,
                             gallery_hash=gallery_hash,
                             model=target_model,
                             previous_back=back_cover or previous_back,
+                            details=details,
                         )
-                        art, back_cover, sources = llm_art, llm_back, llm_sources
+                        art = llm_res.art
+                        back_cover = llm_res.back_cover
+                        sources = llm_res.sources
+                        gatefold = llm_res.gatefold
+                        gatefold_right = llm_res.gatefold_right
+                        llm_sleeves = llm_res.inner_sleeves
                         final_key = _llm_source_key(target_model, gallery_hash)
                     except (LLMError, LLMNotConfiguredError, ValueError) as exc:
                         logger.warning(
@@ -1444,12 +1537,18 @@ class MediaArtService:
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
-            sleeves = _inner_sleeve_photos(release, details, photos, art, sources, back_cover)
+            sleeves = (
+                llm_sleeves
+                if any(llm_sleeves)
+                else _inner_sleeve_photos(release, details, photos, art, sources, back_cover)
+            )
             self.store.upsert_media_art(
                 release_id,
                 source_key=final_key,
                 art=art,
                 back_cover=back_cover,
+                gatefold=gatefold,
+                gatefold_right=gatefold_right,
                 inner_sleeves=sleeves,
                 sources=sources,
                 manual=False,
@@ -1459,6 +1558,8 @@ class MediaArtService:
                 art != previous
                 or any(n for v in art.values() for n in v)
                 or back_cover != previous_back
+                or gatefold != previous_gatefold
+                or gatefold_right != previous_gatefold_right
                 or sleeves != (row["inner_sleeves"] if row else [])
             )
 
@@ -1485,41 +1586,50 @@ class MediaArtService:
             previous_back = row["back_cover"] if row else None
             previous_names = frozenset(n for names in previous.values() for n in names if n)
             try:
-                (
-                    art,
-                    back_cover,
-                    matched_sides,
-                    back_cover_found,
-                    sources,
-                ) = await self._detect_with_llm_with_sources(
+                llm_res = await self._detect_with_llm_with_sources(
                     release,
                     kind,
                     photos,
                     gallery_hash=gallery_hash,
                     model=target_model,
                     previous_back=previous_back,
+                    details=details,
                 )
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
+            inner_sleeves = (
+                llm_res.inner_sleeves
+                if any(llm_res.inner_sleeves)
+                else _inner_sleeve_photos(
+                    release, details, photos, llm_res.art, llm_res.sources, llm_res.back_cover
+                )
+            )
             self.store.upsert_media_art(
                 release_id,
                 source_key=source_key,
-                art=art,
-                back_cover=back_cover,
-                inner_sleeves=_inner_sleeve_photos(
-                    release, details, photos, art, sources, back_cover
-                ),
-                sources=sources,
+                art=llm_res.art,
+                back_cover=llm_res.back_cover,
+                gatefold=llm_res.gatefold,
+                gatefold_right=llm_res.gatefold_right,
+                inner_sleeves=inner_sleeves,
+                sources=llm_res.sources,
                 manual=False,
             )
             self.store.set_media_art_hidden(release_id, False)
-            self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v if n))
+            self._remove_files(
+                release_id, keep=frozenset(n for v in llm_res.art.values() for n in v if n)
+            )
         self._notify()
+        updated_row = self.store.get_media_art(release_id)
         urls, hidden = release_media_art_state(self.store, release_id, media_dir=self.media_dir)
         effective_bc, bc_auto = effective_back_cover(
             self.store.get_back_cover(release_id),
-            self.store.get_media_art(release_id),
+            updated_row,
+        )
+        effective_gf, effective_gf_right, gf_auto = effective_gatefold(
+            self.store.get_gatefold_interior(release_id),
+            updated_row,
         )
         return {
             "release_id": release_id,
@@ -1527,9 +1637,14 @@ class MediaArtService:
             "media_art_hidden": hidden,
             "back_cover_image": effective_bc,
             "back_cover_automatic": bc_auto,
+            "gatefold_image": effective_gf,
+            "gatefold_right_image": effective_gf_right,
+            "gatefold_automatic": gf_auto,
             "model_used": target_model,
-            "matched_sides": matched_sides,
-            "back_cover_found": back_cover_found,
+            "matched_sides": llm_res.matched_sides,
+            "back_cover_found": llm_res.back_cover_found,
+            "gatefold_found": llm_res.gatefold_found,
+            "inner_sleeves_found": sum(1 for u in inner_sleeves if u),
         }
 
     def _slot_definitions(
@@ -1742,6 +1857,8 @@ class MediaArtService:
                 source_key=new_source_key,
                 art=art,
                 back_cover=previous_back,
+                gatefold=(row or {}).get("gatefold"),
+                gatefold_right=(row or {}).get("gatefold_right"),
                 inner_sleeves=(row or {}).get("inner_sleeves"),
                 sources=sources,
                 manual=True,
@@ -1801,6 +1918,8 @@ class MediaArtService:
             source_key=new_source_key,
             art=art,
             back_cover=previous_back,
+            gatefold=(row or {}).get("gatefold"),
+            gatefold_right=(row or {}).get("gatefold_right"),
             inner_sleeves=(row or {}).get("inner_sleeves"),
             sources=sources,
             manual=True,
@@ -1911,6 +2030,8 @@ class MediaArtService:
                 source_key=row["source_key"],
                 art=row["art"],
                 back_cover=back_cover,
+                gatefold=row.get("gatefold"),
+                gatefold_right=row.get("gatefold_right"),
                 inner_sleeves=row["inner_sleeves"],
                 sources=row["sources"],
                 manual=row["manual"],
@@ -2179,6 +2300,8 @@ class MediaArtService:
                 source_key=new_source_key,
                 art=art,
                 back_cover=previous_back,
+                gatefold=(row or {}).get("gatefold"),
+                gatefold_right=(row or {}).get("gatefold_right"),
                 inner_sleeves=(row or {}).get("inner_sleeves"),
                 sources=sources,
                 manual=True,
@@ -2695,7 +2818,10 @@ def effective_inner_sleeves(
     found = (media_row or {}).get("inner_sleeves") or []
     # An owner may identify a jacket photo after the scan. Only suppress automatic
     # matches: an explicit inner-sleeve pick always wins.
-    found = [None if url in (jacket_back, gatefold, gatefold_right) else url for url in found]
+    found = [
+        None if (not url or url in (jacket_back, gatefold, gatefold_right)) else url
+        for url in found
+    ]
     sleeves = []
     for disc in range(1, count + 1):
         offset = 2 * (disc - 1)
@@ -2715,7 +2841,9 @@ def release_inner_sleeves(store: VinylStore, release: dict[str, Any]) -> list[In
     rid = int(release["release_id"])
     media_row = store.get_media_art(rid) if media_art_enabled(store) else None
     back_cover, _ = effective_back_cover(store.get_back_cover(rid), media_row)
-    gatefold, gatefold_right = store.get_gatefold_interior(rid) or (None, None)
+    gatefold, gatefold_right, _ = effective_gatefold(
+        store.get_gatefold_interior(rid), media_row
+    )
     return effective_inner_sleeves(
         vinyl_sleeve_count(release, store.get_pressing_override(rid)),
         store.list_inner_sleeve_picks(rid).get(rid, {}),
@@ -2737,3 +2865,27 @@ def effective_back_cover(
         return discogs_image_url(chosen), False
     found = discogs_image_url(media_art_row.get("back_cover")) if media_art_row else None
     return found, found is not None
+
+
+def effective_gatefold(
+    chosen: tuple[str, str | None] | None, media_art_row: dict[str, Any] | None
+) -> tuple[str | None, str | None, bool]:
+    """The gatefold photo(s) to show, and whether they were found automatically.
+
+    The owner's pick always wins; an empty left URL ("") means they removed the gatefold.
+    """
+    if chosen is not None:
+        left, right = chosen
+        clean_left = discogs_image_url(left)
+        clean_right = discogs_image_url(right) if right is not None else None
+        if not clean_left or (right is not None and not clean_right):
+            return None, None, False
+        return clean_left, clean_right, False
+    if not media_art_row:
+        return None, None, False
+    found_left = discogs_image_url(media_art_row.get("gatefold"))
+    raw_right = media_art_row.get("gatefold_right")
+    found_right = discogs_image_url(raw_right) if raw_right is not None else None
+    if not found_left or (raw_right is not None and not found_right):
+        return None, None, False
+    return found_left, found_right, True

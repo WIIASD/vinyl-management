@@ -180,7 +180,7 @@ def test_gatefold_is_independent_of_back_cover_and_exported_safely(tmp_path: Pat
     assert payload["items"][0]["gatefold_image"] is None
 
     assert client.put(path, json={"image_url": None}).json()["gatefold_image"] is None
-    assert store.get_gatefold_interior(9001) is None
+    assert store.get_gatefold_interior(9001) == ("", None)
     assert store.get_back_cover(9001) == back
 
 
@@ -200,6 +200,7 @@ def test_gatefold_pair_round_trip_and_replacement(tmp_path: Path):
         "release_id": 9001,
         "gatefold_image": left,
         "gatefold_right_image": right,
+        "gatefold_automatic": False,
         "inner_sleeves": [
             {"front": None, "back": None, "front_override": False, "back_override": False}
         ],

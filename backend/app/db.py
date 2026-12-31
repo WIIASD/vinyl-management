@@ -2728,10 +2728,10 @@ class VinylStore:
     def set_gatefold_interior(
         self, release_id: int, image_url: str | None, right_image_url: str | None = None
     ) -> None:
+        """Remembers the gatefold interior; None or '' suppresses automatic detection."""
+        clean_url = image_url or ""
+        clean_right = right_image_url if clean_url else None
         with self.connect() as conn:
-            if image_url is None:
-                conn.execute("DELETE FROM gatefold_interiors WHERE release_id = ?", (release_id,))
-                return
             conn.execute(
                 """
                 INSERT INTO gatefold_interiors (release_id, image_url, right_image_url, updated_at)
@@ -2741,7 +2741,7 @@ class VinylStore:
                     right_image_url = excluded.right_image_url,
                     updated_at = excluded.updated_at
                 """,
-                (release_id, image_url, right_image_url, utc_now_iso()),
+                (release_id, clean_url, clean_right, utc_now_iso()),
             )
 
     def list_inner_sleeve_picks(
@@ -2973,6 +2973,14 @@ class VinylStore:
             value = raw.get(key)
             art[key] = [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
         back_cover = raw.get("back_cover")
+        gatefold = raw.get("gatefold")
+        gatefold_right = raw.get("gatefold_right")
+        clean_gatefold = gatefold if isinstance(gatefold, str) and gatefold else None
+        clean_gatefold_right = (
+            gatefold_right
+            if clean_gatefold and isinstance(gatefold_right, str) and gatefold_right
+            else None
+        )
         inner_sleeves = raw.get("inner_sleeves")
         raw_sources = raw.get("sources")
         sources: dict[str, dict[str, Any]] = {}
@@ -2985,6 +2993,8 @@ class VinylStore:
             "source_key": str(row["source_key"]),
             "art": art,
             "back_cover": back_cover if isinstance(back_cover, str) and back_cover else None,
+            "gatefold": clean_gatefold,
+            "gatefold_right": clean_gatefold_right,
             "inner_sleeves": inner_sleeves if isinstance(inner_sleeves, list) else [],
             "sources": sources,
             "manual": bool(raw.get("manual", False)),
@@ -3011,6 +3021,8 @@ class VinylStore:
         source_key: str,
         art: dict[str, list[str]],
         back_cover: str | None = None,
+        gatefold: str | None = None,
+        gatefold_right: str | None = None,
         inner_sleeves: list[str] | None = None,
         sources: dict[str, dict[str, Any]] | None = None,
         manual: bool = False,
@@ -3018,6 +3030,10 @@ class VinylStore:
         stored: dict[str, Any] = dict(art)
         if back_cover:
             stored["back_cover"] = back_cover
+        if gatefold:
+            stored["gatefold"] = gatefold
+            if gatefold_right:
+                stored["gatefold_right"] = gatefold_right
         if inner_sleeves:
             stored["inner_sleeves"] = inner_sleeves
         if sources:

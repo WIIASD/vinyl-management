@@ -40,6 +40,7 @@ from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media import shelf_releases
 from app.services.media_art import (
     effective_back_cover,
+    effective_gatefold,
     effective_inner_sleeves,
     media_art_enabled,
     parse_source_key,
@@ -648,11 +649,15 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         store.get_back_cover(release_id),
         media_row,
     )
-    gatefold, gatefold_right = store.get_gatefold_interior(release_id) or (None, None)
+    gatefold, gatefold_right, gatefold_automatic = effective_gatefold(
+        store.get_gatefold_interior(release_id),
+        media_row,
+    )
     return ReleaseDetail(
         **summary.model_dump(),
         gatefold_image=gatefold,
         gatefold_right_image=gatefold_right,
+        gatefold_automatic=gatefold_automatic,
         inner_sleeves=effective_inner_sleeves(
             vinyl_sleeve_count(rel, pressing_override),
             store.list_inner_sleeve_picks(release_id).get(release_id, {}),

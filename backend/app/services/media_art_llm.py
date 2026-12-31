@@ -44,7 +44,10 @@ ALL_CATEGORIES = (
     "optical_disc",
     "cassette_shell",
     "outer_back_cover",
-    "inner_sleeve_or_insert",
+    "gatefold_spread",
+    "gatefold_panel",
+    "inner_sleeve",
+    "insert_or_booklet",
     "sticker_or_obi",
     "other",
 )
@@ -375,6 +378,81 @@ def build_contact_sheets(
     return sheets_jpeg, tiles_meta
 
 
+_SIDE_PREFIX_RE = re.compile(r"^([A-Za-z]{1,2})\d+$")
+GATEFOLD_SPREAD_ASPECT = (1.45, 2.60)
+GATEFOLD_PANEL_ASPECT = (0.85, 1.18)
+INNER_SLEEVE_ASPECT = (0.88, 1.14)
+
+
+def extract_format_descriptions(formats: Sequence[dict[str, Any]] | None) -> list[str]:
+    """Collect deduplicated format text and packaging descriptions (e.g. Gatefold, Box Set)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for fmt in formats or ():
+        if not isinstance(fmt, dict):
+            continue
+        candidates: list[Any] = []
+        if fmt.get("text"):
+            candidates.append(fmt["text"])
+        candidates.extend(fmt.get("descriptions") or ())
+        for raw in candidates:
+            cleaned = str(raw or "").strip()
+            if not cleaned:
+                continue
+            key = cleaned.casefold()
+            if key not in seen:
+                seen.add(key)
+                out.append(cleaned)
+    return out
+
+
+def trim_notes_excerpt(notes: str | None, max_chars: int = 500) -> str:
+    """Collapse whitespace and trim public Discogs release notes to at most max_chars."""
+    if not isinstance(notes, str):
+        return ""
+    collapsed = re.sub(r"\s+", " ", notes).strip()
+    if len(collapsed) <= max_chars:
+        return collapsed
+    cutoff = max(0, max_chars - 3)
+    trimmed = collapsed[:cutoff]
+    last_space = trimmed.rfind(" ")
+    if last_space >= cutoff // 2:
+        trimmed = trimmed[:last_space]
+    return trimmed.rstrip(" ,;:-") + "..."
+
+
+def extract_tracklist_side_headers(tracklist: Sequence[dict[str, Any]] | None) -> list[str]:
+    """Extract tracklist heading lines and vinyl side prefixes (e.g. Side A, Side B)."""
+    headings: list[str] = []
+    seen_headings: set[str] = set()
+    sides: list[str] = []
+    seen_sides: set[str] = set()
+    for item in tracklist or ():
+        if not isinstance(item, dict):
+            continue
+        entry_type = str(item.get("type_") or item.get("type") or "track").strip().lower()
+        if entry_type == "heading":
+            title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()
+            if title and title.casefold() not in seen_headings:
+                seen_headings.add(title.casefold())
+                headings.append(title[:80])
+            continue
+        pos = str(item.get("position") or "").strip()
+        match = _SIDE_PREFIX_RE.match(pos)
+        if match:
+            label = f"Side {match.group(1).upper()}"
+            if label.casefold() not in seen_sides:
+                seen_sides.add(label.casefold())
+                sides.append(label)
+    combined: list[str] = []
+    for entry in (*headings, *sides):
+        if entry.casefold() not in {c.casefold() for c in combined}:
+            combined.append(entry)
+        if len(combined) >= 24:
+            break
+    return combined
+
+
 def build_media_art_prompt(
     *,
     title: str,
@@ -382,8 +460,11 @@ def build_media_art_prompt(
     discs: Sequence[dict[str, Any]],
     tiles_meta: Sequence[dict[str, Any]],
     num_sheets: int,
+    format_descriptions: Sequence[str] | None = None,
+    notes: str | None = None,
+    tracklist: Sequence[dict[str, Any]] | None = None,
 ) -> str:
-    """Build the two-step classify-each-tile-first Vision LLM prompt (v2)."""
+    """Build the two-step classify-each-tile-first Vision LLM prompt."""
     discs_lines = "\n".join(f"- {d['label']}" for d in discs)
     aspect_lines = "\n".join(f"#{t['tile']}: {t['aspect_desc']}" for t in tiles_meta)
     artist_str = ", ".join(str(a) for a in artists if a) or "Unknown"
@@ -396,14 +477,30 @@ def build_media_art_prompt(
         "photos from Discogs (excluding the primary front cover). Tile numbers run continuously "
         "across sheets."
     )
+    context_lines: list[str] = []
+    fmt_list = [str(f).strip() for f in (format_descriptions or ()) if str(f).strip()]
+    if fmt_list:
+        context_lines.append(f"Release formats/packaging: {', '.join(fmt_list)}")
+    side_headers = extract_tracklist_side_headers(tracklist)
+    if side_headers:
+        context_lines.append(f"Tracklist side headers: {', '.join(side_headers)}")
+    notes_excerpt = trim_notes_excerpt(notes, max_chars=500)
+    if notes_excerpt:
+        context_lines.append(f"Discogs notes excerpt: {notes_excerpt}")
+    context_block = ("\n".join(context_lines) + "\n\n") if context_lines else ""
+
     return (
         f"{sheet_note}\n"
         f"Read each tile's white header number (1 to {n}) carefully.\n\n"
         f"Release: {title} — {artist_str}\n"
         "Expected physical discs:\n"
-        f"{discs_lines}\n\n"
+        f"{discs_lines}\n"
+        f"{context_block}"
         "Aspect ratios (width/height from Discogs image dimensions):\n"
         f"{aspect_lines}\n\n"
+        "Use the release format descriptions, notes excerpt, and tracklist side headers above "
+        "to disambiguate gatefold interiors and printed inner sleeves from loose inserts or "
+        "booklets.\n\n"
         "Perform a TWO-STEP classification and return a single strict JSON object "
         "(no markdown fences):\n\n"
         'STEP 1 — Classify EVERY tile independently in `"tiles"` '
@@ -430,42 +527,67 @@ def build_media_art_prompt(
         '- `"outer_back_cover"`: full roughly-square outer back jacket/slipcase clearly showing '
         "tracklist, credits, or barcode across the full outer jacket (NOT zoomed barcode crops, "
         "spines, obi strips, promo cards, download cards, or plain front/inner art).\n"
-        '- `"inner_sleeve_or_insert"`: ANY square/rectangular paper jacket, inner sleeve, '
-        'booklet, lyric sheet, or gatefold — **even if it has "SIDE A" / "SIDE B" / "DISC 1" '
-        "printed on it!**\n"
+        '- `"gatefold_spread"`: wide open horizontal spread across the interior fold of a '
+        "gatefold jacket (two joined panels side-by-side with a center crease/spine, aspect "
+        "~1.45–2.6). Do NOT tag a single square panel, a cassette shell, or a wide CD tray card "
+        "as `gatefold_spread`.\n"
+        '- `"gatefold_panel"`: single roughly-square left OR right interior panel of an open '
+        "gatefold jacket photographed separately (aspect ~0.85–1.18).\n"
+        '- `"inner_sleeve"`: printed paper inner sleeve that holds a vinyl record (front or '
+        "back face, roughly square aspect ~0.88–1.14), often showing lyrics, credits, artwork, "
+        'or tracklist — **even if it has "SIDE A" / "SIDE B" / "DISC 1" printed on it!** '
+        "Tag plain/generic white or black sleeves as `other`.\n"
+        '- `"insert_or_booklet"`: loose lyric sheet, booklet page/spread, folded poster, '
+        "art print, postcard, or promo insert (NOT a record-holding inner sleeve and NOT an "
+        "attached gatefold jacket interior).\n"
         '- `"sticker_or_obi"`: hype/barcode/promo stickers, obi strips, download cards, or '
         "cropped barcode strips.\n"
-        '- `"other"`: felt slipmats, front-cover duplicates, spines, boxes, loose packaging, '
-        "or ambiguous non-disc photos.\n\n"
-        'STEP 2 — Build `"assignments"` using **ONLY** tiles you classified in Step 1 as '
-        "physical media (`round_vinyl_disc`, `round_label_closeup`, `picture_disc`, "
-        "`optical_disc`, `cassette_shell`):\n"
-        "- Map each disc's `front` (first side: A, C, E, ...) and `back` (second side: B, D, "
-        "F, ...) to an integer tile number or literal `null`.\n"
-        "- Literal `null` for missing sides — NEVER invent a tile or pick a "
-        "sleeve/insert/slipmat!\n"
-        "- Never assign the same tile number twice, and never assign an "
-        "`inner_sleeve_or_insert`, `sticker_or_obi`, `outer_back_cover`, or `other` tile to a "
-        "disc side.\n"
+        '- `"other"`: felt slipmats, plain/generic inner sleeves, front-cover duplicates, '
+        "spines, boxes, loose packaging, or ambiguous non-disc photos.\n\n"
+        'STEP 2 — Build `"assignments"` keeping EVERY tile strictly disjoint across ALL roles '
+        "(`discs`, `back_cover`, `gatefold`, `inner_sleeves` — NEVER assign the same tile "
+        "number to more than one role):\n"
+        "- `discs`: use **ONLY** tiles classified in Step 1 as physical media "
+        "(`round_vinyl_disc`, `round_label_closeup`, `picture_disc`, `optical_disc`, "
+        "`cassette_shell`). Map each disc's `front` (first side: A, C, E, ...) and `back` "
+        "(second side: B, D, F, ...) to an integer tile number or literal `null`. Never assign "
+        "a `gatefold_spread`, `gatefold_panel`, `inner_sleeve`, `insert_or_booklet`, "
+        "`sticker_or_obi`, `outer_back_cover`, or `other` tile to a disc side.\n"
         "- **Duplicate-side rule:** Never assign both a `round_vinyl_disc` and a "
         "`round_label_closeup` of the **same side** (e.g., both Side A) as `front` and `back` "
         "— prefer `round_label_closeup` when both exist for the same side!\n"
-        '- Set `"back_cover"` to an integer tile number classified as `"outer_back_cover"`, '
+        '- `back_cover`: set to an integer tile number classified as `"outer_back_cover"`, '
         "or literal `null` if none exists. Do NOT assume tile #1 is the back cover; return "
         "`null` unless a tile clearly shows tracklist, credits, or barcode across a full outer "
         "jacket.\n"
+        '- `gatefold`: `{"spread": <int|null>, "left": <int|null>, "right": <int|null>}`. '
+        'Use `spread` ONLY for a wide `"gatefold_spread"` photo (1.45–2.6) and leave `left`/'
+        '`right` as `null`. Otherwise, use `left`/`right` for separate square `"gatefold_panel"` '
+        "tiles (0.85–1.18) and leave `spread` as `null`. Leave all three `null` if the release "
+        "has no gatefold interior photo.\n"
+        '- `inner_sleeves` (vinyl only; return `[]` for CD/cassette): '
+        '`[{"disc": 1, "front": <int|null>, "back": <int|null>}, ...]` using ONLY square '
+        '`"inner_sleeve"` tiles (0.88–1.14). Do NOT use `"insert_or_booklet"` or '
+        '`"gatefold_panel"` tiles here. Return `[]` if notes say generic/plain inner sleeves '
+        "only or no printed inner sleeve photos exist.\n"
         f'- Return `"tiles"` covering ALL {n} tiles (1..{n}) and `"assignments"` strictly '
         "matching this schema:\n\n"
         "{\n"
         '  "tiles": [\n'
         '    {"tile": 1, "category": "outer_back_cover"},\n'
-        '    {"tile": 2, "category": "round_vinyl_disc"}\n'
+        '    {"tile": 2, "category": "gatefold_spread"},\n'
+        '    {"tile": 3, "category": "inner_sleeve"},\n'
+        '    {"tile": 4, "category": "round_vinyl_disc"}\n'
         "  ],\n"
         '  "assignments": {\n'
         '    "discs": [\n'
-        '      {"disc": 1, "front": 2, "back": null}\n'
+        '      {"disc": 1, "front": 4, "back": null}\n'
         "    ],\n"
-        '    "back_cover": 1\n'
+        '    "back_cover": 1,\n'
+        '    "gatefold": {"spread": 2, "left": null, "right": null},\n'
+        '    "inner_sleeves": [\n'
+        '      {"disc": 1, "front": 3, "back": null}\n'
+        "    ]\n"
         "  }\n"
         "}"
     )
@@ -660,12 +782,191 @@ def validate_llm_assignments(
                     }
                 )
             else:
+                used[bc_val] = "back_cover"
                 out_bc = bc_val
+
+    out_gatefold: dict[str, int | None] = {"spread": None, "left": None, "right": None}
+    raw_gf = assign.get("gatefold")
+    if isinstance(raw_gf, dict):
+        spread_val = _normalize_tile_slot(raw_gf.get("spread"))
+        if spread_val is not None:
+            if spread_val < 1 or spread_val > num_tiles:
+                dropped.append(
+                    {"where": "gatefold.spread", "tile": spread_val, "reason": "tile_out_of_range"}
+                )
+            elif spread_val in used:
+                dropped.append(
+                    {
+                        "where": "gatefold.spread",
+                        "tile": spread_val,
+                        "reason": f"duplicate_of_{used[spread_val]}",
+                    }
+                )
+            else:
+                gf_cat = tile_cats.get(spread_val)
+                ar = float(tmap[spread_val]["aspect"])
+                if gf_cat != "gatefold_spread":
+                    dropped.append(
+                        {
+                            "where": "gatefold.spread",
+                            "tile": spread_val,
+                            "reason": f"incompatible_category:{gf_cat}",
+                        }
+                    )
+                elif not (GATEFOLD_SPREAD_ASPECT[0] <= ar <= GATEFOLD_SPREAD_ASPECT[1]):
+                    dropped.append(
+                        {
+                            "where": "gatefold.spread",
+                            "tile": spread_val,
+                            "reason": f"aspect_gate(gatefold_spread,ar={ar:.2f})",
+                        }
+                    )
+                else:
+                    used[spread_val] = "gatefold.spread"
+                    out_gatefold["spread"] = spread_val
+
+        for panel in ("left", "right"):
+            pval = _normalize_tile_slot(raw_gf.get(panel))
+            if pval is None:
+                continue
+            if out_gatefold["spread"] is not None:
+                dropped.append(
+                    {
+                        "where": f"gatefold.{panel}",
+                        "tile": pval,
+                        "reason": "mutually_exclusive_with_spread",
+                    }
+                )
+                continue
+            if pval < 1 or pval > num_tiles:
+                dropped.append(
+                    {"where": f"gatefold.{panel}", "tile": pval, "reason": "tile_out_of_range"}
+                )
+                continue
+            if pval in used:
+                dropped.append(
+                    {
+                        "where": f"gatefold.{panel}",
+                        "tile": pval,
+                        "reason": f"duplicate_of_{used[pval]}",
+                    }
+                )
+                continue
+            pcat = tile_cats.get(pval)
+            ar = float(tmap[pval]["aspect"])
+            if pcat != "gatefold_panel":
+                dropped.append(
+                    {
+                        "where": f"gatefold.{panel}",
+                        "tile": pval,
+                        "reason": f"incompatible_category:{pcat}",
+                    }
+                )
+                continue
+            if not (GATEFOLD_PANEL_ASPECT[0] <= ar <= GATEFOLD_PANEL_ASPECT[1]):
+                dropped.append(
+                    {
+                        "where": f"gatefold.{panel}",
+                        "tile": pval,
+                        "reason": f"aspect_gate(gatefold_panel,ar={ar:.2f})",
+                    }
+                )
+                continue
+            used[pval] = f"gatefold.{panel}"
+            out_gatefold[panel] = pval
+
+        if out_gatefold["left"] is None and out_gatefold["right"] is not None:
+            orphan_right = out_gatefold["right"]
+            out_gatefold["right"] = None
+            used.pop(orphan_right, None)
+            dropped.append(
+                {
+                    "where": "gatefold.right",
+                    "tile": orphan_right,
+                    "reason": "right_without_left",
+                }
+            )
+
+    out_inner_sleeves: list[dict[str, Any]] = []
+    raw_sleeves = assign.get("inner_sleeves")
+    if kind == "vinyl" and isinstance(raw_sleeves, list):
+        seen_sleeve_discs: set[int] = set()
+        for entry in raw_sleeves:
+            if not isinstance(entry, dict):
+                continue
+            dnum = entry.get("disc")
+            if (
+                not isinstance(dnum, int)
+                or isinstance(dnum, bool)
+                or not (1 <= dnum <= expected_discs)
+            ):
+                dropped.append(
+                    {"where": f"inner_sleeves.disc={dnum}", "reason": "disc_out_of_range"}
+                )
+                continue
+            if dnum in seen_sleeve_discs:
+                dropped.append(
+                    {"where": f"inner_sleeves.d{dnum}", "reason": "duplicate_disc_entry"}
+                )
+                continue
+            seen_sleeve_discs.add(dnum)
+            srow: dict[str, Any] = {"disc": dnum, "front": None, "back": None}
+            for face in ("front", "back"):
+                sval = _normalize_tile_slot(entry.get(face))
+                if sval is None:
+                    continue
+                if sval < 1 or sval > num_tiles:
+                    dropped.append(
+                        {
+                            "where": f"inner_sleeves.d{dnum}.{face}",
+                            "tile": sval,
+                            "reason": "tile_out_of_range",
+                        }
+                    )
+                    continue
+                if sval in used:
+                    dropped.append(
+                        {
+                            "where": f"inner_sleeves.d{dnum}.{face}",
+                            "tile": sval,
+                            "reason": f"duplicate_of_{used[sval]}",
+                        }
+                    )
+                    continue
+                scat = tile_cats.get(sval)
+                ar = float(tmap[sval]["aspect"])
+                if scat != "inner_sleeve":
+                    dropped.append(
+                        {
+                            "where": f"inner_sleeves.d{dnum}.{face}",
+                            "tile": sval,
+                            "reason": f"incompatible_category:{scat}",
+                        }
+                    )
+                    continue
+                if not (INNER_SLEEVE_ASPECT[0] <= ar <= INNER_SLEEVE_ASPECT[1]):
+                    dropped.append(
+                        {
+                            "where": f"inner_sleeves.d{dnum}.{face}",
+                            "tile": sval,
+                            "reason": f"aspect_gate(inner_sleeve,ar={ar:.2f})",
+                        }
+                    )
+                    continue
+                used[sval] = f"inner_sleeves.d{dnum}.{face}"
+                srow[face] = sval
+            if srow["front"] is not None or srow["back"] is not None:
+                out_inner_sleeves.append(srow)
+        out_inner_sleeves.sort(key=lambda item: item["disc"])
+    elif kind != "vinyl" and isinstance(raw_sleeves, list) and raw_sleeves:
+        dropped.append({"where": "inner_sleeves", "reason": "vinyl_only"})
 
     return {
         "tile_cats": tile_cats,
         "discs": out_discs,
         "back_cover": out_bc,
+        "gatefold": out_gatefold,
+        "inner_sleeves": out_inner_sleeves,
         "dropped": dropped,
         "overridden": overridden,
     }

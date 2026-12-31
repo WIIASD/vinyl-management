@@ -1458,11 +1458,15 @@ def test_build_contact_sheets_and_prompt_guardrails():
         "optical_disc",
         "cassette_shell",
         "outer_back_cover",
-        "inner_sleeve_or_insert",
+        "gatefold_spread",
+        "gatefold_panel",
+        "inner_sleeve",
+        "insert_or_booklet",
         "sticker_or_obi",
         "other",
     ):
         assert cat in prompt
+    assert "inner_sleeve_or_insert" not in prompt
     assert "Do NOT assume tile #1 is the back cover" in prompt
 
 
@@ -1485,7 +1489,7 @@ def test_validate_llm_assignments_guards():
     parsed = {
         "tiles": [
             {"tile": 1, "category": "outer_back_cover"},
-            {"tile": 2, "category": "inner_sleeve_or_insert"},
+            {"tile": 2, "category": "insert_or_booklet"},
             {"tile": 3, "category": "round_vinyl_disc"},
             {"tile": 4, "category": "round_vinyl_disc"},
             {"tile": 5, "category": "round_vinyl_disc"},
