@@ -1,10 +1,9 @@
 import { ExternalLink, Layers, RotateCcw, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
 import { NewVersionBanner } from "./components/NewVersionBanner";
-import { SandboxDrawer } from "./components/SandboxDrawer";
 import {
   FloatingVinylPuck,
   type PuckCorner,
@@ -17,9 +16,7 @@ import { api, ApiError, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import { forgetReleaseDetails } from "./lib/releaseDetailCache";
 import {
-  buildPresetReleases,
   extractSandboxPalettes,
-  getActiveSandboxReleases,
   hasDevUrlFlag,
   mergeSandboxFacets,
   patchSandboxRelease,
@@ -29,7 +26,7 @@ import {
   type SandboxShelfMode,
   type SandboxState,
   saveSandboxState,
-} from "./lib/sandbox";
+} from "./lib/sandboxBoot";
 import {
   getBrowserNotificationsEnabled,
   getLastNotifiedRestockId,
@@ -49,11 +46,7 @@ import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
 import { CollectionPage, initialCollectionViewState } from "./pages/CollectionPage";
-import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { StatsPage } from "./pages/StatsPage";
-import { WantlistPage } from "./pages/WantlistPage";
 import type {
   AuthStatusResponse,
   CollectionFacets,
@@ -76,6 +69,62 @@ import type {
   WantlistItem,
   WantlistMonitorStatus,
 } from "./types";
+
+const StatsPage = lazy(() => import("./pages/StatsPage").then((m) => ({ default: m.StatsPage })));
+const PurchasesPage = lazy(() =>
+  import("./pages/PurchasesPage").then((m) => ({ default: m.PurchasesPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const WantlistPage = lazy(() =>
+  import("./pages/WantlistPage").then((m) => ({ default: m.WantlistPage })),
+);
+const SandboxDrawer = lazy(() =>
+  import("./components/SandboxDrawer").then((m) => ({ default: m.SandboxDrawer })),
+);
+
+type SandboxModule = typeof import("./lib/sandbox");
+type SecondaryDomain = "stats" | "purchases" | "wantlist" | "syncRuns";
+
+function isTabHidden(): boolean {
+  return document.hidden || document.visibilityState === "hidden";
+}
+
+function wantlistStatusEqual(
+  a: WantlistMonitorStatus | null,
+  b: WantlistMonitorStatus,
+): boolean {
+  if (!a) return false;
+  return (
+    a.monitor_active === b.monitor_active &&
+    a.discogs_configured === b.discogs_configured &&
+    a.unacknowledged_alerts === b.unacknowledged_alerts &&
+    a.high_priority_count === b.high_priority_count &&
+    a.normal_priority_count === b.normal_priority_count &&
+    a.paused_priority_count === b.paused_priority_count &&
+    a.priced_count === b.priced_count &&
+    a.total_count === b.total_count &&
+    a.last_checked_at === b.last_checked_at &&
+    a.progress.running === b.progress.running &&
+    a.progress.current === b.progress.current &&
+    a.progress.total === b.progress.total &&
+    a.progress.silent === b.progress.silent &&
+    a.progress.started_at === b.progress.started_at &&
+    a.progress.message === b.progress.message
+  );
+}
+
+function PageChunkFallback({ label }: { label: string }) {
+  return (
+    <div
+      className="py-24 text-center font-serif italic text-base text-[#a39686]"
+      aria-busy="true"
+    >
+      {label}
+    </div>
+  );
+}
 
 const EMPTY_FACETS: CollectionFacets = {
   genres: [],
@@ -373,17 +422,43 @@ export function App() {
   const [sandboxState, setSandboxState] = useState<SandboxState>(() => resolveInitialSandboxState());
   const sandboxStateRef = useRef<SandboxState>(sandboxState);
   sandboxStateRef.current = sandboxState;
+  const [sandboxMod, setSandboxMod] = useState<SandboxModule | null>(null);
+  const sandboxModRef = useRef<SandboxModule | null>(sandboxMod);
+  sandboxModRef.current = sandboxMod;
   const [sandboxDrawerOpen, setSandboxDrawerOpen] = useState<boolean>(() => {
     if (!hasDevUrlFlag()) return false;
-    return getActiveSandboxReleases(resolveInitialSandboxState()).length === 0;
+    const init = resolveInitialSandboxState();
+    return init.customItems.length === 0 && init.activePresets.length === 0;
   });
   const devFlagPersistedRef = useRef(false);
+  const devEmptyDrawerCheckedRef = useRef(false);
   useEffect(() => {
     if (!devFlagPersistedRef.current && hasDevUrlFlag() && sandboxState.enabled) {
       devFlagPersistedRef.current = true;
       saveSandboxState(sandboxState);
     }
   }, [sandboxState]);
+
+  useEffect(() => {
+    if (!sandboxState.enabled || sandboxMod) return;
+    let active = true;
+    void import("./lib/sandbox").then((mod) => {
+      if (!active) return;
+      sandboxModRef.current = mod;
+      setSandboxMod(mod);
+      if (
+        !devEmptyDrawerCheckedRef.current &&
+        hasDevUrlFlag() &&
+        mod.getActiveSandboxReleases(sandboxStateRef.current).length === 0
+      ) {
+        devEmptyDrawerCheckedRef.current = true;
+        setSandboxDrawerOpen(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [sandboxState.enabled, sandboxMod]);
 
   const updateSandboxState = useCallback((updater: (prev: SandboxState) => SandboxState) => {
     setSandboxState((prev) => {
@@ -393,10 +468,11 @@ export function App() {
     });
   }, []);
 
-  const sandboxReleases = useMemo(
-    () => getActiveSandboxReleases(sandboxState),
-    [sandboxState],
-  );
+  const sandboxReleases = useMemo(() => {
+    if (!sandboxState.enabled) return [];
+    if (sandboxMod) return sandboxMod.getActiveSandboxReleases(sandboxState);
+    return sandboxState.customItems;
+  }, [sandboxState, sandboxMod]);
   const sandboxReplaceMode = sandboxState.enabled && sandboxState.mode === "replace";
   const handleOpenSandboxDrawer = useCallback(() => setSandboxDrawerOpen(true), []);
   const effectiveItems = useMemo(() => {
@@ -487,6 +563,8 @@ export function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       clearGlobalPreview();
+      loadedDomainsRef.current.clear();
+      inFlightDomainsRef.current = {};
       setAuthStatus((cur) =>
         cur ? { ...cur, authenticated: false, username: null, auth_method: null, csrf_token: null } : cur,
       );
@@ -622,7 +700,11 @@ export function App() {
         if (!cur.enabled) {
           updateSandboxState((prev) => (prev.enabled ? prev : { ...prev, enabled: true }));
         }
-        if (getActiveSandboxReleases({ ...cur, enabled: true }).length === 0) {
+        const nextEnabled = { ...cur, enabled: true };
+        const hasItems = sandboxModRef.current
+          ? sandboxModRef.current.getActiveSandboxReleases(nextEnabled).length > 0
+          : nextEnabled.customItems.length > 0 || nextEnabled.activePresets.length > 0;
+        if (!hasItems) {
           setSandboxDrawerOpen(true);
         }
       }
@@ -963,27 +1045,38 @@ export function App() {
 
   const handleToggleSandboxPreset = useCallback(
     (presetId: SandboxPresetId) => {
-      const packIdSet = new Set(buildPresetReleases(presetId).map((r) => r.release_id));
-      updateSandboxState((prev) => {
-        const exists = prev.activePresets.includes(presetId);
-        const nextHidden = (prev.hiddenPresetIds ?? []).filter((id) => !packIdSet.has(id));
-        const nextOverrides = { ...(prev.presetOverrides ?? {}) };
-        if (exists) {
-          for (const id of packIdSet) {
-            delete nextOverrides[String(id)];
+      const apply = (mod: SandboxModule) => {
+        const packIdSet = new Set(mod.buildPresetReleases(presetId).map((r) => r.release_id));
+        updateSandboxState((prev) => {
+          const exists = prev.activePresets.includes(presetId);
+          const nextHidden = (prev.hiddenPresetIds ?? []).filter((id) => !packIdSet.has(id));
+          const nextOverrides = { ...(prev.presetOverrides ?? {}) };
+          if (exists) {
+            for (const id of packIdSet) {
+              delete nextOverrides[String(id)];
+            }
           }
-        }
-        return {
-          ...prev,
-          activePresets: exists
-            ? prev.activePresets.filter((p) => p !== presetId)
-            : [...prev.activePresets, presetId],
-          ...(nextHidden.length > 0 ? { hiddenPresetIds: nextHidden } : { hiddenPresetIds: [] }),
-          ...(Object.keys(nextOverrides).length > 0
-            ? { presetOverrides: nextOverrides }
-            : { presetOverrides: undefined }),
-        };
-      });
+          return {
+            ...prev,
+            activePresets: exists
+              ? prev.activePresets.filter((p) => p !== presetId)
+              : [...prev.activePresets, presetId],
+            ...(nextHidden.length > 0 ? { hiddenPresetIds: nextHidden } : { hiddenPresetIds: [] }),
+            ...(Object.keys(nextOverrides).length > 0
+              ? { presetOverrides: nextOverrides }
+              : { presetOverrides: undefined }),
+          };
+        });
+      };
+      if (sandboxModRef.current) {
+        apply(sandboxModRef.current);
+      } else {
+        void import("./lib/sandbox").then((mod) => {
+          sandboxModRef.current = mod;
+          setSandboxMod(mod);
+          apply(mod);
+        });
+      }
     },
     [updateSandboxState],
   );
@@ -1016,31 +1109,42 @@ export function App() {
       const target = sandboxReleases.find((r) => r.release_id === releaseId);
       if (target?.sandbox_source === "preset" && target.sandbox_preset) {
         const presetId = target.sandbox_preset;
-        const packIds = buildPresetReleases(presetId).map((r) => r.release_id);
-        const packIdSet = new Set(packIds);
-        updateSandboxState((prev) => {
-          const nextHiddenSet = new Set([...(prev.hiddenPresetIds ?? []), releaseId]);
-          const allHidden = packIds.every((id) => nextHiddenSet.has(id));
-          const nextHidden = allHidden
-            ? Array.from(nextHiddenSet).filter((id) => !packIdSet.has(id))
-            : Array.from(nextHiddenSet);
-          const nextOverrides = { ...(prev.presetOverrides ?? {}) };
-          if (allHidden) {
-            for (const id of packIdSet) {
-              delete nextOverrides[String(id)];
+        const applyRemove = (mod: SandboxModule) => {
+          const packIds = mod.buildPresetReleases(presetId).map((r) => r.release_id);
+          const packIdSet = new Set(packIds);
+          updateSandboxState((prev) => {
+            const nextHiddenSet = new Set([...(prev.hiddenPresetIds ?? []), releaseId]);
+            const allHidden = packIds.every((id) => nextHiddenSet.has(id));
+            const nextHidden = allHidden
+              ? Array.from(nextHiddenSet).filter((id) => !packIdSet.has(id))
+              : Array.from(nextHiddenSet);
+            const nextOverrides = { ...(prev.presetOverrides ?? {}) };
+            if (allHidden) {
+              for (const id of packIdSet) {
+                delete nextOverrides[String(id)];
+              }
             }
-          }
-          return {
-            ...prev,
-            activePresets: allHidden
-              ? prev.activePresets.filter((p) => p !== presetId)
-              : prev.activePresets,
-            hiddenPresetIds: nextHidden,
-            ...(Object.keys(nextOverrides).length > 0
-              ? { presetOverrides: nextOverrides }
-              : { presetOverrides: undefined }),
-          };
-        });
+            return {
+              ...prev,
+              activePresets: allHidden
+                ? prev.activePresets.filter((p) => p !== presetId)
+                : prev.activePresets,
+              hiddenPresetIds: nextHidden,
+              ...(Object.keys(nextOverrides).length > 0
+                ? { presetOverrides: nextOverrides }
+                : { presetOverrides: undefined }),
+            };
+          });
+        };
+        if (sandboxModRef.current) {
+          applyRemove(sandboxModRef.current);
+        } else {
+          void import("./lib/sandbox").then((mod) => {
+            sandboxModRef.current = mod;
+            setSandboxMod(mod);
+            applyRemove(mod);
+          });
+        }
       } else {
         updateSandboxState((prev) => ({
           ...prev,
@@ -1211,51 +1315,173 @@ export function App() {
     setRestockToasts((cur) => [synthetic, ...cur].slice(0, 3));
   }, [wantlist]);
 
+  const loadedDomainsRef = useRef<Set<SecondaryDomain>>(new Set());
+  const inFlightDomainsRef = useRef<Partial<Record<SecondaryDomain, Promise<void>>>>({});
+
+  const loadDomain = useCallback(
+    async (domain: SecondaryDomain, force = false): Promise<void> => {
+      if (!force && loadedDomainsRef.current.has(domain)) return;
+      if (!force && inFlightDomainsRef.current[domain]) {
+        return inFlightDomainsRef.current[domain];
+      }
+      const task = (async () => {
+        if (domain === "stats") {
+          const st = await api.getStats(10);
+          setStats(st);
+        } else if (domain === "purchases") {
+          const [ib, po, ua, ret] = await Promise.all([
+            api.getInbox(),
+            api.getPreorders(),
+            api.getUnassigned(),
+            api.getRetailers(),
+          ]);
+          setInbox(ib);
+          setPreorders(po);
+          setUnassigned(ua);
+          setRetailers(ret);
+        } else if (domain === "wantlist") {
+          const [wl, wla, wls] = await Promise.all([
+            api.getWantlist(),
+            api.getWantlistAlerts(false, 100),
+            api.getWantlistStatus(),
+          ]);
+          setWantlist(wl);
+          wantlistCountRef.current = wl.length;
+          wantlistAlertsRef.current = wla;
+          setWantlistAlerts(wla);
+          lastCheckedRef.current = wls.last_checked_at;
+          setWantlistStatus((cur) => (wantlistStatusEqual(cur, wls) ? cur : wls));
+          processFreshWantlistAlerts(wla, wl);
+        } else if (domain === "syncRuns") {
+          const sr = await api.getSyncRuns(30);
+          setSyncRuns(sr);
+        }
+        loadedDomainsRef.current.add(domain);
+      })().finally(() => {
+        delete inFlightDomainsRef.current[domain];
+      });
+      inFlightDomainsRef.current[domain] = task;
+      return task;
+    },
+    [processFreshWantlistAlerts],
+  );
+
+  const loadCritical = useCallback(async () => {
+    const [col, ss] = await Promise.all([api.getCollection(), api.getSyncStatus()]);
+    setItems(col.items);
+    setFacets(col.facets);
+    setArtistSortNames(col.artist_sort_names ?? {});
+    setArtistWebsites(col.artist_websites ?? {});
+    setSyncStatus(ss);
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
-      const [col, st, ib, po, ua, ret, wl, wla, wls, ss, sr] = await Promise.all([
-        api.getCollection(),
-        api.getStats(10),
-        api.getInbox(),
-        api.getPreorders(),
-        api.getUnassigned(),
-        api.getRetailers(),
-        api.getWantlist(),
-        api.getWantlistAlerts(false, 100),
-        api.getWantlistStatus(),
-        api.getSyncStatus(),
-        api.getSyncRuns(30),
+      await Promise.all([
+        loadCritical(),
+        loadDomain("stats", true),
+        loadDomain("purchases", true),
+        loadDomain("wantlist", true),
+        loadDomain("syncRuns", true),
       ]);
-      setItems(col.items);
-      setFacets(col.facets);
-      setArtistSortNames(col.artist_sort_names ?? {});
-      setArtistWebsites(col.artist_websites ?? {});
-      setStats(st);
-      setInbox(ib);
-      setPreorders(po);
-      setUnassigned(ua);
-      setRetailers(ret);
-      setWantlist(wl);
-      wantlistCountRef.current = wl.length;
-      wantlistAlertsRef.current = wla;
-      setWantlistAlerts(wla);
-      lastCheckedRef.current = wls.last_checked_at;
-      setWantlistStatus(wls);
-      setSyncStatus(ss);
-      setSyncRuns(sr);
-      processFreshWantlistAlerts(wla, wl);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load dashboard data");
     } finally {
       setLoading(false);
     }
-  }, [processFreshWantlistAlerts]);
+  }, [loadCritical, loadDomain]);
 
+  // F-12: Cold-load critical Collection + SyncStatus first so shelf cards paint ASAP,
+  // then hydrate non-active secondary tabs on idle (or immediately on tab switch).
   useEffect(() => {
     if (!authChecked || authRequired) return;
-    loadAll();
-  }, [authChecked, authRequired, loadAll]);
+    let cancelled = false;
+    let idleId: number | null = null;
+    let fallbackTimer: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const initialTab = activeTabRef.current;
+    const eagerDomains: SecondaryDomain[] =
+      initialTab === "stats"
+        ? ["stats"]
+        : initialTab === "purchases"
+          ? ["purchases"]
+          : initialTab === "wantlist"
+            ? ["wantlist"]
+            : initialTab === "settings"
+              ? ["syncRuns"]
+              : [];
+
+    const hydrateDeferred = () => {
+      if (cancelled) return;
+      const remaining: SecondaryDomain[] = (
+        ["stats", "purchases", "wantlist", "syncRuns"] as const
+      ).filter((d) => !loadedDomainsRef.current.has(d));
+      if (remaining.length === 0) return;
+      void Promise.allSettled(remaining.map((d) => loadDomain(d)));
+    };
+
+    void (async () => {
+      try {
+        await Promise.all([loadCritical(), ...eagerDomains.map((d) => loadDomain(d))]);
+        if (!cancelled) setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load dashboard data");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+          if (typeof win.requestIdleCallback === "function") {
+            idleId = win.requestIdleCallback(hydrateDeferred, { timeout: 1500 });
+          } else {
+            fallbackTimer = window.setTimeout(hydrateDeferred, 150);
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null) win.cancelIdleCallback?.(idleId);
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+    };
+  }, [authChecked, authRequired, loadCritical, loadDomain]);
+
+  // Immediately hydrate secondary tab data if the user switches tabs before idle hydration runs.
+  useEffect(() => {
+    if (!authChecked || authRequired) return;
+    if (activeTab === "stats") {
+      void loadDomain("stats").catch(() => {});
+    } else if (activeTab === "purchases") {
+      void loadDomain("purchases").catch(() => {});
+    } else if (activeTab === "wantlist") {
+      void loadDomain("wantlist").catch(() => {});
+    } else if (activeTab === "settings") {
+      void loadDomain("syncRuns").catch(() => {});
+    }
+  }, [authChecked, authRequired, activeTab, loadDomain]);
+
+  useEffect(() => {
+    if (!authChecked || authRequired || selectedReleaseId === null) return;
+    if (!loadedDomainsRef.current.has("purchases") && retailers.length === 0) {
+      let active = true;
+      void api
+        .getRetailers()
+        .then((ret) => {
+          if (active) setRetailers(ret);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
+    return undefined;
+  }, [authChecked, authRequired, selectedReleaseId, retailers.length]);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -1276,6 +1502,8 @@ export function App() {
   const handleLogout = useCallback(async () => {
     clearGlobalPreview();
     forgetReleaseDetails();
+    loadedDomainsRef.current.clear();
+    inFlightDomainsRef.current = {};
     try {
       await api.logout();
     } catch {
@@ -1290,7 +1518,7 @@ export function App() {
     let active = true;
     let inFlight = false;
     const poll = async () => {
-      if (!active || inFlight || document.hidden) return;
+      if (!active || inFlight || isTabHidden()) return;
       inFlight = true;
       try {
         const next = await api.getSyncStatus();
@@ -1317,7 +1545,7 @@ export function App() {
       void poll();
     }, 1500);
     const onVisibility = () => {
-      if (!document.hidden) void poll();
+      if (!isTabHidden()) void poll();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -1333,12 +1561,12 @@ export function App() {
     let active = true;
     let inFlight = false;
     const poll = async () => {
-      if (!active || inFlight || document.hidden) return;
+      if (!active || inFlight || isTabHidden()) return;
       inFlight = true;
       try {
         const next = await api.getWantlistStatus();
         if (!active) return;
-        setWantlistStatus(next);
+        setWantlistStatus((cur) => (wantlistStatusEqual(cur, next) ? cur : next));
         if (!next.progress.running) {
           await loadAll();
         }
@@ -1352,7 +1580,7 @@ export function App() {
       void poll();
     }, 1500);
     const onVisibility = () => {
-      if (!document.hidden) void poll();
+      if (!isTabHidden()) void poll();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -1367,13 +1595,13 @@ export function App() {
     if (!authChecked || authRequired) return;
     let inFlight = false;
     const checkWantlist = async (force = false) => {
-      if (inFlight || document.visibilityState !== "visible" || seenAlertIdsRef.current === null) {
+      if (inFlight || isTabHidden() || seenAlertIdsRef.current === null) {
         return;
       }
       inFlight = true;
       try {
         const nextStatus = await api.getWantlistStatus();
-        setWantlistStatus(nextStatus);
+        setWantlistStatus((cur) => (wantlistStatusEqual(cur, nextStatus) ? cur : nextStatus));
         const localUnack = wantlistAlertsRef.current.filter((a) => !a.acknowledged).length;
         const statusChanged =
           force ||
@@ -1403,7 +1631,7 @@ export function App() {
       void checkWantlist();
     }, 60_000);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (!isTabHidden()) {
         void checkWantlist(true);
       }
     };
@@ -1429,7 +1657,7 @@ export function App() {
     if (!authChecked || authRequired) return;
     const onVisibility = () => {
       const known = syncStatusRef.current;
-      if (document.visibilityState !== "visible" || !known || known.progress.running) return;
+      if (isTabHidden() || !known || known.progress.running) return;
       refreshSyncStatus().catch(() => {
         // retry when the tab is shown again
       });
@@ -1565,6 +1793,69 @@ export function App() {
     return val ? `${count} ${noun} · ${val}` : `${count} ${noun}`;
   }, [sandboxState.enabled, sandboxState.mode, effectiveItems.length, stats, items.length]);
 
+  const sandboxBanner = useMemo(
+    () =>
+      sandboxState.enabled ? (
+        <div
+          data-testid="sandbox-top-banner"
+          className="border-b border-[#d6a054]/40 bg-[#231a11] px-3 py-1.5 sm:px-9"
+        >
+          <div className="mx-auto flex max-w-[1160px] flex-nowrap items-center justify-between gap-1.5 font-mono text-[10px] uppercase tracking-[0.05em] sm:gap-2 sm:tracking-[0.07em]">
+            <div className="flex min-w-0 items-center gap-1.5 text-[#f2ece1] sm:gap-2">
+              <span className="shrink-0 rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#161310]">
+                Sandbox
+              </span>
+              <span className="hidden truncate text-[#e6c999] sm:inline">
+                {sandboxState.mode === "replace" ? "Sandbox only" : "Appended to shelf"}
+              </span>
+              <span className="truncate text-[#e6c999] sm:hidden">
+                {sandboxState.mode === "replace" ? "Only" : "Mix"}
+              </span>
+              <span className="shrink-0 text-[#a39686] tabular-nums">
+                · {sandboxReleases.length}
+                <span className="hidden sm:inline"> mock</span>
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                onClick={handleOpenSandboxDrawer}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#d6a054] transition hover:bg-[#d6a054]/25 sm:px-2"
+              >
+                <Layers className="h-3 w-3 shrink-0" />
+                <span className="sm:hidden">Drawer</span>
+                <span className="hidden sm:inline">Sandbox Drawer</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetSandbox}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:px-2"
+              >
+                <RotateCcw className="h-2.5 w-2.5 shrink-0" />
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleSandbox(false)}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d98276]/60 hover:text-[#f0b4ab] sm:px-2"
+              >
+                <X className="h-2.5 w-2.5 shrink-0" />
+                Exit
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null,
+    [
+      sandboxState.enabled,
+      sandboxState.mode,
+      sandboxReleases.length,
+      handleOpenSandboxDrawer,
+      handleResetSandbox,
+      handleToggleSandbox,
+    ],
+  );
+
   if (!authChecked) {
     return (
       <div className="listening-stage flex min-h-screen items-center justify-center text-sm text-[#a39686]">
@@ -1694,58 +1985,6 @@ export function App() {
       />
     ) : null;
 
-  const sandboxBanner = sandboxState.enabled ? (
-    <div
-      data-testid="sandbox-top-banner"
-      className="border-b border-[#d6a054]/40 bg-[#231a11] px-3 py-1.5 sm:px-9"
-    >
-      <div className="mx-auto flex max-w-[1160px] flex-nowrap items-center justify-between gap-1.5 font-mono text-[10px] uppercase tracking-[0.05em] sm:gap-2 sm:tracking-[0.07em]">
-        <div className="flex min-w-0 items-center gap-1.5 text-[#f2ece1] sm:gap-2">
-          <span className="shrink-0 rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#161310]">
-            Sandbox
-          </span>
-          <span className="hidden truncate text-[#e6c999] sm:inline">
-            {sandboxState.mode === "replace" ? "Sandbox only" : "Appended to shelf"}
-          </span>
-          <span className="truncate text-[#e6c999] sm:hidden">
-            {sandboxState.mode === "replace" ? "Only" : "Mix"}
-          </span>
-          <span className="shrink-0 text-[#a39686] tabular-nums">
-            · {sandboxReleases.length}
-            <span className="hidden sm:inline"> mock</span>
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSandboxDrawerOpen(true)}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#d6a054] transition hover:bg-[#d6a054]/25 sm:px-2"
-          >
-            <Layers className="h-3 w-3 shrink-0" />
-            <span className="sm:hidden">Drawer</span>
-            <span className="hidden sm:inline">Sandbox Drawer</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleResetSandbox}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:px-2"
-          >
-            <RotateCcw className="h-2.5 w-2.5 shrink-0" />
-            Reset
-          </button>
-          <button
-            type="button"
-            onClick={() => handleToggleSandbox(false)}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d98276]/60 hover:text-[#f0b4ab] sm:px-2"
-          >
-            <X className="h-2.5 w-2.5 shrink-0" />
-            Exit
-          </button>
-        </div>
-      </div>
-    </div>
-  ) : null;
-
   return (
     <>
     <Layout
@@ -1804,7 +2043,7 @@ export function App() {
               inboxCount={inbox.length}
               loading={loading}
               archiveTitle={archiveTitle}
-              syncStatus={syncStatus}
+              syncStatus={effectiveItems.length === 0 ? syncStatus : null}
               readOnly={Boolean(authStatus?.read_only)}
               onTriggerSync={handleTriggerSync}
               onOpenSettings={handleOpenSettings}
@@ -1821,89 +2060,99 @@ export function App() {
           )}
 
           {activeTab === "stats" && (
-            <StatsPage
-              items={effectiveItems}
-              stats={stats}
-              loading={loading}
-              onSelectRelease={handleSelectStatsRelease}
-              onPrepareTransition={handlePrepareTransition}
-              onOpenTriage={handleOpenTriage}
-              activeSubTab={statsSubTab}
-              onSelectSubTab={navigateStatsSubTab}
-              overlayOpen={overlayState !== "closed"}
-              extraPalettes={sandboxPalettes}
-              sandboxReplaceMode={sandboxReplaceMode}
-              onOpenSandboxDrawer={handleOpenSandboxDrawer}
-            />
+            <Suspense fallback={<PageChunkFallback label="Loading Portfolio…" />}>
+              <StatsPage
+                items={effectiveItems}
+                stats={stats}
+                loading={loading}
+                onSelectRelease={handleSelectStatsRelease}
+                onPrepareTransition={handlePrepareTransition}
+                onOpenTriage={handleOpenTriage}
+                activeSubTab={statsSubTab}
+                onSelectSubTab={navigateStatsSubTab}
+                overlayOpen={overlayState !== "closed"}
+                extraPalettes={sandboxPalettes}
+                sandboxReplaceMode={sandboxReplaceMode}
+                onOpenSandboxDrawer={handleOpenSandboxDrawer}
+              />
+            </Suspense>
           )}
 
           {activeTab === "purchases" && (
-            <PurchasesPage
-              inbox={inbox}
-              preorders={preorders}
-              unassigned={unassigned}
-              releases={items}
-              retailers={retailers}
-              onRefresh={loadAll}
-              onSelectRelease={handleSelectPurchasesRelease}
-              onPrepareTransition={handlePrepareTransition}
-              activeSubTab={purchasesSubTab}
-              onSelectSubTab={navigatePurchasesSubTab}
-            />
+            <Suspense fallback={<PageChunkFallback label="Loading Purchases…" />}>
+              <PurchasesPage
+                inbox={inbox}
+                preorders={preorders}
+                unassigned={unassigned}
+                releases={items}
+                retailers={retailers}
+                onRefresh={loadAll}
+                onSelectRelease={handleSelectPurchasesRelease}
+                onPrepareTransition={handlePrepareTransition}
+                activeSubTab={purchasesSubTab}
+                onSelectSubTab={navigatePurchasesSubTab}
+              />
+            </Suspense>
           )}
 
           {activeTab === "wantlist" && (
-            <WantlistPage
-              items={wantlist}
-              alerts={wantlistAlerts}
-              monitorStatus={wantlistStatus}
-              discogsConfigured={syncStatus?.discogs_configured ?? false}
-              archiveTitle={archiveTitle}
-              focusReleaseId={wantlistFocusReleaseId}
-              onConsumeFocusReleaseId={handleConsumeWantlistFocus}
-              onTestRestockToast={handleTestRestockToast}
-              onRefresh={loadAll}
-              onRefreshAllPrices={handleRefreshWantlistAll}
-            />
+            <Suspense fallback={<PageChunkFallback label="Loading Wantlist…" />}>
+              <WantlistPage
+                items={wantlist}
+                alerts={wantlistAlerts}
+                monitorStatus={wantlistStatus}
+                discogsConfigured={syncStatus?.discogs_configured ?? false}
+                archiveTitle={archiveTitle}
+                focusReleaseId={wantlistFocusReleaseId}
+                onConsumeFocusReleaseId={handleConsumeWantlistFocus}
+                onTestRestockToast={handleTestRestockToast}
+                onRefresh={loadAll}
+                onRefreshAllPrices={handleRefreshWantlistAll}
+              />
+            </Suspense>
           )}
 
           {activeTab === "settings" && (
-            <SettingsPage
-              syncStatus={syncStatus}
-              runs={syncRuns}
-              items={items}
-              onTriggerSync={handleTriggerSync}
-              onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
-              onSettingsSaved={handleSettingsSaved}
-              activeSubTab={settingsSubTab}
-              onSelectSubTab={navigateSettingsSubTab}
-              initialMediaQueueSection={mediaQueueSection}
-              onOpenRecordStudio={handleOpenRecordStudio}
-              onPrepareTransition={handlePrepareTransition}
-              onChanged={loadAll}
-              sandboxEnabled={sandboxState.enabled}
-              sandboxCount={sandboxReleases.length}
-              onToggleSandbox={handleToggleSandbox}
-              onOpenSandboxDrawer={() => setSandboxDrawerOpen(true)}
-            />
+            <Suspense fallback={<PageChunkFallback label="Loading Settings…" />}>
+              <SettingsPage
+                syncStatus={syncStatus}
+                runs={syncRuns}
+                items={items}
+                onTriggerSync={handleTriggerSync}
+                onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
+                onSettingsSaved={handleSettingsSaved}
+                activeSubTab={settingsSubTab}
+                onSelectSubTab={navigateSettingsSubTab}
+                initialMediaQueueSection={mediaQueueSection}
+                onOpenRecordStudio={handleOpenRecordStudio}
+                onPrepareTransition={handlePrepareTransition}
+                onChanged={loadAll}
+                sandboxEnabled={sandboxState.enabled}
+                sandboxCount={sandboxReleases.length}
+                onToggleSandbox={handleToggleSandbox}
+                onOpenSandboxDrawer={handleOpenSandboxDrawer}
+              />
+            </Suspense>
           )}
         </div>
       </div>
     </Layout>
     {sandboxState.enabled && sandboxDrawerOpen && (
-      <SandboxDrawer
-        open={sandboxDrawerOpen}
-        state={sandboxState}
-        activeItems={sandboxReleases}
-        realItems={items}
-        onClose={() => setSandboxDrawerOpen(false)}
-        onModeChange={handleSandboxModeChange}
-        onTogglePreset={handleToggleSandboxPreset}
-        onAddItems={handleAddSandboxItems}
-        onRemoveItem={handleRemoveSandboxItem}
-        onReset={handleResetSandbox}
-        onOpenItem={handleOpenSandboxItem}
-      />
+      <Suspense fallback={null}>
+        <SandboxDrawer
+          open={sandboxDrawerOpen}
+          state={sandboxState}
+          activeItems={sandboxReleases}
+          realItems={items}
+          onClose={() => setSandboxDrawerOpen(false)}
+          onModeChange={handleSandboxModeChange}
+          onTogglePreset={handleToggleSandboxPreset}
+          onAddItems={handleAddSandboxItems}
+          onRemoveItem={handleRemoveSandboxItem}
+          onReset={handleResetSandbox}
+          onOpenItem={handleOpenSandboxItem}
+        />
+      </Suspense>
     )}
     <FloatingVinylPuck
       open={showFloatingVinylPuck}

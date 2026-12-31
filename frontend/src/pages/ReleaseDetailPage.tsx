@@ -21,7 +21,9 @@ import {
 import {
   type CSSProperties,
   type DragEvent,
+  lazy,
   type RefObject,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -32,14 +34,11 @@ import {
 import { createPortal } from "react-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
-import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PlexListenLink } from "../components/PlexListenLink";
-import { sanitizePressingDiscsForSave } from "../components/PressingOverrideEditor";
-import {
-  PressingStudioDrawer,
-  type PressingStudioTab,
-  type StudioQueueSection,
+import type {
+  PressingStudioTab,
+  StudioQueueSection,
 } from "../components/PressingStudioDrawer";
 import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
@@ -84,7 +83,6 @@ import {
   DEFAULT_ROOM_THEME_COLOR,
 } from "../lib/releaseGradient";
 import { findReleaseCardInSafeViewport } from "../lib/transitionOrigin";
-import { downscaleImageFileToDataUrl } from "../lib/sandbox";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import {
@@ -126,6 +124,13 @@ import type {
   VinylPackagingType,
 } from "../types";
 
+const DrawerPriceChart = lazy(() =>
+  import("../components/DrawerPriceChart").then((m) => ({ default: m.DrawerPriceChart })),
+);
+
+const PressingStudioDrawer = lazy(() =>
+  import("../components/PressingStudioDrawer").then((m) => ({ default: m.PressingStudioDrawer })),
+);
 function getEffectiveElementScale(el: HTMLElement, rect: DOMRect): number {
   return el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
 }
@@ -606,6 +611,9 @@ export function ReleaseDetailPage({
     useState<AttachedReceiptPrompt | null>(null);
   const [applyingReceiptPrompt, setApplyingReceiptPrompt] = useState(false);
   const [studioOpen, setStudioOpen] = useState<boolean>(() => Boolean(initialStudioTab));
+  const [studioEverOpened, setStudioEverOpened] = useState<boolean>(() =>
+    Boolean(initialStudioTab),
+  );
   const studioOpenRef = useRef(studioOpen);
   studioOpenRef.current = studioOpen;
   const [studioTab, setStudioTab] = useState<PressingStudioTab>(() =>
@@ -630,6 +638,7 @@ export function ReleaseDetailPage({
 
   const setStudioOpenWithFlip = useCallback(
     (nextOpen: boolean) => {
+      if (nextOpen) setStudioEverOpened(true);
       if (studioOpenRef.current === nextOpen) return;
       captureStudioFlipSnapshot();
       setStudioOpen(nextOpen);
@@ -2715,6 +2724,7 @@ export function ReleaseDetailPage({
   const handleSaveDraftPressing = useCallback(async (): Promise<boolean> => {
     if (!activeDetail || !activeDraftPressing) return true;
     setError(null);
+    const { sanitizePressingDiscsForSave } = await import("../components/PressingOverrideEditor");
     const cleanDiscs = sanitizePressingDiscsForSave(activeDraftPressing.discs);
     if (isSandbox) {
       const record: PressingOverrideRecord = {
@@ -3956,18 +3966,29 @@ export function ReleaseDetailPage({
                         </span>
                       </div>
                       {chartData.length >= 2 ? (
-                        <DrawerPriceChart
-                          data={chartData}
-                          gradientId="relPriceGrad"
-                          strokeColor={accentColor}
-                          referenceValue={activeDetail.purchase?.price_usd ?? null}
-                          referenceLabel={
-                            activeDetail.purchase
-                              ? `Paid ${formatUsd(activeDetail.purchase.price_usd)}`
-                              : undefined
+                        <Suspense
+                          fallback={
+                            <div
+                              className="drawer-chart-surface flex h-48 w-full items-center justify-center font-serif italic text-xs text-[rgba(246,241,232,0.52)]"
+                              aria-busy="true"
+                            >
+                              Loading price history…
+                            </div>
                           }
-                          formatXAxis={formatMonthDay}
-                        />
+                        >
+                          <DrawerPriceChart
+                            data={chartData}
+                            gradientId="relPriceGrad"
+                            strokeColor={accentColor}
+                            referenceValue={activeDetail.purchase?.price_usd ?? null}
+                            referenceLabel={
+                              activeDetail.purchase
+                                ? `Paid ${formatUsd(activeDetail.purchase.price_usd)}`
+                                : undefined
+                            }
+                            formatXAxis={formatMonthDay}
+                          />
+                        </Suspense>
                       ) : (
                         <p className="py-4 text-xs text-[rgba(246,241,232,0.52)]">
                           Not enough price snapshots yet for a chart.
@@ -5032,8 +5053,9 @@ export function ReleaseDetailPage({
         )}
       </div>
 
-      {heroItem && (
-        <PressingStudioDrawer
+      {heroItem && (studioOpen || studioEverOpened) && (
+        <Suspense fallback={null}>
+          <PressingStudioDrawer
           open={studioOpen}
           initialTab={studioTab}
           onClose={() => setStudioOpenWithFlip(false)}
@@ -5234,7 +5256,10 @@ export function ReleaseDetailPage({
               : undefined
           }
           onSandboxUploadFile={
-            isSandbox ? (file) => downscaleImageFileToDataUrl(file, 640) : undefined
+            isSandbox
+              ? (file) =>
+                  import("../lib/sandbox").then((m) => m.downscaleImageFileToDataUrl(file, 640))
+              : undefined
           }
           onSandboxMediaArtChange={
             isSandbox
@@ -5248,6 +5273,7 @@ export function ReleaseDetailPage({
           onToast={showToast}
           onError={(msg) => setError(msg)}
         />
+        </Suspense>
       )}
 
       <ConfirmDialog
