@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { withCoverWidth } from "../lib/coverUrl";
 import { flipLiquidSim, type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
@@ -54,6 +55,8 @@ interface VinylStageProps {
   releaseId: number;
   title: string;
   coverSrc: string | null;
+  /** Low-res cached cover shown immediately while full-res coverSrc loads. */
+  coverPlaceholderSrc?: string | null;
   /** A photo of the back cover; when set, the cover gets a button that flips it over. */
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
@@ -353,6 +356,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     releaseId,
     title,
     coverSrc,
+    coverPlaceholderSrc,
     backCoverSrc = null,
     gatefoldSrc,
     gatefoldRightSrc,
@@ -2470,6 +2474,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const flipTargetLabel = activeLabels?.[activeDiscFace === "front" ? "back" : "front"];
   const activeFace = displayedFaces[activeDiscIdx] ?? "front";
   const shownCover = showingBackCover ? backCoverSrc : coverSrc;
+  const resolvedCoverPlaceholder =
+    coverPlaceholderSrc ?? (!__IS_SHOWCASE__ ? withCoverWidth(coverSrc, 512) : null);
   const canZoomCover = shownCover && !holdForFlight && !isClosing;
   const hasSleeveControls = backCoverKey !== null || Boolean(gatefoldSrc);
   // Vinyl comes in a sleeve; CDs, cassettes and other media come in a case.
@@ -2631,7 +2637,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   </>
                 )}
                 <div className="hero-cover-clip hero-cover-face">
-                  <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
+                  <CoverArt
+                    eager
+                    src={coverSrc}
+                    placeholderSrc={resolvedCoverPlaceholder}
+                    fetchPriority="high"
+                    title={title}
+                    className="h-full w-full"
+                  />
                 </div>
                 <div className="hero-cover-clip hero-cover-face hero-cover-back">
                   <img
@@ -2646,7 +2659,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               </div>
             ) : (
               <div className="hero-cover-clip">
-                <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
+                <CoverArt
+                  eager
+                  src={coverSrc}
+                  placeholderSrc={resolvedCoverPlaceholder}
+                  fetchPriority="high"
+                  title={title}
+                  className="h-full w-full"
+                />
               </div>
             )}
             {canZoomCover && activeDiscIdx === -1 && (

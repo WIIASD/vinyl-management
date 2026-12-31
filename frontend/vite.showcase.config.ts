@@ -20,6 +20,9 @@ function renameShowcaseHtml() {
 export default defineConfig({
   base: "./",
   plugins: [react(), renameShowcaseHtml()],
+  define: {
+    __IS_SHOWCASE__: JSON.stringify(true),
+  },
   build: {
     outDir: "dist-showcase",
     emptyOutDir: true,

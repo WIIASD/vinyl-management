@@ -1078,7 +1078,7 @@ describe("ReleaseDetailPage", () => {
 
       const heroImg = screen.getByAltText("Aria OST");
       expect(heroImg.getAttribute("loading")).toBe("eager");
-      expect(heroImg.getAttribute("decoding")).toBe("sync");
+      expect(heroImg.getAttribute("decoding")).toBe("async");
 
       const vinylDisc = screen.getByTestId("release-hero-vinyl-peek");
       expect(vinylDisc.className).toContain("vinyl-disc");

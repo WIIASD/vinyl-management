@@ -1776,6 +1776,7 @@ export function ShowcaseReleaseDetail({
               releaseId={releaseId}
               title={release.title}
               coverSrc={coverSrc}
+              coverPlaceholderSrc={release.cover_thumb_512 ?? null}
               backCoverSrc={release.back_cover_image ?? null}
               gatefoldSrc={release.gatefold_image}
               gatefoldRightSrc={release.gatefold_right_image}

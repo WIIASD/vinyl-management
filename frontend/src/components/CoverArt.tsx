@@ -1,20 +1,62 @@
-import { useEffect, useState } from "react";
+import { type ImgHTMLAttributes, useLayoutEffect, useRef, useState } from "react";
 
 interface CoverArtProps {
   src: string | null | undefined;
   title: string;
   className?: string;
   eager?: boolean;
+  placeholderSrc?: string | null;
+  fetchPriority?: "high" | "low" | "auto";
 }
 
-export function CoverArt({ src, title, className = "", eager = false }: CoverArtProps) {
-  const [failed, setFailed] = useState(false);
+export function CoverArt({
+  src,
+  title,
+  className = "",
+  eager = false,
+  placeholderSrc = null,
+  fetchPriority,
+}: CoverArtProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedPlaceholderSrc, setFailedPlaceholderSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
-  useEffect(() => {
-    setFailed(false);
+  const failed = Boolean(src && failedSrc === src);
+  const fullLoaded = Boolean(src && loadedSrc === src);
+  const placeholderFailed = Boolean(placeholderSrc && failedPlaceholderSrc === placeholderSrc);
+  const hasDistinctPlaceholder = Boolean(
+    placeholderSrc && placeholderSrc !== src && !placeholderFailed,
+  );
+  // React 18.3 warns on camelCase `fetchPriority` even though @types/react declares it.
+  const fetchPriorityAttr = fetchPriority
+    ? ({ fetchpriority: fetchPriority } as ImgHTMLAttributes<HTMLImageElement>)
+    : undefined;
+
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (src && img && img.complete && img.naturalWidth > 0 && img.getAttribute("src") === src) {
+      setLoadedSrc(src);
+    }
   }, [src]);
 
   if (!src || failed) {
+    if (hasDistinctPlaceholder && placeholderSrc) {
+      return (
+        <img
+          src={placeholderSrc}
+          alt={title}
+          draggable={false}
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          {...fetchPriorityAttr}
+          onError={() => setFailedPlaceholderSrc(placeholderSrc)}
+          className={`object-cover ${className}`}
+        />
+      );
+    }
+
     return (
       <div
         className={`relative flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#241f1a] to-[#15120f] ${className}`}
@@ -32,15 +74,49 @@ export function CoverArt({ src, title, className = "", eager = false }: CoverArt
     );
   }
 
+  if (hasDistinctPlaceholder && placeholderSrc && !fullLoaded) {
+    return (
+      <div className={`relative overflow-hidden ${className}`}>
+        <img
+          src={placeholderSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          loading="eager"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedPlaceholderSrc(placeholderSrc)}
+          className="h-full w-full object-cover"
+        />
+        <img
+          ref={imgRef}
+          src={src}
+          alt={title}
+          draggable={false}
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          {...fetchPriorityAttr}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setFailedSrc(src)}
+          className="absolute inset-0 h-full w-full object-cover opacity-0"
+        />
+      </div>
+    );
+  }
+
   return (
     <img
+      ref={imgRef}
       src={src}
       alt={title}
       draggable={false}
       loading={eager ? "eager" : "lazy"}
-      decoding={eager ? "sync" : "async"}
+      decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      {...fetchPriorityAttr}
+      onLoad={() => setLoadedSrc(src)}
+      onError={() => setFailedSrc(src)}
       className={`object-cover ${className}`}
     />
   );
