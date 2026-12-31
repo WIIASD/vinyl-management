@@ -95,8 +95,10 @@ describe("vinylTexture", () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     clearVinylTextureCache();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("returns null cleanly when Canvas 2D is unavailable (jsdom default)", () => {
@@ -369,5 +371,117 @@ describe("vinylTexture", () => {
     });
     expect(pxGrooveless.length).toBe(96 * 96 * 4);
     expect(hashBytes(pxGrooveless)).not.toBe(hashBytes(pxNormal));
+  });
+
+  it("sheds excess workers after 60s idle, keeps 1 warm worker for reuse, and terminates all on clear or pagehide", async () => {
+    vi.useFakeTimers();
+    installMockCanvas2D();
+
+    interface PostedMessage {
+      id: number;
+      size: number;
+    }
+
+    const mockWorkers: Array<{
+      posted: PostedMessage[];
+      terminate: ReturnType<typeof vi.fn>;
+      onmessage: ((ev: MessageEvent) => void) | null;
+      onerror: ((ev: Event) => void) | null;
+      respondAll: () => void;
+    }> = [];
+
+    class MockWorker {
+      posted: PostedMessage[] = [];
+      terminate = vi.fn();
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+
+      constructor(_url: string | URL, _opts?: WorkerOptions) {
+        mockWorkers.push(this);
+      }
+
+      postMessage(msg: PostedMessage): void {
+        this.posted.push(msg);
+      }
+
+      respondAll(): void {
+        while (this.posted.length > 0) {
+          const msg = this.posted.shift()!;
+          const buffer = new Uint8ClampedArray(msg.size * msg.size * 4).buffer;
+          this.onmessage?.({
+            data: { id: msg.id, buffer, size: msg.size },
+          } as MessageEvent);
+        }
+      }
+    }
+
+    vi.stubGlobal("Worker", MockWorker);
+    const addListenerSpy = vi.spyOn(window, "addEventListener");
+    const disc = ALL_FINISHES[1];
+
+    // Spawn pool and saturate all slots
+    const batch1 = [
+      requestVinylDiscTextureUrl({ disc, seed: "pool-1", size: 4 }, "high"),
+      requestVinylDiscTextureUrl({ disc, seed: "pool-2", size: 4 }, "high"),
+      requestVinylDiscTextureUrl({ disc, seed: "pool-3", size: 4 }, "high"),
+      requestVinylDiscTextureUrl({ disc, seed: "pool-4", size: 4 }, "high"),
+    ];
+    const initialCount = mockWorkers.length;
+    expect(initialCount).toBeGreaterThanOrEqual(2);
+    expect(
+      addListenerSpy.mock.calls.filter(([event]) => event === "pagehide").length,
+    ).toBeLessThanOrEqual(1);
+
+    for (const w of mockWorkers) w.respondAll();
+    const batch1Results = await Promise.all(batch1);
+    expect(batch1Results.every(Boolean)).toBe(true);
+
+    // Past the old 15s timeout and just before 60s, no worker should be terminated
+    vi.advanceTimersByTime(15_000);
+    expect(mockWorkers.every((w) => w.terminate.mock.calls.length === 0)).toBe(true);
+
+    // Activity before 60s resets the idle timer
+    vi.advanceTimersByTime(20_000);
+    const midReq = requestVinylDiscTextureUrl({ disc, seed: "pool-mid", size: 4 }, "high");
+    mockWorkers[0].respondAll();
+    expect(await midReq).toBeTruthy();
+
+    vi.advanceTimersByTime(59_999);
+    expect(mockWorkers.every((w) => w.terminate.mock.calls.length === 0)).toBe(true);
+
+    // At 60s idle, excess workers are shed while slot 0 remains warm
+    vi.advanceTimersByTime(1);
+    expect(mockWorkers[0].terminate).not.toHaveBeenCalled();
+    for (let i = 1; i < initialCount; i++) {
+      expect(mockWorkers[i].terminate).toHaveBeenCalledTimes(1);
+    }
+
+    // Subsequent request after >60s idle reuses the warm worker with 0 new Worker calls
+    vi.advanceTimersByTime(10_000);
+    const warmReq = requestVinylDiscTextureUrl({ disc, seed: "pool-warm", size: 4 }, "high");
+    expect(mockWorkers.length).toBe(initialCount);
+    expect(mockWorkers[0].posted.length).toBe(1);
+    mockWorkers[0].respondAll();
+    expect(await warmReq).toBeTruthy();
+
+    // clearVinylTextureCache terminates all remaining workers including the warm slot
+    clearVinylTextureCache();
+    expect(mockWorkers[0].terminate).toHaveBeenCalledTimes(1);
+
+    // Respawning after cache clear does not register duplicate pagehide listeners
+    const respawnReq = requestVinylDiscTextureUrl({ disc, seed: "pool-respawn", size: 4 }, "high");
+    expect(mockWorkers.length).toBe(initialCount * 2);
+    expect(
+      addListenerSpy.mock.calls.filter(([event]) => event === "pagehide").length,
+    ).toBeLessThanOrEqual(1);
+    const respawnWarm = mockWorkers[initialCount];
+    respawnWarm.respondAll();
+    expect(await respawnReq).toBeTruthy();
+
+    // pagehide terminates the entire pool
+    window.dispatchEvent(new Event("pagehide"));
+    for (let i = initialCount; i < mockWorkers.length; i++) {
+      expect(mockWorkers[i].terminate).toHaveBeenCalledTimes(1);
+    }
   });
 });

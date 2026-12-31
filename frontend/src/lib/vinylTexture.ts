@@ -22,7 +22,8 @@ export type TexturePriority = "high" | "low";
 
 const MAX_CACHE_ENTRIES = 240;
 const MAX_LOW_QUEUE_DEPTH = 24;
-const WORKER_IDLE_TIMEOUT_MS = 15_000;
+const WARM_WORKER_COUNT = 1;
+const EXCESS_WORKER_IDLE_TIMEOUT_MS = 60_000;
 
 const discTextureCache = new Map<string, string>();
 const groovesOverlayCache = new Map<string, string>();
@@ -53,6 +54,7 @@ interface WorkerSlot {
 
 const workerSlots: WorkerSlot[] = [];
 let idleShutdownTimer: ReturnType<typeof setTimeout> | null = null;
+let pagehideRegistered = false;
 let workersUnavailable = false;
 let nextJobId = 1;
 const highQueue: PendingJob[] = [];
@@ -79,8 +81,36 @@ function terminateWorkerPool(): void {
   workerSlots.length = 0;
 }
 
+function ensurePagehideListener(): void {
+  if (
+    pagehideRegistered ||
+    typeof window === "undefined" ||
+    typeof window.addEventListener !== "function"
+  ) {
+    return;
+  }
+  pagehideRegistered = true;
+  window.addEventListener("pagehide", () => {
+    terminateWorkerPool();
+  });
+}
+
+function shedExcessWorkers(): void {
+  if (workerSlots.length <= WARM_WORKER_COUNT) return;
+  for (let i = workerSlots.length - 1; i >= WARM_WORKER_COUNT; i--) {
+    const slot = workerSlots[i];
+    if (slot.busyJob !== null) continue;
+    try {
+      slot.worker.terminate();
+    } catch {
+      // Ignore worker termination errors
+    }
+    workerSlots.splice(i, 1);
+  }
+}
+
 function scheduleIdleShutdownIfIdle(): void {
-  if (workerSlots.length === 0) return;
+  if (workerSlots.length <= WARM_WORKER_COUNT) return;
   if (highQueue.length > 0 || lowQueue.length > 0) return;
   if (workerSlots.some((slot) => slot.busyJob !== null)) return;
   if (idleShutdownTimer !== null) return;
@@ -91,9 +121,9 @@ function scheduleIdleShutdownIfIdle(): void {
       lowQueue.length === 0 &&
       workerSlots.every((slot) => slot.busyJob === null)
     ) {
-      terminateWorkerPool();
+      shedExcessWorkers();
     }
-  }, WORKER_IDLE_TIMEOUT_MS);
+  }, EXCESS_WORKER_IDLE_TIMEOUT_MS);
 }
 
 function getTargetCache(target: "disc" | "grooves" | "sheen"): Map<string, string> {
@@ -412,6 +442,7 @@ function ensureWorkerPool(): boolean {
       worker.onerror = () => handleWorkerError(slot);
       workerSlots.push(slot);
     }
+    ensurePagehideListener();
     return true;
   } catch {
     workersUnavailable = true;
