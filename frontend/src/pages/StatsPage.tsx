@@ -15,7 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import { ColorSpectrumLab } from "../components/ColorSpectrumLab";
-import { CoverArt } from "../components/CoverArt";
+import { ReleaseCoverThumb, ReleaseCoverTrigger } from "../components/ReleaseCoverTrigger";
 import { PhysicsPressingCrate } from "../components/PhysicsPressingCrate";
 import {
   DnaMediaFilter,
@@ -35,7 +35,7 @@ import {
   VINYL_MEDIUM,
 } from "../lib/media";
 import { computeMediaBreakdown, computePressingBreakdown } from "../lib/pressingBreakdown";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
   CoverPaletteMap,
@@ -87,32 +87,18 @@ function RarityRow({
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
 }) {
   return (
-    <button
+    <ReleaseCoverTrigger
       key={item.release_id}
-      type="button"
-      data-release-card={item.release_id}
-      onClick={(e) => {
-        prepareTransitionFromElement(
-          e.currentTarget,
-          item.release_id,
-          onPrepareTransition,
-        );
-        onSelectRelease(item.release_id);
-      }}
+      releaseId={item.release_id}
+      onSelectRelease={onSelectRelease}
+      onPrepareTransition={onPrepareTransition}
       className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
     >
-      <div
-        data-transition-cover
+      <ReleaseCoverThumb
+        src={withCoverWidth(item.cover_image, 160)}
+        title={item.title}
         className="h-10 w-10 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
-      >
-        <div data-transition-cover-media className="h-full w-full">
-          <CoverArt
-            src={withCoverWidth(item.cover_image, 160)}
-            title={item.title}
-            className="h-full w-full"
-          />
-        </div>
-      </div>
+      />
       <div className="min-w-0 flex-1">
         <div className="truncate font-serif text-[14px] text-ink">{item.title}</div>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted">
@@ -155,7 +141,7 @@ function RarityRow({
           </>
         )}
       </div>
-    </button>
+    </ReleaseCoverTrigger>
   );
 }
 
@@ -242,15 +228,10 @@ export const StatsPage = memo(function StatsPage({
     void loadPalettes();
   }, [sandboxReplaceMode, currentSubTab, items.length]);
 
-  const handleOpenLabRelease = useCallback(
-    (el: HTMLElement | null, releaseId: number) => {
-      if (el) {
-        prepareTransitionFromElement(el, releaseId, onPrepareTransition);
-      }
-      onSelectRelease(releaseId);
-    },
-    [onPrepareTransition, onSelectRelease],
-  );
+  const { openFromElement: handleOpenLabRelease } = useReleaseCoverOrigin({
+    onSelectRelease,
+    onPrepareTransition,
+  });
 
   const mergedPalettes = useMemo(
     () => (extraPalettes ? { ...palettes, ...extraPalettes } : palettes),
@@ -733,32 +714,18 @@ export const StatsPage = memo(function StatsPage({
           </h3>
           <div className="divide-y divide-ink/[0.08]">
             {stats.winners.map((w) => (
-              <button
+              <ReleaseCoverTrigger
                 key={w.release_id}
-                type="button"
-                data-release-card={w.release_id}
-                onClick={(e) => {
-                  prepareTransitionFromElement(
-                    e.currentTarget,
-                    w.release_id,
-                    onPrepareTransition,
-                  );
-                  onSelectRelease(w.release_id);
-                }}
+                releaseId={w.release_id}
+                onSelectRelease={onSelectRelease}
+                onPrepareTransition={onPrepareTransition}
                 className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
               >
-                <div
-                  data-transition-cover
+                <ReleaseCoverThumb
+                  src={withCoverWidth(w.cover_image, 160)}
+                  title={w.title}
                   className="h-10 w-10 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
-                >
-                  <div data-transition-cover-media className="h-full w-full">
-                    <CoverArt
-                      src={withCoverWidth(w.cover_image, 160)}
-                      title={w.title}
-                      className="h-full w-full"
-                    />
-                  </div>
-                </div>
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-serif text-[14px] text-ink">{w.title}</div>
                   <div className="font-mono text-[10px] text-muted tabular-nums">
@@ -771,7 +738,7 @@ export const StatsPage = memo(function StatsPage({
                   </div>
                   <div className="text-[10px] text-gain/80">{formatPct(w.gain_pct)}</div>
                 </div>
-              </button>
+              </ReleaseCoverTrigger>
             ))}
           </div>
         </section>
@@ -783,32 +750,18 @@ export const StatsPage = memo(function StatsPage({
           </h3>
           <div className="divide-y divide-ink/[0.08]">
             {stats.losers.map((l) => (
-              <button
+              <ReleaseCoverTrigger
                 key={l.release_id}
-                type="button"
-                data-release-card={l.release_id}
-                onClick={(e) => {
-                  prepareTransitionFromElement(
-                    e.currentTarget,
-                    l.release_id,
-                    onPrepareTransition,
-                  );
-                  onSelectRelease(l.release_id);
-                }}
+                releaseId={l.release_id}
+                onSelectRelease={onSelectRelease}
+                onPrepareTransition={onPrepareTransition}
                 className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
               >
-                <div
-                  data-transition-cover
+                <ReleaseCoverThumb
+                  src={withCoverWidth(l.cover_image, 160)}
+                  title={l.title}
                   className="h-10 w-10 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
-                >
-                  <div data-transition-cover-media className="h-full w-full">
-                    <CoverArt
-                      src={withCoverWidth(l.cover_image, 160)}
-                      title={l.title}
-                      className="h-full w-full"
-                    />
-                  </div>
-                </div>
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-serif text-[14px] text-ink">{l.title}</div>
                   <div className="font-mono text-[10px] text-muted tabular-nums">
@@ -831,7 +784,7 @@ export const StatsPage = memo(function StatsPage({
                     {formatPct(l.gain_pct)}
                   </div>
                 </div>
-              </button>
+              </ReleaseCoverTrigger>
             ))}
           </div>
         </section>

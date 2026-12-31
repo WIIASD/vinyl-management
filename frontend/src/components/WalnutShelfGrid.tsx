@@ -7,7 +7,7 @@ import {
   formatUsd,
 } from "../lib/format";
 import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
-import { revealAndSelectRelease } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { inferShelfScale, parseVinylPressing, type ShelfScale } from "../lib/vinylPressing";
 import type {
   FormatInfo,
@@ -59,6 +59,12 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   const shelfScale =
     (pageShelfScale === undefined ? inferShelfScale(items) : pageShelfScale) ?? undefined;
   const captionPrefetch = useReleaseDetailPrefetch(captionMode !== "showcase" && !interactionLocked);
+  const { openFromElement: openCaptionRelease } = useReleaseCoverOrigin({
+    onSelectRelease: onSelect,
+    onPrepareTransition,
+    reveal: true,
+    disabled: interactionLocked,
+  });
   const chunks: WalnutShelfItem[][] = [];
   for (let i = 0; i < items.length; i += cols) {
     chunks.push(items.slice(i, i + cols));
@@ -120,16 +126,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
                   onClick={(e) => {
                     if (interactionLocked) return;
                     const shelfBlock = e.currentTarget.closest(".walnut-shelf-block");
-                    const cardEl =
-                      shelfBlock?.querySelector<HTMLElement>(
-                        `[data-release-card="${item.release_id}"]`,
-                      ) ?? null;
-                    revealAndSelectRelease(
-                      cardEl,
-                      item.release_id,
-                      onPrepareTransition,
-                      onSelect,
-                    );
+                    openCaptionRelease(null, item.release_id, shelfBlock);
                   }}
                   className="shelf-caption-btn w-full max-w-[198px] min-w-0 self-start text-left transition hover:opacity-90"
                 >

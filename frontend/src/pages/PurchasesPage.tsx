@@ -8,7 +8,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CoverArt } from "../components/CoverArt";
+import { ReleaseCoverThumb, ReleaseCoverTrigger } from "../components/ReleaseCoverTrigger";
 import { MissingDatesTriage } from "../components/MissingDatesTriage";
 import { OrdersPanel } from "../components/OrdersPanel";
 import { ReceiptScannerPanel, isValidQueueResponse } from "../components/ReceiptScannerPanel";
@@ -21,7 +21,7 @@ import {
   type PageTransitionSnapshot,
   runPageTransition,
 } from "../lib/pageTransition";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -194,10 +194,14 @@ export function PurchasesPage({
     };
   }, [queueState?.running, refreshQueue]);
 
+  const { openFromElement: openInboxRelease } = useReleaseCoverOrigin({
+    onSelectRelease,
+    onPrepareTransition,
+  });
+
   const handleConfirmInbox = async (item: InboxItem, cardEl: HTMLElement | null) => {
     if (item.hint.suggested_price_usd === null || !item.hint.suggested_retailer) {
-      prepareTransitionFromElement(cardEl, item.release_id, onPrepareTransition);
-      onSelectRelease(item.release_id);
+      openInboxRelease(cardEl, item.release_id);
       return;
     }
     setBusy(true);
@@ -484,29 +488,20 @@ export function PurchasesPage({
                       data-release-card={item.release_id}
                       className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center"
                     >
-                      <button
-                        type="button"
+                      <ReleaseCoverTrigger
+                        releaseId={item.release_id}
+                        ownCardOrigin={false}
                         aria-label={`Open ${item.title}`}
-                        onClick={(e) => {
-                          prepareTransitionFromElement(
-                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                            item.release_id,
-                            onPrepareTransition,
-                          );
-                          onSelectRelease(item.release_id);
-                        }}
+                        onSelectRelease={onSelectRelease}
+                        onPrepareTransition={onPrepareTransition}
                         className="h-14 w-14 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10 transition hover:ring-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                       >
-                        <div data-transition-cover className="h-full w-full">
-                          <div data-transition-cover-media className="h-full w-full">
-                            <CoverArt
-                              src={item.cover_image}
-                              title={item.title}
-                              className="h-full w-full"
-                            />
-                          </div>
-                        </div>
-                      </button>
+                        <ReleaseCoverThumb
+                          src={item.cover_image}
+                          title={item.title}
+                          className="h-full w-full"
+                        />
+                      </ReleaseCoverTrigger>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="truncate font-serif text-[15px] text-ink">
                           {item.title}
@@ -534,20 +529,15 @@ export function PurchasesPage({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            prepareTransitionFromElement(
-                              e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                              item.release_id,
-                              onPrepareTransition,
-                            );
-                            onSelectRelease(item.release_id);
-                          }}
+                        <ReleaseCoverTrigger
+                          releaseId={item.release_id}
+                          ownCardOrigin={false}
+                          onSelectRelease={onSelectRelease}
+                          onPrepareTransition={onPrepareTransition}
                           className="rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-muted transition hover:border-ink/30 hover:text-ink"
                         >
                           Edit
-                        </button>
+                        </ReleaseCoverTrigger>
                         {item.hint.suggested_price_usd !== null &&
                           item.hint.suggested_retailer && (
                             <button

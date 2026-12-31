@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb } from "./ReleaseCoverTrigger";
 import {
   CRATE_PREF_BOUNDS,
   DEFAULT_CRATE_PREFS,
@@ -1875,19 +1875,12 @@ export function PhysicsPressingCrate({
                 onClick={() => onOpenRelease(floatingCardRef.current, selectedEntry.item.release_id)}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
-                <div
-                  data-transition-cover
+                <ReleaseCoverThumb
+                  src={resolveCoverSrc(selectedEntry.item.cover_image)}
+                  title={selectedEntry.item.title}
                   className="h-9 w-9 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
-                >
-                  <div data-transition-cover-media className="h-full w-full">
-                    <CoverArt
-                      src={resolveCoverSrc(selectedEntry.item.cover_image)}
-                      title={selectedEntry.item.title}
-                      className="h-full w-full"
-                      eager
-                    />
-                  </div>
-                </div>
+                  eager
+                />
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate font-serif text-[12.5px] leading-tight text-ink">
                     {selectedEntry.item.title}

@@ -31,13 +31,13 @@ import {
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import type {
   ReleaseTransitionOrigin,
   YearInVinylReleaseRef,
   YearInVinylResponse,
 } from "../types";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb, ReleaseCoverTrigger } from "./ReleaseCoverTrigger";
 
 interface YearInVinylViewProps {
   onSelectRelease: (releaseId: number) => void;
@@ -196,18 +196,11 @@ function ReleaseSpotlightCard({
   const clickable = item.release_id > 0;
   const inner = (
     <>
-      <div
-        data-transition-cover
+      <ReleaseCoverThumb
+        src={withCoverWidth(item.cover_image, 160)}
+        title={item.title}
         className="h-14 w-14 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/[0.12] sm:h-16 sm:w-16"
-      >
-        <div data-transition-cover-media className="h-full w-full">
-          <CoverArt
-            src={withCoverWidth(item.cover_image, 160)}
-            title={item.title}
-            className="h-full w-full"
-          />
-        </div>
-      </div>
+      />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.09em] text-dim">
           {icon}
@@ -235,14 +228,13 @@ function ReleaseSpotlightCard({
   }
 
   return (
-    <button
-      type="button"
-      data-release-card={item.release_id}
-      onClick={(e) => onOpen(e.currentTarget, item.release_id)}
+    <ReleaseCoverTrigger
+      releaseId={item.release_id}
+      onOpenFromElement={onOpen}
       className="flex w-full items-center gap-3.5 rounded-[2px] border border-ink/[0.12] bg-surface/75 p-3 text-left transition hover:border-accent/45 hover:bg-surface-elevated active:scale-[0.99]"
     >
       {inner}
-    </button>
+    </ReleaseCoverTrigger>
   );
 }
 
@@ -331,15 +323,17 @@ export function YearInVinylView({
     writeHiddenSections(empty);
   }, []);
 
+  const { openFromElement: openYearRelease } = useReleaseCoverOrigin({
+    onSelectRelease,
+    onPrepareTransition,
+  });
+
   const handleOpenRelease = useCallback(
     (el: HTMLElement | null, releaseId: number) => {
       if (releaseId <= 0) return;
-      if (el) {
-        prepareTransitionFromElement(el, releaseId, onPrepareTransition);
-      }
-      onSelectRelease(releaseId);
+      openYearRelease(el, releaseId);
     },
-    [onPrepareTransition, onSelectRelease],
+    [openYearRelease],
   );
 
   const handleGenerateNarrative = useCallback(
@@ -1529,32 +1523,24 @@ export function YearInVinylView({
 
               <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
                 {visibleWallRecords.map((rec) => (
-                  <button
+                  <ReleaseCoverTrigger
                     key={rec.release_id}
-                    type="button"
-                    data-release-card={rec.release_id}
-                    onClick={(e) => handleOpenRelease(e.currentTarget, rec.release_id)}
+                    releaseId={rec.release_id}
+                    onOpenFromElement={handleOpenRelease}
                     className="group text-left transition active:scale-[0.98]"
                   >
-                    <div
-                      data-transition-cover
+                    <ReleaseCoverThumb
+                      src={withCoverWidth(rec.cover_image, 160)}
+                      title={rec.title}
                       className="aspect-square w-full overflow-hidden rounded-[2px] bg-canvas-deep ring-1 ring-ink/[0.12] transition group-hover:ring-accent/60"
-                    >
-                      <div data-transition-cover-media className="h-full w-full">
-                        <CoverArt
-                          src={withCoverWidth(rec.cover_image, 160)}
-                          title={rec.title}
-                          className="h-full w-full"
-                        />
-                      </div>
-                    </div>
+                    />
                     <div className="mt-1.5 truncate font-serif text-[12px] leading-tight text-ink group-hover:text-accent">
                       {rec.title}
                     </div>
                     <div className="truncate font-mono text-[9.5px] text-dim tabular-nums">
                       {rec.acquired_date ?? rec.artists[0] ?? ""}
                     </div>
-                  </button>
+                  </ReleaseCoverTrigger>
                 ))}
               </div>
             </section>

@@ -4,7 +4,7 @@ import {
   computeFloatingCalloutLayout,
   isPointInTriangle,
 } from "../lib/colorWheelCallout";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb } from "./ReleaseCoverTrigger";
 import { extractCleanArtists } from "../lib/format";
 import type { CoverPaletteInfo, CoverPaletteMap } from "../types";
 
@@ -2282,19 +2282,12 @@ export function ColorSpectrumLab({
                 onClick={() => onOpenRelease(getVisibleOriginCard(), activeEntry.item.release_id)}
                 className="flex w-full items-start gap-3 text-left"
               >
-                <div
-                  data-transition-cover
+                <ReleaseCoverThumb
+                  src={resolveCoverSrc(activeEntry.item.cover_image)}
+                  title={activeEntry.item.title}
                   className="h-14 w-14 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
-                >
-                  <div data-transition-cover-media className="h-full w-full">
-                    <CoverArt
-                      src={resolveCoverSrc(activeEntry.item.cover_image)}
-                      title={activeEntry.item.title}
-                      className="h-full w-full"
-                      eager
-                    />
-                  </div>
-                </div>
+                  eager
+                />
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-[9px] uppercase tracking-[0.09em] text-accent">
                     {activeEntry.isMissing
@@ -2414,19 +2407,12 @@ export function ColorSpectrumLab({
                 }
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
-                <div
-                  data-transition-cover
+                <ReleaseCoverThumb
+                  src={resolveCoverSrc(activeEntry.item.cover_image)}
+                  title={activeEntry.item.title}
                   className="h-12 w-12 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
-                >
-                  <div data-transition-cover-media className="h-full w-full">
-                    <CoverArt
-                      src={resolveCoverSrc(activeEntry.item.cover_image)}
-                      title={activeEntry.item.title}
-                      className="h-full w-full"
-                      eager
-                    />
-                  </div>
-                </div>
+                  eager
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-serif text-[14px] leading-tight text-ink">
                     {activeEntry.item.title}

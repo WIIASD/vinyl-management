@@ -1,6 +1,6 @@
-import { memo, type MouseEvent } from "react";
+import { memo } from "react";
 import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
-import { revealAndSelectRelease } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { inferCdCase, inferShelfSize } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
 import type {
@@ -41,10 +41,12 @@ export const ReleaseCard = memo(function ReleaseCard({
   prefetchDetail = true,
 }: ReleaseCardProps) {
   const detailPrefetch = useReleaseDetailPrefetch(prefetchDetail && !disabled);
-  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
-    if (disabled) return;
-    revealAndSelectRelease(e.currentTarget, item.release_id, onPrepareTransition, onSelect);
-  };
+  const { openFromEvent } = useReleaseCoverOrigin({
+    onSelectRelease: onSelect,
+    onPrepareTransition,
+    reveal: true,
+    disabled,
+  });
 
   const shelfSize = inferShelfSize(item.formats);
   const cdCase = shelfSize === "cd" ? inferCdCase(item.formats) : undefined;
@@ -69,7 +71,7 @@ export const ReleaseCard = memo(function ReleaseCard({
       onPointerLeave={detailPrefetch.hoverEnd}
       onPointerDown={() => detailPrefetch.now(item.release_id)}
       onFocus={() => detailPrefetch.now(item.release_id)}
-      onClick={handleClick}
+      onClick={(e) => openFromEvent(e, item.release_id)}
       className={`release-card sleeve-card sleeve-size-${shelfSize} group`}
     >
       <div data-transition-cover className="sleeve-frame">

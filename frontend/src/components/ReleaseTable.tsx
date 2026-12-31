@@ -1,4 +1,3 @@
-import type { MouseEvent } from "react";
 import { Star } from "lucide-react";
 import {
   type EditionStampLike,
@@ -9,7 +8,7 @@ import {
   valueSourceLabel,
 } from "../lib/format";
 import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
-import { revealAndSelectRelease } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
 import type {
@@ -19,7 +18,7 @@ import type {
   ReleaseValuation,
   SeriesMediaType,
 } from "../types";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb } from "./ReleaseCoverTrigger";
 
 export interface ReleaseTableItem {
   release_id: number;
@@ -57,10 +56,12 @@ export function ReleaseTable({
   formatCoverSrc,
 }: ReleaseTableProps) {
   const detailPrefetch = useReleaseDetailPrefetch(!showcase && !interactionLocked);
-  const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, releaseId: number) => {
-    if (interactionLocked) return;
-    revealAndSelectRelease(e.currentTarget, releaseId, onPrepareTransition, onSelect);
-  };
+  const { openFromEvent: handleRowClick } = useReleaseCoverOrigin({
+    onSelectRelease: onSelect,
+    onPrepareTransition,
+    reveal: true,
+    disabled: interactionLocked,
+  });
 
   if (showcase) {
     return (
@@ -98,22 +99,15 @@ export function ReleaseTable({
                 >
                   <td className="py-2.5 pl-1 pr-3">
                     <div className="flex items-center gap-3">
-                      <div
-                        data-transition-cover
+                      <ReleaseCoverThumb
+                        src={
+                          formatCoverSrc
+                            ? formatCoverSrc(item.thumb || item.cover_image)
+                            : item.thumb || item.cover_image
+                        }
+                        title={item.title}
                         className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[1.5px] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
-                      >
-                        <div data-transition-cover-media className="h-full w-full">
-                          <CoverArt
-                            src={
-                              formatCoverSrc
-                                ? formatCoverSrc(item.thumb || item.cover_image)
-                                : item.thumb || item.cover_image
-                            }
-                            title={item.title}
-                            className="h-full w-full"
-                          />
-                        </div>
-                      </div>
+                      />
                       <div className="min-w-0">
                         <div className="max-w-[360px] truncate font-serif text-[15.5px] leading-snug text-[#f2ece1]">
                           {item.title}
@@ -197,22 +191,15 @@ export function ReleaseTable({
               >
                 <td className="py-2.5 pl-1 pr-3">
                   <div className="flex items-center gap-3">
-                    <div
-                      data-transition-cover
+                    <ReleaseCoverThumb
+                      src={
+                        formatCoverSrc
+                          ? formatCoverSrc(item.thumb || item.cover_image)
+                          : item.thumb || item.cover_image
+                      }
+                      title={item.title}
                       className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[1.5px] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
-                    >
-                      <div data-transition-cover-media className="h-full w-full">
-                        <CoverArt
-                          src={
-                            formatCoverSrc
-                              ? formatCoverSrc(item.thumb || item.cover_image)
-                              : item.thumb || item.cover_image
-                          }
-                          title={item.title}
-                          className="h-full w-full"
-                        />
-                      </div>
-                    </div>
+                    />
                     <div className="min-w-0">
                       <div className="max-w-[340px] truncate font-serif text-[15.5px] leading-snug text-[#f2ece1]">
                         {item.title}

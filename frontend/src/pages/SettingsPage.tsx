@@ -15,7 +15,7 @@ import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
 import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
 import type { PressingStudioTab, StudioQueueSection } from "../components/PressingStudioDrawer";
 import { api } from "../lib/api";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import type {
@@ -503,16 +503,15 @@ export function SettingsPage({
   const visibleRuns = showAllRuns ? runs : runs.slice(0, DEFAULT_RUNS_PREVIEW);
   const hasMoreRuns = runs.length > DEFAULT_RUNS_PREVIEW;
 
+  const { prepareFromElement: prepareStudioOrigin } = useReleaseCoverOrigin({
+    onPrepareTransition,
+  });
+
   const primeStudioTransition = useCallback(
     (releaseId: number) => {
-      if (!onPrepareTransition) return;
-      const rowEl =
-        mediaQueueRootRef.current?.querySelector<HTMLElement>(
-          `[data-release-card="${releaseId}"]`,
-        ) ?? null;
-      prepareTransitionFromElement(rowEl, releaseId, onPrepareTransition);
+      prepareStudioOrigin(null, releaseId, mediaQueueRootRef.current);
     },
-    [onPrepareTransition],
+    [prepareStudioOrigin],
   );
 
   const handleRequestOpenRecordStudio = useCallback(

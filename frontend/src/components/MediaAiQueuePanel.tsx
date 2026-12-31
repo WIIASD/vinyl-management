@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
+import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import type {
   MediaArtAIReviewCategory,
   MediaArtAIReviewItem,
@@ -23,7 +23,7 @@ import type {
   ReleaseTransitionOrigin,
 } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb } from "./ReleaseCoverTrigger";
 import { CoverAuditModal } from "./CoverAuditModal";
 import { MediaArtReviewLightbox } from "./MediaArtReviewLightbox";
 import type { PressingStudioTab, StudioQueueSection } from "./PressingStudioDrawer";
@@ -123,6 +123,9 @@ export function MediaAiQueuePanel({
 
   const panelRef = useRef<HTMLElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const { prepareFromElement: prepareStudioOrigin } = useReleaseCoverOrigin({
+    onPrepareTransition,
+  });
   const openStudioFromRow = useCallback(
     (
       releaseId: number,
@@ -131,14 +134,10 @@ export function MediaAiQueuePanel({
       sourceEl?: HTMLElement | null,
     ) => {
       if (!onOpenRecordStudio) return;
-      const rowEl =
-        sourceEl ??
-        panelRef.current?.querySelector<HTMLElement>(`[data-release-card="${releaseId}"]`) ??
-        null;
-      prepareTransitionFromElement(rowEl, releaseId, onPrepareTransition);
+      prepareStudioOrigin(sourceEl ?? null, releaseId, panelRef.current);
       onOpenRecordStudio(releaseId, tab, queueIds);
     },
-    [onOpenRecordStudio, onPrepareTransition],
+    [onOpenRecordStudio, prepareStudioOrigin],
   );
   const activeModel =
     defaultAiModel || mediaArtStatus?.ai_model || "google/gemini-3.5-flash-lite";
@@ -854,18 +853,11 @@ export function MediaAiQueuePanel({
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div
-                        data-transition-cover
+                      <ReleaseCoverThumb
+                        src={row.coverImage}
+                        title={row.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
-                      >
-                        <div data-transition-cover-media className="h-full w-full">
-                          <CoverArt
-                            src={row.coverImage}
-                            title={row.title}
-                            className="h-full w-full"
-                          />
-                        </div>
-                      </div>
+                      />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -955,18 +947,11 @@ export function MediaAiQueuePanel({
                     className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <div
-                        data-transition-cover
+                      <ReleaseCoverThumb
+                        src={item.cover_image}
+                        title={item.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
-                      >
-                        <div data-transition-cover-media className="h-full w-full">
-                          <CoverArt
-                            src={item.cover_image}
-                            title={item.title}
-                            className="h-full w-full"
-                          />
-                        </div>
-                      </div>
+                      />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{item.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -1151,18 +1136,11 @@ export function MediaAiQueuePanel({
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div
-                        data-transition-cover
+                      <ReleaseCoverThumb
+                        src={item.cover_image || item.thumb}
+                        title={item.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
-                      >
-                        <div data-transition-cover-media className="h-full w-full">
-                          <CoverArt
-                            src={item.cover_image || item.thumb}
-                            title={item.title}
-                            className="h-full w-full"
-                          />
-                        </div>
-                      </div>
+                      />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{item.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">
@@ -1240,18 +1218,11 @@ export function MediaAiQueuePanel({
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div
-                        data-transition-cover
+                      <ReleaseCoverThumb
+                        src={item?.cover_image ?? item?.thumb ?? null}
+                        title={rel.title}
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
-                      >
-                        <div data-transition-cover-media className="h-full w-full">
-                          <CoverArt
-                            src={item?.cover_image ?? item?.thumb ?? null}
-                            title={rel.title}
-                            className="h-full w-full"
-                          />
-                        </div>
-                      </div>
+                      />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[#f2ece1]">{rel.title}</p>
                         <p className="truncate text-[11px] text-[#a39686]">

@@ -1037,18 +1037,20 @@ describe("Motion & overlay architecture guardrails", () => {
     expect(hits).toEqual([]);
   });
 
-  it("maintains close-time scroll-lock parity between Layout.tsx and ShowcaseApp.tsx", () => {
-    for (const shell of ["src/components/Layout.tsx", "src/ShowcaseApp.tsx"]) {
-      const src = readFileSync(shell, "utf8");
-      expect(src, `${shell} base/outer closing touch-none`).toMatch(
-        /overlayState === "closing" \? "touch-none"/,
-      );
-      expect(src, `${shell} base scroll closing pointer-events-none touch-none`).toMatch(
-        /overlayState === "closing"\s*\?\s*"pointer-events-none touch-none opacity-100"/,
-      );
-      expect(src, `${shell} overlay scroll closing pointer-events-none touch-none`).toMatch(
-        /overlayState === "closing" \? "pointer-events-none touch-none"/,
-      );
+  it("maintains close-time scroll-lock parity between Layout.tsx and ShowcaseApp.tsx via DetailOverlayShell", () => {
+    for (const host of ["src/components/Layout.tsx", "src/ShowcaseApp.tsx"]) {
+      const src = readFileSync(host, "utf8");
+      expect(src, `${host} adopts shared DetailOverlayShell`).toContain("<DetailOverlayShell");
     }
+    const shellSrc = readFileSync("src/components/DetailOverlayShell.tsx", "utf8");
+    expect(shellSrc, "DetailOverlayShell base/outer closing touch-none").toMatch(
+      /overlayState === "closing" \? "touch-none"/,
+    );
+    expect(shellSrc, "DetailOverlayShell base scroll closing pointer-events-none touch-none").toMatch(
+      /overlayState === "closing"\s*\?\s*"pointer-events-none touch-none opacity-100"/,
+    );
+    expect(shellSrc, "DetailOverlayShell overlay scroll closing pointer-events-none touch-none").toMatch(
+      /overlayState === "closing" \? "pointer-events-none touch-none"/,
+    );
   });
 });

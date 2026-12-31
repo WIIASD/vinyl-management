@@ -1,3 +1,4 @@
+import { type MouseEvent, useCallback } from "react";
 import type { RectSnapshot, ReleaseTransitionOrigin } from "../types";
 import { prefersReducedMotion } from "./useAnimatedMount";
 
@@ -292,4 +293,93 @@ export function findVisibleReleaseOrigin(
     }
   }
   return null;
+}
+
+export function resolveReleaseCardElement(
+  triggerEl: HTMLElement | null,
+  releaseId?: number,
+  scope?: ParentNode | null,
+): HTMLElement | null {
+  if (triggerEl) {
+    if (triggerEl.matches("[data-release-card]")) return triggerEl;
+    const ancestor = triggerEl.closest<HTMLElement>("[data-release-card]");
+    if (ancestor) return ancestor;
+  }
+  if (scope && releaseId !== undefined) {
+    const scoped = scope.querySelector<HTMLElement>(`[data-release-card="${releaseId}"]`);
+    if (scoped) return scoped;
+  }
+  return triggerEl;
+}
+
+export interface OpenReleaseFromElementOptions {
+  /** Scroll partially occluded covers into the safe viewport before morphing. */
+  reveal?: boolean;
+  /** Fallback container queried for `[data-release-card="${releaseId}"]` when no trigger element is inside a card. */
+  scope?: ParentNode | null;
+}
+
+export function openReleaseFromElement(
+  el: HTMLElement | null,
+  releaseId: number,
+  onSelectRelease?: (releaseId: number) => void,
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void,
+  options?: OpenReleaseFromElementOptions,
+): void {
+  const cardEl = resolveReleaseCardElement(el, releaseId, options?.scope);
+  if (options?.reveal) {
+    revealAndSelectRelease(cardEl, releaseId, onPrepareTransition, onSelectRelease);
+    return;
+  }
+  prepareTransitionFromElement(cardEl, releaseId, onPrepareTransition);
+  onSelectRelease?.(releaseId);
+}
+
+export interface UseReleaseCoverOriginOptions {
+  onSelectRelease?: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
+  /** Scroll partially occluded covers into the safe viewport before morphing. */
+  reveal?: boolean;
+  /** Ignore open attempts while a shelf or view transition is locked. */
+  disabled?: boolean;
+}
+
+export function useReleaseCoverOrigin({
+  onSelectRelease,
+  onPrepareTransition,
+  reveal = false,
+  disabled = false,
+}: UseReleaseCoverOriginOptions) {
+  const prepareFromElement = useCallback(
+    (el: HTMLElement | null, releaseId: number, scope?: ParentNode | null) => {
+      if (disabled) return;
+      const cardEl = resolveReleaseCardElement(el, releaseId, scope);
+      prepareTransitionFromElement(cardEl, releaseId, onPrepareTransition);
+    },
+    [disabled, onPrepareTransition],
+  );
+
+  const openFromElement = useCallback(
+    (el: HTMLElement | null, releaseId: number, scope?: ParentNode | null) => {
+      if (disabled) return;
+      openReleaseFromElement(el, releaseId, onSelectRelease, onPrepareTransition, {
+        reveal,
+        scope,
+      });
+    },
+    [disabled, onPrepareTransition, onSelectRelease, reveal],
+  );
+
+  const openFromEvent = useCallback(
+    (event: Pick<MouseEvent<HTMLElement>, "currentTarget">, releaseId: number) => {
+      openFromElement(event.currentTarget, releaseId);
+    },
+    [openFromElement],
+  );
+
+  return {
+    prepareFromElement,
+    openFromElement,
+    openFromEvent,
+  };
 }

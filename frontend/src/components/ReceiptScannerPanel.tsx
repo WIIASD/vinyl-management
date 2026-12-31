@@ -28,7 +28,6 @@ import {
   readFileAsDataUrl,
   readPdfReceiptAsDataUrl,
 } from "../lib/receiptFile";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import type {
   OrderType,
   ReleaseSummary,
@@ -41,7 +40,7 @@ import type {
   TriageQueueStateResponse,
   TriageScope,
 } from "../types";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb, ReleaseCoverTrigger } from "./ReleaseCoverTrigger";
 import { ReleasePickerModal } from "./ReleasePickerModal";
 
 interface ReceiptScannerPanelProps {
@@ -3198,33 +3197,21 @@ export function ReceiptScannerPanel({
                             data-release-card={item.release_id}
                             className="flex items-center gap-3 py-2.5"
                           >
-                            <div
-                              data-transition-cover
+                            <ReleaseCoverThumb
+                              src={item.thumb || item.cover_image}
+                              title={item.title}
                               className="h-9 w-9 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
-                            >
-                              <div data-transition-cover-media className="h-full w-full">
-                                <CoverArt
-                                  src={item.thumb || item.cover_image}
-                                  title={item.title}
-                                  className="h-full w-full"
-                                />
-                              </div>
-                            </div>
+                            />
                             <div className="min-w-0 flex-1">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  prepareTransitionFromElement(
-                                    e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                                    item.release_id,
-                                    onPrepareTransition,
-                                  );
-                                  onSelectRelease?.(item.release_id);
-                                }}
+                              <ReleaseCoverTrigger
+                                releaseId={item.release_id}
+                                ownCardOrigin={false}
+                                onSelectRelease={onSelectRelease}
+                                onPrepareTransition={onPrepareTransition}
                                 className="block max-w-full truncate text-left font-serif text-[14px] text-ink transition hover:text-accent"
                               >
                                 {item.title}
-                              </button>
+                              </ReleaseCoverTrigger>
                               <div className="truncate text-[11px] text-muted">
                                 {scopeSubtitle}
                               </div>

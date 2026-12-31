@@ -2,9 +2,8 @@ import { CalendarClock, Check, ExternalLink, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
-import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import type { ReleaseSummary, ReleaseTransitionOrigin } from "../types";
-import { CoverArt } from "./CoverArt";
+import { ReleaseCoverThumb, ReleaseCoverTrigger } from "./ReleaseCoverTrigger";
 
 interface MissingDatesTriageProps {
   releases: ReleaseSummary[];
@@ -279,33 +278,21 @@ export function MissingDatesTriage({
         className="flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center"
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div
-            data-transition-cover
+          <ReleaseCoverThumb
+            src={item.thumb || item.cover_image}
+            title={item.title}
             className="h-12 w-12 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
-          >
-            <div data-transition-cover-media className="h-full w-full">
-              <CoverArt
-                src={item.thumb || item.cover_image}
-                title={item.title}
-                className="h-full w-full"
-              />
-            </div>
-          </div>
+          />
           <div className="min-w-0 flex-1 space-y-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                prepareTransitionFromElement(
-                  e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                  item.release_id,
-                  onPrepareTransition,
-                );
-                onSelectRelease(item.release_id);
-              }}
+            <ReleaseCoverTrigger
+              releaseId={item.release_id}
+              ownCardOrigin={false}
+              onSelectRelease={onSelectRelease}
+              onPrepareTransition={onPrepareTransition}
               className="block max-w-full truncate text-left font-serif text-[15px] text-ink transition hover:text-accent"
             >
               {item.title}
-            </button>
+            </ReleaseCoverTrigger>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
               <span className="truncate">{item.artists.join(", ") || "Unknown Artist"}</span>
               <span>·</span>

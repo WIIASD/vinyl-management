@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { DetailOverlayShell, type DetailOverlayState } from "./components/DetailOverlayShell";
 import {
   FloatingVinylPuck,
   type PuckCorner,
@@ -68,7 +69,7 @@ import {
 import {
   cancelPendingReleaseReveal,
   findVisibleReleaseOrigin,
-  prepareTransitionFromElement,
+  useReleaseCoverOrigin,
 } from "./lib/transitionOrigin";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useSlidingPill } from "./lib/useSlidingPill";
@@ -330,7 +331,7 @@ export function ShowcaseApp() {
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(
     initialRoute.releaseId,
   );
-  const [overlayState, setOverlayState] = useState<"closed" | "opening" | "open" | "closing">(
+  const [overlayState, setOverlayState] = useState<DetailOverlayState>(
     initialRoute.releaseId !== null ? "open" : "closed",
   );
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
@@ -1025,15 +1026,10 @@ export function ShowcaseApp() {
     pendingOriginRef.current = origin;
   }, []);
 
-  const handleOpenDnaRelease = useCallback(
-    (el: HTMLElement | null, releaseId: number) => {
-      if (el) {
-        prepareTransitionFromElement(el, releaseId, guardedPrepareTransition);
-      }
-      openRelease(releaseId);
-    },
-    [guardedPrepareTransition, openRelease],
-  );
+  const { openFromElement: handleOpenDnaRelease } = useReleaseCoverOrigin({
+    onSelectRelease: openRelease,
+    onPrepareTransition: guardedPrepareTransition,
+  });
 
   const handleRandomSpin = useCallback(() => {
     if (isShelfTransitioningRef.current || filtered.length === 0) return;
@@ -1253,18 +1249,13 @@ export function ShowcaseApp() {
   } = useSlidingPill<ShowcaseTab>(activeTab, [Boolean(safeGithubUrl), Boolean(data)]);
 
   return (
-    <div className="listening-stage relative flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
-      <div
-        data-testid="detail-backdrop-slot"
-        aria-hidden="true"
-        className="detail-backdrop-slot pointer-events-none fixed inset-0 z-[18] overflow-hidden"
-      />
-      <div
-        data-testid="layout-header-shell"
-        data-collapsed={hideHeader ? "true" : "false"}
-        className="layout-header-collapse relative z-30 shrink-0"
-      >
-        <div className="collapse-inner">
+    <DetailOverlayShell
+      hideHeader={hideHeader}
+      scrollContainerRef={scrollContainerRef}
+      overlayScrollRef={overlayScrollRef}
+      overlayState={overlayState}
+      baseMainClassName="mx-auto max-w-[1160px] px-4 pb-10 pt-4 sm:px-9 sm:pt-5"
+      header={
           <header
             aria-hidden={hideHeader || undefined}
             data-immersive={immersiveHeader ? "true" : "false"}
@@ -1401,32 +1392,92 @@ export function ShowcaseApp() {
               </div>
             </div>
           </header>
-        </div>
-      </div>
+      }
+      overlay={
+        selectedRelease ? (
+          <ShowcaseReleaseDetail
+            release={selectedRelease}
+            headerCollapsed={hideHeader}
+            navReleases={activeTab === "dna" ? items : filtered}
+            transitionOrigin={transitionOrigin}
+            isClosing={overlayState === "closing"}
+            baseScrollRef={scrollContainerRef}
+            onOpenAnimationEnd={() =>
+              setOverlayState((cur) => (cur === "opening" ? "open" : cur))
+            }
+            onCloseAnimationEnd={finishCloseRelease}
+            onBack={requestCloseRelease}
+            backLabel={activeTab === "dna" ? "Collector DNA" : "Collection"}
+            onDiscFocusChange={setDiscFocused}
+            onSelectRelease={openRelease}
+            onFilterSeries={(name) => {
+              activeTabRef.current = "shelf";
+              setActiveTab("shelf");
+              requestCloseRelease();
+              setSeriesFilter([name]);
+              setArtistFilter([]);
+              setGroupBy("none");
+            }}
+            onFilterArtist={(artist) => {
+              activeTabRef.current = "shelf";
+              setActiveTab("shelf");
+              requestCloseRelease();
+              setArtistFilter([artist]);
+              setSeriesFilter([]);
+              setGroupBy("none");
+            }}
+            artistWebsites={data?.artist_websites}
+            globalPreview={globalPreview}
+            focusPlayingDiscSeq={focusPlayingDiscSeq}
+            onPlayingDiscFocusedChange={setPlayingDiscFocused}
+          />
+        ) : null
+      }
+      viewportExtras={
+        <>
+          <FloatingVinylPuck
+            open={showFloatingVinylPuck}
+            meta={globalPreview.meta}
+            preview={globalPreview.preview}
+            hasNext={globalPreview.hasNext}
+            onNext={globalPreview.skipNext}
+            canJump={canJumpToPlaying}
+            jumpLabel={jumpLabel}
+            onJump={handleJumpToPlaying}
+            isViewingPlayingAlbum={isViewingPlayingAlbum}
+            corner={puckCorner}
+            onCornerChange={setPuckCorner}
+            docked={puckDocked}
+            onDockedChange={handlePuckDockedChange}
+          />
 
-      <div
-        className={`relative flex-1 overflow-hidden ${
-          overlayState === "closing" ? "touch-none" : ""
-        }`}
-      >
-        <div
-          ref={scrollContainerRef}
-          aria-hidden={overlayState !== "closed" || undefined}
-          className={`app-scroll h-full overflow-y-auto overflow-x-hidden overscroll-y-contain ${
-            overlayState === "opening"
-              ? "pointer-events-none opacity-100"
-              : overlayState === "open"
-                ? "invisible pointer-events-none opacity-0"
-                : overlayState === "closing"
-                  ? "pointer-events-none touch-none opacity-100"
-                  : "opacity-100"
-          }`}
-        >
-          <main
-            className={`mx-auto max-w-[1160px] px-4 pb-10 pt-4 sm:px-9 sm:pt-5 ${
-              overlayState === "opening" ? "base-depth-recede" : ""
-            }`}
+          <NewVersionBanner indexUrl="./index.html" />
+
+          <button
+            type="button"
+            data-testid="back-to-top-btn"
+            data-lifted={showFloatingVinylPuck && puckCorner === "bottom-right" ? "true" : "false"}
+            data-visible={backToTopVisible ? "true" : "false"}
+            aria-label="Back to top"
+            title="Back to top"
+            aria-hidden={!backToTopVisible || undefined}
+            tabIndex={backToTopVisible ? 0 : -1}
+            onClick={() => {
+              const el = scrollContainerRef.current;
+              if (!el) return;
+              if (typeof el.scrollTo === "function") {
+                el.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+              } else {
+                el.scrollTop = 0;
+              }
+            }}
+            className="back-to-top-btn fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-[22px] z-[15] inline-flex h-[38px] w-[38px] items-center justify-center rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-[35px] sm:h-10 sm:w-10"
           >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        </>
+      }
+    >
             {error && (
               <div className="mb-4 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-4 py-3 text-xs text-[#f2ece1]">
                 {error}
@@ -1930,100 +1981,7 @@ export function ShowcaseApp() {
                 </a>
               </footer>
             )}
-          </main>
-        </div>
-
-        {selectedRelease && (
-          <div
-            ref={overlayScrollRef}
-            data-testid="layout-overlay-scroll"
-            className={`app-scroll absolute inset-0 z-20 overflow-y-auto overflow-x-hidden overscroll-y-contain ${
-              overlayState === "closing" ? "pointer-events-none touch-none" : ""
-            }`}
-          >
-            <main className="min-h-full">
-              <ShowcaseReleaseDetail
-                release={selectedRelease}
-                headerCollapsed={hideHeader}
-                navReleases={activeTab === "dna" ? items : filtered}
-                transitionOrigin={transitionOrigin}
-                isClosing={overlayState === "closing"}
-                baseScrollRef={scrollContainerRef}
-                onOpenAnimationEnd={() =>
-                  setOverlayState((cur) => (cur === "opening" ? "open" : cur))
-                }
-                onCloseAnimationEnd={finishCloseRelease}
-                onBack={requestCloseRelease}
-                backLabel={activeTab === "dna" ? "Collector DNA" : "Collection"}
-                onDiscFocusChange={setDiscFocused}
-                onSelectRelease={openRelease}
-                onFilterSeries={(name) => {
-                  activeTabRef.current = "shelf";
-                  setActiveTab("shelf");
-                  requestCloseRelease();
-                  setSeriesFilter([name]);
-                  setArtistFilter([]);
-                  setGroupBy("none");
-                }}
-                onFilterArtist={(artist) => {
-                  activeTabRef.current = "shelf";
-                  setActiveTab("shelf");
-                  requestCloseRelease();
-                  setArtistFilter([artist]);
-                  setSeriesFilter([]);
-                  setGroupBy("none");
-                }}
-                artistWebsites={data?.artist_websites}
-                globalPreview={globalPreview}
-                focusPlayingDiscSeq={focusPlayingDiscSeq}
-                onPlayingDiscFocusedChange={setPlayingDiscFocused}
-              />
-            </main>
-          </div>
-        )}
-
-        <FloatingVinylPuck
-          open={showFloatingVinylPuck}
-          meta={globalPreview.meta}
-          preview={globalPreview.preview}
-          hasNext={globalPreview.hasNext}
-          onNext={globalPreview.skipNext}
-          canJump={canJumpToPlaying}
-          jumpLabel={jumpLabel}
-          onJump={handleJumpToPlaying}
-          isViewingPlayingAlbum={isViewingPlayingAlbum}
-          corner={puckCorner}
-          onCornerChange={setPuckCorner}
-          docked={puckDocked}
-          onDockedChange={handlePuckDockedChange}
-        />
-
-        <NewVersionBanner indexUrl="./index.html" />
-
-        <button
-          type="button"
-          data-testid="back-to-top-btn"
-          data-lifted={showFloatingVinylPuck && puckCorner === "bottom-right" ? "true" : "false"}
-          data-visible={backToTopVisible ? "true" : "false"}
-          aria-label="Back to top"
-          title="Back to top"
-          aria-hidden={!backToTopVisible || undefined}
-          tabIndex={backToTopVisible ? 0 : -1}
-          onClick={() => {
-            const el = scrollContainerRef.current;
-            if (!el) return;
-            if (typeof el.scrollTo === "function") {
-              el.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-            } else {
-              el.scrollTop = 0;
-            }
-          }}
-          className="back-to-top-btn fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-[22px] z-[15] inline-flex h-[38px] w-[38px] items-center justify-center rounded-[3px] border border-[rgba(242,236,225,0.22)] bg-[#1d1915] text-[#f2ece1] shadow-[0_10px_28px_rgba(0,0,0,0.62)] hover:border-[#d6a054] hover:text-[#d6a054] sm:bottom-7 sm:right-[35px] sm:h-10 sm:w-10"
-        >
-          <ArrowUp className="h-4 w-4" />
-        </button>
-      </div>
-    </div>
+    </DetailOverlayShell>
   );
 }
 

@@ -4,6 +4,7 @@ import { formatPct, formatRelativeTime } from "../lib/format";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { NavTab, SyncStatus } from "../types";
+import { DetailOverlayShell, type DetailOverlayState } from "./DetailOverlayShell";
 import { RoomLightControl } from "./RoomLightControl";
 
 interface LayoutProps {
@@ -19,7 +20,7 @@ interface LayoutProps {
   scrollContainerRef?: RefObject<HTMLDivElement>;
   overlay?: ReactNode;
   overlayScrollRef?: RefObject<HTMLDivElement>;
-  overlayState?: "closed" | "opening" | "open" | "closing";
+  overlayState?: DetailOverlayState;
   hideHeader?: boolean;
   floatingPlayerVisible?: boolean;
   authUsername?: string | null;
@@ -120,18 +121,15 @@ export function Layout({
     : "text-[#796d5e]";
 
   return (
-    <div className="listening-stage relative flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
-      <div
-        data-testid="detail-backdrop-slot"
-        aria-hidden="true"
-        className="detail-backdrop-slot pointer-events-none fixed inset-0 z-[18] overflow-hidden"
-      />
-      <div
-        data-testid="layout-header-shell"
-        data-collapsed={hideHeader ? "true" : "false"}
-        className="layout-header-collapse relative z-30 shrink-0"
-      >
-        <div ref={headerInnerRef} className="collapse-inner">
+    <DetailOverlayShell
+      hideHeader={hideHeader}
+      headerInnerRef={headerInnerRef}
+      scrollContainerRef={scrollContainerRef}
+      overlayScrollRef={overlayScrollRef}
+      overlayState={overlayState}
+      overlay={overlay}
+      header={
+        <>
           {topBanner}
           <header
             aria-hidden={hideHeader || undefined}
@@ -300,46 +298,9 @@ export function Layout({
           </div>
         ) : null}
           </header>
-        </div>
-      </div>
-
-      <div
-        className={`relative flex-1 overflow-hidden ${
-          overlayState === "closing" ? "touch-none" : ""
-        }`}
-      >
-        <div
-          ref={scrollContainerRef}
-          aria-hidden={overlayState !== "closed" || undefined}
-          className={`app-scroll h-full overflow-y-auto overflow-x-hidden overscroll-y-contain ${
-            overlayState === "opening"
-              ? "pointer-events-none opacity-100"
-              : overlayState === "open"
-                ? "invisible pointer-events-none opacity-0"
-                : overlayState === "closing"
-                  ? "pointer-events-none touch-none opacity-100"
-                  : "opacity-100"
-          }`}
-        >
-          <main
-            className={`mx-auto max-w-[1160px] px-4 pb-10 pt-3 sm:px-9 sm:pt-5 ${
-              overlayState === "opening" ? "base-depth-recede" : ""
-            }`}
-          >
-            {children}
-          </main>
-        </div>
-        {overlay && (
-          <div
-            ref={overlayScrollRef}
-            data-testid="layout-overlay-scroll"
-            className={`app-scroll absolute inset-0 z-20 overflow-y-auto overflow-x-hidden overscroll-y-contain ${
-              overlayState === "closing" ? "pointer-events-none touch-none" : ""
-            }`}
-          >
-            <main className="min-h-full">{overlay}</main>
-          </div>
-        )}
+        </>
+      }
+      viewportExtras={
         <button
           type="button"
           data-testid="back-to-top-btn"
@@ -362,7 +323,9 @@ export function Layout({
         >
           <ArrowUp className="h-4 w-4" />
         </button>
-      </div>
-    </div>
+      }
+    >
+      {children}
+    </DetailOverlayShell>
   );
 }
