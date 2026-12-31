@@ -2585,7 +2585,10 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     !useLiveLiquidCanvas && !usePictureCover && textureUrl === null && !isLiquid && !waitingForWorkerTexture;
 
   return (
-    <div className="vinyl-disc-surface" style={showHalo ? { overflow: "visible" } : undefined}>
+    <div
+      className="vinyl-disc-surface"
+      style={showHalo ? { overflow: "visible", clipPath: "none" } : undefined}
+    >
       {isLiveLiquid && (
         <canvas
           ref={canvasRef}

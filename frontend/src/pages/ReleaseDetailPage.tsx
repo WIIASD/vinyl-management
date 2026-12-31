@@ -394,6 +394,22 @@ export function ReleaseDetailPage({
     sheetTop: number | null;
     wasSheetOpen: boolean;
   } | null>(null);
+  const stackFlipCleanupRef = useRef<{
+    timer: number | null;
+    overlayScrollEl: HTMLElement | null;
+    viewportEl: HTMLElement | null;
+  } | null>(null);
+  const clearStackFlipAttr = useCallback(() => {
+    const active = stackFlipCleanupRef.current;
+    if (!active) return;
+    stackFlipCleanupRef.current = null;
+    if (active.timer !== null) {
+      window.clearTimeout(active.timer);
+    }
+    active.overlayScrollEl?.removeAttribute("data-stack-flipping");
+    active.viewportEl?.removeAttribute("data-stack-flipping");
+  }, []);
+  useEffect(() => () => clearStackFlipAttr(), [clearStackFlipAttr]);
   const vinylStageRef = useRef<VinylStageHandle>(null);
   const navDirectionRef = useRef<"prev" | "next" | null>(null);
   const siblingNavSeqRef = useRef(0);
@@ -1596,20 +1612,41 @@ export function ReleaseDetailPage({
     }
     const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
     const stageEl = stageColumnRef.current;
+    const isClosingMobileSheet = snap.wasSheetOpen && !sheetOpen;
     if (stageEl && typeof stageEl.animate === "function") {
       stageEl.getAnimations?.().forEach((a) => a.cancel());
       const nextCoverTop = (heroCoverRef.current ?? stageEl).getBoundingClientRect().top;
       const rawDy = snap.coverTop < -40 ? -36 : snap.coverTop - nextCoverTop;
       const dy = Math.max(-460, Math.min(460, rawDy));
       if (Math.abs(dy) >= 1.5) {
-        stageEl.animate(
+        const anim = stageEl.animate(
           [
             { transform: `translate3d(0, ${dy}px, 0)` },
             { transform: "translate3d(0, 0, 0)" },
           ],
           { duration: 300, easing: ease },
         );
+        if (isClosingMobileSheet) {
+          clearStackFlipAttr();
+          const overlayScrollEl =
+            pageRootRef.current?.closest<HTMLElement>('[data-testid="layout-overlay-scroll"]') ??
+            null;
+          const viewportEl =
+            pageRootRef.current?.closest<HTMLElement>('[data-testid="detail-overlay-viewport"]') ??
+            null;
+          if (overlayScrollEl || viewportEl) {
+            overlayScrollEl?.setAttribute("data-stack-flipping", "true");
+            viewportEl?.setAttribute("data-stack-flipping", "true");
+            const timer = window.setTimeout(clearStackFlipAttr, 340);
+            stackFlipCleanupRef.current = { timer, overlayScrollEl, viewportEl };
+            anim.onfinish = () => clearStackFlipAttr();
+          }
+        }
+      } else if (isClosingMobileSheet) {
+        clearStackFlipAttr();
       }
+    } else if (isClosingMobileSheet) {
+      clearStackFlipAttr();
     }
     const sheetEl = mobileSheetRef.current;
     if (snap.sheetTop !== null && sheetOpen && sheetEl && typeof sheetEl.animate === "function") {
@@ -1637,7 +1674,15 @@ export function ReleaseDetailPage({
         { duration: 240, easing: ease },
       );
     }
-  }, [sheetOpen, chromeCollapsed, headerCollapsed, onDiscFocusChange, shownDiscIdx, showAllTracks]);
+  }, [
+    sheetOpen,
+    chromeCollapsed,
+    headerCollapsed,
+    onDiscFocusChange,
+    shownDiscIdx,
+    showAllTracks,
+    clearStackFlipAttr,
+  ]);
 
   useLayoutEffect(() => {
     const snap = studioFlipSnapRef.current;
@@ -3201,7 +3246,7 @@ export function ReleaseDetailPage({
             {/* LEFT GATEFOLD: Multi-LP Spinning Disc Stage + Swatch Chips */}
             <div
               ref={stageColumnRef}
-              className={`relative z-[1] flex flex-col items-center justify-start ${
+              className={`relative z-[2] flex flex-col items-center justify-start ${
                 studioOpen
                   ? sheetOpen
                     ? "shrink-0 gap-0 pt-0 lg:gap-3"
@@ -3338,7 +3383,7 @@ export function ReleaseDetailPage({
                     "--focused-stage-clear": `${focusedStageClearPx}px`,
                   } as CSSProperties
                 }
-                className="mobile-disc-sheet mobile-sheet-enter flex min-h-0 w-full max-w-[560px] flex-initial flex-col overflow-hidden rounded-[4px] border border-[rgba(246,241,232,0.14)] border-t-2 border-t-[var(--detail-accent)] bg-[#15120f] shadow-[0_18px_40px_rgba(0,0,0,0.52)] lg:hidden"
+                className="mobile-disc-sheet mobile-sheet-enter relative z-[1] flex min-h-0 w-full max-w-[560px] flex-initial flex-col overflow-hidden rounded-[4px] border border-[rgba(246,241,232,0.14)] border-t-2 border-t-[var(--detail-accent)] bg-[#15120f] shadow-[0_18px_40px_rgba(0,0,0,0.52)] lg:hidden"
               >
                 <div className="shrink-0 space-y-2 border-b border-[rgba(246,241,232,0.12)] px-3.5 pb-2.5 pt-2.5">
                   {pressing.discs.length <= 1 ? (

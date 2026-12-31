@@ -2024,7 +2024,7 @@ describe("ReleaseDetailPage", () => {
       for (let i = 0; i < 5; i++) {
         const el = stage.querySelector<HTMLElement>(`[data-disc-idx="${i}"]`)!;
         expect(el.style.zIndex).toBe(String(14 - i));
-        expect(el.style.transition).toBe("filter 200ms ease");
+        expect(el.style.transition).toBe("none");
         expect(Number(el.style.opacity)).toBeGreaterThan(0);
         const retractRec = animRecords.slice(retractStartCount).find((r) => r.el === el)!;
         expect(retractRec.options.fill).toBe("both");
@@ -4187,6 +4187,7 @@ describe("ReleaseDetailPage", () => {
       el: HTMLElement;
       keyframes: Keyframe[];
       options?: KeyframeAnimationOptions | number;
+      anim: Animation;
     }> = [];
     const animateMock = function (
       this: HTMLElement,
@@ -4194,11 +4195,13 @@ describe("ReleaseDetailPage", () => {
       options?: KeyframeAnimationOptions | number,
     ) {
       callOrder.push(`animate:${this.contains(screen.queryByTestId("release-hero-cover")) ? "stage" : "other"}`);
-      animateCalls.push({ el: this, keyframes, options });
-      return {
+      const anim = {
         cancel: cancelSpy,
         finished: Promise.resolve(),
+        onfinish: null,
       } as unknown as Animation;
+      animateCalls.push({ el: this, keyframes, options, anim });
+      return anim;
     };
     const getAnimationsMock = vi.fn(function (this: HTMLElement) {
       callOrder.push("getAnimations");
@@ -4244,12 +4247,20 @@ describe("ReleaseDetailPage", () => {
     };
 
     try {
-      const { rerender } = render(<ReleaseDetailPage {...baseProps} headerCollapsed={false} />);
+      const { rerender } = render(
+        <div data-testid="detail-overlay-viewport">
+          <div data-testid="layout-overlay-scroll">
+            <ReleaseDetailPage {...baseProps} headerCollapsed={false} />
+          </div>
+        </div>,
+      );
       expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
 
       const heroCover = screen.getByTestId("release-hero-cover");
-      const stageCol = heroCover.closest("div.relative.z-\\[1\\]") as HTMLElement;
+      const stageCol = heroCover.closest("div.relative.z-\\[2\\]") as HTMLElement;
       expect(stageCol).not.toBeNull();
+      const overlayViewport = screen.getByTestId("detail-overlay-viewport");
+      const overlayScroll = screen.getByTestId("layout-overlay-scroll");
 
       animateCalls.length = 0;
       callOrder.length = 0;
@@ -4263,7 +4274,13 @@ describe("ReleaseDetailPage", () => {
 
       // Parent synchronously commits headerCollapsed={true}
       currentHeaderCollapsed = true;
-      rerender(<ReleaseDetailPage {...baseProps} headerCollapsed />);
+      rerender(
+        <div data-testid="detail-overlay-viewport">
+          <div data-testid="layout-overlay-scroll">
+            <ReleaseDetailPage {...baseProps} headerCollapsed />
+          </div>
+        </div>,
+      );
 
       const pullOutCalls = animateCalls.filter((c) => c.el === stageCol);
       expect(pullOutCalls).toHaveLength(1);
@@ -4288,7 +4305,13 @@ describe("ReleaseDetailPage", () => {
 
       // Parent commits headerCollapsed={false}
       currentHeaderCollapsed = false;
-      rerender(<ReleaseDetailPage {...baseProps} headerCollapsed={false} />);
+      rerender(
+        <div data-testid="detail-overlay-viewport">
+          <div data-testid="layout-overlay-scroll">
+            <ReleaseDetailPage {...baseProps} headerCollapsed={false} />
+          </div>
+        </div>,
+      );
 
       const putBackCalls = animateCalls.filter((c) => c.el === stageCol);
       expect(putBackCalls).toHaveLength(1);
@@ -4300,6 +4323,15 @@ describe("ReleaseDetailPage", () => {
         duration: 300,
         easing: "cubic-bezier(0.22, 1, 0.36, 1)",
       });
+      // Mobile put-back temporarily unclips scroll/viewport containers during the FLIP
+      expect(overlayViewport).toHaveAttribute("data-stack-flipping", "true");
+      expect(overlayScroll).toHaveAttribute("data-stack-flipping", "true");
+      // Clearing happens cleanly when the stage FLIP animation finishes
+      act(() => {
+        putBackCalls[0].anim.onfinish?.({} as AnimationPlaybackEvent);
+      });
+      expect(overlayViewport).not.toHaveAttribute("data-stack-flipping");
+      expect(overlayScroll).not.toHaveAttribute("data-stack-flipping");
     } finally {
       rectSpy.mockRestore();
       if (prevWidth) Object.defineProperty(window, "innerWidth", prevWidth);

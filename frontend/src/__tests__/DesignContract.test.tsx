@@ -893,4 +893,43 @@ describe("DESIGN.md contract guardrails", () => {
     expect(totalOutlineNone).toBeGreaterThanOrEqual(100);
     expect(violations).toEqual([]);
   });
+
+  it("enforces WebKit/iPadOS compositing & mobile stack-FLIP unclip contracts", () => {
+    const css = readFileSync("src/index.css", "utf8");
+
+    const surfaceMatch = css.match(/(?:^|\n)\.vinyl-disc-surface\s*\{([^}]+)\}/);
+    expect(surfaceMatch).not.toBeNull();
+    expect(surfaceMatch![1]).toMatch(/isolation:\s*isolate\s*;/);
+    expect(surfaceMatch![1]).toMatch(/clip-path:\s*circle\(50%\)\s*;/);
+
+    const liquidCanvasMatch = css.match(/\.vinyl-liquid-canvas\s*\{([^}]+)\}/);
+    expect(liquidCanvasMatch).not.toBeNull();
+    expect(liquidCanvasMatch![1]).toMatch(/z-index:\s*0\s*;/);
+
+    const pausedMatch = css.match(
+      /\.vinyl-disc\[data-disc-paused="true"\]\s*:is\([^)]+\)\s*\{([^}]+)\}/,
+    );
+    expect(pausedMatch).not.toBeNull();
+    expect(pausedMatch![1]).toMatch(/animation-play-state:\s*paused\s*;/);
+    expect(pausedMatch![1]).not.toMatch(/will-change:\s*auto/);
+
+    const discRuleMatch = css.match(/(?:^|\n)\.vinyl-disc\s*\{([^}]+)\}/);
+    expect(discRuleMatch).not.toBeNull();
+    expect(discRuleMatch![1]).not.toMatch(/transition:[^;]*\bfilter\b/);
+    expect(css).not.toMatch(/\.vinyl-disc\.is-retracting\s*\{[^}]*filter/);
+
+    expect(css).toMatch(
+      /\.vinyl-disc\.is-fanned,\s*\.vinyl-disc\.is-dragging,\s*\.vinyl-disc\.is-focused,\s*\.vinyl-disc\.is-front\s*\{\s*will-change:\s*transform\s*;/,
+    );
+
+    expect(css).toMatch(
+      /\[data-testid="detail-overlay-viewport"\]\[data-stack-flipping="true"\],\s*\[data-testid="layout-overlay-scroll"\]\[data-stack-flipping="true"\]\s*\{\s*overflow:\s*visible\s*;/,
+    );
+
+    const shellSrc = readFileSync("src/components/DetailOverlayShell.tsx", "utf8");
+    expect(shellSrc).toContain('data-testid="detail-overlay-viewport"');
+
+    const discSvgSrc = readFileSync("src/components/VinylDiscSvg.tsx", "utf8");
+    expect(discSvgSrc).toContain('clipPath: "none"');
+  });
 });

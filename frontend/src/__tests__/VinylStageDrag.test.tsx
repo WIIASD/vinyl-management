@@ -487,7 +487,7 @@ describe("VinylStage drag pull-out", () => {
     const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
 
     sendPointer(hit2, "pointerdown", { pointerId: 4, pointerType: "mouse", button: 0, clientX: 430, clientY: 240 });
-    sendPointer(window, "pointermove", { pointerId: 4, pointerType: "mouse", clientX: 470, clientY: 240 });
+    sendPointer(window, "pointermove", { pointerId: 4, pointerType: "mouse", clientX: 490, clientY: 240 });
 
     const portal = screen.getByTestId("vinyl-drag-portal");
     expect(portal.parentElement).toBe(document.body);
@@ -497,8 +497,14 @@ describe("VinylStage drag pull-out", () => {
     expect(portal.innerHTML).toContain('id="vd-310495342drag-f-clip"');
     expect(portal.querySelector("svg")?.getAttribute("data-finish")).toBe("splatter");
 
-    // Drag across screen over tracklist column
-    sendPointer(window, "pointermove", { pointerId: 4, pointerType: "mouse", clientX: 980, clientY: 420 });
+    // Drag across screen over tracklist column (past 180ms smooth sleeve->lifted ramp)
+    const nowStart = performance.now();
+    const perfNowSpy = vi.spyOn(performance, "now").mockReturnValue(nowStart + 250);
+    try {
+      sendPointer(window, "pointermove", { pointerId: 4, pointerType: "mouse", clientX: 980, clientY: 420 });
+    } finally {
+      perfNowSpy.mockRestore();
+    }
     expect(portal.style.transform).toContain("scale(1.09)");
     expect(portal.style.transform).toContain("rotate(10.00deg)");
 
@@ -914,7 +920,7 @@ describe("VinylStage drag pull-out", () => {
     // Dragging a flipped disc preserves back face and seed in drag portal
     const backHit0 = flipper0.querySelector(".disc-hit")!;
     sendPointer(backHit0, "pointerdown", { pointerId: 12, pointerType: "mouse", button: 0, clientX: 330, clientY: 235 });
-    sendPointer(window, "pointermove", { pointerId: 12, pointerType: "mouse", clientX: 290, clientY: 235 });
+    sendPointer(window, "pointermove", { pointerId: 12, pointerType: "mouse", clientX: 270, clientY: 235 });
     const portal = screen.getByTestId("vinyl-drag-portal");
     expect(portal.textContent).toContain("SIDE B");
     expect(portal.querySelector('[data-face-badge="back"]')).not.toBeNull();
@@ -2600,6 +2606,129 @@ describe("VinylStage drag pull-out", () => {
       expect(disc0.getAttribute("data-disc-paused")).toBeNull();
     } finally {
       getContextSpy.mockRestore();
+    }
+  });
+
+  it("initializes sleeve-disc portal at exact sleeve pose and lifts smoothly over 180ms with raised peel threshold", () => {
+    const { container } = render(<Harness />);
+    finishFanOut();
+
+    const disc2 = container.querySelector<HTMLElement>('[data-disc-idx="2"]')!;
+    const hit2 = disc2.querySelector(".disc-hit")!;
+    let nowMs = 1000;
+    const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    window.cancelAnimationFrame = () => {};
+
+    try {
+      // Disc 2 has baseW=228, liveScale=1 => sleeve peel threshold is round(228 * 0.2) = 46px
+      sendPointer(hit2, "pointerdown", { pointerId: 91, pointerType: "mouse", button: 0, clientX: 430, clientY: 240 });
+      sendPointer(window, "pointermove", { pointerId: 91, pointerType: "mouse", clientX: 470, clientY: 240 });
+      expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+
+      // Crossing 46px enters portal at exact sleeve pose: scale(1), startRot(14deg), rest drop-shadow
+      sendPointer(window, "pointermove", { pointerId: 91, pointerType: "mouse", clientX: 490, clientY: 240 });
+      const portal = screen.getByTestId("vinyl-drag-portal");
+      expect(portal.style.transform).toContain("scale(1)");
+      expect(portal.style.transform).not.toContain("scale(1.09)");
+      expect(portal.style.filter).toBe("drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58))");
+
+      // Advance past PORTAL_LIFT_DURATION_MS (180ms) and flush lift rAF
+      nowMs = 1220;
+      act(() => {
+        const cb = rafQueue.shift();
+        cb?.(nowMs);
+      });
+      expect(portal.style.transform).toContain("scale(1.09)");
+      expect(portal.style.filter).toBe("drop-shadow(0px 28px 44px rgba(0, 0, 0, 0.78))");
+
+      sendPointer(window, "pointerup", { pointerId: 91, pointerType: "mouse", clientX: 490, clientY: 240 });
+    } finally {
+      perfSpy.mockRestore();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  it("keeps in-stage disc visible and unpaused until portal child images finish decoding", async () => {
+    const decodeResolvers: Array<() => void> = [];
+    const origDecodeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode");
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      value() {
+        return new Promise<void>((resolve) => {
+          decodeResolvers.push(resolve);
+        });
+      },
+    });
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    window.cancelAnimationFrame = () => {};
+
+    const pressingWithArt: VinylPressingSpec = {
+      ...PRESSING_3LP,
+      discs: PRESSING_3LP.discs.map((d, i) =>
+        i === 1 ? { ...d, frontImage: "https://example.invalid/label-front.jpg" } : d,
+      ),
+    };
+
+    try {
+      const { container } = render(<Harness pressing={pressingWithArt} />);
+      finishFanOut();
+
+      const disc1 = container.querySelector<HTMLElement>('[data-disc-idx="1"]')!;
+      const hit1 = disc1.querySelector(".disc-hit")!;
+
+      sendPointer(hit1, "pointerdown", { pointerId: 92, pointerType: "mouse", button: 0, clientX: 350, clientY: 240 });
+      sendPointer(window, "pointermove", { pointerId: 92, pointerType: "mouse", clientX: 420, clientY: 240 });
+
+      const portal = screen.getByTestId("vinyl-drag-portal");
+      // Portal mounts imperceptibly at 0.002 to force decode while stage disc remains visible & unpaused
+      expect(portal.style.opacity).toBe("0.002");
+      expect(disc1.style.visibility).toBe("");
+      expect(disc1.getAttribute("data-disc-paused")).toBeNull();
+      expect(decodeResolvers.length).toBeGreaterThanOrEqual(1);
+
+      // Moving pointer during decode updates visible stage disc smoothly
+      sendPointer(window, "pointermove", { pointerId: 92, pointerType: "mouse", clientX: 455, clientY: 248 });
+      expect(disc1.style.transform).toContain("translateX(");
+
+      // Resolve image decode + flush one rAF commit -> atomic swap flips visibility & pause
+      await act(async () => {
+        decodeResolvers.forEach((r) => r());
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      act(() => {
+        const pending = rafQueue.splice(0, rafQueue.length);
+        pending.forEach((cb) => cb(performance.now()));
+      });
+
+      expect(portal.style.opacity).toBe("1");
+      expect(disc1.style.visibility).toBe("hidden");
+      expect(disc1.getAttribute("data-disc-paused")).toBe("true");
+      expect(disc1.style.filter).toBe("");
+
+      sendPointer(window, "pointerup", { pointerId: 92, pointerType: "mouse", clientX: 455, clientY: 248 });
+    } finally {
+      if (origDecodeDesc) {
+        Object.defineProperty(HTMLImageElement.prototype, "decode", origDecodeDesc);
+      } else {
+        delete (HTMLImageElement.prototype as { decode?: unknown }).decode;
+      }
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
     }
   });
 });

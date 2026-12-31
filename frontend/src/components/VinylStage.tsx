@@ -150,10 +150,17 @@ interface ActiveDragState {
   hasVelSample: boolean;
   lastTiltDeg: number;
   captured: boolean;
+  portalLiftStartTime: number;
+  portalStartScale: number;
+  portalStartRot: number;
+  stageOriginCenterX: number;
+  stageOriginCenterY: number;
 }
 
 const DRAG_THRESHOLD_PX = 8;
 const PORTAL_THRESHOLD_PX = 28;
+const PORTAL_LIFT_DURATION_MS = 180;
+const PORTAL_DECODE_TIMEOUT_MS = 60;
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 const EASE_PULL = "cubic-bezier(0.32, 0, 0.68, 1)";
 const EASE_RETURN_BEAT1 = "cubic-bezier(0.28, 0.12, 0.35, 1)";
@@ -218,6 +225,31 @@ export function getStageScale(packaging: VinylPackaging, swingWidth?: number): n
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function getSleevePortalThreshold(cur: Pick<ActiveDragState, "baseW" | "liveScale">): number {
+  return Math.max(PORTAL_THRESHOLD_PX, Math.min(56, Math.round(cur.baseW * cur.liveScale * 0.2)));
+}
+
+function collectDecodableUrls(root: HTMLElement): string[] {
+  const urls = new Set<string>();
+  root.querySelectorAll("image").forEach((el) => {
+    const href = el.getAttribute("href") || el.getAttribute("xlink:href") || "";
+    if (href) urls.add(href);
+  });
+  root.querySelectorAll("img").forEach((el) => {
+    const src = el.currentSrc || el.getAttribute("src") || "";
+    if (src) urls.add(src);
+  });
+  return Array.from(urls);
 }
 
 function clearElementAnims(el: HTMLElement | null): void {
@@ -475,6 +507,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     getStageScale(pressing.packaging, swingWidth),
   );
   const [dragPortal, setDragPortal] = useState<DragPortalState | null>(null);
+  const [portalReady, setPortalReady] = useState(false);
   const [displayedFaces, setDisplayedFaces] = useState<Record<number, DiscFace>>({});
   const [showInteractHint, setShowInteractHint] = useState(false);
   const { mounted: hintMounted, exiting: hintExiting } = useAnimatedMount(showInteractHint, 200);
@@ -559,6 +592,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const landingReturningToSleeveRef = useRef(false);
   const portalAnimRef = useRef<Animation | null>(null);
   const portalLandingTimerRef = useRef<number | null>(null);
+  const portalReadyRef = useRef(false);
+  const portalRevealSeqRef = useRef(0);
+  const portalRevealTimerRef = useRef<number | null>(null);
+  const portalRevealRafRef = useRef<number | null>(null);
+  const portalLiftRafRef = useRef<number | null>(null);
   const tugAnimRef = useRef<Animation | null>(null);
   const latestPortalTransformRef = useRef("");
   const latestPortalFilterRef = useRef("");
@@ -1255,9 +1293,121 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     }, 50);
   }, [clearJustDraggedTimer]);
 
+  const cancelPortalReveal = useCallback(() => {
+    portalRevealSeqRef.current += 1;
+    if (portalRevealTimerRef.current !== null) {
+      window.clearTimeout(portalRevealTimerRef.current);
+      portalRevealTimerRef.current = null;
+    }
+    if (portalRevealRafRef.current !== null) {
+      window.cancelAnimationFrame(portalRevealRafRef.current);
+      portalRevealRafRef.current = null;
+    }
+  }, []);
+
+  const cancelPortalLiftRaf = useCallback(() => {
+    if (portalLiftRafRef.current !== null) {
+      window.cancelAnimationFrame(portalLiftRafRef.current);
+      portalLiftRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      cancelPortalReveal();
+      cancelPortalLiftRaf();
+    },
+    [cancelPortalReveal, cancelPortalLiftRaf],
+  );
+
+  const computePortalPose = useCallback(
+    (cur: ActiveDragState, targetTilt: number, nowMs: number) => {
+      if (cur.wasFront) {
+        return {
+          scale: physRef.current.frontScale,
+          rot: targetTilt,
+          filter: formatDropShadow(0, 28, 44, 0.78, cur.liveScale),
+          t: 1,
+        };
+      }
+      const rawT = clamp((nowMs - cur.portalLiftStartTime) / PORTAL_LIFT_DURATION_MS, 0, 1);
+      const eased = easeOutCubic(rawT);
+      return {
+        scale: lerp(cur.portalStartScale, physRef.current.frontScale, eased),
+        rot: lerp(cur.portalStartRot, targetTilt, eased),
+        filter: formatDropShadow(
+          lerp(8, 0, eased),
+          lerp(6, 28, eased),
+          lerp(14, 44, eased),
+          lerp(0.58, 0.78, eased),
+          cur.liveScale,
+        ),
+        t: rawT,
+      };
+    },
+    [],
+  );
+
+  const applyStagePoseFromPortal = useCallback(
+    (cur: ActiveDragState, cx: number, cy: number, scale: number, rotDeg: number, filter: string) => {
+      const liveScale = cur.liveScale || 1;
+      const stageTx = (cx - cur.stageOriginCenterX) / liveScale;
+      const stageTy = (cy - cur.stageOriginCenterY) / liveScale;
+      cur.el.style.transform = `translateX(${stageTx.toFixed(2)}px) translateY(${stageTy.toFixed(2)}px) rotate(${rotDeg.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+      cur.el.style.filter = filter;
+    },
+    [],
+  );
+
+  const startPortalLiftLoop = useCallback(() => {
+    cancelPortalLiftRaf();
+    if (typeof window.requestAnimationFrame !== "function") return;
+    const step = () => {
+      const cur = dragStateRef.current;
+      if (!cur || cur.phase !== "portal" || isLandingRef.current) {
+        portalLiftRafRef.current = null;
+        return;
+      }
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const pose = computePortalPose(cur, cur.lastTiltDeg, nowMs);
+      const tf = formatPortalTransform(
+        cur.lastCenterX,
+        cur.lastCenterY,
+        cur.portalSize,
+        pose.scale,
+        pose.rot,
+      );
+      latestPortalTransformRef.current = tf;
+      latestPortalFilterRef.current = pose.filter;
+      if (portalElRef.current) {
+        portalElRef.current.style.transform = tf;
+        portalElRef.current.style.filter = pose.filter;
+      }
+      if (!portalReadyRef.current) {
+        applyStagePoseFromPortal(
+          cur,
+          cur.lastCenterX,
+          cur.lastCenterY,
+          pose.scale,
+          pose.rot,
+          pose.filter,
+        );
+      }
+      if (pose.t < 1) {
+        portalLiftRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        portalLiftRafRef.current = null;
+      }
+    };
+    portalLiftRafRef.current = window.requestAnimationFrame(step);
+  }, [applyStagePoseFromPortal, cancelPortalLiftRaf, computePortalPose]);
+
   const abortActiveDrag = useCallback(
     (restoreDisc: boolean) => {
       landingSeqRef.current += 1;
+      cancelPortalReveal();
+      cancelPortalLiftRaf();
+      portalReadyRef.current = false;
       if (portalLandingTimerRef.current !== null) {
         window.clearTimeout(portalLandingTimerRef.current);
         portalLandingTimerRef.current = null;
@@ -1297,6 +1447,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         }
         pushLiquid(drag.idx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
         drag.el.classList.remove("is-dragging");
+        drag.el.style.filter = "";
         if (restoreDisc) {
           const liveRotorTime = readRotorTime(portalElRef.current);
           const rateNow =
@@ -1328,6 +1479,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             !wasReturning &&
             (landingWasFrontRef.current || localActiveIdxRef.current === landingIdx);
           el.classList.remove("is-dragging");
+          el.style.filter = "";
           syncDiscBeforeReveal(el, globalIdx, liveRotorTime, rateNow);
           el.style.visibility = "";
           el.style.opacity = "1";
@@ -1355,32 +1507,115 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       }
 
       if (isMountedRef.current) {
+        setPortalReady(false);
         setDragPortal(null);
       }
     },
-    [heroCoverRef, pushLiquid, syncDiscBeforeReveal],
+    [cancelPortalLiftRaf, cancelPortalReveal, heroCoverRef, pushLiquid, syncDiscBeforeReveal],
   );
 
-  // Sync rotor animation phase, initial transform, and hide in-stage disc atomically when portal mounts
+  // Image-decode-gated atomic portal swap: keeps in-stage disc visible & unpaused while
+  // the portal (<opacity: 0.002>) forces browser image decode, then swaps on the next painted frame.
   useLayoutEffect(() => {
     if (!dragPortal || isLandingRef.current) return;
     const portalEl = portalElRef.current;
     const slotIdx = dragPortal.idx - pageStartRef.current;
     const inStageEl =
       slotIdx >= 0 && slotIdx < visibleCountRef.current ? discRefs.current[slotIdx] : null;
-    if (portalEl) {
+    if (!portalEl) return;
+
+    if (latestPortalTransformRef.current) {
+      portalEl.style.transform = latestPortalTransformRef.current;
+    }
+    if (latestPortalFilterRef.current) {
+      portalEl.style.filter = latestPortalFilterRef.current;
+    }
+    applyRotorTime(portalEl, dragPortal.rotorTime, dragPortal.playbackRate);
+
+    const seq = ++portalRevealSeqRef.current;
+    const performAtomicSwap = () => {
+      if (
+        !isMountedRef.current ||
+        portalRevealSeqRef.current !== seq ||
+        isLandingRef.current ||
+        portalElRef.current !== portalEl
+      ) {
+        return;
+      }
+      const liveRotorTime = readRotorTime(inStageEl) ?? dragPortal.rotorTime;
+      applyRotorTime(portalEl, liveRotorTime, dragPortal.playbackRate);
+      if (discSpecsRef.current[dragPortal.idx]?.finish === "liquid") {
+        renderLiquidSimFrame(
+          `${releaseIdRef.current}-${dragPortal.idx}`,
+          portalEl.querySelector<HTMLCanvasElement>("canvas.vinyl-liquid-canvas"),
+        );
+      }
       if (latestPortalTransformRef.current) {
         portalEl.style.transform = latestPortalTransformRef.current;
       }
       if (latestPortalFilterRef.current) {
         portalEl.style.filter = latestPortalFilterRef.current;
       }
-      applyRotorTime(portalEl, dragPortal.rotorTime, dragPortal.playbackRate);
+      portalEl.style.opacity = "1";
+      if (inStageEl) {
+        inStageEl.style.filter = "";
+        inStageEl.style.visibility = "hidden";
+        inStageEl.setAttribute("data-disc-paused", "true");
+      }
+      portalReadyRef.current = true;
+      setPortalReady(true);
+    };
+
+    const urls = collectDecodableUrls(portalEl);
+    const canDecode =
+      typeof Image !== "undefined" && typeof Image.prototype.decode === "function";
+
+    // Unit-test / jsdom / reduced-motion / zero-URL fast path: synchronous atomic swap
+    if (urls.length === 0 || !canDecode || prefersReducedMotion()) {
+      performAtomicSwap();
+      return;
     }
-    if (inStageEl) {
-      inStageEl.style.visibility = "hidden";
-    }
-  }, [dragPortal]);
+
+    let revealed = false;
+    const commitAfterPaint = () => {
+      if (revealed || portalRevealSeqRef.current !== seq || isLandingRef.current) return;
+      revealed = true;
+      if (portalRevealTimerRef.current !== null) {
+        window.clearTimeout(portalRevealTimerRef.current);
+        portalRevealTimerRef.current = null;
+      }
+      if (typeof window.requestAnimationFrame === "function") {
+        portalRevealRafRef.current = window.requestAnimationFrame(() => {
+          portalRevealRafRef.current = null;
+          performAtomicSwap();
+        });
+      } else {
+        performAtomicSwap();
+      }
+    };
+
+    const decodeOne = (url: string) =>
+      new Promise<void>((resolve) => {
+        try {
+          const img = new Image();
+          img.referrerPolicy = "no-referrer";
+          img.src = url;
+          img.decode().then(
+            () => resolve(),
+            () => resolve(),
+          );
+        } catch {
+          resolve();
+        }
+      });
+
+    portalRevealTimerRef.current = window.setTimeout(commitAfterPaint, PORTAL_DECODE_TIMEOUT_MS);
+    void Promise.allSettled(urls.map(decodeOne)).then(commitAfterPaint);
+
+    return () => {
+      cancelPortalReveal();
+    };
+  }, [cancelPortalReveal, dragPortal]);
 
   // Reset & fan discs out when release/packaging/disc count, page, or holdForFlight changes
   useLayoutEffect(() => {
@@ -1414,7 +1649,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     els.forEach((el, i) => {
       if (!el) return;
       const restTf = curRestTransform(i);
-      el.style.transition = "filter 200ms ease";
+      el.style.transition = "none";
       el.classList.remove("is-front", "is-focused", "is-retracting", "is-dragging");
       el.style.zIndex = String(14 - i);
 
@@ -1803,6 +2038,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const liveScale = measureLiveScale(stEl, drag.liveScale);
       const curPhys = physRef.current;
       const baseLeft = el.offsetLeft;
+      const baseTop = el.offsetTop;
       const baseW = el.offsetWidth > 0 ? el.offsetWidth : drag.baseW;
       const baseH = el.offsetHeight > 0 ? el.offsetHeight : drag.baseH;
       const portalSize = baseW * liveScale;
@@ -1814,6 +2050,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const startCenterY = drag.wasFront
         ? rectCenterY + (clientY - drag.startClientY)
         : rectCenterY;
+      const stageOriginCenterX = stRect
+        ? stRect.left + (baseLeft + baseW / 2) * liveScale
+        : rectCenterX - drag.startTx * liveScale;
+      const stageOriginCenterY = stRect
+        ? stRect.top + (baseTop + baseH / 2) * liveScale
+        : rectCenterY - drag.startTy * liveScale;
 
       let rightReturnThreshold = Number.POSITIVE_INFINITY;
       if (stRect) {
@@ -1824,6 +2066,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         rightReturnThreshold = Math.max(coverRight, frontCenterX) + 36 * liveScale;
       }
 
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const tilt = clamp(dx * 0.035, -10, 10);
       drag.liveScale = liveScale;
       drag.baseW = baseW;
       drag.baseH = baseH;
@@ -1834,21 +2078,26 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       drag.coverNudgedForReturn = false;
       drag.lastCenterX = startCenterX;
       drag.lastCenterY = startCenterY;
+      drag.stageOriginCenterX = stageOriginCenterX;
+      drag.stageOriginCenterY = stageOriginCenterY;
+      drag.portalLiftStartTime = nowMs;
+      drag.portalStartScale = drag.wasFront ? curPhys.frontScale : 1;
+      drag.portalStartRot = drag.wasFront ? tilt : drag.startRot;
+      drag.lastTiltDeg = tilt;
       drag.phase = "portal";
 
       const rotorTime = readRotorTime(el);
       const playbackRate =
         isPlayingPreviewRef.current && playingDiscIdxRef.current === drag.idx ? 9.5 : 1;
-      const tilt = clamp(dx * 0.035, -10, 10);
-      drag.lastTiltDeg = tilt;
+      const initialPose = computePortalPose(drag, tilt, nowMs);
       const initialTransform = formatPortalTransform(
         startCenterX,
         startCenterY,
         portalSize,
-        curPhys.frontScale,
-        tilt,
+        initialPose.scale,
+        initialPose.rot,
       );
-      const initialFilter = formatDropShadow(0, 28, 44, 0.78, liveScale);
+      const initialFilter = initialPose.filter;
       latestPortalTransformRef.current = initialTransform;
       latestPortalFilterRef.current = initialFilter;
 
@@ -1864,7 +2113,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const sideLabel =
         isVinylRef.current && !discSpec.medium ? (isBackFace ? faces.back : faces.front) : "";
 
+      cancelPortalReveal();
+      portalReadyRef.current = false;
       flushSync(() => {
+        setPortalReady(false);
         setDragPortal({
           idx: drag.idx,
           disc: discSpec,
@@ -1877,8 +2129,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           isBackFace,
         });
       });
+
+      if (!drag.wasFront && !prefersReducedMotion()) {
+        startPortalLiftLoop();
+      }
     },
-    [heroCoverRef],
+    [cancelPortalReveal, computePortalPose, heroCoverRef, startPortalLiftLoop],
   );
 
   const handleDiscPointerDown = useCallback(
@@ -1968,6 +2224,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         hasVelSample: false,
         lastTiltDeg: startPose.rot,
         captured: false,
+        portalLiftStartTime: nowMs,
+        portalStartScale: wasFront ? curPhys.frontScale : 1,
+        portalStartRot: startPose.rot,
+        stageOriginCenterX: rect.left + rect.width / 2 - startPose.x * liveScale,
+        stageOriginCenterY: rect.top + rect.height / 2 - startPose.y * liveScale,
       };
       dragStateRef.current = drag;
 
@@ -2060,7 +2321,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           cur.el.classList.add("is-dragging");
           document.body.classList.add("is-vinyl-dragging");
 
-          if (cur.wasFront || pullDist >= PORTAL_THRESHOLD_PX) {
+          if (cur.wasFront || pullDist >= getSleevePortalThreshold(cur)) {
             cur.phase = "portal";
             ensureTouchMoveLock();
             const sample = computeMotionSample(cur, ev.clientX, ev.clientY);
@@ -2076,7 +2337,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
         if (cur.phase === "pull") {
           const sample = computeMotionSample(cur, ev.clientX, ev.clientY);
-          if (pullDist >= PORTAL_THRESHOLD_PX) {
+          if (pullDist >= getSleevePortalThreshold(cur)) {
             enterPortalPhase(cur, ev.clientX, ev.clientY, dx);
             pushLiquid(cur.idx, { ...sample, tiltDeg: cur.lastTiltDeg });
             return;
@@ -2096,22 +2357,23 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
         if (cur.phase === "portal") {
           const sample = computeMotionSample(cur, ev.clientX, ev.clientY);
+          const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
           const cx = ev.clientX + cur.grabOffsetX;
           const cy = ev.clientY + cur.grabOffsetY;
           cur.lastCenterX = cx;
           cur.lastCenterY = cy;
           const tilt = clamp(dx * 0.035, -10, 10);
           cur.lastTiltDeg = tilt;
-          const tf = formatPortalTransform(
-            cx,
-            cy,
-            cur.portalSize,
-            physRef.current.frontScale,
-            tilt,
-          );
+          const pose = computePortalPose(cur, tilt, nowMs);
+          const tf = formatPortalTransform(cx, cy, cur.portalSize, pose.scale, pose.rot);
           latestPortalTransformRef.current = tf;
+          latestPortalFilterRef.current = pose.filter;
           if (portalElRef.current) {
             portalElRef.current.style.transform = tf;
+            portalElRef.current.style.filter = pose.filter;
+          }
+          if (!portalReadyRef.current) {
+            applyStagePoseFromPortal(cur, cx, cy, pose.scale, pose.rot, pose.filter);
           }
           pushLiquid(cur.idx, { ...sample, tiltDeg: tilt });
           // Zero DOM reads on pointermove: use rightReturnThreshold cached on enterPortalPhase.
@@ -2138,6 +2400,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         detach();
         detachWindowListenersRef.current = null;
         dragStateRef.current = null;
+        cancelPortalReveal();
+        cancelPortalLiftRaf();
         document.body.classList.remove("is-vinyl-dragging");
 
         if (cur.captured && cur.captureEl && typeof cur.captureEl.releasePointerCapture === "function") {
@@ -2205,6 +2469,35 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         const targetIdx = cur.idx;
         const targetSlotIdx = cur.slotIdx;
         const targetEl = cur.el;
+        // If pointer released before async image decode revealed the portal, complete the swap
+        // synchronously so the landing/return flight is immediately visible with zero stuck opacity.
+        if (!portalReadyRef.current) {
+          const prePortalEl = portalElRef.current;
+          const liveRotorTime = readRotorTime(targetEl);
+          const rateNow =
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx ? 9.5 : 1;
+          if (prePortalEl) {
+            applyRotorTime(prePortalEl, liveRotorTime, rateNow);
+            if (discSpecsRef.current[targetIdx]?.finish === "liquid") {
+              renderLiquidSimFrame(
+                `${releaseIdRef.current}-${targetIdx}`,
+                prePortalEl.querySelector<HTMLCanvasElement>("canvas.vinyl-liquid-canvas"),
+              );
+            }
+            if (latestPortalTransformRef.current) {
+              prePortalEl.style.transform = latestPortalTransformRef.current;
+            }
+            if (latestPortalFilterRef.current) {
+              prePortalEl.style.filter = latestPortalFilterRef.current;
+            }
+            prePortalEl.style.opacity = "1";
+          }
+          targetEl.style.filter = "";
+          targetEl.style.visibility = "hidden";
+          targetEl.setAttribute("data-disc-paused", "true");
+          portalReadyRef.current = true;
+          setPortalReady(true);
+        }
         const stageEl = stageRef.current;
         const stageRect = stageEl ? stageEl.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
         const coverRect = heroCoverRef.current?.getBoundingClientRect() ?? null;
@@ -2338,6 +2631,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
             // Synchronous atomic swap at apex to eliminate any shadow/opacity/liquid/rotor flash
             targetEl.style.transition = "none";
+            targetEl.style.filter = "";
             targetEl.style.transform = apexStageTf;
             targetEl.style.zIndex = String(14 - targetSlotIdx);
             targetEl.classList.add("is-fanned");
@@ -2359,7 +2653,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             landingDiscIdxRef.current = -1;
             landingReturningToSleeveRef.current = false;
             dragLandingIdxRef.current = -1;
+            portalReadyRef.current = false;
             if (isMountedRef.current) {
+              setPortalReady(false);
               setDragPortal(null);
             }
 
@@ -2495,6 +2791,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
           // Synchronous atomic swap BEFORE clearing portal or cancelling its animation
           targetEl.style.transition = "none";
+          targetEl.style.filter = "";
           targetEl.style.transform = frontTransformRef.current;
           targetEl.style.zIndex = "30";
           targetEl.classList.add("is-fanned", "is-front", "is-focused");
@@ -2530,8 +2827,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           landingDiscIdxRef.current = -1;
           landingReturningToSleeveRef.current = false;
           dragLandingIdxRef.current = -1;
+          portalReadyRef.current = false;
           pushLiquid(targetIdx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
           if (isMountedRef.current) {
+            setPortalReady(false);
             setDragPortal(null);
           }
         };
@@ -2566,7 +2865,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       abortActiveDrag,
       animateCoverToZero,
       apexTransform,
+      applyStagePoseFromPortal,
+      cancelPortalLiftRaf,
+      cancelPortalReveal,
       clearJustDraggedTimer,
+      computePortalPose,
       dismissInteractHint,
       enterPortalPhase,
       heroCoverRef,
@@ -2650,7 +2953,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         new Promise<void>((resolve) => {
           const { startTransform, startOpacity, wasInFront } = snapshots[i];
           // Disable CSS opacity transition before dropping .is-fanned so delayed discs never flash to 0
-          el.style.transition = "filter 200ms ease";
+          el.style.transition = "none";
           el.style.opacity = String(startOpacity);
           el.style.transform = startTransform;
           if (!wasInFront) {
@@ -2664,7 +2967,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const done = () => {
             if (settled) return;
             settled = true;
-            el.style.transition = "filter 200ms ease";
+            el.style.transition = "none";
             el.classList.remove("is-front", "is-fanned");
             el.style.zIndex = String(14 - i);
             el.style.visibility = "hidden";
@@ -2819,7 +3122,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             const isFlipped = shownFace === "back";
             const layer = slotIdx === localActiveIdx ? "foreground" : "sleeve";
             const spinningState = isPlayingPreview && localPlayingIdx === slotIdx ? "fast" : "idle";
-            const isDiscPaused = dragPortal?.idx === i;
+            const isDiscPaused = portalReady && dragPortal?.idx === i;
             const handleHitClick = () => {
               if (isClosing || isRetractingRef.current) return;
               dismissInteractHint(true);
@@ -3273,6 +3576,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               top: 0,
               width: `${dragPortal.size}px`,
               height: `${dragPortal.size}px`,
+              opacity: portalReady ? 1 : 0.002,
               transform: latestPortalTransformRef.current || dragPortal.initialTransform,
               filter: latestPortalFilterRef.current || dragPortal.initialFilter,
             }}

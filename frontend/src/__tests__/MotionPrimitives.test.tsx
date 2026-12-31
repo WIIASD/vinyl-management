@@ -883,7 +883,7 @@ describe("MotionPrimitives", () => {
       /\.mobile-focus-collapse\[data-collapsed="true"\]\s*\{[^}]*height:\s*0;/,
     );
     expect(focusSlice).toMatch(/\.mobile-disc-sheet\s*\{[^}]*contain:\s*layout style paint;/);
-    expect(css).toMatch(/@keyframes mobileSheetSlideUp\s*\{[\s\S]*?translate3d\(0,\s*40px,\s*0\)/);
+    expect(css).toMatch(/@keyframes mobileSheetSlideUp\s*\{[\s\S]*?translate3d\(0,\s*24px,\s*0\)/);
   });
 });
 

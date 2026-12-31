@@ -1599,7 +1599,6 @@
 /* Pause hidden source disc rotors and SVG liquid fallbacks during dragPortal handoff to avoid double-stepping. */
 .vinyl-disc[data-disc-paused="true"] :is(.disc-rotor, .liquid-slosh, .liquid-drift) {
   animation-play-state: paused;
-  will-change: auto;
 }
 
 @keyframes liquidSlosh {
@@ -1649,13 +1648,12 @@
   pointer-events: none;
   opacity: 0;
   touch-action: none;
-  transition:
-    filter 200ms ease,
-    opacity 240ms ease;
+  transition: opacity 240ms ease;
   border-radius: 50%;
   filter: drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58));
 }
 
+.vinyl-disc.is-fanned,
 .vinyl-disc.is-dragging,
 .vinyl-disc.is-focused,
 .vinyl-disc.is-front {
@@ -1668,6 +1666,8 @@
   height: 100%;
   border-radius: 50%;
   overflow: hidden;
+  isolation: isolate;
+  clip-path: circle(50%);
   touch-action: none;
 }
 
@@ -1749,6 +1749,7 @@
 
 .vinyl-liquid-canvas {
   position: absolute;
+  z-index: 0;
   inset: 1.136%;
   width: 97.727%;
   height: 97.727%;
@@ -1806,9 +1807,6 @@ body.is-vinyl-dragging * {
   cursor: grabbing !important;
   user-select: none !important;
   -webkit-user-select: none !important;
-}
-.vinyl-disc.is-retracting {
-  transition: filter 200ms ease;
 }
 .vinyl-disc.is-retracting .disc-hit {
   pointer-events: none;
@@ -2560,7 +2558,7 @@ body.is-vinyl-dragging * {
 @keyframes mobileSheetSlideUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 40px, 0);
+    transform: translate3d(0, 24px, 0);
   }
   to {
     opacity: 1;
@@ -2608,6 +2606,16 @@ body.is-vinyl-dragging * {
     visibility 0ms linear 150ms;
 }
 @media (max-width: 1023px) {
+  [data-testid="detail-overlay-viewport"][data-stack-flipping="true"],
+  [data-testid="layout-overlay-scroll"][data-stack-flipping="true"] {
+    overflow: visible;
+  }
+  .layout-header-collapse:not([data-collapsed="true"]) > .collapse-inner {
+    transition:
+      opacity 180ms ease-out 70ms,
+      transform 220ms var(--ease-fluid),
+      visibility 0ms linear 0ms;
+  }
   [data-testid="layout-overlay-scroll"]:has([data-mobile-sheet-open="true"]) {
     overflow-y: hidden;
   }
@@ -2648,7 +2656,7 @@ body.is-vinyl-dragging * {
   contain: layout style paint;
 }
 .mobile-sheet-enter {
-  animation: mobileSheetSlideUp 300ms var(--ease-fluid) both;
+  animation: mobileSheetSlideUp 260ms var(--ease-fluid) 60ms both;
 }
 
 .gatefold-divider {

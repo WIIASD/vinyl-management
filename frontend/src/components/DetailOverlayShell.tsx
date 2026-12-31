@@ -55,6 +55,7 @@ export function DetailOverlayShell({
       </div>
 
       <div
+        data-testid="detail-overlay-viewport"
         className={`relative flex-1 overflow-hidden ${
           overlayState === "closing" ? "touch-none" : ""
         }`}
