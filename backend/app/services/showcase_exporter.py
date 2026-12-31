@@ -539,6 +539,7 @@ def build_showcase_payload(
         discogs_thumb = str(rel.get("thumb") or discogs_cover or "").strip() or None
         cover_url = discogs_cover
         thumb_url = discogs_thumb
+        cover_thumb_1200: str | None = None
         cover_thumb_512: str | None = None
         cover_thumb_160: str | None = None
         local_src_path: Path | None = None
@@ -561,8 +562,14 @@ def build_showcase_payload(
                     cover_url = local_url
                     thumb_url = local_url
                     covers_to_sync[safe_fname] = src_path
+                    t1200 = ensure_cover_thumbnail(src_path, thumbs_dir, 1200)
                     t512 = ensure_cover_thumbnail(src_path, thumbs_dir, 512)
                     t160 = ensure_cover_thumbnail(src_path, thumbs_dir, 160)
+                    cover_thumb_1200 = (
+                        f"./covers/thumbs/{t1200[0].name}?v={version}"
+                        if t1200 is not None
+                        else None
+                    )
                     cover_thumb_512 = (
                         f"./covers/thumbs/{t512[0].name}?v={version}" if t512 is not None else None
                     )
@@ -671,6 +678,7 @@ def build_showcase_payload(
                 "cover_image": cover_url,
                 "back_cover_image": back_cover,
                 "thumb": thumb_url,
+                "cover_thumb_1200": cover_thumb_1200,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,
                 "gatefold_image": gatefold,
@@ -744,6 +752,37 @@ def build_showcase_payload(
         },
     }
     return payload, covers_to_sync
+
+
+# Fields needed only once a visitor opens a release's detail view; omitted from
+# data/shelf.json and hydrated lazily from data/releases/<release_id>.json.
+_DETAIL_ONLY_ITEM_KEYS: frozenset[str] = frozenset(
+    {
+        "tracklist",
+        "videos",
+        "inner_sleeves",
+        "back_cover_image",
+        "gatefold_image",
+        "gatefold_right_image",
+        "media_art",
+        "external_listen_url",
+        "external_listen_label",
+        "plex_url",
+        "plex_app_url",
+    }
+)
+
+
+def build_showcase_shelf_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return the lightweight shelf.json projection of a full showcase payload."""
+    shelf_items = [
+        {k: v for k, v in item.items() if k not in _DETAIL_ONLY_ITEM_KEYS}
+        for item in (payload.get("items") or [])
+    ]
+    return {
+        **payload,
+        "items": shelf_items,
+    }
 
 
 class ShowcaseExporter:
@@ -908,6 +947,39 @@ class ShowcaseExporter:
                 pass
         return len(expected_ids)
 
+    def _sync_release_details(
+        self,
+        target_dir: Path,
+        payload: dict[str, Any],
+    ) -> int:
+        details_root = target_dir / "data" / "releases"
+        details_root.mkdir(parents=True, exist_ok=True)
+        expected_files: set[str] = set()
+        for item in payload.get("items") or []:
+            rid = int(item["release_id"])
+            fname = f"{rid}.json"
+            expected_files.add(fname)
+            detail_bytes = json.dumps(
+                item,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            dest = details_root / fname
+            if not dest.is_file() or dest.read_bytes() != detail_bytes:
+                _atomic_write_bytes(dest, detail_bytes)
+
+        for existing in list(details_root.iterdir()):
+            if existing.name in expected_files:
+                continue
+            try:
+                if existing.is_dir() and not existing.is_symlink():
+                    shutil.rmtree(existing)
+                else:
+                    existing.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return len(expected_files)
+
     def export_now(self) -> dict[str, Any]:
         if self.export_dir is None:
             return self.status()
@@ -932,6 +1004,15 @@ class ShowcaseExporter:
                     payload,
                     site_title=effective_title,
                 )
+                self._sync_release_details(target_dir, payload)
+                shelf_payload = build_showcase_shelf_payload(payload)
+                shelf_encoded = json.dumps(
+                    shelf_payload,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                _atomic_write_bytes(target_dir / "data" / "shelf.json", shelf_encoded)
+
                 encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
                     "utf-8"
                 )

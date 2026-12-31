@@ -488,23 +488,46 @@ def run_browser_check(
 def verify_showcase_export_files(showcase_dir: Path, expected_records: int) -> dict[str, Any]:
     index_path = showcase_dir / "index.html"
     data_path = showcase_dir / "data" / "collection.json"
+    shelf_path = showcase_dir / "data" / "shelf.json"
+    releases_dir = showcase_dir / "data" / "releases"
     if not index_path.is_file():
         raise AssertionError(f"Missing exported {index_path}")
     if not data_path.is_file():
         raise AssertionError(f"Missing exported {data_path}")
+    if not shelf_path.is_file():
+        raise AssertionError(f"Missing exported {shelf_path}")
 
     index_text = index_path.read_text(encoding="utf-8")
     data_text = data_path.read_text(encoding="utf-8")
+    shelf_text = shelf_path.read_text(encoding="utf-8")
     if "/api/" in index_text:
         raise AssertionError("Exported showcase index.html must not contain '/api/'")
     if "/api/" in data_text:
         raise AssertionError("Exported showcase data/collection.json must not contain '/api/'")
+    if "/api/" in shelf_text:
+        raise AssertionError("Exported showcase data/shelf.json must not contain '/api/'")
 
     payload = json.loads(data_text)
     if payload.get("total_records") != expected_records:
         raise AssertionError(
             f"Expected {expected_records} showcase records, got {payload.get('total_records')}"
         )
+
+    shelf_payload = json.loads(shelf_text)
+    if shelf_payload.get("total_records") != expected_records:
+        raise AssertionError(
+            f"Expected {expected_records} shelf records, got {shelf_payload.get('total_records')}"
+        )
+    for item in shelf_payload.get("items") or []:
+        if "tracklist" in item or "videos" in item:
+            raise AssertionError("Exported shelf.json items must omit tracklist and videos")
+        rid = item["release_id"]
+        detail_path = releases_dir / f"{rid}.json"
+        if not detail_path.is_file():
+            raise AssertionError(f"Missing exported release detail {detail_path}")
+        detail_text = detail_path.read_text(encoding="utf-8")
+        if "/api/" in detail_text:
+            raise AssertionError(f"Exported {detail_path.name} must not contain '/api/'")
 
     assets_dir = showcase_dir / "assets"
     js_files = sorted(assets_dir.glob("*.js")) if assets_dir.is_dir() else []
@@ -517,6 +540,9 @@ def verify_showcase_export_files(showcase_dir: Path, expected_records: int) -> d
     return {
         "index_html": True,
         "collection_json_records": payload["total_records"],
+        "shelf_json_bytes": len(shelf_text.encode("utf-8")),
+        "collection_json_bytes": len(data_text.encode("utf-8")),
+        "release_detail_files": len(shelf_payload.get("items") or []),
         "js_assets_checked": len(js_files),
         "api_hits": 0,
     }

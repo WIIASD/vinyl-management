@@ -2202,3 +2202,79 @@ async def test_detect_with_llm_scales_max_tokens_for_large_boxset(tmp_path: Path
     )
     assert len(llm.calls) == 1
     assert llm.calls[0]["max_tokens"] == 34 * 75 + 6 * 80  # 3030 > 2048
+
+
+def test_media_art_resized_variants_webp_jpeg_validation_and_cleanup(tmp_path: Path):
+    store = _store_with(tmp_path, {9001: "Vinyl"})
+    media_dir = tmp_path / "covers" / "media"
+    media_dir.mkdir(parents=True)
+    fname_large = "rel_9001_label_0_0123abcd.jpg"
+    fname_small = "rel_9001_label_1_89abcdef.jpg"
+    large_bytes = _jpeg(Image.new("RGB", (640, 640), "#a84432"))
+    small_bytes = _jpeg(Image.new("RGB", (200, 200), "#3258a8"))
+    (media_dir / fname_large).write_bytes(large_bytes)
+    (media_dir / fname_small).write_bytes(small_bytes)
+    store.upsert_media_art(
+        9001,
+        source_key="k",
+        art={"labels": [fname_large, fname_small], "discs": [], "shells": []},
+    )
+
+    client = _app_for(tmp_path, store)
+    base_large = f"/api/covers/9001/media-art/{fname_large}"
+    base_small = f"/api/covers/9001/media-art/{fname_small}"
+
+    # Unsupported width rejected with 400
+    bad = client.get(f"{base_large}?w=999")
+    assert bad.status_code == 400
+    assert "256" in bad.json()["detail"] and "384" in bad.json()["detail"]
+
+    # Full 640px preserved when ?w is omitted
+    full = client.get(base_large)
+    assert full.status_code == 200
+    assert full.headers["content-type"] == "image/jpeg"
+    assert "immutable" in full.headers["cache-control"]
+    with Image.open(io.BytesIO(full.content)) as im_full:
+        assert im_full.size == (640, 640)
+
+    # ?w=256 JPEG variant
+    r256_jpg = client.get(f"{base_large}?w=256", headers={"Accept": "image/jpeg"})
+    assert r256_jpg.status_code == 200
+    assert r256_jpg.headers["content-type"] == "image/jpeg"
+    assert r256_jpg.headers.get("vary") == "Accept"
+    assert "immutable" in r256_jpg.headers["cache-control"]
+    with Image.open(io.BytesIO(r256_jpg.content)) as im256:
+        assert im256.size == (256, 256)
+    thumb_256_jpg = media_dir / "thumbs" / "rel_9001_label_0_0123abcd_w256.jpg"
+    assert thumb_256_jpg.is_file()
+    mtime_256 = thumb_256_jpg.stat().st_mtime_ns
+    assert client.get(f"{base_large}?w=256", headers={"Accept": "image/jpeg"}).status_code == 200
+    assert thumb_256_jpg.stat().st_mtime_ns == mtime_256
+
+    # ?w=256 WebP variant
+    r256_webp = client.get(f"{base_large}?w=256", headers={"Accept": "image/webp,*/*"})
+    assert r256_webp.status_code == 200
+    assert r256_webp.headers["content-type"] == "image/webp"
+    assert r256_webp.headers.get("vary") == "Accept"
+    with Image.open(io.BytesIO(r256_webp.content)) as im256_w:
+        assert im256_w.size == (256, 256)
+    assert (media_dir / "thumbs" / "rel_9001_label_0_0123abcd_w256.webp").is_file()
+
+    # ?w=384 variant
+    r384 = client.get(f"{base_large}?w=384", headers={"Accept": "image/webp"})
+    assert r384.status_code == 200
+    with Image.open(io.BytesIO(r384.content)) as im384:
+        assert im384.size == (384, 384)
+
+    # Small 200px source is never upscaled
+    r_small = client.get(f"{base_small}?w=256", headers={"Accept": "image/webp"})
+    assert r_small.status_code == 200
+    assert r_small.content == small_bytes
+    assert not list((media_dir / "thumbs").glob("rel_9001_label_1_*"))
+
+    # Pruning removes orphaned thumbs while keeping retained ones
+    service = MediaArtService(store, _Gallery({}), media_dir=media_dir)
+    service._remove_files(9001, keep=frozenset({fname_small}))
+    assert not (media_dir / fname_large).exists()
+    assert not list((media_dir / "thumbs").glob("rel_9001_label_0_*"))
+    assert (media_dir / fname_small).is_file()

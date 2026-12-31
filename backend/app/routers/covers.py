@@ -52,6 +52,7 @@ from app.services.cover_service import (
 from app.services.discogs_client import DiscogsError
 from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media_art import (
+    ALLOWED_MEDIA_ART_WIDTHS,
     MediaArtFetchError,
     effective_gatefold,
     media_art_enabled,
@@ -455,14 +456,31 @@ async def reorder_media_art_slots(
 
 
 @router.get("/{release_id}/media-art/{filename}")
-async def get_media_art_image(release_id: int, filename: str, request: Request) -> FileResponse:
-    path = request.app.state.media_art_service.file_path(release_id, filename)
-    if path is None:
+async def get_media_art_image(
+    release_id: int,
+    filename: str,
+    request: Request,
+    w: int | None = Query(default=None),
+) -> FileResponse:
+    if w is not None and w not in ALLOWED_MEDIA_ART_WIDTHS:
+        raise HTTPException(status_code=400, detail="Unsupported width; allowed: 256, 384")
+    prefer_webp = w is not None and "image/webp" in request.headers.get("accept", "").lower()
+    found = request.app.state.media_art_service.get_image_path(
+        release_id,
+        filename,
+        width=w,
+        prefer_webp=prefer_webp,
+    )
+    if found is None:
         raise HTTPException(status_code=404, detail="No such media photo")
+    path, content_type = found
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    if w is not None:
+        headers["Vary"] = "Accept"
     return FileResponse(
         str(path),
-        media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        media_type=content_type,
+        headers=headers,
     )
 
 
@@ -473,16 +491,20 @@ async def get_cached_cover_image(
     w: int | None = Query(default=None),
 ) -> FileResponse:
     if w is not None and w not in ALLOWED_THUMB_WIDTHS:
-        raise HTTPException(status_code=400, detail="Unsupported width; allowed: 160, 512")
+        raise HTTPException(status_code=400, detail="Unsupported width; allowed: 160, 512, 1200")
+    prefer_webp = w is not None and "image/webp" in request.headers.get("accept", "").lower()
     service = request.app.state.cover_service
-    found = service.get_cached_image_path(release_id, width=w)
+    found = service.get_cached_image_path(release_id, width=w, prefer_webp=prefer_webp)
     if not found:
         raise HTTPException(status_code=404, detail=f"No cached cover for release {release_id}")
     path, content_type = found
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    if w is not None:
+        headers["Vary"] = "Accept"
     return FileResponse(
         str(path),
         media_type=content_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers=headers,
     )
 
 

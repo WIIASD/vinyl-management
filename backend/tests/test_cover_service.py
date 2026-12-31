@@ -787,3 +787,116 @@ def test_cover_thumbnails_resize_cache_reject_invalid_no_upscale_and_invalidate(
         assert del_res.status_code == 200
         assert list(covers_dir.glob("rel_700.*")) == []
         assert list(thumbs_dir.glob("rel_700_*")) == []
+
+
+def test_cover_1200_webp_and_jpeg_serving_preserves_full_res(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_releases_bulk(
+        [
+            {
+                "instance_id": 1,
+                "release_id": 701,
+                "folder_id": 1,
+                "date_added": "2026-09-01T00:00:00Z",
+                "rating": 5,
+                "title": "HiRes Cover LP",
+                "artists": ["Band"],
+                "year": 2025,
+                "genres": ["Rock"],
+                "styles": [],
+                "labels": [],
+                "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+                "cover_image": "https://i.discogs.com/r/h:2048/w:2048/orig.jpeg",
+                "thumb": "https://i.discogs.com/r/h:150/w:150/orig.jpeg",
+                "master_id": None,
+                "tracklist": [],
+                "identifiers": [],
+                "community": {"have": 1, "want": 1, "rating": 5.0},
+                "videos": [],
+                "notes": [],
+                "media_condition": None,
+                "sleeve_condition": None,
+                "notes_text": None,
+                "lowest_price": 40.0,
+                "num_for_sale": 1,
+                "price_updated_at": None,
+                "details_fetched_at": None,
+                "synced_at": None,
+            }
+        ],
+        delete_missing=True,
+    )
+    discogs_client = DiscogsClient("mock-token", base_url="https://api.discogs.test")
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="mock-token",
+        discogs_username="tester",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings, store=store, discogs_client=discogs_client)
+    covers_dir = tmp_path / "covers"
+    thumbs_dir = covers_dir / "thumbs"
+    app.state.cover_service = CoverService(
+        store,
+        discogs_client,
+        covers_dir=covers_dir,
+        itunes_min_interval=0.0,
+        check_dns=False,
+    )
+
+    hires_jpg = _make_real_image_bytes("JPEG", 2048, 1600)
+    hires_url = f"data:image/jpeg;base64,{base64.b64encode(hires_jpg).decode()}"
+    medium_jpg = _make_real_image_bytes("JPEG", 1000, 1000)
+    medium_url = f"data:image/jpeg;base64,{base64.b64encode(medium_jpg).decode()}"
+
+    with TestClient(app) as client:
+        up = client.post(
+            "/api/covers/701/upload",
+            json={"image_data_url": hires_url, "filename": "hires.jpg"},
+        )
+        assert up.status_code == 200
+        base_url = up.json()["cover_image"]
+
+        # Full-res download without ?w stays untouched at 2048x1600
+        r_full = client.get(base_url)
+        assert r_full.status_code == 200
+        assert r_full.content == hires_jpg
+
+        # ?w=1200 without image/webp serves progressive JPEG at 1200x938
+        r_jpg = client.get(f"{base_url}&w=1200", headers={"Accept": "image/jpeg"})
+        assert r_jpg.status_code == 200
+        assert r_jpg.headers["content-type"] == "image/jpeg"
+        assert "immutable" in r_jpg.headers["cache-control"]
+        assert r_jpg.headers.get("vary") == "Accept"
+        with Image.open(io.BytesIO(r_jpg.content)) as im_jpg:
+            assert im_jpg.size == (1200, 938)
+            assert im_jpg.info.get("progressive") == 1
+        assert (thumbs_dir / "rel_701_w1200.jpg").is_file()
+
+        # ?w=1200 with Accept: image/webp serves WebP at 1200x938
+        r_webp = client.get(f"{base_url}&w=1200", headers={"Accept": "image/webp,*/*"})
+        assert r_webp.status_code == 200
+        assert r_webp.headers["content-type"] == "image/webp"
+        assert r_webp.headers.get("vary") == "Accept"
+        with Image.open(io.BytesIO(r_webp.content)) as im_webp:
+            assert im_webp.size == (1200, 938)
+        assert (thumbs_dir / "rel_701_w1200.webp").is_file()
+
+        # Replacing with <=1200px image invalidates all w1200 thumbs and does not upscale
+        up_med = client.post(
+            "/api/covers/701/upload",
+            json={"image_data_url": medium_url, "filename": "med.jpg"},
+        )
+        assert up_med.status_code == 200
+        assert list(thumbs_dir.glob("rel_701_*")) == []
+        r_no_upscale = client.get(
+            f"{up_med.json()['cover_image']}&w=1200",
+            headers={"Accept": "image/webp,*/*"},
+        )
+        assert r_no_upscale.status_code == 200
+        assert r_no_upscale.content == medium_jpg
+        assert list(thumbs_dir.glob("rel_701_*")) == []

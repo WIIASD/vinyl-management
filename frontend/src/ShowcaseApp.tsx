@@ -21,20 +21,13 @@ import {
   useState,
 } from "react";
 import { DetailOverlayShell, type DetailOverlayState } from "./components/DetailOverlayShell";
-import {
-  FloatingVinylPuck,
-  type PuckCorner,
-  readSavedPuckCorner,
-  readSavedPuckDocked,
-  writeSavedPuckDocked,
-} from "./components/FloatingVinylPuck";
+import type { PuckCorner } from "./components/FloatingVinylPuck";
 import { MultiSelectFilter } from "./components/MultiSelectFilter";
 import { NewVersionBanner } from "./components/NewVersionBanner";
 import { OverlayModal } from "./components/OverlayPrimitives";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { RoomLightControl } from "./components/RoomLightControl";
 import { ShelfSortControls } from "./components/ShelfSortControls";
-import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "./lib/artistGroups";
 import {
@@ -79,11 +72,96 @@ import { warmSharedVinylOverlays } from "./lib/vinylTexture";
 import type {
   ShowcaseCollectionData,
   ShowcaseRelease,
+  ShowcaseShelfData,
   ShowcaseSortKey,
 } from "./showcaseTypes";
 import type { CollectionGroupMode, ReleaseTransitionOrigin, SeriesMediaType } from "./types";
 
 const ShowcaseDnaView = lazy(() => import("./components/ShowcaseDnaView"));
+
+type ShowcaseReleaseDetailModule = {
+  default: typeof import("./components/ShowcaseReleaseDetail").ShowcaseReleaseDetail;
+};
+let showcaseDetailChunkPromise: Promise<ShowcaseReleaseDetailModule> | null = null;
+function preloadShowcaseReleaseDetail(): Promise<ShowcaseReleaseDetailModule> {
+  if (!showcaseDetailChunkPromise) {
+    showcaseDetailChunkPromise = import("./components/ShowcaseReleaseDetail").then((m) => ({
+      default: m.ShowcaseReleaseDetail,
+    }));
+  }
+  return showcaseDetailChunkPromise;
+}
+const ShowcaseReleaseDetail = lazy(preloadShowcaseReleaseDetail);
+const FloatingVinylPuck = lazy(() =>
+  import("./components/FloatingVinylPuck").then((m) => ({ default: m.FloatingVinylPuck })),
+);
+
+const PUCK_CORNER_STORAGE_KEY = "vinyl_puck_corner_v1";
+const PUCK_DOCKED_STORAGE_KEY = "vinyl_puck_docked_v1";
+const VALID_PUCK_CORNERS: ReadonlySet<string> = new Set<PuckCorner>([
+  "bottom-right",
+  "bottom-left",
+  "top-right",
+  "top-left",
+]);
+const HOVER_PREFETCH_MS = 100;
+
+function readSavedPuckCorner(): PuckCorner {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "bottom-right";
+    const raw = window.localStorage.getItem(PUCK_CORNER_STORAGE_KEY);
+    return raw && VALID_PUCK_CORNERS.has(raw) ? (raw as PuckCorner) : "bottom-right";
+  } catch {
+    return "bottom-right";
+  }
+}
+
+function readSavedPuckDocked(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    return window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSavedPuckDocked(docked: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(PUCK_DOCKED_STORAGE_KEY, docked ? "1" : "0");
+  } catch {
+    // ignore storage quota/privacy mode failures
+  }
+}
+
+function normalizeShelfPayload(raw: ShowcaseShelfData): {
+  collection: ShowcaseCollectionData;
+  needsDetailIds: Set<number>;
+} {
+  const needsDetailIds = new Set<number>();
+  const items: ShowcaseRelease[] = raw.items.map((item) => {
+    if (item.tracklist === undefined || item.videos === undefined) {
+      needsDetailIds.add(item.release_id);
+    }
+    return {
+      ...item,
+      tracklist: item.tracklist ?? [],
+      videos: item.videos ?? [],
+    };
+  });
+  return {
+    collection: { ...raw, items },
+    needsDetailIds,
+  };
+}
+
+function findCardReleaseId(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const el = target.closest<HTMLElement>("[data-release-card]");
+  if (!el) return null;
+  const parsed = Number.parseInt(el.dataset.releaseCard || "", 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 type ShowcaseTab = "shelf" | "dna";
 
@@ -340,6 +418,8 @@ export function ShowcaseApp() {
   const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
   const [puckCorner, setPuckCorner] = useState<PuckCorner>(() => readSavedPuckCorner());
   const [puckDocked, setPuckDocked] = useState<boolean>(() => readSavedPuckDocked());
+  const [puckEverActive, setPuckEverActive] = useState(false);
+  const [hydratedDetails, setHydratedDetails] = useState<Record<number, ShowcaseRelease>>({});
   const handlePuckDockedChange = useCallback((nextDocked: boolean) => {
     setPuckDocked(nextDocked);
     writeSavedPuckDocked(nextDocked);
@@ -364,6 +444,7 @@ export function ShowcaseApp() {
       return;
     }
 
+    setPuckEverActive(true);
     if (previewPlayingKey !== prevKey && previewAutoAdvanceSeq === prevSeq) {
       handlePuckDockedChange(false);
     }
@@ -391,6 +472,91 @@ export function ShowcaseApp() {
   const isShelfTransitioningRef = useRef(false);
   const recentRandomIdsRef = useRef<number[]>([]);
   const scrollResetPendingRef = useRef(false);
+  const needsDetailIdsRef = useRef<Set<number>>(new Set());
+  const detailCacheRef = useRef<Map<number, ShowcaseRelease>>(new Map());
+  const detailInFlightRef = useRef<Map<number, Promise<ShowcaseRelease | null>>>(new Map());
+  const generatedAtRef = useRef<string>("");
+  const hoverPrefetchTimerRef = useRef<number | null>(null);
+  const hoverPrefetchIdRef = useRef<number | null>(null);
+
+  const fetchReleaseDetail = useCallback(
+    (releaseId: number): Promise<ShowcaseRelease | null> => {
+      if (!needsDetailIdsRef.current.has(releaseId)) {
+        return Promise.resolve(null);
+      }
+      const cached = detailCacheRef.current.get(releaseId);
+      if (cached) {
+        setHydratedDetails((cur) => (cur[releaseId] === cached ? cur : { ...cur, [releaseId]: cached }));
+        return Promise.resolve(cached);
+      }
+      const pending = detailInFlightRef.current.get(releaseId);
+      if (pending) return pending;
+
+      const startedGeneratedAt = generatedAtRef.current;
+      const version = startedGeneratedAt.replace(/[^0-9A-Za-z]/g, "");
+      const url = version
+        ? `./data/releases/${releaseId}.json?v=${version}`
+        : `./data/releases/${releaseId}.json`;
+
+      const promise = (async (): Promise<ShowcaseRelease | null> => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          const raw: ShowcaseRelease = await res.json();
+          if (generatedAtRef.current !== startedGeneratedAt) return null;
+          const normalized: ShowcaseRelease = {
+            ...raw,
+            tracklist: raw.tracklist ?? [],
+            videos: raw.videos ?? [],
+          };
+          detailCacheRef.current.set(releaseId, normalized);
+          setHydratedDetails((cur) =>
+            cur[releaseId] === normalized ? cur : { ...cur, [releaseId]: normalized },
+          );
+          return normalized;
+        } catch {
+          return null;
+        } finally {
+          detailInFlightRef.current.delete(releaseId);
+        }
+      })();
+
+      detailInFlightRef.current.set(releaseId, promise);
+      return promise;
+    },
+    [],
+  );
+
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      window.clearTimeout(hoverPrefetchTimerRef.current);
+      hoverPrefetchTimerRef.current = null;
+    }
+    hoverPrefetchIdRef.current = null;
+  }, []);
+
+  useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch]);
+
+  const prefetchCardIntent = useCallback(
+    (releaseId: number, immediate: boolean) => {
+      if (isShelfTransitioningRef.current) return;
+      if (immediate) {
+        cancelHoverPrefetch();
+        void preloadShowcaseReleaseDetail();
+        void fetchReleaseDetail(releaseId);
+        return;
+      }
+      if (hoverPrefetchIdRef.current === releaseId) return;
+      cancelHoverPrefetch();
+      hoverPrefetchIdRef.current = releaseId;
+      hoverPrefetchTimerRef.current = window.setTimeout(() => {
+        hoverPrefetchTimerRef.current = null;
+        void preloadShowcaseReleaseDetail();
+        void fetchReleaseDetail(releaseId);
+      }, HOVER_PREFETCH_MS);
+    },
+    [cancelHoverPrefetch, fetchReleaseDetail],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -400,10 +566,23 @@ export function ShowcaseApp() {
     const deadline = Date.now() + 15 * 60_000;
     const load = async () => {
       try {
-        const res = await fetch("./data/collection.json", { cache: "no-cache" });
+        let res = await fetch("./data/shelf.json", { cache: "no-cache" });
+        if (res.status === 404) {
+          res = await fetch("./data/collection.json", { cache: "no-cache" });
+        }
         if (!res.ok) throw new Error(`Could not load collection (${res.status})`);
-        const payload: ShowcaseCollectionData = await res.json();
+        const rawPayload: ShowcaseShelfData = await res.json();
         if (cancelled) return;
+        const { collection: payload, needsDetailIds } = normalizeShelfPayload(rawPayload);
+        const versionChanged =
+          Boolean(generatedAtRef.current) && generatedAtRef.current !== payload.generated_at;
+        generatedAtRef.current = payload.generated_at || "";
+        needsDetailIdsRef.current = needsDetailIds;
+        if (versionChanged) {
+          detailCacheRef.current.clear();
+          detailInFlightRef.current.clear();
+          setHydratedDetails({});
+        }
         setData((prev) => (prev && prev.generated_at === payload.generated_at ? prev : payload));
         if (payload.title) document.title = payload.title;
         if (Date.now() < deadline && (!payload.items.length || payload.pending_details)) {
@@ -459,6 +638,26 @@ export function ShowcaseApp() {
 
   useEffect(() => {
     if (items.length === 0) return;
+    let idleId: number | null = null;
+    const saveData =
+      typeof navigator !== "undefined" &&
+      (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ===
+        true;
+    const prefetchDetailChunk = () => {
+      if (!saveData) void preloadShowcaseReleaseDetail();
+    };
+    const detailWarmTimer = globalThis.setTimeout(() => {
+      if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+        idleId = (
+          window as Window & {
+            requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+          }
+        ).requestIdleCallback(prefetchDetailChunk, { timeout: 4000 });
+      } else {
+        prefetchDetailChunk();
+      }
+    }, 2000);
+
     if (typeof window !== "undefined" && "requestIdleCallback" in window) {
       const id = (
         window as Window & {
@@ -467,11 +666,18 @@ export function ShowcaseApp() {
         }
       ).requestIdleCallback(() => warmSharedVinylOverlays(), { timeout: 1000 });
       return () => {
-        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
+        globalThis.clearTimeout(detailWarmTimer);
+        const cancelIdle = (window as Window & { cancelIdleCallback: (id: number) => void })
+          .cancelIdleCallback;
+        cancelIdle(id);
+        if (idleId !== null) cancelIdle(idleId);
       };
     }
     const timer = globalThis.setTimeout(() => warmSharedVinylOverlays(), 400);
-    return () => globalThis.clearTimeout(timer);
+    return () => {
+      globalThis.clearTimeout(detailWarmTimer);
+      globalThis.clearTimeout(timer);
+    };
   }, [items.length]);
 
   useEffect(() => {
@@ -537,6 +743,8 @@ export function ShowcaseApp() {
       const origin = pendingOriginRef.current;
       pendingOriginRef.current = null;
       const isAlreadyOpen = selectedReleaseIdRef.current !== null;
+      void preloadShowcaseReleaseDetail();
+      void fetchReleaseDetail(releaseId);
       setTransitionOrigin(
         !isAlreadyOpen && origin && origin.releaseId === releaseId ? origin : null,
       );
@@ -544,8 +752,14 @@ export function ShowcaseApp() {
       setOverlayState(isAlreadyOpen ? "open" : "opening");
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently],
+    [setHashSilently, fetchReleaseDetail],
   );
+
+  useEffect(() => {
+    if (selectedReleaseId === null || !data) return;
+    void preloadShowcaseReleaseDetail();
+    void fetchReleaseDetail(selectedReleaseId);
+  }, [selectedReleaseId, data, fetchReleaseDetail]);
 
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
@@ -1005,13 +1219,13 @@ export function ShowcaseApp() {
     pill: groupPill,
   } = useSlidingPill<CollectionGroupMode>(groupBy, [items.length, mobileSearchOpen]);
 
-  const selectedRelease = useMemo(
-    () =>
-      selectedReleaseId !== null
-        ? items.find((r) => r.release_id === selectedReleaseId) ?? null
-        : null,
-    [items, selectedReleaseId],
-  );
+  const selectedRelease = useMemo(() => {
+    if (selectedReleaseId === null) return null;
+    const base = items.find((r) => r.release_id === selectedReleaseId) ?? null;
+    if (!base) return null;
+    const hydrated = hydratedDetails[selectedReleaseId];
+    return hydrated ? { ...base, ...hydrated } : base;
+  }, [items, selectedReleaseId, hydratedDetails]);
 
   const guardedSelectRelease = useCallback(
     (releaseId: number) => {
@@ -1395,61 +1609,67 @@ export function ShowcaseApp() {
       }
       overlay={
         selectedRelease ? (
-          <ShowcaseReleaseDetail
-            release={selectedRelease}
-            headerCollapsed={hideHeader}
-            navReleases={activeTab === "dna" ? items : filtered}
-            transitionOrigin={transitionOrigin}
-            isClosing={overlayState === "closing"}
-            baseScrollRef={scrollContainerRef}
-            onOpenAnimationEnd={() =>
-              setOverlayState((cur) => (cur === "opening" ? "open" : cur))
-            }
-            onCloseAnimationEnd={finishCloseRelease}
-            onBack={requestCloseRelease}
-            backLabel={activeTab === "dna" ? "Collector DNA" : "Collection"}
-            onDiscFocusChange={setDiscFocused}
-            onSelectRelease={openRelease}
-            onFilterSeries={(name) => {
-              activeTabRef.current = "shelf";
-              setActiveTab("shelf");
-              requestCloseRelease();
-              setSeriesFilter([name]);
-              setArtistFilter([]);
-              setGroupBy("none");
-            }}
-            onFilterArtist={(artist) => {
-              activeTabRef.current = "shelf";
-              setActiveTab("shelf");
-              requestCloseRelease();
-              setArtistFilter([artist]);
-              setSeriesFilter([]);
-              setGroupBy("none");
-            }}
-            artistWebsites={data?.artist_websites}
-            globalPreview={globalPreview}
-            focusPlayingDiscSeq={focusPlayingDiscSeq}
-            onPlayingDiscFocusedChange={setPlayingDiscFocused}
-          />
+          <Suspense fallback={null}>
+            <ShowcaseReleaseDetail
+              release={selectedRelease}
+              headerCollapsed={hideHeader}
+              navReleases={activeTab === "dna" ? items : filtered}
+              transitionOrigin={transitionOrigin}
+              isClosing={overlayState === "closing"}
+              baseScrollRef={scrollContainerRef}
+              onOpenAnimationEnd={() =>
+                setOverlayState((cur) => (cur === "opening" ? "open" : cur))
+              }
+              onCloseAnimationEnd={finishCloseRelease}
+              onBack={requestCloseRelease}
+              backLabel={activeTab === "dna" ? "Collector DNA" : "Collection"}
+              onDiscFocusChange={setDiscFocused}
+              onSelectRelease={openRelease}
+              onFilterSeries={(name) => {
+                activeTabRef.current = "shelf";
+                setActiveTab("shelf");
+                requestCloseRelease();
+                setSeriesFilter([name]);
+                setArtistFilter([]);
+                setGroupBy("none");
+              }}
+              onFilterArtist={(artist) => {
+                activeTabRef.current = "shelf";
+                setActiveTab("shelf");
+                requestCloseRelease();
+                setArtistFilter([artist]);
+                setSeriesFilter([]);
+                setGroupBy("none");
+              }}
+              artistWebsites={data?.artist_websites}
+              globalPreview={globalPreview}
+              focusPlayingDiscSeq={focusPlayingDiscSeq}
+              onPlayingDiscFocusedChange={setPlayingDiscFocused}
+            />
+          </Suspense>
         ) : null
       }
       viewportExtras={
         <>
-          <FloatingVinylPuck
-            open={showFloatingVinylPuck}
-            meta={globalPreview.meta}
-            preview={globalPreview.preview}
-            hasNext={globalPreview.hasNext}
-            onNext={globalPreview.skipNext}
-            canJump={canJumpToPlaying}
-            jumpLabel={jumpLabel}
-            onJump={handleJumpToPlaying}
-            isViewingPlayingAlbum={isViewingPlayingAlbum}
-            corner={puckCorner}
-            onCornerChange={setPuckCorner}
-            docked={puckDocked}
-            onDockedChange={handlePuckDockedChange}
-          />
+          {puckEverActive || showFloatingVinylPuck ? (
+            <Suspense fallback={null}>
+              <FloatingVinylPuck
+                open={showFloatingVinylPuck}
+                meta={globalPreview.meta}
+                preview={globalPreview.preview}
+                hasNext={globalPreview.hasNext}
+                onNext={globalPreview.skipNext}
+                canJump={canJumpToPlaying}
+                jumpLabel={jumpLabel}
+                onJump={handleJumpToPlaying}
+                isViewingPlayingAlbum={isViewingPlayingAlbum}
+                corner={puckCorner}
+                onCornerChange={setPuckCorner}
+                docked={puckDocked}
+                onDockedChange={handlePuckDockedChange}
+              />
+            </Suspense>
+          ) : null}
 
           <NewVersionBanner indexUrl="./index.html" />
 
@@ -1815,6 +2035,20 @@ export function ShowcaseApp() {
                 <div
                   ref={shelfStageRef}
                   data-shelf-transitioning={isShelfTransitioning ? "true" : undefined}
+                  onPointerOver={(e) => {
+                    const id = findCardReleaseId(e.target);
+                    if (id !== null) prefetchCardIntent(id, false);
+                    else cancelHoverPrefetch();
+                  }}
+                  onPointerLeave={cancelHoverPrefetch}
+                  onPointerDownCapture={(e) => {
+                    const id = findCardReleaseId(e.target);
+                    if (id !== null) prefetchCardIntent(id, true);
+                  }}
+                  onFocusCapture={(e) => {
+                    const id = findCardReleaseId(e.target);
+                    if (id !== null) prefetchCardIntent(id, true);
+                  }}
                   className={isShelfTransitioning ? "shelf-stage-transitioning relative" : "relative"}
                 >
                   {groupBy !== "none" ? (

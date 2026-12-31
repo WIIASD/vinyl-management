@@ -17,7 +17,9 @@ import hashlib
 import io
 import logging
 import math
+import os
 import re
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -26,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, UnidentifiedImageError
 
 from app.db import VinylStore
 from app.models import InnerSleeve, discogs_image_url
@@ -74,6 +76,7 @@ REFRESH_AFTER = timedelta(days=30)
 MAX_PHOTOS = 72
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 SAVED_MAX_PX = 640
+ALLOWED_MEDIA_ART_WIDTHS: frozenset[int] = frozenset({256, 384})
 OPTICAL_MEDIA = frozenset({"CD", "SACD", "DVD", "Blu-ray", "MiniDisc"})
 # A cassette shell is 100 x 64 mm; J-cards, inserts and case photos are other shapes.
 SHELL_ASPECT = (1.45, 1.75)
@@ -525,7 +528,7 @@ def crop_manual_circle(raw: bytes, cx: float, cy: float, r: float) -> bytes:
             canvas.paste(patch, (src_l - left, src_t - top))
     canvas.thumbnail((SAVED_MAX_PX, SAVED_MAX_PX), Image.Resampling.LANCZOS)
     out = io.BytesIO()
-    canvas.save(out, "JPEG", quality=88, optimize=True)
+    canvas.save(out, "JPEG", quality=88, optimize=True, progressive=True)
     return out.getvalue()
 
 
@@ -586,8 +589,63 @@ def encode_media_image(
             )
     im.thumbnail((SAVED_MAX_PX, SAVED_MAX_PX), Image.Resampling.LANCZOS)
     out = io.BytesIO()
-    im.save(out, "JPEG", quality=88, optimize=True)
+    im.save(out, "JPEG", quality=88, optimize=True, progressive=True)
     return out.getvalue()
+
+
+def ensure_media_art_thumbnail(
+    orig_path: Path,
+    thumbs_dir: Path,
+    width: int,
+    *,
+    prefer_webp: bool = False,
+) -> tuple[Path, str] | None:
+    """Return a cached/newly created resized media-art variant ``(path, content_type)`` or ``None``.
+
+    Returns ``None`` when the source image is already ``<= width`` on its longest side
+    or cannot be decoded.
+    """
+    ext, content_type = ("webp", "image/webp") if prefer_webp else ("jpg", "image/jpeg")
+    dest = thumbs_dir / f"{orig_path.stem}_w{width}.{ext}"
+    if dest.is_file():
+        return dest, content_type
+
+    try:
+        with Image.open(orig_path) as raw_img:
+            orig_w, orig_h = raw_img.size
+            if max(orig_w, orig_h) <= width:
+                return None
+
+            img = raw_img.convert("RGB")
+            img.thumbnail((width, width), Image.Resampling.LANCZOS)
+            thumbs_dir.mkdir(parents=True, exist_ok=True)
+            tmp = thumbs_dir / f".{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+            try:
+                if prefer_webp:
+                    img.save(tmp, format="WEBP", quality=84, method=4)
+                else:
+                    img.save(
+                        tmp,
+                        format="JPEG",
+                        quality=85,
+                        optimize=True,
+                        progressive=True,
+                    )
+                os.replace(tmp, dest)
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            return dest, content_type
+    except (UnidentifiedImageError, OSError, ValueError):
+        logger.debug(
+            "Media art thumbnail generation failed for %s; serving original",
+            orig_path,
+            exc_info=True,
+        )
+        return None
 
 
 def _fit_selected_photo(
@@ -908,9 +966,35 @@ class MediaArtService:
         path = self.media_dir / filename
         return path if path.is_file() else None
 
+    def get_image_path(
+        self,
+        release_id: int,
+        filename: str,
+        *,
+        width: int | None = None,
+        prefer_webp: bool = False,
+    ) -> tuple[Path, str] | None:
+        if width is not None and width not in ALLOWED_MEDIA_ART_WIDTHS:
+            raise ValueError("Unsupported width; allowed: 256, 384")
+        path = self.file_path(release_id, filename)
+        if path is None:
+            return None
+        if width is None:
+            return path, "image/jpeg"
+        thumb = ensure_media_art_thumbnail(
+            path,
+            self.media_dir / "thumbs",
+            width,
+            prefer_webp=prefer_webp,
+        )
+        if thumb is not None:
+            return thumb
+        return path, "image/jpeg"
+
     def _remove_files(self, release_id: int, keep: frozenset[str] = frozenset()) -> None:
         if not self.media_dir.is_dir():
             return
+        keep_stems = {Path(name).stem for name in keep}
         for existing in self.media_dir.glob(f"rel_{release_id}_*.jpg"):
             if existing.name in keep:
                 continue
@@ -918,6 +1002,16 @@ class MediaArtService:
                 existing.unlink()
             except OSError:
                 pass
+        thumbs_dir = self.media_dir / "thumbs"
+        if thumbs_dir.is_dir():
+            for existing in thumbs_dir.glob(f"rel_{release_id}_*_w*.*"):
+                stem = existing.stem.rsplit("_w", 1)[0]
+                if stem in keep_stems:
+                    continue
+                try:
+                    existing.unlink()
+                except OSError:
+                    pass
 
     def _save(self, release_id: int, part: str, n: int, data: bytes, tag: str) -> str:
         self.media_dir.mkdir(parents=True, exist_ok=True)

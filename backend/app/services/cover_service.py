@@ -26,7 +26,7 @@ from app.services.palette import extract_cover_palette
 logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
-ALLOWED_THUMB_WIDTHS: frozenset[int] = frozenset({160, 512})
+ALLOWED_THUMB_WIDTHS: frozenset[int] = frozenset({160, 512, 1200})
 
 _VINYL_EXCLUSIVE_TITLE_KEYWORDS = (
     "box set",
@@ -142,16 +142,23 @@ def ensure_cover_thumbnail(
     orig_path: Path,
     thumbs_dir: Path,
     width: int,
+    *,
+    prefer_webp: bool = False,
 ) -> tuple[Path, str] | None:
     """Return a cached/newly created thumbnail ``(path, content_type)`` or ``None``.
 
     Returns ``None`` when the source image is already ``<= width`` on its longest side
     or cannot be decoded.
     """
-    for ext, ct in (("jpg", "image/jpeg"), ("png", "image/png")):
-        candidate = thumbs_dir / f"{orig_path.stem}_w{width}.{ext}"
+    if prefer_webp:
+        candidate = thumbs_dir / f"{orig_path.stem}_w{width}.webp"
         if candidate.is_file():
-            return candidate, ct
+            return candidate, "image/webp"
+    else:
+        for ext, ct in (("jpg", "image/jpeg"), ("png", "image/png")):
+            candidate = thumbs_dir / f"{orig_path.stem}_w{width}.{ext}"
+            if candidate.is_file():
+                return candidate, ct
 
     try:
         with Image.open(orig_path) as raw_img:
@@ -163,7 +170,14 @@ def ensure_cover_thumbnail(
             has_alpha = img.mode in {"RGBA", "LA", "PA"} or (
                 img.mode == "P" and "transparency" in img.info
             )
-            if has_alpha:
+            if prefer_webp:
+                if has_alpha:
+                    if img.mode not in {"RGBA", "LA"}:
+                        img = img.convert("RGBA")
+                elif img.mode != "RGB":
+                    img = img.convert("RGB")
+                ext, content_type = "webp", "image/webp"
+            elif has_alpha:
                 if img.mode not in {"RGBA", "LA"}:
                     img = img.convert("RGBA")
                 ext, content_type = "png", "image/png"
@@ -177,10 +191,19 @@ def ensure_cover_thumbnail(
             dest = thumbs_dir / f"{orig_path.stem}_w{width}.{ext}"
             tmp = thumbs_dir / f".{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp"
             try:
-                if ext == "png":
+                if ext == "webp":
+                    img.save(tmp, format="WEBP", quality=85, method=4)
+                elif ext == "png":
                     img.save(tmp, format="PNG", optimize=True)
                 else:
-                    img.save(tmp, format="JPEG", quality=88, optimize=True)
+                    jpeg_quality = 85 if width >= 1200 else 88
+                    img.save(
+                        tmp,
+                        format="JPEG",
+                        quality=jpeg_quality,
+                        optimize=True,
+                        progressive=True,
+                    )
                 os.replace(tmp, dest)
             except Exception:
                 try:
@@ -1133,8 +1156,15 @@ class CoverService:
         orig_path: Path,
         orig_content_type: str,
         width: int,
+        *,
+        prefer_webp: bool = False,
     ) -> tuple[Path, str]:
-        thumb = ensure_cover_thumbnail(orig_path, self.covers_dir / "thumbs", width)
+        thumb = ensure_cover_thumbnail(
+            orig_path,
+            self.covers_dir / "thumbs",
+            width,
+            prefer_webp=prefer_webp,
+        )
         if thumb is not None:
             return thumb
         return orig_path, orig_content_type
@@ -1143,9 +1173,11 @@ class CoverService:
         self,
         release_id: int,
         width: int | None = None,
+        *,
+        prefer_webp: bool = False,
     ) -> tuple[Path, str] | None:
         if width is not None and width not in ALLOWED_THUMB_WIDTHS:
-            raise ValueError("Unsupported width; allowed: 160, 512")
+            raise ValueError("Unsupported width; allowed: 160, 512, 1200")
         override = self.store.get_cover_override(release_id)
         if not override or not override.get("local_filename"):
             return None
@@ -1162,4 +1194,9 @@ class CoverService:
         content_type = str(override.get("content_type") or "image/jpeg")
         if width is None:
             return path, content_type
-        return self._get_or_create_thumbnail(path, content_type, width)
+        return self._get_or_create_thumbnail(
+            path,
+            content_type,
+            width,
+            prefer_webp=prefer_webp,
+        )

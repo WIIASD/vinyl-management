@@ -151,7 +151,7 @@ describe("ShowcaseApp", () => {
       expect(githubHeaderLink).toHaveAttribute("href", "https://github.com/example/vinyl-management");
       expect(githubHeaderLink).toHaveAttribute("rel", "noopener noreferrer");
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(fetchSpy).toHaveBeenCalledWith("./data/collection.json", { cache: "no-cache" });
+      expect(fetchSpy).toHaveBeenCalledWith("./data/shelf.json", { cache: "no-cache" });
 
       // Zero management controls, prices, ratings, or "Recently Added"
       expect(screen.queryByText(/Portfolio/i)).not.toBeInTheDocument();
@@ -586,7 +586,7 @@ describe("ShowcaseApp", () => {
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
       expect(noonAudio.src).toContain("/c1.m4a");
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
-      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute(
+      expect(await screen.findByTestId("floating-vinyl-puck")).toHaveAttribute(
         "data-playing-disc",
         "1",
       );
@@ -656,7 +656,7 @@ describe("ShowcaseApp", () => {
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
-      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute(
+      expect(await screen.findByTestId("floating-vinyl-puck")).toHaveAttribute(
         "data-playing-disc",
         "1",
       );
@@ -2148,7 +2148,10 @@ describe("ShowcaseApp", () => {
       expect(MockAudio.instances).toHaveLength(2);
       const nextAudio = MockAudio.instances[1];
       expect(nextAudio.src).toContain("/canvas.m4a");
-      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
+      expect(await screen.findByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-playing-disc",
+        "1",
+      );
       expect(screen.getByTestId("floating-vinyl-puck")).toHaveTextContent("C1 · Canvas");
       expect(within(screen.getByTestId("floating-vinyl-puck")).getByTestId("floating-puck-next-btn")).toBeDisabled();
 
@@ -2569,7 +2572,10 @@ describe("ShowcaseApp", () => {
         "data-disc-layer",
         "foreground",
       );
-      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
+      expect(await screen.findByTestId("floating-vinyl-puck")).toHaveAttribute(
+        "data-playing-disc",
+        "1",
+      );
       expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 2");
     } finally {
       vi.unstubAllGlobals();
@@ -2860,7 +2866,7 @@ describe("ShowcaseApp", () => {
       expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
 
       // Hydrated reload preserves docked=true and keeps back-to-top lifted on bottom-right
-      const puck = screen.getByTestId("floating-vinyl-puck");
+      const puck = await screen.findByTestId("floating-vinyl-puck");
       expect(puck).toHaveAttribute("data-docked", "true");
       expect(within(puck).getByTestId("floating-puck-peek-chevron")).toBeInTheDocument();
       expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
@@ -2953,5 +2959,93 @@ describe("ShowcaseApp", () => {
       HTMLDialogElement.prototype.showModal = origShowModal;
       HTMLDialogElement.prototype.close = origClose;
     }
+  });
+
+  it("falls back to collection.json when shelf.json returns 404", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "./data/shelf.json") {
+        return { ok: false, status: 404 } as Response;
+      }
+      if (url === "./data/collection.json") {
+        return { ok: true, status: 200, json: async () => MOCK_DATA } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+    expect(screen.getByText("Clair Obscur OST")).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenNthCalledWith(1, "./data/shelf.json", { cache: "no-cache" });
+    expect(fetchSpy).toHaveBeenNthCalledWith(2, "./data/collection.json", { cache: "no-cache" });
+  });
+
+  it("hydrates split shelf.json items lazily from releases/<id>.json with immediate open and memory caching", async () => {
+    const shelfPayload = {
+      ...MOCK_DATA,
+      items: MOCK_DATA.items.map(({ tracklist: _t, videos: _v, ...rest }) => rest),
+    };
+    let resolveDetail301!: (res: Response) => void;
+    const detail301Promise = new Promise<Response>((resolve) => {
+      resolveDetail301 = resolve;
+    });
+
+    const detailFetches: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "./data/shelf.json") {
+        return { ok: true, status: 200, json: async () => shelfPayload } as Response;
+      }
+      if (url.startsWith("./data/releases/301.json")) {
+        detailFetches.push(url);
+        return detail301Promise;
+      }
+      if (url.startsWith("./data/releases/302.json")) {
+        detailFetches.push(url);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => MOCK_DATA.items[1],
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    // Open release 301 while releases/301.json is still pending: hero renders immediately with 0ms stall
+    await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    expect(detailFetches).toHaveLength(1);
+    expect(detailFetches[0]).toContain("./data/releases/301.json");
+
+    // Resolve releases/301.json -> tracklist hydrates seamlessly
+    resolveDetail301({
+      ok: true,
+      status: 200,
+      json: async () => MOCK_DATA.items[0],
+    } as Response);
+    expect(await screen.findByText("Lumiere")).toBeInTheDocument();
+
+    // Close and reopen release 301 -> served from in-memory cache without re-fetching
+    await user.click(screen.getByRole("button", { name: /Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByText("Lumiere")).toBeInTheDocument();
+    expect(detailFetches.filter((u) => u.includes("301.json"))).toHaveLength(1);
+
+    // Focus/pointer-down on release 302 prefetches releases/302.json ahead of open
+    await user.click(screen.getByRole("button", { name: /Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+    );
+    fireEvent.focus(screen.getByRole("button", { name: "Nier Automata" }));
+    await waitFor(() =>
+      expect(detailFetches.some((u) => u.includes("302.json"))).toBe(true),
+    );
   });
 });

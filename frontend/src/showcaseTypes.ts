@@ -44,6 +44,7 @@ export interface ShowcaseRelease {
   /** The Discogs photo of the back cover the owner picked, shown when the cover is flipped. */
   back_cover_image?: string | null;
   thumb: string | null;
+  cover_thumb_1200?: string | null;
   cover_thumb_512?: string | null;
   cover_thumb_160?: string | null;
   cover_palette: CoverPaletteInfo | null;
@@ -83,6 +84,15 @@ export interface ShowcaseCollectionData {
   artist_sort_names?: Record<string, string>;
   /** Artist name -> official website (http/https) listed on MusicBrainz. */
   artist_websites?: Record<string, string>;
+}
+
+export type ShowcaseShelfRelease = Omit<ShowcaseRelease, "tracklist" | "videos"> & {
+  tracklist?: TrackItem[];
+  videos?: VideoItem[];
+};
+
+export interface ShowcaseShelfData extends Omit<ShowcaseCollectionData, "items"> {
+  items: ShowcaseShelfRelease[];
 }
 
 export interface ShowcaseStatusResponse {

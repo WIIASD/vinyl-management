@@ -668,3 +668,101 @@ def test_showcase_true_palettes_and_thumbnails(tmp_path: Path) -> None:
     }
     for item in payload["items"]:
         assert forbidden_keys.isdisjoint(item.keys())
+
+
+def test_showcase_split_shelf_and_release_details_with_pruning(tmp_path: Path) -> None:
+    store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
+    # Use a >1200px JPEG for 101 so cover_thumb_1200 is exercised too.
+    (covers_dir / "101.jpg").write_bytes(_make_jpeg_bytes(1800, (180, 60, 40)))
+    store.upsert_cover_override(
+        101,
+        source="itunes",
+        source_url="https://example.invalid/hd-101.jpg",
+        local_filename="101.jpg",
+        content_type="image/jpeg",
+        width=1800,
+        height=1800,
+    )
+
+    # Seed stale release detail artifacts to verify atomic pruning.
+    releases_dir = export_dir / "data" / "releases"
+    releases_dir.mkdir(parents=True)
+    stale_file = releases_dir / "999.json"
+    stale_file.write_text('{"stale":true}', encoding="utf-8")
+    stale_subdir = releases_dir / "old_dir"
+    stale_subdir.mkdir()
+    (stale_subdir / "junk.json").write_text("{}", encoding="utf-8")
+
+    exporter = ShowcaseExporter(
+        store,
+        covers_dir=covers_dir,
+        dist_dir=dist_dir,
+        export_dir=export_dir,
+        title="Split Shelf",
+    )
+    status = exporter.export_now()
+    assert status["last_error"] is None
+    assert status["record_count"] == 2
+
+    collection_path = export_dir / "data" / "collection.json"
+    shelf_path = export_dir / "data" / "shelf.json"
+    detail_101_path = releases_dir / "101.json"
+    detail_202_path = releases_dir / "202.json"
+
+    assert collection_path.is_file()
+    assert shelf_path.is_file()
+    assert detail_101_path.is_file()
+    assert detail_202_path.is_file()
+    assert not stale_file.exists()
+    assert not stale_subdir.exists()
+
+    shelf_text = shelf_path.read_text("utf-8")
+    detail_101_text = detail_101_path.read_text("utf-8")
+    for text in (shelf_text, detail_101_text):
+        assert "/api/" not in text
+        for canary in ("987.65", "123.45", "CANARY_", "canary_receipt.pdf", "2026-06-06"):
+            assert canary not in text
+
+    shelf_payload = json.loads(shelf_text)
+    collection_payload = json.loads(collection_path.read_text("utf-8"))
+    detail_101 = json.loads(detail_101_text)
+    detail_202 = json.loads(detail_202_path.read_text("utf-8"))
+
+    assert shelf_payload["total_records"] == 2
+    assert shelf_payload["total_discs"] == 3
+    assert shelf_payload["facets"] == collection_payload["facets"]
+    assert len(shelf_text.encode("utf-8")) < len(collection_path.read_bytes())
+
+    detail_only_keys = {
+        "tracklist",
+        "videos",
+        "inner_sleeves",
+        "back_cover_image",
+        "gatefold_image",
+        "gatefold_right_image",
+        "media_art",
+        "external_listen_url",
+        "external_listen_label",
+        "plex_url",
+        "plex_app_url",
+    }
+    for shelf_item in shelf_payload["items"]:
+        assert detail_only_keys.isdisjoint(shelf_item.keys())
+        assert isinstance(shelf_item["track_titles"], list)
+
+    shelf_101 = next(i for i in shelf_payload["items"] if i["release_id"] == 101)
+    assert shelf_101["cover_thumb_1200"].startswith("./covers/thumbs/101_w1200.jpg?v=")
+    thumb_1200 = export_dir / "covers" / "thumbs" / "101_w1200.jpg"
+    assert thumb_1200.is_file()
+    with Image.open(thumb_1200) as im1200:
+        assert im1200.size == (1200, 1200)
+
+    assert len(detail_101["tracklist"]) == 2
+    assert detail_101["tracklist"][0]["title"] == "Opening"
+    assert detail_101["videos"] == [{"title": "Trailer", "url": "https://example.invalid/video"}]
+    assert len(detail_202["tracklist"]) == 1
+
+    # Unchanged release detail file keeps its mtime on repeat export
+    mtime_before = detail_101_path.stat().st_mtime_ns
+    exporter.export_now()
+    assert detail_101_path.stat().st_mtime_ns == mtime_before
