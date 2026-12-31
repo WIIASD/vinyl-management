@@ -2,6 +2,7 @@ import { ImagePlus } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
 import type { InnerSleeve } from "../types";
+import { ArtworkZoom } from "./ArtworkZoom";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
 interface Props {
@@ -18,6 +19,7 @@ export function InnerSleeveEditor({ releaseId, count, sleeves, onChange, sandbox
   const [face, setFace] = useState<"front" | "back">("front");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ url: string; label: string } | null>(null);
   const sleeve = sleeves[disc - 1];
   const picked = sleeve?.[`${face}_override`];
 
@@ -121,11 +123,23 @@ export function InnerSleeveEditor({ releaseId, count, sleeves, onChange, sandbox
         </label>
       ) : (
         <DiscogsArtworkPicker
-          defaultOpen
+          presentation="floating"
+          slotLabel={`LP ${disc} Inner Sleeve · ${face === "front" ? "Front" : "Back"}`}
+          browseLabel="Choose from Discogs photos"
+          requireConfirm
           releaseId={releaseId}
           selected={sleeve?.[face]}
           disabled={busy}
           onSelect={(url) => void save(url)}
+          onZoom={(url, label) => setPreview({ url, label })}
+        />
+      )}
+      {preview && (
+        <ArtworkZoom
+          title={preview.label}
+          label={`LP ${disc} Inner Sleeve · ${face === "front" ? "Front" : "Back"}`}
+          src={preview.url}
+          onClose={() => setPreview(null)}
         />
       )}
     </div>

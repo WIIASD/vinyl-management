@@ -103,8 +103,45 @@ describe("CoverPickerModal", () => {
     expect(photos).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: /Browse this pressing/ }));
     expect(photos).toHaveBeenCalledWith(500, expect.any(AbortSignal));
+    const trigger = screen.getByTestId("discogs-artwork-trigger");
+    expect(trigger.className).not.toMatch(/\bunderline\b/);
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.getByTestId("discogs-staged-preview")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(apply).toHaveBeenCalledWith(500, { source: "custom_url", source_url: url });
+  });
+
+  it("closes the floating z-[60] Discogs picker on Escape without closing standalone CoverPickerModal, and Cancel discards staged choice", async () => {
+    const url = "https://i.discogs.com/back.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url, thumbnail: "https://i.discogs.com/small.jpg" },
+    ]);
+    const apply = vi.spyOn(api, "applyCover");
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<CoverPickerModal open release={RELEASE} onUpdated={vi.fn()} onClose={onClose} />);
+
+    await user.click(await screen.findByRole("button", { name: /Browse this pressing/ }));
+    const panel = await screen.findByTestId("discogs-artwork-floating-panel");
+    expect(panel.parentElement?.className).toContain("z-[60]");
+    await user.click(within(panel).getByRole("button", { name: "Discogs photo 1" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument(),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+
+    // Cancel discards staged choice without applying
+    await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+    const panel2 = await screen.findByTestId("discogs-artwork-floating-panel");
+    await user.click(within(panel2).getByRole("button", { name: "Discogs photo 1" }));
+    await user.click(within(panel2).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("saves and removes the back cover from the pressing's Discogs photos", async () => {
@@ -134,6 +171,8 @@ describe("CoverPickerModal", () => {
     );
     await user.click(await screen.findByRole("button", { name: /Choose the back cover/ }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(setBack).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(setBack).toHaveBeenCalledWith(500, url);
     expect(apply).not.toHaveBeenCalled();
     expect(onBackCoverChange).toHaveBeenCalledWith(url);
@@ -171,6 +210,8 @@ describe("CoverPickerModal", () => {
     const { rerender } = render(<CoverPickerModal {...props} />);
     await user.click(await screen.findByRole("button", { name: /Choose the gatefold interior/ }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(save).toHaveBeenCalledWith(500, url, undefined);
     expect(props.onGatefoldChange).toHaveBeenCalledWith(url, null);
     rerender(<CoverPickerModal {...props} gatefoldImage={url} />);
@@ -196,12 +237,17 @@ describe("CoverPickerModal", () => {
     await user.click(screen.getByRole("tab", { name: "Gatefold" }));
     await user.click(screen.getByRole("button", { name: "Two photos" }));
     const submit = screen.getByRole("button", { name: "Save gatefold" });
+    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    // Split-panel mode uses requireConfirm={false} and closes cleanly after picking a panel
+    expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Right panel" })).toHaveAttribute("aria-pressed", "true");
     expect(submit).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Discogs photo 1" }));
+    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     expect(submit).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Discogs photo 2" }));
+    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 2" }));
     await user.click(screen.getByRole("button", { name: "Swap sides" }));
     expect(save).not.toHaveBeenCalled();
     await user.click(submit);
@@ -213,6 +259,7 @@ describe("CoverPickerModal", () => {
     await user.click(screen.getByRole("button", { name: "Full spread" }));
     await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(save).toHaveBeenLastCalledWith(500, right, undefined);
   });
 
@@ -566,6 +613,7 @@ describe("CoverPickerModal", () => {
 
     await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    await user.click(screen.getByRole("button", { name: "Apply Photo" }));
     expect(save).toHaveBeenCalledWith(500, manual, undefined);
     expect(onGatefoldChange).toHaveBeenCalledWith(manual, null, false);
 

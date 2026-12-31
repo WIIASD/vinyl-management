@@ -1,10 +1,21 @@
-import { Check, ChevronDown, ChevronUp, Loader2, RefreshCw, Sparkles, ZoomIn } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Crop,
+  Disc3,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  ZoomIn,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type { MediaArtSlotInfo, MediaArtSlotsResponse } from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 import { MediaArtCircleCropModal } from "./MediaArtCircleCropModal";
+import { StudioFloatingPanel } from "./StudioFloatingPanel";
 
 interface MediaArtSlotsManagerProps {
   releaseId: number;
@@ -17,33 +28,69 @@ interface MediaArtSlotsManagerProps {
   onError?: (msg: string | null) => void;
 }
 
+type PendingSlotChange =
+  | { kind: "assign"; image: string; previewUrl: string; label: string; note: string }
+  | { kind: "clear" }
+  | null;
+
+type SourceTab = "detected" | "discogs";
+
+function getChoicesForSlot(allSlots: MediaArtSlotInfo[], selected: MediaArtSlotInfo): MediaArtSlotInfo[] {
+  const options = new Map<string, MediaArtSlotInfo>();
+  for (const slot of allSlots) {
+    if (slot.category !== selected.category || !slot.filename || !slot.url) continue;
+    if (slot === selected || !options.has(slot.filename)) options.set(slot.filename, slot);
+  }
+  return [...options.values()].sort((a, b) => Number(Boolean(b.unused)) - Number(Boolean(a.unused)));
+}
+
 function ArtworkTile({
-  slot, action, selected, disabled, candidate = false, onClick, onZoom,
+  slot,
+  action,
+  selected,
+  staged = false,
+  disabled,
+  candidate = false,
+  onClick,
+  onZoom,
 }: {
   slot: MediaArtSlotInfo;
   action: string;
   selected: boolean;
+  staged?: boolean;
   disabled: boolean;
   candidate?: boolean;
   onClick: () => void;
   onZoom: (url: string, label: string) => void;
 }) {
   const label = candidate ? `Option: ${slot.label}` : slot.label;
+  const tileStateClass = candidate
+    ? staged
+      ? "border-accent bg-accent/15 ring-2 ring-accent"
+      : selected
+        ? "border-accent/70 bg-accent/10 ring-1 ring-accent/60"
+        : "border-ink/15 bg-canvas-deep hover:border-accent/70"
+    : selected
+      ? "border-accent bg-accent/15 ring-1 ring-accent/70"
+      : "border-ink/15 bg-canvas-deep hover:border-accent/70";
+
   return (
     <div className="relative min-w-0" data-testid={candidate ? undefined : `media-art-slot-${slot.slot}`}>
       <button
         type="button"
         aria-label={action}
-        aria-pressed={selected}
+        aria-pressed={candidate ? staged || selected : selected}
         disabled={disabled}
         onClick={onClick}
-        className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-[2px] border border-ink/15 bg-canvas-deep px-1 py-3 text-ink transition hover:border-accent/70 focus-visible:outline-accent aria-pressed:border-accent aria-pressed:bg-accent/10"
+        className={`flex h-full w-full flex-col items-center justify-center gap-2 rounded-[2px] border px-1.5 py-3 text-ink transition focus-visible:outline-accent ${tileStateClass}`}
       >
-        <span className={`block overflow-hidden border border-ink/20 ${
-          slot.category === "shells"
-            ? "h-11 w-[70px] rounded-[2px]"
-            : candidate ? "h-20 w-20 rounded-full sm:h-24 sm:w-24" : "h-16 w-16 rounded-full"
-        }`}>
+        <span
+          className={`block overflow-hidden border border-ink/20 ${
+            slot.category === "shells"
+              ? "h-11 w-[70px] rounded-[2px]"
+              : "h-16 w-16 rounded-full"
+          }`}
+        >
           {slot.url ? (
             <img src={slot.url} alt={label} className="h-full w-full object-cover" draggable={false} />
           ) : (
@@ -51,13 +98,29 @@ function ArtworkTile({
           )}
         </span>
         <span className="font-mono text-[10px] uppercase tracking-wide">
-          {candidate && !slot.unused && !selected ? "On " : ""}{slot.label}
+          {candidate && !slot.unused && !selected ? "On " : ""}
+          {slot.label}
         </span>
         {!candidate && (
-          <span className="text-xs text-accent">{selected ? "Choosing image" : "Choose image"}</span>
+          <span
+            className={
+              selected
+                ? "rounded-[2px] border border-accent/60 bg-accent/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] text-accent"
+                : "text-xs text-accent"
+            }
+          >
+            {selected ? "Editing" : "Configure"}
+          </span>
         )}
-        {candidate && selected && (
-          <span className="inline-flex items-center gap-1 text-xs text-accent"><Check size={13} /> Current</span>
+        {candidate && staged && (
+          <span className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-[#161310]">
+            <Check size={11} /> Selected
+          </span>
+        )}
+        {candidate && selected && !staged && (
+          <span className="inline-flex items-center gap-1 text-xs text-accent">
+            <Check size={13} /> Current
+          </span>
         )}
       </button>
       {slot.url && (
@@ -65,7 +128,10 @@ function ArtworkTile({
           type="button"
           aria-label={`Zoom ${label}`}
           aria-haspopup="dialog"
-          onClick={() => slot.url && onZoom(slot.url, slot.label)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (slot.url) onZoom(slot.url, slot.label);
+          }}
           className="absolute right-1 top-1 cursor-zoom-in rounded-full border border-ink/20 bg-canvas-deep p-2 text-ink hover:border-accent hover:text-accent"
         >
           <ZoomIn aria-hidden="true" size={14} />
@@ -95,21 +161,23 @@ function ArtworkSlots({
   const [rescanning, setRescanning] = useState(false);
   const [autoCropping, setAutoCropping] = useState(false);
   const [target, setTarget] = useState<number | null>(null);
+  const [sourceTab, setSourceTab] = useState<SourceTab>("detected");
+  const [pendingChange, setPendingChange] = useState<PendingSlotChange>(null);
   const [preview, setPreview] = useState<{ url: string; label: string } | null>(null);
   const [editingSlot, setEditingSlot] = useState<MediaArtSlotInfo | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [slotsExpanded, setSlotsExpanded] = useState(true);
-  const gallery = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (target !== null) gallery.current?.scrollIntoView?.({ block: "nearest" });
+    setPendingChange(null);
+    setLocalError(null);
   }, [target]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setLocalError(null);
-    api.getMediaArtSlots(releaseId)
+    api
+      .getMediaArtSlots(releaseId)
       .then((res) => {
         if (active) setData(res);
       })
@@ -126,17 +194,37 @@ function ArtworkSlots({
 
   const slots = data?.slots.filter((s) => !s.unused) ?? [];
   if (!data || !slots.length) {
-    return localError ? <p role="alert" className="text-xs text-loss">{localError}</p> : null;
+    return localError ? (
+      <p role="alert" className="text-xs text-loss">
+        {localError}
+      </p>
+    ) : null;
   }
+
   const selected = slots.find((s) => s.slot === target);
-  const options = new Map<string, MediaArtSlotInfo>();
-  for (const slot of data.slots) {
-    if (slot.category !== selected?.category || !slot.filename || !slot.url) continue;
-    if (slot === selected || !options.has(slot.filename)) options.set(slot.filename, slot);
-  }
-  const choices = [...options.values()].sort((a, b) => Number(!!b.unused) - Number(!!a.unused));
+  const choices = selected ? getChoicesForSlot(data.slots, selected) : [];
   const busy = loading || saving || rescanning || autoCropping;
   const zoom = (url: string, label: string) => setPreview({ url, label });
+
+  const selectSlot = (slot: MediaArtSlotInfo) => {
+    if (busy) return;
+    setLocalError(null);
+    setPendingChange(null);
+    if (target === slot.slot) {
+      setTarget(null);
+      return;
+    }
+    const nextChoices = getChoicesForSlot(data.slots, slot);
+    setSourceTab(nextChoices.length === 0 ? "discogs" : "detected");
+    setTarget(slot.slot);
+  };
+
+  const closeFloatingPanel = () => {
+    if (busy) return;
+    setPendingChange(null);
+    setLocalError(null);
+    setTarget(null);
+  };
 
   const assign = async (image: string | null) => {
     if (busy || !selected) return;
@@ -145,9 +233,12 @@ function ArtworkSlots({
     onError?.(null);
     try {
       const res = await api.assignMediaArtSlot(releaseId, {
-        category: selected.category, slot: selected.slot, image,
+        category: selected.category,
+        slot: selected.slot,
+        image,
       });
       setData(res);
+      setPendingChange(null);
       onUpdated(res);
       onToast?.(`${image ? "Updated" : "Cleared"} ${selected.label}`);
     } catch (err) {
@@ -156,6 +247,15 @@ function ArtworkSlots({
       onError?.(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConfirmPending = () => {
+    if (!pendingChange || busy) return;
+    if (pendingChange.kind === "clear") {
+      void assign(null);
+    } else {
+      void assign(pendingChange.image);
     }
   };
 
@@ -217,8 +317,32 @@ function ArtworkSlots({
       ? "Disc Artwork Slots"
       : "Side Artwork Slots";
 
-  const denseGrid = embedded && slots.length >= 6;
+  const detectedTabLabel =
+    selected?.category === "shells"
+      ? `Detected Shells (${choices.length})`
+      : selected?.category === "discs" && !selected.label.startsWith("LP ")
+        ? `Detected Discs (${choices.length})`
+        : `Detected Sides (${choices.length})`;
+
   const grid = embedded ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-2 sm:grid-cols-4";
+  const thumbShapeClass =
+    selected?.category === "shells"
+      ? "h-14 w-[88px] rounded-[2px]"
+      : "h-16 w-16 rounded-full";
+  const zoomUrl =
+    pendingChange?.kind === "assign" ? pendingChange.previewUrl : selected?.url ?? null;
+  const zoomLabel =
+    pendingChange?.kind === "assign"
+      ? `${pendingChange.label} (preview)`
+      : selected?.label ?? "";
+
+  const statusText = saving
+    ? "Saving artwork…"
+    : pendingChange?.kind === "assign"
+      ? "Previewing replacement"
+      : pendingChange?.kind === "clear"
+        ? "Ready to clear"
+        : "No unsaved changes";
 
   return (
     <section
@@ -227,24 +351,13 @@ function ArtworkSlots({
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {denseGrid ? (
-            <button
-              type="button"
-              data-testid="media-art-slots-collapse-toggle"
-              aria-expanded={slotsExpanded}
-              onClick={() => setSlotsExpanded((v) => !v)}
-              className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)] transition hover:text-ink"
-            >
-              <span>{slotsHeading}</span>
-              <span className="rounded-[2px] border border-ink/20 bg-canvas-deep px-1.5 py-px text-[9px] text-accent tabular-nums">
-                {slots.length}
-              </span>
-              {slotsExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            </button>
-          ) : (
-            <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-              {slotsHeading}
-            </h2>
+          <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+            {slotsHeading}
+          </h2>
+          {slots.length >= 6 && (
+            <span className="rounded-[2px] border border-ink/20 bg-canvas-deep px-1.5 py-px font-mono text-[9px] text-accent tabular-nums">
+              {slots.length}
+            </span>
           )}
           {data.manual && (
             <span
@@ -288,78 +401,313 @@ function ArtworkSlots({
         )}
       </div>
 
-      {(!denseGrid || slotsExpanded) && (
-        <>
-          <div className={`${grid} ${denseGrid ? "max-h-80 overflow-y-auto" : ""}`}>
-            {slots.map((slot) => (
-              <ArtworkTile
-                key={slot.slot}
-                slot={slot}
-                action={`Choose image for ${slot.label}`}
-                selected={selected === slot}
-                disabled={busy}
-                onClick={() => {
-                  setLocalError(null);
-                  setTarget(selected === slot ? null : slot.slot);
-                }}
-                onZoom={zoom}
-              />
-            ))}
-          </div>
-          {selected && (
-            <div ref={gallery} role="group" aria-label={`Images for ${selected.label}`}
-              className="mt-3 space-y-3 border-l-2 border-accent bg-surface p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-ink">{selected.label}</h3>
-                <button type="button" disabled={busy} onClick={() => setTarget(null)}
-                  className="text-xs text-accent hover:underline">Done</button>
+      <div className={grid}>
+        {slots.map((slot) => (
+          <ArtworkTile
+            key={slot.slot}
+            slot={slot}
+            action={`Choose image for ${slot.label}`}
+            selected={selected === slot}
+            disabled={busy}
+            onClick={() => selectSlot(slot)}
+            onZoom={zoom}
+          />
+        ))}
+      </div>
+
+      {!selected && localError && (
+        <p role="alert" className="mt-2.5 text-xs text-loss">
+          {localError}
+        </p>
+      )}
+
+      {selected && (
+        <StudioFloatingPanel
+          open
+          testId="media-art-slot-floating-panel"
+          ariaLabel={`Configure ${selected.label}`}
+          eyebrow="Slot Artwork Configuration"
+          title={selected.label}
+          subtitle={
+            selected.kind
+              ? selected.kind.replace(/_/g, " ")
+              : selected.category === "shells"
+                ? "Cassette shell photo"
+                : selected.category === "discs"
+                  ? "Disc face photo"
+                  : "Center label photo"
+          }
+          canCloseOnEscape={!editingSlot && !preview}
+          onClose={closeFloatingPanel}
+          footer={
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span role="status" className="text-[11px] text-[#a39686]">
+                {statusText}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={closeFloatingPanel}
+                  className="rounded-[2px] border border-ink/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f2ece1]/85 transition hover:border-ink/40 hover:text-[#f2ece1] disabled:opacity-45"
+                >
+                  {pendingChange ? "Cancel" : "Done"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !pendingChange}
+                  onClick={handleConfirmPending}
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#161310] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                    pendingChange?.kind === "clear"
+                      ? "bg-[#d98276] hover:bg-[#e5958a]"
+                      : "bg-[#d6a054] hover:bg-[#e1ae64]"
+                  }`}
+                >
+                  {saving && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {pendingChange?.kind === "clear"
+                    ? `Clear ${selected.label}`
+                    : `Apply to ${selected.label}`}
+                </button>
               </div>
-              <p className="text-xs text-muted" role="status">
-                {saving ? "Saving artwork..." : "Choose an image to save it here. Other sides stay the same."}
-              </p>
-              {choices.length > 0 && (
-                <div className={`${grid} max-h-80 overflow-y-auto overscroll-contain`}>
-                  {choices.map((option) => (
-                    <ArtworkTile
-                      key={option.filename}
-                      slot={option}
-                      action={`Use ${option.label} for ${selected.label}`}
-                      selected={option.filename === selected.filename}
-                      disabled={busy || option.filename === selected.filename}
-                      candidate
-                      onClick={() => option.filename && void assign(option.filename)}
-                      onZoom={zoom}
-                    />
-                  ))}
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            {/* Selected Slot Header & Prominent Actions Card */}
+            <div
+              data-testid="slot-actions-card"
+              className="space-y-3 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex flex-col items-center gap-1">
+                  <span
+                    className={`block overflow-hidden border border-ink/20 bg-canvas-deep ${thumbShapeClass}`}
+                  >
+                    {selected.url ? (
+                      <img
+                        src={selected.url}
+                        alt={`Current artwork for ${selected.label}`}
+                        className="h-full w-full object-cover"
+                        draggable={false}
+                      />
+                    ) : (
+                      <span className="flex h-full items-center justify-center text-[11px] text-muted">
+                        Empty
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#a39686]">
+                    Current
+                  </span>
                 </div>
-              )}
-              <DiscogsArtworkPicker
-                releaseId={releaseId}
-                disabled={busy}
-                selected={selected.source_url}
-                defaultOpen={choices.length === 0}
-                onSelect={(url) => void assign(url)}
-                onZoom={zoom}
-              />
-              <div className="flex flex-wrap gap-4 border-t border-ink/15 pt-2 text-xs">
+
+                {pendingChange && (
+                  <>
+                    <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[#d6a054]" />
+                    <div className="flex flex-col items-center gap-1">
+                      {pendingChange.kind === "assign" ? (
+                        <span
+                          data-testid="slot-staged-preview"
+                          className={`block overflow-hidden border border-accent bg-canvas-deep ring-1 ring-accent/70 ${thumbShapeClass}`}
+                        >
+                          <img
+                            src={pendingChange.previewUrl}
+                            alt={`Selected replacement for ${selected.label}`}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                            draggable={false}
+                          />
+                        </span>
+                      ) : (
+                        <span
+                          data-testid="slot-staged-clear"
+                          className={`flex items-center justify-center border border-dashed border-loss/70 bg-loss/10 font-mono text-[10px] uppercase tracking-[0.06em] text-loss ${thumbShapeClass}`}
+                        >
+                          Empty
+                        </span>
+                      )}
+                      <span
+                        className={`font-mono text-[9px] uppercase tracking-[0.06em] ${
+                          pendingChange.kind === "clear" ? "text-loss" : "text-accent"
+                        }`}
+                      >
+                        {pendingChange.kind === "clear" ? "Cleared" : "Selected"}
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <p className="text-[11px] leading-snug text-[#a39686]">
+                {pendingChange?.kind === "assign"
+                  ? pendingChange.note
+                  : pendingChange?.kind === "clear"
+                    ? `Will clear artwork from ${selected.label}.`
+                    : "Preview an image below, then click Apply to save. Other sides stay unchanged."}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-ink/[0.1] pt-2.5">
                 {selected.category !== "shells" && (
-                  <button type="button" aria-label={`Adjust circle for ${selected.label}`}
-                    className="text-muted hover:text-ink" disabled={busy}
-                    onClick={() => setEditingSlot(selected)}>Adjust crop</button>
+                  <button
+                    type="button"
+                    aria-label={`Adjust circle for ${selected.label}`}
+                    disabled={busy}
+                    onClick={() => setEditingSlot(selected)}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 bg-accent/10 px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent transition hover:border-accent hover:bg-accent/20 hover:text-[#f2ece1] disabled:opacity-45"
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                    Adjust Crop
+                  </button>
+                )}
+                {zoomUrl && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => zoom(zoomUrl, zoomLabel)}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/20 bg-canvas-deep px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#f2ece1] transition hover:border-accent/60 hover:text-accent disabled:opacity-45"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                    Zoom
+                  </button>
                 )}
                 {selected.url && (
-                  <button type="button" aria-label={`Clear ${selected.label}`} disabled={busy}
-                    className="text-muted hover:text-loss" onClick={() => void assign(null)}>Clear image</button>
+                  <button
+                    type="button"
+                    aria-label={`Clear ${selected.label}`}
+                    aria-pressed={pendingChange?.kind === "clear"}
+                    disabled={busy}
+                    onClick={() =>
+                      setPendingChange((cur) => (cur?.kind === "clear" ? null : { kind: "clear" }))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/20 bg-canvas-deep px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted transition hover:border-loss/60 hover:bg-loss/10 hover:text-loss aria-pressed:border-loss/70 aria-pressed:bg-loss/15 aria-pressed:text-loss disabled:opacity-45"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear Image
+                  </button>
                 )}
               </div>
             </div>
-          )}
-        </>
+
+            {localError && (
+              <p role="alert" className="rounded-[2px] border border-loss/45 bg-loss/10 px-3 py-2 text-xs text-loss">
+                {localError}
+              </p>
+            )}
+
+            {/* Source Tabs */}
+            <div
+              role="tablist"
+              aria-label="Artwork image sources"
+              data-testid="slot-source-tabs"
+              className="grid grid-cols-2 gap-1 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sourceTab === "detected"}
+                onClick={() => setSourceTab("detected")}
+                className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+                  sourceTab === "detected"
+                    ? "bg-[#d6a054] font-semibold text-[#161310]"
+                    : "text-[#a39686] hover:text-[#f2ece1]"
+                }`}
+              >
+                <span>{detectedTabLabel}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sourceTab === "discogs"}
+                onClick={() => setSourceTab("discogs")}
+                className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
+                  sourceTab === "discogs"
+                    ? "bg-[#d6a054] font-semibold text-[#161310]"
+                    : "text-[#a39686] hover:text-[#f2ece1]"
+                }`}
+              >
+                <Disc3 className="h-3 w-3 shrink-0" />
+                <span>Discogs Photos</span>
+              </button>
+            </div>
+
+            {sourceTab === "detected" ? (
+              choices.length === 0 ? (
+                <div className="rounded-[2px] border border-dashed border-ink/20 bg-[#15120f] px-3 py-6 text-center text-xs text-[#a39686]">
+                  No detected crops yet. Switch to <strong className="text-[#f2ece1]">Discogs Photos</strong> to pick an original pressing photo.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {choices.map((option) => {
+                    const isCurrent = option.filename === selected.filename;
+                    const isStaged =
+                      pendingChange?.kind === "assign" && pendingChange.image === option.filename;
+                    return (
+                      <ArtworkTile
+                        key={option.filename}
+                        slot={option}
+                        action={`Use ${option.label} for ${selected.label}`}
+                        selected={isCurrent}
+                        staged={isStaged}
+                        disabled={busy}
+                        candidate
+                        onClick={() => {
+                          if (!option.filename || !option.url) return;
+                          if (isCurrent) {
+                            setPendingChange(null);
+                            return;
+                          }
+                          setPendingChange({
+                            kind: "assign",
+                            image: option.filename,
+                            previewUrl: option.url,
+                            label: option.label,
+                            note: `Copies image from ${option.label} — other sides stay unchanged.`,
+                          });
+                        }}
+                        onZoom={zoom}
+                      />
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <DiscogsArtworkPicker
+                key={releaseId}
+                releaseId={releaseId}
+                presentation="inline"
+                defaultOpen
+                requireConfirm={false}
+                disabled={busy}
+                selected={
+                  pendingChange?.kind === "assign" ? pendingChange.image : selected.source_url
+                }
+                onSelect={(url) => {
+                  if (url === selected.source_url) {
+                    setPendingChange(null);
+                    return;
+                  }
+                  setPendingChange({
+                    kind: "assign",
+                    image: url,
+                    previewUrl: url,
+                    label: "Discogs photo",
+                    note: `Will apply selected Discogs photo to ${selected.label} — other sides stay unchanged.`,
+                  });
+                }}
+                onZoom={zoom}
+              />
+            )}
+          </div>
+        </StudioFloatingPanel>
       )}
 
-      {localError && <p role="alert" className="mt-2.5 text-xs text-loss">{localError}</p>}
       {preview && (
-        <ArtworkZoom title={preview.label} label={slotsHeading} src={preview.url} onClose={() => setPreview(null)} />
+        <ArtworkZoom
+          title={preview.label}
+          label={slotsHeading}
+          src={preview.url}
+          onClose={() => setPreview(null)}
+        />
       )}
       {editingSlot && (
         <MediaArtCircleCropModal
@@ -370,6 +718,7 @@ function ArtworkSlots({
           onClose={() => setEditingSlot(null)}
           onApplied={(res) => {
             setData(res);
+            setPendingChange(null);
             onUpdated(res);
             onToast?.(`Updated crop for ${editingSlot.label}`);
           }}

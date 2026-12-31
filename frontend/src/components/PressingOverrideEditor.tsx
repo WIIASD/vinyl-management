@@ -21,6 +21,7 @@ import type {
   VinylPackagingType,
   VinylSideArtMode,
 } from "../types";
+import { ArtworkZoom } from "./ArtworkZoom";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 
@@ -170,6 +171,7 @@ export function PressingOverrideEditor({
   const [discPage, setDiscPage] = useState(0);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [preview, setPreview] = useState<{ url: string; label: string } | null>(null);
   const latestRef = useRef<{ packaging: VinylPackagingType | null; discs: PressingDiscOverride[] }>({
     packaging: initial.packaging,
     discs: initial.discs,
@@ -598,6 +600,9 @@ export function PressingOverrideEditor({
             )}
             <DiscogsArtworkPicker
               key={releaseId}
+              presentation="floating"
+              slotLabel="Side Artwork"
+              requireConfirm
               releaseId={releaseId}
               disabled={busy}
               selected={selectedArt}
@@ -614,6 +619,7 @@ export function PressingOverrideEditor({
                   updateDisc(artDisc, { [artField]: url });
                 }
               }}
+              onZoom={(url, label) => setPreview({ url, label })}
             />
           </div>
         )}
@@ -1217,6 +1223,14 @@ export function PressingOverrideEditor({
           </button>
         </div>
       </div>
+      {preview && (
+        <ArtworkZoom
+          title={preview.label}
+          label="Side Artwork"
+          src={preview.url}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </section>
   );
 }

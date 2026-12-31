@@ -120,6 +120,10 @@ describe("ReleaseDetailPage", () => {
     await waitFor(() => expect(studioBtn).toBeEnabled());
     await user.click(studioBtn);
     await screen.findByTestId("pressing-studio-drawer");
+    const discSubTabs = screen.queryByTestId("discs-sub-tabs");
+    if (discSubTabs) {
+      await user.click(within(discSubTabs).getByRole("tab", { name: /Discs & Finish/i }));
+    }
     expect(screen.queryByTestId("pressing-override-editor") !== null).toBe(shown);
   });
 

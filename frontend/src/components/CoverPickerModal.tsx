@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, CoverCandidatesResponse, InnerSleeve, ReleaseSummary } from "../types";
+import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
@@ -64,12 +65,14 @@ function issueLabel(issue: string, w: number | null, h: number | null): string {
   return issue;
 }
 
-function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSave }: {
+function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, zIndexClass, onZoom, onSave }: {
   releaseId: number;
   image: string | null;
   rightImage: string | null;
   embedded: boolean;
   disabled: boolean;
+  zIndexClass: string;
+  onZoom?: (url: string, label: string) => void;
   onSave: (url: string, rightUrl?: string) => void;
 }) {
   const [paired, setPaired] = useState(Boolean(rightImage));
@@ -167,10 +170,19 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSa
       )}
       <DiscogsArtworkPicker
         key={paired ? "panels" : "spread"}
+        presentation="floating"
+        slotLabel={
+          paired
+            ? side === "left"
+              ? "Gatefold Left Panel"
+              : "Gatefold Right Panel"
+            : "Gatefold Interior"
+        }
+        requireConfirm={!paired}
+        zIndexClass={zIndexClass}
         releaseId={releaseId}
         disabled={disabled}
         selected={paired ? panels[side] : rightImage ? null : image}
-        defaultOpen={paired && !rightImage}
         browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
         onSelect={(url) => {
           if (!paired) return onSave(url);
@@ -178,6 +190,7 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSa
           if (side === "left" && !right) setSide("right");
           if (side === "right" && !left) setSide("left");
         }}
+        onZoom={onZoom}
       />
     </>
   );
@@ -207,7 +220,10 @@ export function CoverPickerBody({
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ url: string; label: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pickerZIndex = embedded ? "z-[46]" : "z-[60]";
+  const zoom = (url: string, label: string) => setPreview({ url, label });
 
   const loadCandidates = useCallback(async (releaseId: number, q?: string) => {
     setLoading(true);
@@ -487,9 +503,14 @@ export function CoverPickerBody({
 
       <DiscogsArtworkPicker
         key={release.release_id}
+        presentation="floating"
+        slotLabel="Front Cover"
+        requireConfirm
+        zIndexClass={pickerZIndex}
         releaseId={release.release_id}
         disabled={applying !== null}
         onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
+        onZoom={zoom}
       />
     </>
   );
@@ -547,11 +568,16 @@ export function CoverPickerBody({
           )}
           <DiscogsArtworkPicker
             key={`back-${release.release_id}`}
+            presentation="floating"
+            slotLabel="Back Cover"
+            requireConfirm
+            zIndexClass={pickerZIndex}
             releaseId={release.release_id}
             disabled={applying !== null}
             selected={backCoverImage}
             browseLabel="Choose the back cover from this pressing's Discogs photos"
             onSelect={(url) => saveSleevePhoto("back", url)}
+            onZoom={zoom}
           />
         </div>
       ) : (
@@ -567,11 +593,16 @@ export function CoverPickerBody({
           <div className="min-w-0 flex-1">
             <DiscogsArtworkPicker
               key={`back-${release.release_id}`}
+              presentation="floating"
+              slotLabel="Back Cover"
+              requireConfirm
+              zIndexClass={pickerZIndex}
               releaseId={release.release_id}
               disabled={applying !== null}
               selected={backCoverImage}
               browseLabel="Choose the back cover from this pressing's Discogs photos"
               onSelect={(url) => saveSleevePhoto("back", url)}
+              onZoom={zoom}
             />
           </div>
         </div>
@@ -628,6 +659,8 @@ export function CoverPickerBody({
         releaseId={release.release_id}
         embedded={showSleeveSubTabs}
         disabled={applying !== null}
+        zIndexClass={pickerZIndex}
+        onZoom={zoom}
         image={gatefoldImage}
         rightImage={gatefoldRightImage}
         onSave={(url, rightUrl) => saveSleevePhoto("gatefold", url, rightUrl)}
@@ -851,6 +884,14 @@ export function CoverPickerBody({
           {onlineSearchSections}
         </>
       )}
+      {preview && (
+        <ArtworkZoom
+          title={preview.label}
+          label="Discogs Photo"
+          src={preview.url}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </div>
   );
 }
@@ -886,6 +927,12 @@ export function CoverPickerModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (
+          document.querySelector('[data-floating-panel-blocking="true"]') ||
+          document.querySelector("dialog[open]")
+        ) {
+          return;
+        }
         e.stopPropagation();
         onClose();
       }

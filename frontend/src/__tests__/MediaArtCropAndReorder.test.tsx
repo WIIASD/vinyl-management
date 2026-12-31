@@ -102,7 +102,25 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     }
   });
 
-  it("fills an empty side from a cached label without changing the source side", async () => {
+  it("renders all 6+ slots without nested max-h-80 scroll or collapse toggle", async () => {
+    const sixSlots = Array.from({ length: 6 }, (_, i) => ({
+      ...BASE_SLOTS.slots[0],
+      slot: i,
+      label: `LP ${Math.floor(i / 2) + 1} · Side ${String.fromCharCode(65 + i)}`,
+      filename: `rel_700_label_${i}.jpg`,
+      url: `/api/covers/700/media-art/rel_700_label_${i}.jpg?v=1`,
+    }));
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: sixSlots });
+    render(<MediaArtSlotsManager embedded releaseId={700} refreshKey="six" onUpdated={vi.fn()} />);
+    const manager = await screen.findByTestId("media-art-slots-manager");
+    expect(screen.queryByTestId("media-art-slots-collapse-toggle")).not.toBeInTheDocument();
+    expect(manager.innerHTML).not.toContain("max-h-80");
+    for (let i = 0; i < 6; i += 1) {
+      expect(screen.getByTestId(`media-art-slot-${i}`)).toBeInTheDocument();
+    }
+  });
+
+  it("fills an empty side from a cached label only after confirming Apply, and Cancel/Escape discards staged changes", async () => {
     const [a, b, c, d] = BASE_SLOTS.slots;
     const empty = { ...c, url: null, filename: null };
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: [a, b, empty, d] });
@@ -111,17 +129,45 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     });
     const onUpdated = vi.fn();
     render(<MediaArtSlotsManager releaseId={700} refreshKey="initial" onUpdated={onUpdated} />);
-    await userEvent.click(await screen.findByLabelText(`Choose image for ${c.label}`));
+    const tileBtn = await screen.findByLabelText(`Choose image for ${c.label}`);
+    await userEvent.click(tileBtn);
+    expect(tileBtn).toHaveClass("border-accent", "bg-accent/15", "ring-1", "ring-accent/70");
+    expect(tileBtn).toHaveTextContent("Editing");
+    expect(screen.getByTestId("media-art-slot-floating-panel")).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
+
+    // Selecting a candidate stages it without auto-saving
     await userEvent.click(screen.getByLabelText(`Use ${a.label} for ${c.label}`));
+    expect(screen.getByTestId("slot-staged-preview")).toBeInTheDocument();
+    expect(screen.getByText(`Copies image from ${a.label} — other sides stay unchanged.`)).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+
+    // Cancel discards without saving and closes panel
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+
+    // Reopen, stage, Escape discards and closes cleanly
+    await userEvent.click(tileBtn);
+    await userEvent.click(screen.getByLabelText(`Use ${a.label} for ${c.label}`));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("media-art-slot-floating-panel")).not.toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+
+    // Reopen, stage, and Apply commits the assignment and keeps panel open for crop/Done
+    await userEvent.click(tileBtn);
+    await userEvent.click(screen.getByLabelText(`Use ${a.label} for ${c.label}`));
+    await userEvent.click(screen.getByRole("button", { name: `Apply to ${c.label}` }));
     expect(assign).toHaveBeenCalledWith(700, { category: "labels", slot: 2, image: a.filename });
     expect(await screen.findByTestId("media-art-manual-badge")).toBeInTheDocument();
+    expect(screen.getByTestId("media-art-slot-floating-panel")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
     expect(screen.getByAltText(a.label)).toHaveAttribute("src", a.url);
     expect(screen.getByAltText(c.label)).toHaveAttribute("src", a.url);
     expect(onUpdated).toHaveBeenCalledTimes(1);
   });
 
-  it("offers spare CD artwork and keeps the displaced crop available", async () => {
+  it("offers spare CD artwork, keeps displaced crop available, and requires confirmation to Clear Image", async () => {
     const disc = { ...BASE_SLOTS.slots[0], label: "Disc 1", category: "discs" as const };
     const spare = { ...disc, slot: 3, label: "Unused 1", unused: true, filename: "alternate.jpg", url: "/alternate.jpg" };
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: [disc, spare] });
@@ -133,15 +179,26 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
 
     await userEvent.click(await screen.findByLabelText("Choose image for Disc 1"));
     await userEvent.click(screen.getByText("Unused 1"));
+    expect(assign).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Apply to Disc 1" }));
     expect(assign).toHaveBeenCalledWith(700, { category: "discs", slot: 0, image: spare.filename });
     expect(screen.getByAltText("Disc 1")).toHaveAttribute("src", spare.url);
     expect(screen.getByAltText("Option: Unused 1")).toHaveAttribute("src", disc.url);
     expect(screen.queryByLabelText("Clear Unused 1")).not.toBeInTheDocument();
+
+    // Clear Image stages first and only calls assignMediaArtSlot(null) after confirming footer button
     await userEvent.click(screen.getByLabelText("Clear Disc 1"));
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("slot-staged-clear")).toBeInTheDocument();
+    expect(screen.getByText("Will clear artwork from Disc 1.")).toBeInTheDocument();
+    const confirmClear = screen
+      .getAllByRole("button", { name: "Clear Disc 1" })
+      .find((btn) => !btn.hasAttribute("aria-pressed"))!;
+    await userEvent.click(confirmClear);
     expect(assign).toHaveBeenLastCalledWith(700, { category: "discs", slot: 0, image: null });
   });
 
-  it("assigns a Discogs original directly, preserves errors, and resets on release change", async () => {
+  it("stages a Discogs original from the Discogs Photos tab, preserves errors, and resets on release change", async () => {
     const url = "https://i.discogs.com/missing-side.jpg";
     vi.spyOn(api, "getReleaseImages").mockResolvedValue([{ url, thumbnail: "/tiny.jpg" }]);
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
@@ -149,8 +206,10 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     const onUpdated = vi.fn();
     const { rerender } = render(<MediaArtSlotsManager releaseId={700} refreshKey="a" onUpdated={onUpdated} />);
     await userEvent.click(await screen.findByLabelText("Choose image for LP 2 · Side C"));
-    await userEvent.click(screen.getByText(/Browse this pressing/));
+    await userEvent.click(screen.getByRole("tab", { name: /Discogs Photos/i }));
     await userEvent.click(await screen.findByAltText("Discogs photo 1"));
+    expect(assign).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Apply to LP 2 · Side C" }));
     expect(assign).toHaveBeenCalledWith(700, { category: "labels", slot: 2, image: url });
     expect(await screen.findByRole("alert")).toHaveTextContent("Photo unavailable");
     expect(screen.queryByTestId("media-art-crop-modal")).toBeNull();

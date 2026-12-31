@@ -37,9 +37,13 @@ it("previews the selected face and saves distinct label photos for the same LP",
   );
   await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
   await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+  expect(container.querySelector(`image[href="${front}"]`)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Apply Photo" }));
   expect(container.querySelector(`image[href="${front}"]`)).toBeInTheDocument();
   await user.selectOptions(screen.getByRole("combobox", { name: /Side artwork/ }), "1");
-  await user.click(screen.getByRole("button", { name: "Discogs photo 2" }));
+  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  await user.click(await screen.findByRole("button", { name: "Discogs photo 2" }));
+  await user.click(screen.getByRole("button", { name: "Apply Photo" }));
   expect(container.querySelector(`image[href="${front}"]`)).not.toBeInTheDocument();
   expect(container.querySelector(`image[href="${back}"]`)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /Save Pressing Override/ }));
@@ -171,6 +175,7 @@ it("toggles single-sided LP, auto-selects full-disc back art, supports blank mod
 
   await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
   await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+  await user.click(screen.getByRole("button", { name: "Apply Photo" }));
   expect(screen.getByRole("button", { name: "Full disc" })).toHaveAttribute("aria-pressed", "true");
   expect(container.querySelector(`image[href="${back}"]`)).toHaveAttribute("width", "258");
   expect(
@@ -283,10 +288,10 @@ it("cancels a manual photo request without treating cancellation as an error", a
     <DiscogsArtworkPicker releaseId={42} disabled={false} onSelect={vi.fn()} />,
   );
   await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
-  await user.click(screen.getByRole("button", { name: /Cancel/ }));
+  await user.click(screen.getByTestId("discogs-artwork-trigger"));
   expect(photos.mock.calls[0][1]?.aborted).toBe(true);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  await user.click(screen.getByTestId("discogs-artwork-trigger"));
   unmount();
   expect(photos.mock.calls[1][1]?.aborted).toBe(true);
 });
@@ -300,6 +305,7 @@ it("keeps the Discogs photo grid inside a separate scroll wrapper with square im
   const user = userEvent.setup();
   render(
     <DiscogsArtworkPicker
+      presentation="inline"
       releaseId={99}
       disabled={false}
       selected={photos[5].url}
@@ -307,7 +313,9 @@ it("keeps the Discogs photo grid inside a separate scroll wrapper with square im
     />,
   );
 
-  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  const trigger = screen.getByTestId("discogs-artwork-trigger");
+  expect(trigger.className).not.toMatch(/\bunderline\b/);
+  await user.click(trigger);
   const scroll = await screen.findByTestId("discogs-artwork-scroll");
   const grid = screen.getByTestId("discogs-artwork-grid");
 

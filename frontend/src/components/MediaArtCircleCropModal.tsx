@@ -694,6 +694,7 @@ export function MediaArtCircleCropModal({
             {pickerOpen && (
               <div className="border-t border-[rgba(246,241,232,0.1)] px-3.5 py-3">
                 <DiscogsArtworkPicker
+                  presentation="inline"
                   releaseId={releaseId}
                   disabled={submitting}
                   selected={sourceUrl || null}
