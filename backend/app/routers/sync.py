@@ -17,10 +17,7 @@ from app.models import (
     SyncTriggerRequest,
 )
 from app.services.importer import export_backup_json, export_purchases_csv
-from app.services.media_art_llm import (
-    MEDIA_ART_AI_DEFAULT_MODEL,
-    available_media_art_ai_models,
-)
+from app.services.llm_client import validate_llm_model_id
 
 router = APIRouter(tags=["sync"])
 
@@ -81,6 +78,7 @@ async def get_settings(request: Request) -> AppSettings:
 
 
 @router.patch("/settings", response_model=AppSettings)
+@router.put("/settings", response_model=AppSettings)
 async def update_settings(payload: SettingsUpdate, request: Request) -> AppSettings:
     store = request.app.state.store
     env_default = request.app.state.settings.showcase_title
@@ -121,20 +119,20 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
                 detail="discord_thread_id must be a numeric Discord thread ID",
             )
         updates["discord_thread_id"] = raw_discord_thread_id
+    if "llm_model" in updates:
+        try:
+            updates["llm_model"] = validate_llm_model_id(
+                updates["llm_model"], field_name="llm_model"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if "media_art_ai_model" in updates:
-        raw_model = str(updates["media_art_ai_model"] or "").strip()
-        if not raw_model:
-            updates["media_art_ai_model"] = MEDIA_ART_AI_DEFAULT_MODEL
-        else:
-            allowed_models = {
-                m["id"] for m in available_media_art_ai_models(request.app.state.settings.llm_model)
-            }
-            if raw_model not in allowed_models:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Unsupported media_art_ai_model: {raw_model}",
-                )
-            updates["media_art_ai_model"] = raw_model
+        try:
+            updates["media_art_ai_model"] = validate_llm_model_id(
+                updates["media_art_ai_model"], field_name="media_art_ai_model"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     store.update_settings(updates)
     after_title = resolve_archive_title(store, env_default)
     after_settings = store.get_settings()

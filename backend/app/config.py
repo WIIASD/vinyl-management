@@ -158,6 +158,7 @@ class Settings:
     csrf_trusted_origins: tuple[str, ...] = ()
     llm_env_file: Path | None = None
     llm_api_key: str | None = None
+    llm_key_source: str | None = None
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_model: str = "google/gemini-2.5-flash-lite"
     llm_timeout_seconds: float = 45.0
@@ -284,10 +285,24 @@ def load_settings() -> Settings:
     llm_env_file = Path(llm_env_raw) if llm_env_raw else None
     llm_file_values = _read_env_file(llm_env_file) if llm_env_file is not None else {}
 
-    llm_api_key = _clean_secret(
-        _first_val("LLM_API_KEY", llm_file_values)
-        or _first_val("OPENROUTER_API_KEY", llm_file_values)
-    )
+    llm_api_key: str | None = None
+    llm_key_source: str | None = None
+    env_llm_key = _clean_secret(os.environ.get("LLM_API_KEY"))
+    file_llm_key = _clean_secret(llm_file_values.get("LLM_API_KEY"))
+    env_openrouter_key = _clean_secret(os.environ.get("OPENROUTER_API_KEY"))
+    file_openrouter_key = _clean_secret(llm_file_values.get("OPENROUTER_API_KEY"))
+    if env_llm_key:
+        llm_api_key = env_llm_key
+        llm_key_source = "LLM_API_KEY"
+    elif file_llm_key:
+        llm_api_key = file_llm_key
+        llm_key_source = "env_file"
+    elif env_openrouter_key:
+        llm_api_key = env_openrouter_key
+        llm_key_source = "OPENROUTER_API_KEY"
+    elif file_openrouter_key:
+        llm_api_key = file_openrouter_key
+        llm_key_source = "env_file"
     llm_base_url = (
         _first_val("LLM_BASE_URL", llm_file_values)
         or _first_val("OPENROUTER_API_URL", llm_file_values)
@@ -396,6 +411,7 @@ def load_settings() -> Settings:
         csrf_trusted_origins=csrf_trusted_origins,
         llm_env_file=llm_env_file,
         llm_api_key=llm_api_key,
+        llm_key_source=llm_key_source,
         llm_base_url=llm_base_url,
         llm_model=llm_model,
         llm_timeout_seconds=llm_timeout_seconds,

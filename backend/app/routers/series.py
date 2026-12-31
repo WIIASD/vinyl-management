@@ -12,7 +12,12 @@ from app.models import (
     SeriesStatusResponse,
     SeriesTag,
 )
-from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLM_NOT_CONFIGURED_DETAIL,
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 from app.services.series_tagger import auto_tag_collection_series
 
 router = APIRouter(prefix="/series", tags=["series"])
@@ -44,7 +49,7 @@ async def get_series_status(request: Request) -> SeriesStatusResponse:
     untagged_count = max(0, len(unique_ids) - tagged_count - standalone_count)
     return SeriesStatusResponse(
         llm_configured=llm_client.is_configured,
-        llm_model=llm_client.default_model,
+        llm_model=get_effective_default_llm_model(store, llm_client),
         total_releases=len(unique_ids),
         tagged_count=tagged_count,
         standalone_count=standalone_count,
@@ -65,7 +70,7 @@ async def trigger_series_auto_tag(
     if not llm_client.is_configured:
         raise HTTPException(
             status_code=503,
-            detail="LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY.",
+            detail=LLM_NOT_CONFIGURED_DETAIL,
         )
 
     try:

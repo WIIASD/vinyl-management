@@ -500,6 +500,8 @@ class MediaArtStatusResponse(BaseModel):
     llm_configured: bool
     ai_fallback_enabled: bool
     ai_model: str
+    effective_default_model: str = ""
+    media_art_model_override: str = ""
     available_models: list[MediaArtAIModelOption] = Field(default_factory=list)
     total_releases: int = 0
     with_art: int = 0
@@ -1119,9 +1121,10 @@ class AppSettings(BaseModel):
     wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
     show_non_vinyl: bool = False
+    llm_model: str = ""
     media_art_enabled: bool = True
     media_art_ai_fallback: bool = False
-    media_art_ai_model: str = "google/gemini-3.5-flash-lite"
+    media_art_ai_model: str = ""
     telegram_enabled: bool = True
     telegram_chat_id: str = ""
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
@@ -1148,6 +1151,7 @@ class SettingsUpdate(BaseModel):
     wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
     show_non_vinyl: bool | None = None
+    llm_model: str | None = Field(default=None, max_length=200)
     media_art_enabled: bool | None = None
     media_art_ai_fallback: bool | None = None
     media_art_ai_model: str | None = Field(default=None, max_length=200)
@@ -2022,3 +2026,65 @@ class YearInVinylResponse(BaseModel):
     narrative: YearInVinylNarrative | None = None
     llm_configured: bool = False
     llm_model: str | None = None
+
+
+LLMKeySource = Literal["env_file", "LLM_API_KEY", "OPENROUTER_API_KEY"]
+LLMProviderLabel = Literal["OpenRouter", "Ollama", "OpenAI-compatible"]
+LLMFeatureId = Literal[
+    "media_art_scan",
+    "media_art_autofit",
+    "receipt_ocr",
+    "series_tagging",
+    "track_previews",
+    "year_in_vinyl",
+]
+
+
+class LLMAvailableModel(BaseModel):
+    id: str
+    label: str
+    short_label: str
+    tier: str | None = None
+    hint: str | None = None
+
+
+class LLMFeatureStatus(BaseModel):
+    id: LLMFeatureId
+    label: str
+    active_model: str
+    uses_override: bool = False
+
+
+class LLMStatusResponse(BaseModel):
+    configured: bool
+    key_source: LLMKeySource | None = None
+    provider_label: LLMProviderLabel
+    base_url: str
+    is_openrouter: bool
+    env_default_model: str
+    saved_default_model: str = ""
+    effective_default_model: str
+    media_art_model_override: str = ""
+    effective_media_art_model: str
+    media_art_ai_fallback: bool = False
+    timeout_seconds: float
+    available_models: list[LLMAvailableModel] = Field(default_factory=list)
+    features: list[LLMFeatureStatus] = Field(default_factory=list)
+
+
+class LLMSettingsUpdate(BaseModel):
+    llm_model: str | None = Field(default=None, max_length=200)
+    media_art_ai_model: str | None = Field(default=None, max_length=200)
+    media_art_ai_fallback: bool | None = None
+
+
+class LLMTestRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+
+
+class LLMTestResponse(BaseModel):
+    ok: bool
+    model: str
+    provider_label: LLMProviderLabel
+    latency_ms: int = Field(ge=0)
+    message: str

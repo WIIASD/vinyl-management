@@ -37,7 +37,11 @@ from app.models import (
 )
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
-from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 from app.services.media import shelf_releases
 from app.services.media_art import (
     effective_back_cover,
@@ -989,6 +993,7 @@ async def attach_release_receipt(
             ai_res = await extract_receipt_metadata_from_attachments(
                 llm_client,
                 [(safe_name, norm_url)],
+                model=get_effective_default_llm_model(store, llm_client),
             )
             extracted_list = ai_res.get("receipts") or []
             if extracted_list:

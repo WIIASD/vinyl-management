@@ -15,6 +15,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from app.services.llm_client import LLM_DEFAULT_MODEL, validate_llm_model_id
 from app.services.media import is_vinyl_format, other_medium
 
 MEDIA_ART_AI_DEFAULT_MODEL = "google/gemini-3.5-flash-lite"
@@ -108,21 +109,33 @@ def available_media_art_ai_models(server_default_model: str | None) -> list[dict
 def resolve_media_art_ai_model(
     requested: str | None,
     *,
-    saved_model: str | None,
-    server_default_model: str | None,
+    saved_model: str | None = None,
+    saved_default_model: str | None = None,
+    server_default_model: str | None = None,
 ) -> str:
-    """Resolve and validate the target Vision LLM model identifier."""
-    allowed = {m["id"] for m in available_media_art_ai_models(server_default_model)}
+    """Resolve and validate the target Vision LLM model identifier.
+
+    Resolution order:
+    1. Explicit per-request model (if provided and non-empty)
+    2. Saved ``media_art_ai_model`` override (if non-empty)
+    3. Saved global ``llm_model`` default (if non-empty)
+    4. Environment ``LLM_MODEL`` (``server_default_model``, if non-empty)
+    5. Built-in default model fallback
+    """
     if requested is not None:
-        cleaned_req = requested.strip()
+        cleaned_req = validate_llm_model_id(requested, field_name="model")
         if cleaned_req:
-            if cleaned_req not in allowed:
-                raise ValueError(f"Unsupported AI photo assist model: {cleaned_req}")
             return cleaned_req
     cleaned_saved = (saved_model or "").strip()
-    if cleaned_saved and cleaned_saved in allowed:
-        return cleaned_saved
-    return MEDIA_ART_AI_DEFAULT_MODEL
+    if cleaned_saved:
+        return validate_llm_model_id(cleaned_saved, field_name="media_art_ai_model")
+    cleaned_global = (saved_default_model or "").strip()
+    if cleaned_global:
+        return validate_llm_model_id(cleaned_global, field_name="llm_model")
+    cleaned_env = (server_default_model or "").strip()
+    if cleaned_env:
+        return cleaned_env
+    return LLM_DEFAULT_MODEL
 
 
 def side_letter(idx: int) -> str:

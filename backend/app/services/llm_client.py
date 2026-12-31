@@ -3,14 +3,27 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sqlite3
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
+LLM_NOT_CONFIGURED_DETAIL = (
+    "AI / LLM is not configured. Set LLM_API_KEY (or LLM_ENV_FILE) on the server."
+)
+LLM_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+LLM_DEFAULT_MODEL = "google/gemini-2.5-flash-lite"
+LLM_MODEL_MAX_LENGTH = 160
+
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_BEARER_TOKEN_RE = re.compile(r"(?i)\bBearer\s+\S+")
+_URL_USERINFO_RE = re.compile(r"(https?://)([^/\s@]+)@")
+_SECRET_QUERY_RE = re.compile(r"(?i)([?&](?:api[_-]?key|key|token|secret|password)=)[^&\s]+")
+_SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9._-]{6,}\b")
 
 
 class LLMNotConfiguredError(RuntimeError):
@@ -19,6 +32,113 @@ class LLMNotConfiguredError(RuntimeError):
 
 class LLMError(RuntimeError):
     """Raised when an upstream LLM request fails or returns invalid JSON."""
+
+
+def validate_llm_model_id(raw: str | None, *, field_name: str = "model") -> str:
+    """Trim and validate a model ID, allowing '' to mean 'inherit parent default'."""
+    if raw is None:
+        return ""
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > LLM_MODEL_MAX_LENGTH:
+        raise ValueError(f"{field_name} must be at most {LLM_MODEL_MAX_LENGTH} characters")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError(f"{field_name} must not contain whitespace or control characters")
+    return cleaned
+
+
+def sanitize_llm_base_url(raw_url: str | None) -> str:
+    """Return a clean http(s) base URL with any userinfo, query params, and fragment stripped."""
+    candidate = (raw_url or LLM_DEFAULT_BASE_URL).strip()
+    parts = urlsplit(candidate)
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.hostname:
+        return LLM_DEFAULT_BASE_URL
+    host = parts.hostname.lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        netloc = host
+    else:
+        netloc = f"{host}:{port}"
+    path = (parts.path or "").rstrip("/")
+    return f"{scheme}://{netloc}{path}"
+
+
+def detect_llm_provider(base_url: str | None) -> tuple[str, bool]:
+    """Classify the configured OpenAI-compatible provider from its base URL."""
+    safe_url = sanitize_llm_base_url(base_url)
+    parts = urlsplit(safe_url)
+    host = (parts.hostname or "").lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if "openrouter.ai" in host:
+        return "OpenRouter", True
+    if "ollama" in host or port == 11434:
+        return "Ollama", False
+    return "OpenAI-compatible", False
+
+
+def sanitize_llm_error_message(message: str, *, api_key: str | None = None) -> str:
+    """Strip credentials, tokens, URL userinfo, and control characters from an error string."""
+    text = str(message or "").strip()
+    if not text:
+        return "Connection test failed"
+    cleaned_key = (api_key or "").strip()
+    if cleaned_key:
+        text = text.replace(cleaned_key, "[REDACTED]")
+    text = _BEARER_TOKEN_RE.sub("Bearer [REDACTED]", text)
+    text = _URL_USERINFO_RE.sub(r"\1", text)
+    text = _SECRET_QUERY_RE.sub(r"\1[REDACTED]", text)
+    text = _SK_TOKEN_RE.sub("[REDACTED]", text)
+    text = "".join(ch if (ord(ch) >= 32 and ord(ch) != 127) else " " for ch in text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:240] or "Connection test failed"
+
+
+def _read_setting_str(store_or_conn: Any, key: str) -> str:
+    if store_or_conn is None:
+        return ""
+    if isinstance(store_or_conn, sqlite3.Connection):
+        row = store_or_conn.execute(
+            "SELECT value_json FROM settings WHERE key = ?",
+            (key,),
+        ).fetchone()
+        if not row:
+            return ""
+        raw_val = row[0]
+        try:
+            parsed = json.loads(raw_val)
+        except (TypeError, ValueError):
+            parsed = raw_val
+        return str(parsed or "").strip()
+    if hasattr(store_or_conn, "get_settings"):
+        return str(store_or_conn.get_settings().get(key) or "").strip()
+    return ""
+
+
+def get_effective_default_llm_model(
+    store_or_conn: Any,
+    llm_client: LLMClient | None = None,
+    *,
+    env_default_model: str | None = None,
+) -> str:
+    """Resolve the global default LLM model: saved llm_model -> env LLM_MODEL -> default."""
+    saved = _read_setting_str(store_or_conn, "llm_model")
+    if saved:
+        return saved
+    if llm_client is not None and (llm_client.default_model or "").strip():
+        return llm_client.default_model.strip()
+    if (env_default_model or "").strip():
+        return str(env_default_model).strip()
+    return LLM_DEFAULT_MODEL
 
 
 def _coerce_json_object(parsed: Any) -> dict[str, Any] | None:
@@ -169,6 +289,45 @@ class LLMClient:
         except httpx.RequestError as exc:
             raise LLMError(f"LLM request failed: {exc.__class__.__name__}") from exc
 
+    async def ping(self, *, model: str | None = None) -> str:
+        """Send a minimal low-token chat completion to verify live provider connectivity."""
+        if not self.api_key:
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
+
+        target_model = (model or self.default_model).strip()
+        payload: dict[str, Any] = {
+            "model": target_model,
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+            "temperature": 0.0,
+            "max_tokens": 8,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "X-Title": self.app_title,
+        }
+
+        url = f"{self.base_url}/chat/completions"
+        resp = await self._post_completion(url, payload, headers)
+
+        if resp.status_code >= 400:
+            detail = _extract_error_detail(resp)
+            raise LLMError(f"LLM API returned HTTP {resp.status_code}: {detail}")
+
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise LLMError("LLM API returned non-JSON body") from exc
+
+        if not isinstance(data, dict):
+            raise LLMError("LLM API returned unexpected response shape")
+
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise LLMError("LLM API returned no completion choices")
+
+        return str(data.get("model") or target_model).strip() or target_model
+
     async def chat_json(
         self,
         messages: list[dict[str, Any]],
@@ -180,9 +339,7 @@ class LLMClient:
         plugins: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         if not self.api_key:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
 
         target_model = (model or self.default_model).strip()
         response_format: dict[str, Any] = (

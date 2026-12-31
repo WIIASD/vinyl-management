@@ -1374,7 +1374,16 @@ def test_media_art_llm_models_and_format_description():
         resolve_media_art_ai_model(
             None, saved_model=None, server_default_model=MEDIA_ART_AI_BUDGET_MODEL
         )
-        == MEDIA_ART_AI_DEFAULT_MODEL
+        == MEDIA_ART_AI_BUDGET_MODEL
+    )
+    assert (
+        resolve_media_art_ai_model(
+            None,
+            saved_model=None,
+            saved_default_model="anthropic/claude-3.5-sonnet",
+            server_default_model=MEDIA_ART_AI_BUDGET_MODEL,
+        )
+        == "anthropic/claude-3.5-sonnet"
     )
     assert (
         resolve_media_art_ai_model(
@@ -1390,14 +1399,24 @@ def test_media_art_llm_models_and_format_description():
         )
         == "qwen2.5vl:7b"
     )
+    assert (
+        resolve_media_art_ai_model(
+            "llama3.2-vision:11b",
+            saved_model=None,
+            server_default_model=MEDIA_ART_AI_BUDGET_MODEL,
+        )
+        == "llama3.2-vision:11b"
+    )
     try:
         resolve_media_art_ai_model(
-            "unknown/model", saved_model=None, server_default_model=MEDIA_ART_AI_BUDGET_MODEL
+            "bad model with spaces",
+            saved_model=None,
+            server_default_model=MEDIA_ART_AI_BUDGET_MODEL,
         )
     except ValueError:
         pass
     else:
-        raise AssertionError("unsupported model must raise ValueError")
+        raise AssertionError("invalid model with whitespace must raise ValueError")
 
     # Bijective base-26 side letters
     assert side_letter(0) == "A"
@@ -1809,16 +1828,18 @@ def test_media_art_ai_api_endpoints_and_settings_validation(tmp_path: Path):
     st = client.get("/api/covers/media-art/status").json()
     assert st["llm_configured"] is True
     assert st["ai_fallback_enabled"] is False
-    assert st["ai_model"] == "google/gemini-3.5-flash-lite"
+    assert st["ai_model"] == "google/gemini-2.5-flash-lite"
+    assert st["effective_default_model"] == "google/gemini-2.5-flash-lite"
+    assert st["media_art_model_override"] == ""
     assert st["missing_or_incomplete"] == 1
-    assert client.get("/api/covers/media-art/status?model=bogus/model").status_code == 400
+    assert client.get("/api/covers/media-art/status?model=bad%20model").status_code == 400
 
     assert (
-        client.patch("/api/settings", json={"media_art_ai_model": "bad/model"}).status_code == 422
+        client.patch("/api/settings", json={"media_art_ai_model": "bad model"}).status_code == 422
     )
     r_reset = client.patch("/api/settings", json={"media_art_ai_model": ""})
     assert r_reset.status_code == 200
-    assert r_reset.json()["media_art_ai_model"] == "google/gemini-3.5-flash-lite"
+    assert r_reset.json()["media_art_ai_model"] == ""
     r_budget = client.patch(
         "/api/settings",
         json={"media_art_ai_model": "google/gemini-2.5-flash-lite", "media_art_ai_fallback": True},
@@ -1838,7 +1859,8 @@ def test_media_art_ai_api_endpoints_and_settings_validation(tmp_path: Path):
     assert client.post("/api/covers/99999/media-art/ai-scan", json={}).status_code == 404
     assert client.post("/api/covers/102/media-art/ai-scan", json={}).status_code == 400
     assert (
-        client.post("/api/covers/101/media-art/ai-scan", json={"model": "bad/x"}).status_code == 400
+        client.post("/api/covers/101/media-art/ai-scan", json={"model": "bad model"}).status_code
+        == 400
     )
 
     # Successful scan with model override
@@ -1872,16 +1894,16 @@ def test_media_art_ai_api_endpoints_and_settings_validation(tmp_path: Path):
     assert st_35["missing_or_incomplete"] == 0
     assert st_25["missing_or_incomplete"] == 1
 
-    # Batch ai-assist when LLM unconfigured returns 400
+    # Batch ai-assist & ai-scan when LLM unconfigured return 503
     unconf_app = create_app(
         settings=settings, store=store, discogs_client=gallery, llm_client=_FakeLLM(api_key=None)
     )
     unconf_client = TestClient(unconf_app)
     assert (
         unconf_client.post("/api/covers/media-art/ai-assist", json={"scope": "missing"}).status_code
-        == 400
+        == 503
     )
-    assert unconf_client.post("/api/covers/101/media-art/ai-scan", json={}).status_code == 400
+    assert unconf_client.post("/api/covers/101/media-art/ai-scan", json={}).status_code == 503
 
     # Batch ai-assist accepted (202) and cancel returns 200
     assist_res = client.post(

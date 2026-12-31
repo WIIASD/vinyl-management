@@ -557,7 +557,7 @@ def test_year_in_vinyl_api_and_narrative_lifecycle(tmp_path: Path):
         assert err_resp.status_code == 502
 
 
-def test_year_in_vinyl_narrative_unconfigured_returns_400(tmp_path: Path):
+def test_year_in_vinyl_narrative_unconfigured_returns_503(tmp_path: Path):
     store, app = _build_app(tmp_path, llm=FakeLLMClient(configured=False))
     store.upsert_release(
         _make_release(501, title="Solo LP", artists=["Solo"], date_added="2026-04-01T00:00:00Z")
@@ -567,4 +567,4 @@ def test_year_in_vinyl_narrative_unconfigured_returns_400(tmp_path: Path):
             "/api/stats/year-in-vinyl/2026/narrative",
             json={"confirmed_only": False, "force": False},
         )
-        assert resp.status_code == 400
+        assert resp.status_code == 503

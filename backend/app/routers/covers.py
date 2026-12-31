@@ -50,7 +50,7 @@ from app.services.cover_service import (
     effective_cover_url,
 )
 from app.services.discogs_client import DiscogsError
-from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.llm_client import LLM_NOT_CONFIGURED_DETAIL, LLMError, LLMNotConfiguredError
 from app.services.media_art import (
     ALLOWED_MEDIA_ART_WIDTHS,
     MediaArtFetchError,
@@ -90,8 +90,8 @@ async def start_media_art_ai_assist(
     service = request.app.state.media_art_service
     if not service.llm_configured:
         raise HTTPException(
-            status_code=400,
-            detail="LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY.",
+            status_code=503,
+            detail=LLM_NOT_CONFIGURED_DETAIL,
         )
     if not request.app.state.discogs_client.is_configured:
         raise HTTPException(status_code=503, detail="Discogs is not configured")
@@ -100,7 +100,7 @@ async def start_media_art_ai_assist(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LLMNotConfiguredError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     if not started:
         raise HTTPException(status_code=409, detail="An AI photo scan is already running")
     return MediaArtStatusResponse(**service.get_status(model=payload.model))
@@ -125,15 +125,15 @@ async def ai_scan_release_media_art(
     service = request.app.state.media_art_service
     if not service.llm_configured:
         raise HTTPException(
-            status_code=400,
-            detail="LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY.",
+            status_code=503,
+            detail=LLM_NOT_CONFIGURED_DETAIL,
         )
     if not request.app.state.discogs_client.is_configured:
         raise HTTPException(status_code=503, detail="Discogs is not configured")
     try:
         result = await service.ai_scan_release(rel, model=payload.model)
     except LLMNotConfiguredError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (LLMError, DiscogsError, MediaArtFetchError) as exc:

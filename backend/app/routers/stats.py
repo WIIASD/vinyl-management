@@ -14,7 +14,12 @@ from app.models import (
     YearInVinylResponse,
 )
 from app.services.cover_service import CoverError, CoverFetchError, effective_cover_url
-from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLM_NOT_CONFIGURED_DETAIL,
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 from app.services.media import shelf_releases
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
@@ -285,7 +290,11 @@ async def get_year_in_vinyl(
         **summary,
         narrative=narrative_obj,
         llm_configured=bool(llm_client.is_configured),
-        llm_model=llm_client.default_model if llm_client.is_configured else None,
+        llm_model=(
+            get_effective_default_llm_model(store, llm_client)
+            if llm_client.is_configured
+            else None
+        ),
     )
 
 
@@ -302,8 +311,8 @@ async def create_year_in_vinyl_narrative(
     llm_client = request.app.state.llm_client
     if not llm_client.is_configured:
         raise HTTPException(
-            status_code=400,
-            detail="LLM API key is not configured for AI Liner Notes.",
+            status_code=503,
+            detail=LLM_NOT_CONFIGURED_DETAIL,
         )
 
     summary = _build_year_in_vinyl_summary(
@@ -322,10 +331,11 @@ async def create_year_in_vinyl_narrative(
     if cached is not None and not payload.force and cached["fingerprint"] == summary["fingerprint"]:
         return YearInVinylNarrative(**cached, stale=False)
 
+    effective_model = get_effective_default_llm_model(store, llm_client)
     try:
-        generated = await generate_year_narrative(summary, llm_client)
+        generated = await generate_year_narrative(summary, llm_client, model=effective_model)
     except LLMNotConfiguredError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

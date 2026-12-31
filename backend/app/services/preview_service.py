@@ -21,7 +21,13 @@ from app.services.cover_service import (
     _tokens,
     clean_artist_name,
 )
-from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLM_NOT_CONFIGURED_DETAIL,
+    LLMClient,
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1911,6 +1917,11 @@ class PreviewService:
     def _llm_configured(self) -> bool:
         return bool(self.llm_client is not None and self.llm_client.is_configured)
 
+    def _effective_llm_model(self) -> str | None:
+        if self.llm_client is None:
+            return None
+        return get_effective_default_llm_model(self.store, self.llm_client)
+
     def _append_ai_log(self, message: str) -> None:
         cleaned = str(message or "").strip()[:240]
         if not cleaned:
@@ -1982,6 +1993,7 @@ class PreviewService:
                 messages,
                 max_tokens=2200,
                 temperature=0.0,
+                model=self._effective_llm_model(),
             )
             self._record_llm_usage(usage)
         except LLMError as exc:
@@ -2114,6 +2126,7 @@ class PreviewService:
                 messages,
                 max_tokens=300,
                 temperature=0.0,
+                model=self._effective_llm_model(),
             )
             self._record_llm_usage(usage)
         except LLMError as exc:
@@ -2226,6 +2239,7 @@ class PreviewService:
                     messages,
                     max_tokens=2400,
                     temperature=0.0,
+                    model=self._effective_llm_model(),
                 )
                 self._record_llm_usage(usage)
             except LLMError as exc:
@@ -3203,9 +3217,7 @@ class PreviewService:
         sf = _normalize_storefront(storefront)
         mode = match_mode if match_mode in ("smart", "order", "ai") else "smart"
         if mode == "ai" and not self._llm_configured:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
 
         async with httpx.AsyncClient(
             transport=self._transport,
@@ -3745,7 +3757,7 @@ class PreviewService:
             "matched_tracks": matched_tracks,
             "progress": self.progress.to_dict(),
             "llm_configured": self._llm_configured,
-            "llm_model": self.llm_client.default_model if self.llm_client is not None else None,
+            "llm_model": self._effective_llm_model(),
             "ai_assist": self.ai_assist.to_dict(),
             "unmatched": unmatched_list,
             "releases": releases_list,

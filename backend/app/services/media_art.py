@@ -35,7 +35,13 @@ from app.models import InnerSleeve, discogs_image_url
 from app.services.barcode import find_barcode
 from app.services.cover_service import effective_cover_url
 from app.services.discogs_client import DiscogsClient, DiscogsError
-from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLM_NOT_CONFIGURED_DETAIL,
+    LLMClient,
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 from app.services.media import is_vinyl_format, release_other_medium
 from app.services.media_art_llm import (
     MAX_DISCS,
@@ -1293,6 +1299,10 @@ class MediaArtService:
     def _server_default_model(self) -> str | None:
         return self.llm_client.default_model if self.llm_client is not None else None
 
+    def _saved_default_model(self) -> str | None:
+        raw = self.store.get_settings().get("llm_model")
+        return str(raw).strip() if raw else None
+
     def _saved_ai_model(self) -> str | None:
         raw = self.store.get_settings().get("media_art_ai_model")
         return str(raw).strip() if raw else None
@@ -1301,6 +1311,7 @@ class MediaArtService:
         return resolve_media_art_ai_model(
             requested,
             saved_model=self._saved_ai_model(),
+            saved_default_model=self._saved_default_model(),
             server_default_model=self._server_default_model(),
         )
 
@@ -1338,9 +1349,7 @@ class MediaArtService:
         details: dict[str, Any] | None = None,
     ) -> _LLMDetectionResult:
         if self.llm_client is None or not self.llm_client.is_configured:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         release_id = int(release["release_id"])
         gallery_urls = {p.url for p in photos}
         preserved_back = previous_back if previous_back in gallery_urls else None
@@ -1736,9 +1745,7 @@ class MediaArtService:
     ) -> dict[str, Any]:
         """Run an explicit Vision LLM photo scan for one release, preserving cache on failure."""
         if not self.llm_configured:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         release_id = int(release["release_id"])
         kind = release_media_kind(release.get("formats"))
         if kind is None:
@@ -2274,9 +2281,7 @@ class MediaArtService:
     ) -> dict[str, Any]:
         """Run a non-destructive 1-pass Vision LLM circle autofit + constrained edge snap."""
         if not self.llm_configured or self.llm_client is None:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         if target not in ("label", "disc"):
             raise ValueError(f"Unsupported autofit target: {target}")
         clean_url = discogs_image_url(source_url)
@@ -2350,9 +2355,7 @@ class MediaArtService:
     ) -> dict[str, Any]:
         """Recalibrate all circular media art slots for a release in one bounded-parallel pass."""
         if not self.llm_configured or self.llm_client is None:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         target_model = self._resolve_model(model)
         short_label = format_media_art_model_short_label(target_model)
         release_id = int(release["release_id"])
@@ -2829,11 +2832,15 @@ class MediaArtService:
                     if ver == LLM_VERSION and llm_model == active_model:
                         continue
                 missing_or_incomplete += 1
+        effective_default = get_effective_default_llm_model(self.store, self.llm_client)
+        media_art_override = str(settings.get("media_art_ai_model") or "").strip()
         return {
             "enabled": bool(settings.get("media_art_enabled", True)),
             "llm_configured": self.llm_configured,
             "ai_fallback_enabled": bool(settings.get("media_art_ai_fallback", False)),
             "ai_model": active_model,
+            "effective_default_model": effective_default,
+            "media_art_model_override": media_art_override,
             "available_models": available_media_art_ai_models(self._server_default_model()),
             "total_releases": len(physical),
             "with_art": with_art,
@@ -2907,9 +2914,7 @@ class MediaArtService:
 
     def start_ai_assist(self, *, scope: str = "missing", model: str | None = None) -> bool:
         if not self.llm_configured:
-            raise LLMNotConfiguredError(
-                "LLM API key is not configured. Set LLM_ENV_FILE or LLM_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         target_model = self._resolve_model(model)
         if self.ai_running:
             return False

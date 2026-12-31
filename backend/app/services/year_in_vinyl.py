@@ -1369,8 +1369,11 @@ def _build_narrative_prompt_payload(summary: dict[str, Any]) -> dict[str, Any]:
 async def generate_year_narrative(
     summary: dict[str, Any],
     llm_client: LLMClient,
+    *,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Generate concise editorial liner notes for a Year in Vinyl summary."""
+    target_model = (model or "").strip() or llm_client.default_model
     prompt_data = _build_narrative_prompt_payload(summary)
     messages = [
         {
@@ -1395,6 +1398,7 @@ async def generate_year_narrative(
         messages,
         max_tokens=500,
         temperature=0.6,
+        model=target_model,
         json_schema=_NARRATIVE_JSON_SCHEMA,
     )
 
@@ -1418,5 +1422,5 @@ async def generate_year_narrative(
         "headline": headline,
         "summary": body,
         "highlights": highlights,
-        "model": str(usage.get("model") or llm_client.default_model),
+        "model": str(usage.get("model") or target_model),
     }

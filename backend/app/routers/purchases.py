@@ -30,7 +30,12 @@ from app.models import (
     UnassignedUpdate,
 )
 from app.services.cover_service import CoverError, effective_cover_url
-from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLM_NOT_CONFIGURED_DETAIL,
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 from app.services.note_parser import parse_purchase_note
 from app.services.purchase_triage import (
     build_missing_date_candidates,
@@ -80,10 +85,11 @@ async def list_retailers(request: Request) -> list[str]:
 
 @router.get("/purchases/triage/status", response_model=TriageStatusResponse)
 async def get_triage_status(request: Request) -> TriageStatusResponse:
+    store = request.app.state.store
     llm_client = request.app.state.llm_client
     return TriageStatusResponse(
         llm_configured=llm_client.is_configured,
-        llm_model=llm_client.default_model,
+        llm_model=get_effective_default_llm_model(store, llm_client),
     )
 
 
@@ -92,23 +98,23 @@ async def triage_purchase_screenshot(
     payload: ScreenshotTriageInput,
     request: Request,
 ) -> ScreenshotTriageResponse:
+    store = request.app.state.store
     llm_client = request.app.state.llm_client
     if not llm_client.is_configured:
         raise HTTPException(
             status_code=503,
-            detail=(
-                "LLM provider is not configured. "
-                "Set LLM_ENV_FILE or LLM_API_KEY / OPENROUTER_API_KEY."
-            ),
+            detail=LLM_NOT_CONFIGURED_DETAIL,
         )
 
-    candidates = build_missing_date_candidates(request.app.state.store)
+    candidates = build_missing_date_candidates(store)
+    effective_model = get_effective_default_llm_model(store, llm_client)
 
     try:
         result = await extract_purchase_dates_from_screenshot(
             llm_client,
             payload.image_data_url,
             candidates,
+            model=effective_model,
         )
     except (ValueError, CoverError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

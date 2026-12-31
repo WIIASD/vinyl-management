@@ -4,7 +4,7 @@ import json
 from typing import Any, Literal
 
 from app.db import VinylStore
-from app.services.llm_client import LLMClient
+from app.services.llm_client import LLMClient, get_effective_default_llm_model
 from app.services.valuation import extract_clean_artists
 
 BATCH_SIZE = 20
@@ -126,8 +126,10 @@ async def auto_tag_collection_series(
     *,
     mode: Literal["untagged", "retag_ai"] = "untagged",
     batch_size: int = BATCH_SIZE,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Classify collection releases into canonical broad media franchises using an LLM."""
+    target_model = (model or "").strip() or get_effective_default_llm_model(store, llm_client)
     all_releases = store.list_releases()
     unique_releases: dict[int, dict[str, Any]] = {}
     for rel in all_releases:
@@ -158,7 +160,7 @@ async def auto_tag_collection_series(
             "skipped_manual": skipped_manual,
             "series_count": len(store.list_distinct_series()),
             "usage": {
-                "model": llm_client.default_model,
+                "model": target_model,
                 "prompt_tokens": None,
                 "completion_tokens": None,
                 "total_tokens": None,
@@ -189,7 +191,7 @@ async def auto_tag_collection_series(
     completion_tokens: int | None = None
     total_tokens: int | None = None
     cost_usd: float | None = None
-    model_used = llm_client.default_model
+    model_used = target_model
 
     for start in range(0, len(targets), effective_batch_size):
         chunk = targets[start : start + effective_batch_size]
@@ -207,6 +209,7 @@ async def auto_tag_collection_series(
             messages,
             max_tokens=4096,
             temperature=0.0,
+            model=target_model,
             json_schema=_SERIES_JSON_SCHEMA,
         )
         model_used = str(usage.get("model") or model_used)

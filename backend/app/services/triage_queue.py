@@ -10,7 +10,13 @@ from typing import Any
 
 from app.db import VinylStore, build_order_notes
 from app.services.cover_service import CoverError
-from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
+from app.services.llm_client import (
+    LLM_NOT_CONFIGURED_DETAIL,
+    LLMClient,
+    LLMError,
+    LLMNotConfiguredError,
+    get_effective_default_llm_model,
+)
 from app.services.purchase_triage import (
     build_triage_candidates,
     compute_preorder_landed_usd,
@@ -181,10 +187,7 @@ class TriageQueueService:
         scope: str = "missing_receipts",
     ) -> dict[str, Any]:
         if not self.llm_client.is_configured:
-            raise LLMNotConfiguredError(
-                "LLM provider is not configured. "
-                "Set LLM_ENV_FILE or LLM_API_KEY / OPENROUTER_API_KEY."
-            )
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         if not files:
             raise ValueError("At least one screenshot or PDF receipt is required")
 
@@ -495,6 +498,7 @@ class TriageQueueService:
             return
 
         payload_attachments = [(str(item["filename"]), data_url) for item, data_url in loaded_items]
+        target_model = self._effective_model()
         if batch_scope == "new_preorders":
             active_preorders = [
                 po for po in self.store.list_preorders() if po.get("status") != "arrived"
@@ -504,6 +508,7 @@ class TriageQueueService:
                     self.llm_client,
                     payload_attachments,
                     existing_preorders=active_preorders,
+                    model=target_model,
                 )
                 self._persist_preorder_success(loaded_items, result)
             except asyncio.CancelledError:
@@ -534,6 +539,7 @@ class TriageQueueService:
                 result = await extract_receipt_metadata_from_attachments(
                     self.llm_client,
                     payload_attachments,
+                    model=target_model,
                 )
                 self._persist_metadata_only_success(loaded_items, result)
             except asyncio.CancelledError:
@@ -562,6 +568,7 @@ class TriageQueueService:
                 self.llm_client,
                 payload_attachments,
                 candidates,
+                model=target_model,
             )
             self._persist_success(loaded_items, result)
         except asyncio.CancelledError:
@@ -583,6 +590,9 @@ class TriageQueueService:
             for item, _url in loaded_items:
                 self.store.fail_triage_item(int(item["id"]), f"Unexpected error: {exc}"[:240])
 
+    def _effective_model(self) -> str:
+        return get_effective_default_llm_model(self.store, self.llm_client)
+
     async def _process_single_preorder_fallback(
         self,
         item: dict[str, Any],
@@ -595,6 +605,7 @@ class TriageQueueService:
                 self.llm_client,
                 [(str(item["filename"]), data_url)],
                 existing_preorders=active_preorders,
+                model=self._effective_model(),
             )
             self._persist_preorder_success([(item, data_url)], result)
         except asyncio.CancelledError:
@@ -647,7 +658,7 @@ class TriageQueueService:
         completion_shares = _split_int(usage.get("completion_tokens"), count)
         total_shares = _split_int(usage.get("total_tokens"), count)
         cost_shares = _split_float(usage.get("cost_usd"), count)
-        model = usage.get("model") or self.llm_client.default_model
+        model = usage.get("model") or self._effective_model()
 
         for idx, (item, _url) in enumerate(loaded_items):
             item_id = int(item["id"])
@@ -672,6 +683,7 @@ class TriageQueueService:
             result = await extract_receipt_metadata_from_attachments(
                 self.llm_client,
                 [(str(item["filename"]), data_url)],
+                model=self._effective_model(),
             )
             self._persist_metadata_only_success([(item, data_url)], result)
         except asyncio.CancelledError:
@@ -698,7 +710,7 @@ class TriageQueueService:
         completion_shares = _split_int(usage.get("completion_tokens"), count)
         total_shares = _split_int(usage.get("total_tokens"), count)
         cost_shares = _split_float(usage.get("cost_usd"), count)
-        model = usage.get("model") or self.llm_client.default_model
+        model = usage.get("model") or self._effective_model()
 
         for pos, (item, _url) in enumerate(loaded_items):
             summary = by_idx.get(pos + 1)
@@ -730,6 +742,7 @@ class TriageQueueService:
                 self.llm_client,
                 [(str(item["filename"]), data_url)],
                 candidates,
+                model=self._effective_model(),
             )
             self._persist_success([(item, data_url)], result)
         except asyncio.CancelledError:
@@ -827,7 +840,7 @@ class TriageQueueService:
         completion_shares = _split_int(usage.get("completion_tokens"), count)
         total_shares = _split_int(usage.get("total_tokens"), count)
         cost_shares = _split_float(usage.get("cost_usd"), count)
-        model = usage.get("model") or self.llm_client.default_model
+        model = usage.get("model") or self._effective_model()
 
         for idx, (item, _url) in enumerate(loaded_items):
             item_id = int(item["id"])
@@ -912,9 +925,10 @@ class TriageQueueService:
             or any(not t.done() for t in self._active_batch_tasks)
         )
 
+        effective_model = self._effective_model()
         return {
             "llm_configured": self.llm_client.is_configured,
-            "llm_model": self.llm_client.default_model,
+            "llm_model": effective_model,
             "running": running,
             "counts": counts,
             "coverage": self.store.get_receipt_coverage(),
@@ -923,7 +937,7 @@ class TriageQueueService:
             "unmatched": unmatched,
             "preorder_drafts": preorder_drafts,
             "usage": {
-                "model": last_model or self.llm_client.default_model,
+                "model": last_model or effective_model,
                 "prompt_tokens": prompt_sum if has_prompt else None,
                 "completion_tokens": completion_sum if has_completion else None,
                 "total_tokens": total_sum if has_total else None,

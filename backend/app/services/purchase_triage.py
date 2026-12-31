@@ -602,6 +602,8 @@ def _append_attachment_parts(
 async def extract_receipt_metadata_from_attachments(
     llm_client: LLMClient,
     images: list[tuple[str, str]],
+    *,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Extract receipt-level metadata (works for title-less PayPal/card clips & PDFs)."""
     if not images:
@@ -635,6 +637,7 @@ async def extract_receipt_metadata_from_attachments(
         messages,
         max_tokens=max_tokens,
         temperature=0.0,
+        model=model,
         json_schema=_RECEIPT_METADATA_JSON_SCHEMA,
         plugins=plugins,
     )
@@ -674,6 +677,8 @@ async def extract_purchase_dates_from_screenshots(
     llm_client: LLMClient,
     images: list[tuple[str, str]],
     candidates: list[dict[str, Any]],
+    *,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Send one or more buying-history screenshots or PDF receipts to the vision LLM."""
     if not images:
@@ -690,7 +695,7 @@ async def extract_purchase_dates_from_screenshots(
             "unmatched": [],
             "receipt_summaries": {},
             "usage": {
-                "model": llm_client.default_model,
+                "model": (model or llm_client.default_model).strip(),
                 "prompt_tokens": 0,
                 "completion_tokens": 0,
                 "total_tokens": 0,
@@ -729,6 +734,7 @@ async def extract_purchase_dates_from_screenshots(
         messages,
         max_tokens=max_tokens,
         temperature=0.0,
+        model=model,
         json_schema=_TRIAGE_JSON_SCHEMA,
         plugins=plugins,
     )
@@ -890,12 +896,15 @@ async def extract_purchase_dates_from_screenshot(
     llm_client: LLMClient,
     image_data_url: str,
     candidates: list[dict[str, Any]],
+    *,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Single-attachment wrapper kept for backward compatibility."""
     return await extract_purchase_dates_from_screenshots(
         llm_client,
         [("screenshot", image_data_url)],
         candidates,
+        model=model,
     )
 
 
@@ -1050,6 +1059,8 @@ async def extract_preorders_from_screenshots(
     llm_client: LLMClient,
     images: list[tuple[str, str]],
     existing_preorders: list[dict[str, Any]] | None = None,
+    *,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Extract vinyl/music pre-order confirmation drafts from screenshots or PDF receipts."""
     if not images:
@@ -1120,6 +1131,7 @@ async def extract_preorders_from_screenshots(
         messages,
         max_tokens=max_tokens,
         temperature=0.0,
+        model=model,
         json_schema=_PREORDER_JSON_SCHEMA,
         plugins=plugins,
     )

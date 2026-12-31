@@ -26,6 +26,7 @@ from app.routers import (
     collection,
     covers,
     health,
+    llm,
     plex,
     previews,
     purchases,
@@ -269,6 +270,7 @@ def create_app(
 
     app.include_router(auth.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
+    app.include_router(llm.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
     app.include_router(plex.router, prefix="/api")
