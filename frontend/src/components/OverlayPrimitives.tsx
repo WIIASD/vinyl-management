@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { OverlayHostProvider } from "../lib/overlayHost";
@@ -80,6 +81,13 @@ function useEscapeStack(
   }, [active, depth, priority]);
 }
 
+const KEYBOARD_VIEWPORT_DELTA_PX = 120;
+
+interface KeyboardViewportRect {
+  top: number;
+  height: number;
+}
+
 export interface OverlayModalProps {
   open: boolean;
   onClose: () => void;
@@ -150,6 +158,34 @@ export function OverlayModal({
   useBodyScrollLock(lockBodyScroll && active);
   useDialogFocus(active && focusEnabled, resolvedPanelRef);
 
+  const [keyboardRect, setKeyboardRect] = useState<KeyboardViewportRect | null>(null);
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined" || !window.visualViewport) {
+      setKeyboardRect(null);
+      return undefined;
+    }
+    const vv = window.visualViewport;
+    const update = () => {
+      const next: KeyboardViewportRect | null =
+        vv.height > 0 && window.innerHeight - vv.height >= KEYBOARD_VIEWPORT_DELTA_PX
+          ? { top: Math.max(0, vv.offsetTop), height: vv.height }
+          : null;
+      setKeyboardRect((prev) => {
+        if (next === null) return prev === null ? prev : null;
+        if (prev && prev.top === next.top && prev.height === next.height) return prev;
+        return next;
+      });
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, [active]);
+
   const wasMountedRef = useRef(mounted);
   useEffect(() => {
     if (wasMountedRef.current && !mounted) {
@@ -173,18 +209,31 @@ export function OverlayModal({
 
   if (!mounted) return null;
 
+  const backdropStyle: CSSProperties | undefined = keyboardRect
+    ? {
+        top: `${keyboardRect.top}px`,
+        height: `${keyboardRect.height}px`,
+        bottom: "auto",
+      }
+    : undefined;
+  const panelStyle: CSSProperties | undefined = keyboardRect
+    ? { maxHeight: `${Math.max(180, keyboardRect.height - 32)}px` }
+    : undefined;
+  const alignmentClass = keyboardRect ? "items-start overflow-y-auto" : "items-center";
+
   const modalNode = (
     <OverlayDepthContext.Provider value={depth + 1}>
       <OverlayHostProvider active={active}>
         <div
           data-testid={backdropTestId}
           aria-hidden={exiting || undefined}
+          style={backdropStyle}
           onClick={(e) => {
             if (e.target === e.currentTarget && !exiting && !busy && canCloseOnBackdrop) {
               onClose();
             }
           }}
-          className={`fixed inset-0 ${zIndexClass} flex items-center justify-center ${backdropClassName} ${
+          className={`fixed inset-0 ${zIndexClass} flex ${alignmentClass} justify-center ${backdropClassName} ${
             exiting ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
           }`}
         >
@@ -196,6 +245,7 @@ export function OverlayModal({
             aria-labelledby={ariaLabelledBy}
             tabIndex={-1}
             data-testid={panelTestId}
+            style={panelStyle}
             onClick={(e) => e.stopPropagation()}
             className={`focus:outline-none ${panelClassName} ${exiting ? "modal-panel-exit" : "modal-panel-enter"}`}
           >

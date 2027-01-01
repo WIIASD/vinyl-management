@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Layout } from "../components/Layout";
+import { OverlayModal } from "../components/OverlayPrimitives";
 import { OverlayHostProvider, useOverlayHostActive } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import { StatsPage } from "../pages/StatsPage";
 
@@ -884,6 +886,179 @@ describe("MotionPrimitives", () => {
     );
     expect(focusSlice).toMatch(/\.mobile-disc-sheet\s*\{[^}]*contain:\s*layout style paint;/);
     expect(css).toMatch(/@keyframes mobileSheetSlideUp\s*\{[\s\S]*?translate3d\(0,\s*24px,\s*0\)/);
+  });
+
+  it("useDialogFocus skips text-entry inputs on coarse pointers and focuses them on desktop", async () => {
+    const origMatchMedia = window.matchMedia;
+    const setPointer = (coarse: boolean) => {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: (query: string) => ({
+          matches: coarse && query === "(pointer: coarse)",
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }),
+      });
+    };
+
+    const Harness = ({ withButton }: { withButton: boolean }) => {
+      const ref = createRef<HTMLDivElement>();
+      useDialogFocus(true, ref);
+      return (
+        <div ref={ref} tabIndex={-1} data-testid="focus-dialog">
+          <input type="text" aria-label="Text input" />
+          <textarea aria-label="Notes textarea" />
+          {withButton && (
+            <button type="button" aria-label="Close">
+              Close
+            </button>
+          )}
+        </div>
+      );
+    };
+
+    try {
+      // Coarse pointer with button: skips input/textarea and focuses Close button
+      setPointer(true);
+      const view1 = render(<Harness withButton />);
+      await act(async () => {
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      });
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+      view1.unmount();
+
+      // Coarse pointer with only text-entry controls: focuses dialog container
+      const view2 = render(<Harness withButton={false} />);
+      await act(async () => {
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      });
+      expect(document.activeElement).toBe(screen.getByTestId("focus-dialog"));
+      view2.unmount();
+
+      // Fine pointer (desktop): focuses the first text input as before
+      setPointer(false);
+      const view3 = render(<Harness withButton />);
+      await act(async () => {
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      });
+      expect(document.activeElement).toBe(screen.getByLabelText("Text input"));
+      view3.unmount();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
+
+  it("OverlayModal tracks visualViewport keyboard shrink and resets when restored", () => {
+    const origInnerHeight = window.innerHeight;
+    const origDescriptor = Object.getOwnPropertyDescriptor(window, "visualViewport");
+    const listeners = new Map<string, Set<EventListener>>();
+    const mockVv = {
+      height: 768,
+      offsetTop: 0,
+      addEventListener: (type: string, cb: EventListener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(cb);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, cb: EventListener) => {
+        listeners.get(type)?.delete(cb);
+      },
+    };
+    const emit = (type: string) => {
+      for (const cb of listeners.get(type) ?? []) {
+        cb(new Event(type));
+      }
+    };
+
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 768,
+    });
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      writable: true,
+      value: mockVv,
+    });
+
+    try {
+      render(
+        <OverlayModal
+          open
+          onClose={vi.fn()}
+          ariaLabel="Keyboard Modal"
+          backdropTestId="kb-backdrop"
+          panelTestId="kb-panel"
+        >
+          <div>Body</div>
+        </OverlayModal>,
+      );
+
+      const backdrop = screen.getByTestId("kb-backdrop");
+      const panel = screen.getByTestId("kb-panel");
+      expect(backdrop.className).toContain("items-center");
+      expect(backdrop.style.height).toBe("");
+      expect(backdrop.style.top).toBe("");
+      expect(backdrop.style.bottom).toBe("");
+      expect(panel.style.maxHeight).toBe("");
+
+      // Minor chrome shift (< 120px) is ignored
+      act(() => {
+        mockVv.height = 700;
+        mockVv.offsetTop = 0;
+        emit("resize");
+      });
+      expect(backdrop.className).toContain("items-center");
+      expect(backdrop.style.height).toBe("");
+
+      // Keyboard open (>= 120px shrink)
+      act(() => {
+        mockVv.height = 340;
+        mockVv.offsetTop = 12;
+        emit("resize");
+      });
+      expect(backdrop.className).toContain("items-start");
+      expect(backdrop.className).toContain("overflow-y-auto");
+      expect(backdrop.className).not.toContain("items-center");
+      expect(backdrop.style.top).toBe("12px");
+      expect(backdrop.style.height).toBe("340px");
+      expect(backdrop.style.bottom).toBe("auto");
+      expect(panel.style.maxHeight).toBe("308px");
+
+      // Keyboard closed (restored to full height)
+      act(() => {
+        mockVv.height = 768;
+        mockVv.offsetTop = 0;
+        emit("scroll");
+      });
+      expect(backdrop.className).toContain("items-center");
+      expect(backdrop.className).not.toContain("items-start");
+      expect(backdrop.style.top).toBe("");
+      expect(backdrop.style.height).toBe("");
+      expect(backdrop.style.bottom).toBe("");
+      expect(panel.style.maxHeight).toBe("");
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: origInnerHeight,
+      });
+      if (origDescriptor) {
+        Object.defineProperty(window, "visualViewport", origDescriptor);
+      } else {
+        delete (window as unknown as Record<string, unknown>).visualViewport;
+      }
+    }
   });
 });
 

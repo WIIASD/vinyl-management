@@ -1,5 +1,6 @@
 import { Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isCoarsePointer } from "../lib/useDialogFocus";
 import type { ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
 import { OverlayModal } from "./OverlayPrimitives";
@@ -22,6 +23,12 @@ export function ReleasePickerModal({
   onClose,
 }: ReleasePickerModalProps) {
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open || isCoarsePointer()) return;
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [open]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -63,8 +70,12 @@ export function ReleasePickerModal({
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
           <input
+            ref={searchInputRef}
             type="text"
-            autoFocus
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search collection by title, artist, or release ID..."

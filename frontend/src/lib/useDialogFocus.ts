@@ -9,6 +9,35 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "range",
+  "color",
+  "file",
+]);
+
+/** Returns true when the primary pointing device is coarse (e.g. touch). */
+export function isCoarsePointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+function isTextEntryControl(el: HTMLElement): boolean {
+  if (el.tagName === "TEXTAREA") return true;
+  if (el.tagName === "INPUT") {
+    const type = ((el as HTMLInputElement).type || el.getAttribute("type") || "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return false;
+}
+
 function isFocusableVisible(el: HTMLElement, boundary: HTMLElement): boolean {
   let node: HTMLElement | null = el;
   while (node) {
@@ -47,11 +76,16 @@ export function useDialogFocus(
       const container = containerRef.current;
       if (!container) return;
       if (container.contains(document.activeElement)) return;
+      const skipTextEntry = isCoarsePointer();
       const candidates = Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       );
       const firstFocusable =
-        candidates.find((el) => isFocusableVisible(el, container)) ?? null;
+        candidates.find(
+          (el) =>
+            isFocusableVisible(el, container) &&
+            !(skipTextEntry && isTextEntryControl(el)),
+        ) ?? null;
       const target = firstFocusable ?? container;
       try {
         target.focus({ preventScroll: true });

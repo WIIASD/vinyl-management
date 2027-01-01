@@ -932,4 +932,67 @@ describe("DESIGN.md contract guardrails", () => {
     const discSvgSrc = readFileSync("src/components/VinylDiscSvg.tsx", "utf8");
     expect(discSvgSrc).toContain('clipPath: "none"');
   });
+
+  it("bans raw JSX autoFocus on <input>/<textarea> in src/components (except full-page LoginScreen)", () => {
+    const allowlist = new Set(["components/LoginScreen.tsx"]);
+    const files = walkSourceFiles("src/components", [".tsx"]);
+    const violations: string[] = [];
+    let tagsScanned = 0;
+
+    for (const file of files) {
+      const rel = relative("src", file).replace(/\\/g, "/");
+      if (allowlist.has(rel)) continue;
+      const code = stripComments(readFileSync(file, "utf8"));
+      const tagStartRe = /<(?:input|textarea)(?=[\s/>])/g;
+
+      for (const match of code.matchAll(tagStartRe)) {
+        const start = match.index ?? 0;
+        let i = start + match[0].length;
+        let braceDepth = 0;
+        let quote: '"' | "'" | "`" | null = null;
+
+        while (i < code.length) {
+          const ch = code[i];
+          if (quote) {
+            if (ch === "\\" && i + 1 < code.length) {
+              i += 2;
+              continue;
+            }
+            if (ch === quote) quote = null;
+            i += 1;
+            continue;
+          }
+          if (ch === '"' || ch === "'" || ch === "`") {
+            quote = ch;
+            i += 1;
+            continue;
+          }
+          if (ch === "{") {
+            braceDepth += 1;
+            i += 1;
+            continue;
+          }
+          if (ch === "}") {
+            braceDepth = Math.max(0, braceDepth - 1);
+            i += 1;
+            continue;
+          }
+          if (ch === ">" && braceDepth === 0) {
+            break;
+          }
+          i += 1;
+        }
+
+        const openingTag = code.slice(start, i + 1);
+        tagsScanned += 1;
+        if (/\bautoFocus\b/.test(openingTag)) {
+          const lineNo = code.slice(0, start).split("\n").length;
+          violations.push(`${rel}:${lineNo} raw JSX autoFocus on input/textarea`);
+        }
+      }
+    }
+
+    expect(tagsScanned).toBeGreaterThanOrEqual(10);
+    expect(violations).toEqual([]);
+  });
 });

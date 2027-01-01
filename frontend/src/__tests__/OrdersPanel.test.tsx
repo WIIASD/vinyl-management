@@ -370,4 +370,81 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
     await waitFor(() => expect(linkCalls).toHaveLength(1));
     expect(linkCalls[0]).toMatchObject({ release_id: 99001 });
   });
+
+  it("does not focus any input on coarse pointers across all 3 tabs and sets autoComplete=off", async () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === "(pointer: coarse)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/wantlist") {
+          return new Response(JSON.stringify(SAMPLE_WANTLIST), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const waitFrames = async () => {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    };
+
+    try {
+      const user = userEvent.setup();
+      render(
+        <OrdersPanel
+          preorders={[makeOrder({ id: 21, title: "Touch Device Order" })]}
+          unassigned={[]}
+          releases={[]}
+          retailers={["Fangamer"]}
+          folders={FOLDERS}
+          onRefresh={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: /^Link Discogs$/i }));
+      const dialog = await screen.findByRole("dialog", { name: "Link Discogs Release" });
+      await waitFrames();
+
+      // Tab 1: Paste URL / ID
+      const pasteInput = within(dialog).getByPlaceholderText(/34441960/);
+      expect(pasteInput).toHaveAttribute("autocomplete", "off");
+      expect(document.activeElement?.tagName).not.toBe("INPUT");
+
+      // Tab 2: Wantlist
+      await user.click(within(dialog).getByRole("tab", { name: "Wantlist" }));
+      await waitFrames();
+      const wantlistInput = await within(dialog).findByPlaceholderText(/Filter synced wantlist/i);
+      expect(wantlistInput).toHaveAttribute("autocomplete", "off");
+      expect(document.activeElement?.tagName).not.toBe("INPUT");
+
+      // Tab 3: Search Discogs
+      await user.click(within(dialog).getByRole("tab", { name: "Search Discogs" }));
+      await waitFrames();
+      const searchInput = within(dialog).getByPlaceholderText(/Search Discogs releases/i);
+      expect(searchInput).toHaveAttribute("autocomplete", "off");
+      expect(document.activeElement?.tagName).not.toBe("INPUT");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
 });

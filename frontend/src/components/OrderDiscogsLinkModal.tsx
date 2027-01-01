@@ -1,6 +1,7 @@
 import { ExternalLink, Heart, Link2, Loader2, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
+import { isCoarsePointer } from "../lib/useDialogFocus";
 import type { DiscogsReleasePreview, DiscogsSearchResult, WantlistItem } from "../types";
 import { CoverArt } from "./CoverArt";
 import { OverlayModal } from "./OverlayPrimitives";
@@ -94,6 +95,10 @@ export function OrderDiscogsLinkModal({
 
   const [selectingId, setSelectingId] = useState<number | null>(null);
 
+  const pasteInputRef = useRef<HTMLInputElement>(null);
+  const wantlistInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (!open) return;
     setTab("paste");
@@ -108,6 +113,17 @@ export function OrderDiscogsLinkModal({
     setSearchSubmitted(false);
     setSelectingId(null);
   }, [open, orderTitle]);
+
+  useEffect(() => {
+    if (!open || isCoarsePointer()) return;
+    const input =
+      tab === "paste"
+        ? pasteInputRef.current
+        : tab === "wantlist"
+          ? wantlistInputRef.current
+          : searchInputRef.current;
+    input?.focus({ preventScroll: true });
+  }, [open, tab]);
 
   useEffect(() => {
     if (!open || tab !== "wantlist" || wantlistLoaded) return;
@@ -268,8 +284,12 @@ export function OrderDiscogsLinkModal({
           <div className="space-y-4">
             <form onSubmit={handleLookup} className="flex flex-col gap-2 sm:flex-row">
               <input
+                ref={pasteInputRef}
                 type="text"
-                autoFocus
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 value={pasteInput}
                 onChange={(e) => setPasteInput(e.target.value)}
                 placeholder="https://www.discogs.com/release/34441960-... or 34441960"
@@ -370,8 +390,12 @@ export function OrderDiscogsLinkModal({
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
               <input
+                ref={wantlistInputRef}
                 type="text"
-                autoFocus
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 value={wantlistFilter}
                 onChange={(e) => setWantlistFilter(e.target.value)}
                 placeholder="Filter synced wantlist by title, artist, catno, or release ID..."
@@ -463,8 +487,12 @@ export function OrderDiscogsLinkModal({
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
                 <input
+                  ref={searchInputRef}
                   type="text"
-                  autoFocus
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search Discogs releases by title, artist, or catalog #..."
