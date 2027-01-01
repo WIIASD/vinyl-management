@@ -693,6 +693,14 @@ def _normalize_order_number(text: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(text).lower())
 
 
+def _split_cents(total_amount: float, count: int) -> list[float]:
+    if count <= 0:
+        return []
+    total_cents = int(round(float(total_amount) * 100))
+    base, rem = divmod(total_cents, count)
+    return [round((base + (1 if i < rem else 0)) / 100.0, 2) for i in range(count)]
+
+
 def _compute_fx_price_usd(
     *,
     currency: str | None,
@@ -2355,9 +2363,15 @@ class VinylStore:
             elif k == "notes":
                 filtered[k] = _clean_optional_str(v, 1000)
             elif k == "title" and v is not None:
-                filtered[k] = str(v).strip()
+                text = str(v).strip()
+                if not text:
+                    raise ValueError("title cannot be empty")
+                filtered[k] = text
             elif k == "retailer" and v is not None:
-                filtered[k] = str(v).strip()
+                text = str(v).strip()
+                if not text:
+                    raise ValueError("retailer cannot be empty")
+                filtered[k] = text
             elif k == "receipt_id":
                 filtered[k] = int(v) if v is not None else None
             elif k == "order_type":
@@ -4125,6 +4139,328 @@ class VinylStore:
                     [*cleaned.values(), now, draft_id],
                 )
         return True
+
+    def create_manual_triage_preorder_draft(
+        self,
+        *,
+        receipt_id: int | None = None,
+        source_item_id: int | None = None,
+        title: str | None = None,
+        retailer: str | None = None,
+        order_date: str | None = None,
+        expected_ship_date: str | None = None,
+        order_number: str | None = None,
+        order_type: str | None = None,
+        currency: str | None = None,
+        item_price: float | None = None,
+        shipping_cost: float | None = None,
+        tax_amount: float | None = None,
+        order_total: float | None = None,
+        price_usd: float | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            sibling: sqlite3.Row | None = None
+            if receipt_id is not None:
+                rc = conn.execute(
+                    "SELECT id FROM purchase_receipts WHERE id = ?", (int(receipt_id),)
+                ).fetchone()
+                if not rc:
+                    raise LookupError(f"Receipt {receipt_id} not found")
+                sibling = conn.execute(
+                    "SELECT * FROM triage_preorder_drafts WHERE receipt_id = ? "
+                    "ORDER BY id ASC LIMIT 1",
+                    (int(receipt_id),),
+                ).fetchone()
+
+            resolved_title = (str(title or "").strip()[:300]) or "New Order Item"
+            if retailer is not None:
+                resolved_retailer = str(retailer).strip()[:200]
+            elif sibling is not None:
+                resolved_retailer = str(sibling["retailer"] or "").strip()[:200]
+            else:
+                resolved_retailer = ""
+
+            def _inherit_opt(value: Any, col: str) -> Any:
+                if value is not None:
+                    return value
+                return sibling[col] if sibling is not None else None
+
+            resolved_order_date = _clean_optional_str(
+                _inherit_opt(order_date, "order_date"), 32
+            )
+            resolved_expected_ship = _clean_optional_str(
+                _inherit_opt(expected_ship_date, "expected_ship_date"), 40
+            )
+            resolved_order_number = _clean_optional_str(
+                _inherit_opt(order_number, "order_number"), 120
+            )
+            resolved_order_type = _clean_order_type(
+                _inherit_opt(order_type, "order_type"), default="order"
+            )
+            resolved_currency = _clean_currency_code(_inherit_opt(currency, "currency"))
+            resolved_item_price = _clean_non_neg_money(item_price, "item_price")
+            resolved_shipping_cost = _clean_non_neg_money(shipping_cost, "shipping_cost")
+            resolved_tax_amount = _clean_non_neg_money(tax_amount, "tax_amount")
+            resolved_order_total = _clean_non_neg_money(
+                _inherit_opt(order_total, "order_total"), "order_total"
+            )
+            resolved_price_usd = _clean_non_neg_money(price_usd, "price_usd")
+            resolved_notes = _clean_optional_str(_inherit_opt(notes, "notes"), 1000)
+            resolved_source_item_id = (
+                int(source_item_id)
+                if source_item_id is not None
+                else (
+                    int(sibling["source_item_id"])
+                    if sibling is not None and sibling["source_item_id"] is not None
+                    else None
+                )
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO triage_preorder_drafts (
+                    title, retailer, order_date, expected_ship_date, order_number,
+                    order_type, currency, item_price, shipping_cost, tax_amount, order_total,
+                    price_usd, confidence, evidence, notes, source_item_id,
+                    receipt_id, raw_details_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'medium', ?, ?, ?, ?, NULL, ?, ?)
+                """,
+                (
+                    resolved_title,
+                    resolved_retailer,
+                    resolved_order_date,
+                    resolved_expected_ship,
+                    resolved_order_number,
+                    resolved_order_type,
+                    resolved_currency,
+                    resolved_item_price,
+                    resolved_shipping_cost,
+                    resolved_tax_amount,
+                    resolved_order_total,
+                    resolved_price_usd,
+                    "Manually added from receipt",
+                    resolved_notes,
+                    resolved_source_item_id,
+                    int(receipt_id) if receipt_id is not None else None,
+                    now,
+                    now,
+                ),
+            )
+            new_id = int(cur.lastrowid)
+            row = conn.execute(
+                """
+                SELECT d.*, pr.filename AS receipt_filename
+                FROM triage_preorder_drafts d
+                LEFT JOIN purchase_receipts pr ON pr.id = d.receipt_id
+                WHERE d.id = ?
+                """,
+                (new_id,),
+            ).fetchone()
+            active_rows = conn.execute(
+                "SELECT id, title, order_number FROM preorders WHERE status != 'arrived'"
+            ).fetchall()
+        return self._row_to_preorder_draft(row, [dict(r) for r in active_rows])
+
+    def split_triage_preorder_draft(
+        self,
+        draft_id: int,
+        *,
+        count: int = 2,
+        overrides: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]] | None:
+        if count < 2 or count > 10:
+            raise ValueError("count must be between 2 and 10")
+        allowed_overrides = {
+            "title",
+            "retailer",
+            "order_date",
+            "expected_ship_date",
+            "order_type",
+            "price_usd",
+        }
+        cleaned: dict[str, Any] = {}
+        for k, v in (overrides or {}).items():
+            if k not in allowed_overrides:
+                continue
+            if k == "title":
+                text = str(v or "").strip()[:300]
+                if not text:
+                    raise ValueError("title cannot be empty")
+                cleaned[k] = text
+            elif k == "retailer":
+                cleaned[k] = str(v or "").strip()[:200]
+            elif k == "order_date":
+                cleaned[k] = _clean_optional_str(v, 32)
+            elif k == "expected_ship_date":
+                cleaned[k] = _clean_optional_str(v, 40)
+            elif k == "order_type":
+                if v is not None:
+                    cleaned[k] = _clean_order_type(v, default="order")
+            elif k == "price_usd":
+                cleaned[k] = _clean_non_neg_money(v, "price_usd")
+
+        now = utc_now_iso()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM triage_preorder_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if not row:
+                return None
+
+            base_title = str(cleaned.get("title", row["title"]) or "").strip()[:300]
+            if not base_title:
+                raise ValueError("title cannot be empty")
+            base_retailer = str(
+                cleaned["retailer"] if "retailer" in cleaned else (row["retailer"] or "")
+            ).strip()[:200]
+            base_order_date = (
+                cleaned["order_date"] if "order_date" in cleaned else row["order_date"]
+            )
+            base_expected_ship = (
+                cleaned["expected_ship_date"]
+                if "expected_ship_date" in cleaned
+                else row["expected_ship_date"]
+            )
+            base_order_type = (
+                cleaned["order_type"]
+                if "order_type" in cleaned
+                else _clean_order_type(row["order_type"], default="order")
+            )
+            base_price_usd = (
+                cleaned["price_usd"] if "price_usd" in cleaned else row["price_usd"]
+            )
+            base_item_price = row["item_price"]
+            base_shipping_cost = row["shipping_cost"]
+            base_tax_amount = row["tax_amount"]
+            receipt_id = int(row["receipt_id"]) if row["receipt_id"] is not None else None
+
+            order_total = row["order_total"]
+            if order_total is None:
+                is_sole = receipt_id is None
+                if receipt_id is not None:
+                    cnt_row = conn.execute(
+                        "SELECT COUNT(*) AS cnt FROM triage_preorder_drafts WHERE receipt_id = ?",
+                        (receipt_id,),
+                    ).fetchone()
+                    is_sole = int(cnt_row["cnt"]) == 1
+                if is_sole and any(
+                    v is not None
+                    for v in (base_item_price, base_shipping_cost, base_tax_amount)
+                ):
+                    order_total = round(
+                        float(base_item_price or 0.0)
+                        + float(base_shipping_cost or 0.0)
+                        + float(base_tax_amount or 0.0),
+                        2,
+                    )
+
+            price_shares: list[float | None] = (
+                _split_cents(float(base_price_usd), count)
+                if base_price_usd is not None
+                else [None] * count
+            )
+            item_shares: list[float | None] = (
+                _split_cents(float(base_item_price), count)
+                if base_item_price is not None
+                else [None] * count
+            )
+            ship_shares: list[float | None] = (
+                _split_cents(float(base_shipping_cost), count)
+                if base_shipping_cost is not None
+                else [None] * count
+            )
+            tax_shares: list[float | None] = (
+                _split_cents(float(base_tax_amount), count)
+                if base_tax_amount is not None
+                else [None] * count
+            )
+
+            conn.execute(
+                """
+                UPDATE triage_preorder_drafts
+                SET title = ?,
+                    retailer = ?,
+                    order_date = ?,
+                    expected_ship_date = ?,
+                    order_type = ?,
+                    item_price = ?,
+                    shipping_cost = ?,
+                    tax_amount = ?,
+                    order_total = ?,
+                    price_usd = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    base_title,
+                    base_retailer,
+                    base_order_date,
+                    base_expected_ship,
+                    base_order_type,
+                    item_shares[0],
+                    ship_shares[0],
+                    tax_shares[0],
+                    order_total,
+                    price_shares[0],
+                    now,
+                    draft_id,
+                ),
+            )
+
+            affected_ids = [draft_id]
+            for i in range(2, count + 1):
+                idx = i - 1
+                sibling_title = f"{base_title[:294]} ({i})"
+                cur = conn.execute(
+                    """
+                    INSERT INTO triage_preorder_drafts (
+                        title, retailer, order_date, expected_ship_date, order_number,
+                        order_type, currency, item_price, shipping_cost, tax_amount, order_total,
+                        price_usd, confidence, evidence, notes, source_item_id,
+                        receipt_id, raw_details_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                    """,
+                    (
+                        sibling_title,
+                        base_retailer,
+                        base_order_date,
+                        base_expected_ship,
+                        row["order_number"],
+                        base_order_type,
+                        row["currency"],
+                        item_shares[idx],
+                        ship_shares[idx],
+                        tax_shares[idx],
+                        order_total,
+                        price_shares[idx],
+                        str(row["confidence"] or "medium"),
+                        str(row["evidence"] or ""),
+                        row["notes"],
+                        row["source_item_id"],
+                        receipt_id,
+                        now,
+                        now,
+                    ),
+                )
+                affected_ids.append(int(cur.lastrowid))
+
+            placeholders = ",".join("?" for _ in affected_ids)
+            rows = conn.execute(
+                f"""
+                SELECT d.*, pr.filename AS receipt_filename
+                FROM triage_preorder_drafts d
+                LEFT JOIN purchase_receipts pr ON pr.id = d.receipt_id
+                WHERE d.id IN ({placeholders})
+                ORDER BY d.id ASC
+                """,
+                affected_ids,
+            ).fetchall()
+            active_rows = conn.execute(
+                "SELECT id, title, order_number FROM preorders WHERE status != 'arrived'"
+            ).fetchall()
+        active_pos = [dict(r) for r in active_rows]
+        return [self._row_to_preorder_draft(r, active_pos) for r in rows]
 
     def delete_triage_preorder_draft(self, draft_id: int) -> tuple[bool, str | None]:
         with self.connect() as conn:

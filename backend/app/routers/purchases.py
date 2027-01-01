@@ -24,6 +24,8 @@ from app.models import (
     TriageMatchCreateInput,
     TriageMatchUpdateInput,
     TriagePreorderApplyInput,
+    TriagePreorderDraftCreateInput,
+    TriagePreorderDraftSplitInput,
     TriagePreorderDraftUpdateInput,
     TriageQueueApplyInput,
     TriageQueueEnqueueInput,
@@ -548,6 +550,72 @@ async def apply_triage_preorder_drafts(
     return TriageQueueStateResponse(**state)
 
 
+@router.post(
+    "/purchases/triage/queue/preorders",
+    status_code=201,
+    response_model=TriageQueueStateResponse,
+)
+async def create_triage_preorder_draft(
+    payload: TriagePreorderDraftCreateInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    fields = payload.model_dump(exclude_unset=True)
+    if "order_date" in fields:
+        raw_date = fields["order_date"]
+        if raw_date is None or not str(raw_date).strip():
+            fields["order_date"] = None
+        else:
+            norm = normalize_iso_date(str(raw_date))
+            if not norm:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid order date: {raw_date!r}"
+                )
+            fields["order_date"] = norm
+    try:
+        request.app.state.store.create_manual_triage_preorder_draft(**fields)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return TriageQueueStateResponse(**request.app.state.triage_queue.get_state())
+
+
+@router.post(
+    "/purchases/triage/queue/preorders/{draft_id}/split",
+    status_code=201,
+    response_model=TriageQueueStateResponse,
+)
+async def split_triage_preorder_draft(
+    draft_id: int,
+    payload: TriagePreorderDraftSplitInput,
+    request: Request,
+) -> TriageQueueStateResponse:
+    overrides = payload.model_dump(exclude_unset=True)
+    overrides.pop("count", None)
+    if "order_date" in overrides:
+        raw_date = overrides["order_date"]
+        if raw_date is None or not str(raw_date).strip():
+            overrides["order_date"] = None
+        else:
+            norm = normalize_iso_date(str(raw_date))
+            if not norm:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid order date: {raw_date!r}"
+                )
+            overrides["order_date"] = norm
+    try:
+        result = request.app.state.store.split_triage_preorder_draft(
+            draft_id,
+            count=payload.count,
+            overrides=overrides,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Preorder draft {draft_id} not found")
+    return TriageQueueStateResponse(**request.app.state.triage_queue.get_state())
+
+
 @router.patch(
     "/purchases/triage/queue/preorders/{draft_id}",
     response_model=TriageQueueStateResponse,
@@ -783,6 +851,17 @@ async def update_preorder(
 ) -> PreorderRecord:
     store = request.app.state.store
     updates = payload.model_dump(exclude_unset=True)
+    if "order_date" in updates:
+        raw_date = updates["order_date"]
+        if raw_date is None or not str(raw_date).strip():
+            updates["order_date"] = None
+        else:
+            norm = normalize_iso_date(str(raw_date))
+            if not norm:
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid order date: {raw_date!r}"
+                )
+            updates["order_date"] = norm
     if (
         "receipt_id" in updates
         and updates["receipt_id"] is not None

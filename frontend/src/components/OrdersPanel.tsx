@@ -1,11 +1,13 @@
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ExternalLink,
   FileText,
   Heart,
   Link2,
   Package,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -93,6 +95,15 @@ export function OrdersPanel({
     | null
   >(null);
 
+  const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editPrice, setEditPrice] = useState("");
+  const [editRetailer, setEditRetailer] = useState("");
+  const [editOrderDate, setEditOrderDate] = useState("");
+  const [editExpectedShip, setEditExpectedShip] = useState("");
+  const [editOrderNumber, setEditOrderNumber] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+
   const collectionReleaseIds = useMemo(
     () => new Set(releases.map((r) => r.release_id)),
     [releases],
@@ -173,11 +184,68 @@ export function OrdersPanel({
     }
   };
 
+  const openOrderEditor = (po: PreorderRecord) => {
+    setError(null);
+    if (editingOrderId === po.id) {
+      setEditingOrderId(null);
+      return;
+    }
+    setEditingOrderId(po.id);
+    setEditTitle(po.title);
+    setEditPrice(String(po.price_usd));
+    setEditRetailer(po.retailer);
+    setEditOrderDate(po.order_date ?? "");
+    setEditExpectedShip(po.expected_ship_date ?? "");
+    setEditOrderNumber(po.order_number ?? "");
+    setEditNotes(po.notes ?? "");
+  };
+
+  const handleSaveOrderEdit = async (e: React.FormEvent, po: PreorderRecord) => {
+    e.preventDefault();
+    const title = editTitle.trim();
+    const retailer = editRetailer.trim();
+    const price = Number(editPrice.trim());
+    if (!title) {
+      setError("Order title cannot be empty.");
+      return;
+    }
+    if (!retailer) {
+      setError("Retailer cannot be empty.");
+      return;
+    }
+    if (!editPrice.trim() || !Number.isFinite(price) || price < 0) {
+      setError("Price USD must be a non-negative number.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updatePreorder(po.id, {
+        title,
+        price_usd: Math.round(price * 100) / 100,
+        retailer,
+        order_date: editOrderDate.trim() || null,
+        expected_ship_date: editExpectedShip.trim() || null,
+        order_number: editOrderNumber.trim() || null,
+        notes: editNotes.trim() || null,
+      });
+      setEditingOrderId(null);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update order");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeletePreorder = async (id: number) => {
     setBusy(true);
     setError(null);
     try {
       await api.deletePreorder(id);
+      if (editingOrderId === id) {
+        setEditingOrderId(null);
+      }
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete order");
@@ -596,11 +664,10 @@ export function OrdersPanel({
           {filteredPreorders.map((po) => {
             const poType = resolveOrderType(po);
             const isPreorder = poType === "preorder";
+            const isEditing = editingOrderId === po.id;
             return (
-              <div
-                key={po.id}
-                className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-3.5"
-              >
+              <div key={po.id} className="py-2.5 sm:py-3.5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-serif text-[15px] text-ink">{po.title}</span>
@@ -787,6 +854,21 @@ export function OrdersPanel({
                   )}
                   <button
                     type="button"
+                    disabled={busy}
+                    onClick={() => openOrderEditor(po)}
+                    aria-label={`Edit order ${po.title}`}
+                    aria-expanded={isEditing}
+                    className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-1 font-mono text-[10px] font-medium transition disabled:opacity-50 ${
+                      isEditing
+                        ? "border-accent/55 bg-accent/15 text-accent"
+                        : "border-ink/[0.16] text-muted hover:border-accent/50 hover:text-ink"
+                    }`}
+                  >
+                    <Pencil className="h-3 w-3" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setConfirmDeleteTarget({ kind: "preorder", item: po })}
                     aria-label={`Delete order ${po.title}`}
                     className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
@@ -794,6 +876,137 @@ export function OrdersPanel({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                </div>
+
+                {isEditing && (
+                  <form
+                    onSubmit={(e) => void handleSaveOrderEdit(e, po)}
+                    className="mt-2.5 space-y-2.5 rounded-[3px] border border-accent/35 bg-surface p-3"
+                  >
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+                      <label className="block min-w-0 sm:col-span-2">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Title
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          autoComplete="off"
+                          aria-label={`Edit title for ${po.title}`}
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Price USD
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          aria-label={`Edit price USD for ${po.title}`}
+                          value={editPrice}
+                          onChange={(e) => setEditPrice(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Retailer
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          list="global-retailers"
+                          autoComplete="off"
+                          aria-label={`Edit retailer for ${po.title}`}
+                          value={editRetailer}
+                          onChange={(e) => setEditRetailer(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Order Date
+                        </span>
+                        <input
+                          type="date"
+                          aria-label={`Edit order date for ${po.title}`}
+                          value={editOrderDate}
+                          onChange={(e) => setEditOrderDate(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          {isPreorder ? "Est. Ship" : "Est. Delivery"}
+                        </span>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          aria-label={
+                            isPreorder
+                              ? `Edit estimated ship for ${po.title}`
+                              : `Edit estimated delivery for ${po.title}`
+                          }
+                          placeholder={isPreorder ? "e.g. 2027-Q2" : "optional"}
+                          value={editExpectedShip}
+                          onChange={(e) => setEditExpectedShip(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+                      <label className="block min-w-0 sm:col-span-2">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Order #
+                        </span>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          aria-label={`Edit order number for ${po.title}`}
+                          value={editOrderNumber}
+                          onChange={(e) => setEditOrderNumber(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 sm:col-span-4">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                          Notes
+                        </span>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          aria-label={`Edit notes for ${po.title}`}
+                          value={editNotes}
+                          onChange={(e) => setEditNotes(e.target.value)}
+                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setEditingOrderId(null)}
+                        className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] font-medium text-muted transition hover:text-ink disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
+                      >
+                        <Check className="h-3 w-3" />
+                        Save Changes
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             );
           })}

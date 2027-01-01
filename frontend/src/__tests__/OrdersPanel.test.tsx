@@ -447,4 +447,101 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
       });
     }
   });
+
+  it("edits a saved order inline via PATCH /api/preorders/:id and cancels cleanly without sending a request", async () => {
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/preorders/33" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+          patchCalls.push({ url, body });
+          return new Response(
+            JSON.stringify(makeOrder({ id: 33, ...body })),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({
+            id: 33,
+            title: "Original Vinyl",
+            price_usd: 45,
+            retailer: "Fangamer",
+            order_date: "2026-10-05",
+            expected_ship_date: "2027-Q1",
+            order_number: "ORD-33",
+            notes: "Old note",
+            order_type: "preorder",
+          }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer", "Bandcamp"]}
+        folders={FOLDERS}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    // Open editor and Cancel -> zero network requests
+    await user.click(screen.getByRole("button", { name: "Edit order Original Vinyl" }));
+    const titleInput = screen.getByLabelText("Edit title for Original Vinyl");
+    expect(titleInput).toHaveValue("Original Vinyl");
+    await user.clear(titleInput);
+    await user.type(titleInput, "Discarded Edit");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Edit title for Original Vinyl")).not.toBeInTheDocument();
+    expect(patchCalls).toHaveLength(0);
+
+    // Re-open, edit all fields, and submit
+    await user.click(screen.getByRole("button", { name: "Edit order Original Vinyl" }));
+    const titleEdit = screen.getByLabelText("Edit title for Original Vinyl");
+    const priceEdit = screen.getByLabelText("Edit price USD for Original Vinyl");
+    const retailerEdit = screen.getByLabelText("Edit retailer for Original Vinyl");
+    const dateEdit = screen.getByLabelText("Edit order date for Original Vinyl");
+    const shipEdit = screen.getByLabelText("Edit estimated ship for Original Vinyl");
+    const orderNumEdit = screen.getByLabelText("Edit order number for Original Vinyl");
+    const notesEdit = screen.getByLabelText("Edit notes for Original Vinyl");
+
+    await user.clear(titleEdit);
+    await user.type(titleEdit, "Edited Vinyl LP");
+    await user.clear(priceEdit);
+    await user.type(priceEdit, "52.25");
+    await user.clear(retailerEdit);
+    await user.type(retailerEdit, "Bandcamp");
+    await user.clear(dateEdit);
+    await user.type(dateEdit, "2026-10-01");
+    await user.clear(shipEdit);
+    await user.type(shipEdit, "2027-Q2");
+    await user.clear(orderNumEdit);
+    await user.type(orderNumEdit, "BC-900");
+    await user.clear(notesEdit);
+    await user.type(notesEdit, "Updated note");
+
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    expect(patchCalls[0]).toEqual({
+      url: "/api/preorders/33",
+      body: {
+        title: "Edited Vinyl LP",
+        price_usd: 52.25,
+        retailer: "Bandcamp",
+        order_date: "2026-10-01",
+        expected_ship_date: "2027-Q2",
+        order_number: "BC-900",
+        notes: "Updated note",
+      },
+    });
+    expect(screen.queryByLabelText("Edit title for Original Vinyl")).not.toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
 });

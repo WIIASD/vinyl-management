@@ -1268,6 +1268,34 @@ export interface TriagePreorderDraftUpdateInput {
   notes?: string | null;
 }
 
+export interface TriagePreorderDraftCreateInput {
+  receipt_id?: number | null;
+  source_item_id?: number | null;
+  title?: string | null;
+  retailer?: string | null;
+  order_date?: string | null;
+  expected_ship_date?: string | null;
+  order_number?: string | null;
+  order_type?: OrderType | null;
+  currency?: string | null;
+  item_price?: number | null;
+  shipping_cost?: number | null;
+  tax_amount?: number | null;
+  order_total?: number | null;
+  price_usd?: number | null;
+  notes?: string | null;
+}
+
+export interface TriagePreorderDraftSplitInput {
+  count?: number;
+  title?: string;
+  retailer?: string;
+  order_date?: string | null;
+  expected_ship_date?: string | null;
+  order_type?: OrderType;
+  price_usd?: number | null;
+}
+
 export interface TriagePreorderApplyItem {
   draft_id: number;
   title?: string;

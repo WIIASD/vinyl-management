@@ -1518,6 +1518,34 @@ class TriagePreorderDraftUpdateInput(BaseModel):
     notes: str | None = Field(default=None, max_length=1000)
 
 
+class TriagePreorderDraftCreateInput(BaseModel):
+    receipt_id: int | None = None
+    source_item_id: int | None = None
+    title: str | None = Field(default=None, max_length=300)
+    retailer: str | None = Field(default=None, max_length=200)
+    order_date: str | None = Field(default=None, max_length=32)
+    expected_ship_date: str | None = Field(default=None, max_length=40)
+    order_number: str | None = Field(default=None, max_length=120)
+    order_type: OrderType | None = None
+    currency: str | None = Field(default=None, max_length=12)
+    item_price: float | None = Field(default=None, ge=0)
+    shipping_cost: float | None = Field(default=None, ge=0)
+    tax_amount: float | None = Field(default=None, ge=0)
+    order_total: float | None = Field(default=None, ge=0)
+    price_usd: float | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class TriagePreorderDraftSplitInput(BaseModel):
+    count: int = Field(default=2, ge=2, le=10)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    retailer: str | None = Field(default=None, max_length=200)
+    order_date: str | None = Field(default=None, max_length=32)
+    expected_ship_date: str | None = Field(default=None, max_length=40)
+    order_type: OrderType | None = None
+    price_usd: float | None = Field(default=None, ge=0)
+
+
 class TriagePreorderApplyItem(BaseModel):
     draft_id: int
     title: str | None = Field(default=None, min_length=1, max_length=300)
