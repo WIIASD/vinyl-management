@@ -3332,6 +3332,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   interior={gatefoldSrc}
                   rightInterior={gatefoldRightSrc}
                   cover={stageCoverSrc}
+                  backCover={backCoverSrc}
+                  initialFace={showingBackCover ? "back" : "front"}
                   coverRef={heroCoverRef}
                 />
               )}

@@ -1265,6 +1265,7 @@
   height: 100%;
   object-fit: contain;
   backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 .gatefold-spread:not([data-state="ready"]) :is(.gatefold-left, .gatefold-right),
 .gatefold-spread:not([data-phase="opening"]):not([data-phase="open"]):not([data-phase="folding"]) :is(.gatefold-left, .gatefold-right) {
@@ -1272,11 +1273,15 @@
 }
 .gatefold-right {
   clip-path: inset(0 0 0 50%);
+  transform-origin: center center;
 }
 .gatefold-left {
   clip-path: inset(0 50% 0 0);
+  transform-origin: center center;
 }
 .gatefold-spread[data-paired="true"] .gatefold-left {
+  left: 0;
+  right: auto;
   width: 50%;
   clip-path: none;
   object-position: right center;
@@ -1284,17 +1289,28 @@
 }
 .gatefold-spread[data-paired="true"] .gatefold-right {
   left: 50%;
+  right: auto;
   width: 50%;
   clip-path: none;
   object-position: left center;
+  transform-origin: left center;
 }
 .gatefold-spread .gatefold-front {
   left: 50%;
+  right: auto;
   width: 50%;
   object-fit: cover;
   transform-origin: left center;
   transform: rotateY(-180deg);
   visibility: visible;
+}
+.gatefold-spread[data-face="back"] .gatefold-front {
+  left: 0;
+  right: auto;
+  object-fit: contain;
+  background: #231e19;
+  transform-origin: right center;
+  transform: rotateY(180deg);
 }
 .gatefold-spread[data-phase="flying-in"] .gatefold-front,
 .gatefold-spread[data-phase="waiting-ready"] .gatefold-front,
@@ -1307,9 +1323,18 @@
   transform-origin: left center;
   transform: rotateY(0deg);
 }
+.gatefold-spread[data-face="back"][data-phase="opening"] .gatefold-front,
+.gatefold-spread[data-face="back"][data-phase="folding"] .gatefold-front {
+  transform-origin: right center;
+  transform: rotateY(0deg);
+}
 .gatefold-spread[data-phase="open"] .gatefold-front {
   transform-origin: left center;
   transform: rotateY(-180deg);
+}
+.gatefold-spread[data-face="back"][data-phase="open"] .gatefold-front {
+  transform-origin: right center;
+  transform: rotateY(180deg);
 }
 
 .sleeve-stage.pkg-1lp .hero-cover {
