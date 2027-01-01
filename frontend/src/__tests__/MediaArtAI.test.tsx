@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
+import { ReleaseAiScanPanel } from "../components/ReleaseAiScanPanel";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { MediaArtStatusResponse, ReleaseDetail } from "../types";
 
@@ -563,5 +564,67 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     );
     expect(screen.queryByTestId("gatefold-provenance")).not.toBeInTheDocument();
     expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
+  });
+
+  it("invokes onRefreshDetail after Keyless CV and AI Auto-Crop All succeed", async () => {
+    vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
+      release_id: 500,
+      media_art: {
+        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+      manual: false,
+      slots: [],
+    });
+    vi.spyOn(api, "aiAutofitAllMediaArt").mockResolvedValue({
+      release_id: 500,
+      media_art: {
+        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+      manual: false,
+      slots: [],
+      recalibrated: 1,
+      skipped: 0,
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+    });
+    const onRefreshDetail = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseAiScanPanel
+        releaseId={500}
+        detail={{
+          ...BASE_DETAIL,
+          media_art: {
+            labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+            discs: [],
+            shells: [],
+          },
+          media_art_hidden: false,
+        }}
+        formatKind="vinyl"
+        mediaArtStatus={READY_STATUS}
+        discogsConfigured
+        onJumpToResult={vi.fn()}
+        onDetailPatched={vi.fn()}
+        onRefreshDetail={onRefreshDetail}
+        onSlotsRefresh={vi.fn()}
+        onChanged={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByTestId("studio-rescan-cv-button"));
+    await waitFor(() => expect(onRefreshDetail).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByTestId("studio-ai-autocrop-button"));
+    await waitFor(() => expect(onRefreshDetail).toHaveBeenCalledTimes(2));
   });
 });

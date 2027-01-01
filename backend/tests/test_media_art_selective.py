@@ -45,7 +45,13 @@ def _rect_image(w: int, h: int, color: str = "#335577") -> bytes:
 
 def _photo(name: str, w: int = 600, h: int = 600, kind: str = "secondary") -> dict[str, Any]:
     url = f"https://i.discogs.com/{name}.jpg"
-    return {"type": kind, "uri": url, "uri150": f"https://i.discogs.com/{name}_t.jpg", "width": w, "height": h}
+    return {
+        "type": kind,
+        "uri": url,
+        "uri150": f"https://i.discogs.com/{name}_t.jpg",
+        "width": w,
+        "height": h,
+    }
 
 
 class _Gallery:
@@ -151,8 +157,20 @@ async def test_selective_scan_preserves_manual_labels_hidden_and_skips_full_down
         source_key=f"{DETECTOR_VERSION}:oldhash:manual:12345678",
         art={"labels": [lbl0, lbl1], "discs": [], "shells": []},
         sources={
-            lbl0: {"url": "https://i.discogs.com/lbl_a.jpg", "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
-            lbl1: {"url": "https://i.discogs.com/lbl_b.jpg", "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
+            lbl0: {
+                "url": "https://i.discogs.com/lbl_a.jpg",
+                "cx": 0.5,
+                "cy": 0.5,
+                "r": 0.4,
+                "kind": "round_label_closeup",
+            },
+            lbl1: {
+                "url": "https://i.discogs.com/lbl_b.jpg",
+                "cx": 0.5,
+                "cy": 0.5,
+                "r": 0.4,
+                "kind": "round_label_closeup",
+            },
         },
         manual=True,
     )
@@ -245,7 +263,15 @@ async def test_selective_scan_collision_guard_blocks_label_urls_for_back_cover(
         7002,
         source_key=f"{DETECTOR_VERSION}:h:manual:11111111",
         art={"labels": [lbl0], "discs": [], "shells": []},
-        sources={lbl0: {"url": "https://i.discogs.com/lbl_a.jpg", "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"}},
+        sources={
+            lbl0: {
+                "url": "https://i.discogs.com/lbl_a.jpg",
+                "cx": 0.5,
+                "cy": 0.5,
+                "r": 0.4,
+                "kind": "round_label_closeup",
+            }
+        },
         manual=True,
     )
     details = {
@@ -284,13 +310,26 @@ async def test_selective_scan_collision_guard_blocks_label_urls_for_back_cover(
     assert res["back_cover_image"] is None
 
 
-async def test_target_scans_prevent_repeated_missing_gatefold_scans_and_overwrite_manual_clears_suppression(
+async def test_target_scans_prevent_repeated_missing_gatefold_and_overwrite_clears_suppression(
     tmp_path: Path,
 ) -> None:
     store = VinylStore(tmp_path / "vinyl.db")
     rel_1lp = _seed_release(store, 7010, title="Plain 1LP", qty="1", descriptions=["LP"])
-    rel_2lp = _seed_release(store, 7011, title="Gatefold 2LP", qty="2", descriptions=["LP", "Gatefold"])
-    rel_cd = _seed_release(store, 7012, title="Compact Disc", format_name="CD", qty="1", descriptions=["CD"])
+    rel_2lp = _seed_release(
+        store,
+        7011,
+        title="Gatefold 2LP",
+        qty="2",
+        descriptions=["LP", "Gatefold"],
+    )
+    rel_cd = _seed_release(
+        store,
+        7012,
+        title="Compact Disc",
+        format_name="CD",
+        qty="1",
+        descriptions=["CD"],
+    )
     # User previously removed back cover on 7011 (stores "")
     store.set_back_cover(7011, "")
 
@@ -375,7 +414,7 @@ async def test_target_scans_prevent_repeated_missing_gatefold_scans_and_overwrit
         assert preview_bc_keep["matching_count"] == 0
         assert preview_bc_keep["skipped_manual"] == 1
 
-        # Per-record overwrite_manual=True clears "" suppression row so AI back cover shows immediately
+        # Per-record overwrite_manual=True clears "" suppression row so AI back cover shows
         r2 = await service.ai_scan_release(
             rel_2lp,
             targets=["back_cover", "gatefold"],
@@ -485,6 +524,14 @@ async def test_cv_rescan_preserves_ai_gatefold_and_review_endpoint_exposes_sleev
         )
         assert bad.status_code == 400
 
+        # Cross-origin write rejected by CSRF middleware
+        csrf = client.post(
+            "/api/covers/media-art/ai-assist/preview",
+            headers={"Origin": "https://evil.example"},
+            json={"targets": ["back_cover"]},
+        )
+        assert csrf.status_code == 403
+
 
 def test_normalize_and_legacy_source_key_inference() -> None:
     assert normalize_ai_targets(None, kind="vinyl") == (
@@ -527,6 +574,57 @@ def test_normalize_and_legacy_source_key_inference() -> None:
     )
     assert statuses["media"]["status"] == "checked_empty"
     assert statuses["gatefold"]["status"] == "missing"
+
+    # Legacy LLM_VERSION ("4") rows without target_scans keep absent gatefold/inner missing
+    # so pre-gatefold scans remain eligible for Missing / Unscanned bulk runs.
+    legacy_v4_empty = {
+        "source_key": f"{LLM_VERSION}:llm:{MEDIA_ART_AI_DEFAULT_MODEL}:deadbeef",
+        "art": {"labels": [], "discs": [], "shells": []},
+        "back_cover": None,
+        "gatefold": None,
+        "inner_sleeves": [],
+        "updated_at": "2026-10-01T00:00:00Z",
+    }
+    v4_empty_scans = effective_target_scans(legacy_v4_empty)
+    assert v4_empty_scans["media"]["method"] == "llm"
+    assert v4_empty_scans["back_cover"]["method"] == "llm"
+    assert "gatefold" not in v4_empty_scans
+    assert "inner_sleeves" not in v4_empty_scans
+    v4_empty_statuses = describe_release_ai_targets(
+        rel,
+        legacy_v4_empty,
+        back_pick=None,
+        gatefold_pick=None,
+        inner_picks={},
+        pressing_override=None,
+    )
+    assert v4_empty_statuses["gatefold"]["status"] == "missing"
+    assert v4_empty_statuses["inner_sleeves"]["status"] == "missing"
+
+    # Legacy LLM_VERSION ("4") row with a stored gatefold URL infers gatefold as complete (ai).
+    legacy_v4_gf = {
+        "source_key": f"{LLM_VERSION}:llm:{MEDIA_ART_AI_DEFAULT_MODEL}:deadbeef",
+        "art": {"labels": [], "discs": [], "shells": []},
+        "back_cover": None,
+        "gatefold": "https://i.discogs.com/gf.jpg",
+        "inner_sleeves": [],
+        "updated_at": "2026-10-01T00:00:00Z",
+    }
+    v4_gf_scans = effective_target_scans(legacy_v4_gf)
+    assert v4_gf_scans["gatefold"]["method"] == "llm"
+    assert v4_gf_scans["gatefold"]["found"] is True
+    assert "inner_sleeves" not in v4_gf_scans
+    v4_gf_statuses = describe_release_ai_targets(
+        rel,
+        legacy_v4_gf,
+        back_pick=None,
+        gatefold_pick=None,
+        inner_picks={},
+        pressing_override=None,
+    )
+    assert v4_gf_statuses["gatefold"]["status"] == "complete"
+    assert v4_gf_statuses["gatefold"]["source"] == "ai"
+    assert v4_gf_statuses["inner_sleeves"]["status"] == "missing"
 
 
 async def test_partial_scan_on_new_release_keeps_unscanned_targets_missing(

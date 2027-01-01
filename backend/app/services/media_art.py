@@ -3820,24 +3820,24 @@ def effective_target_scans(row: dict[str, Any] | None) -> dict[str, dict[str, An
                     scanned_at=updated_at,
                 )
         if llm_model and ver == LLM_VERSION:
-            if "gatefold" not in out:
+            if "gatefold" not in out and bool(row.get("gatefold")):
                 out["gatefold"] = _make_target_scan(
                     method="llm",
                     version=ver,
                     gallery_hash=gh or "",
-                    found=bool(row.get("gatefold")),
+                    found=True,
                     model=llm_model,
                     scanned_at=updated_at,
                 )
-            if "inner_sleeves" not in out:
+            if "inner_sleeves" not in out and any(
+                isinstance(u, str) and bool(u)
+                for u in (row.get("inner_sleeves") or [])
+            ):
                 out["inner_sleeves"] = _make_target_scan(
                     method="llm",
                     version=ver,
                     gallery_hash=gh or "",
-                    found=any(
-                        isinstance(u, str) and bool(u)
-                        for u in (row.get("inner_sleeves") or [])
-                    ),
+                    found=True,
                     model=llm_model,
                     scanned_at=updated_at,
                 )

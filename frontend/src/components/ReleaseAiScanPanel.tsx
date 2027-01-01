@@ -27,6 +27,7 @@ export interface ReleaseAiScanPanelProps {
   onOpenIntegrations?: () => void;
   onJumpToResult: (target: "back" | "gatefold" | "inner" | "discs") => void;
   onDetailPatched: (patch: Partial<ReleaseDetail>) => void;
+  onRefreshDetail?: () => void;
   onSlotsRefresh: () => void;
   onChanged: () => void;
   onToast: (msg: string) => void;
@@ -83,6 +84,7 @@ export function ReleaseAiScanPanel({
   onOpenIntegrations,
   onJumpToResult,
   onDetailPatched,
+  onRefreshDetail,
   onSlotsRefresh,
   onChanged,
   onToast,
@@ -256,6 +258,7 @@ export function ReleaseAiScanPanel({
         ...(res.inner_sleeves ? { inner_sleeves: res.inner_sleeves } : {}),
       });
       onSlotsRefresh();
+      onRefreshDetail?.();
       const count = res.slots.filter((s) => !s.unused && s.url).length;
       onToast(`Keyless CV found ${count} ${count === 1 ? "side" : "sides"}`);
       onChanged();
@@ -281,6 +284,7 @@ export function ReleaseAiScanPanel({
         media_art_hidden: res.media_art_hidden,
       });
       onSlotsRefresh();
+      onRefreshDetail?.();
       if (res.recalibrated === 0 && res.skipped === 0) {
         onToast("No label photos to auto-crop");
       } else if (res.skipped > 0) {

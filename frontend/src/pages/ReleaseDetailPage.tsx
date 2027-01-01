@@ -2315,6 +2315,33 @@ export function ReleaseDetailPage({
     [activeDetail, onUpdateSandboxItem],
   );
 
+  const refreshDetail = useCallback((targetId: number, mode: "full" | "targets" = "targets") => {
+    api
+      .getRelease(targetId)
+      .then((refreshed) => {
+        setDetail((cur) => {
+          if (!cur || cur.release_id !== targetId) return cur;
+          if (mode === "full") return refreshed;
+          if (
+            refreshed.media_art_targets === undefined &&
+            refreshed.media_art_ai_model === undefined
+          ) {
+            return cur;
+          }
+          return {
+            ...cur,
+            ...(refreshed.media_art_targets !== undefined
+              ? { media_art_targets: refreshed.media_art_targets }
+              : {}),
+            ...(refreshed.media_art_ai_model !== undefined
+              ? { media_art_ai_model: refreshed.media_art_ai_model }
+              : {}),
+          };
+        });
+      })
+      .catch(() => {});
+  }, []);
+
   const handleSaveLocalPressing = useCallback(
     (payload: {
       packaging: VinylPackagingType | null;
@@ -5066,8 +5093,9 @@ export function ReleaseDetailPage({
           slotsRefreshKey={`${JSON.stringify(activeDetail?.media_art ?? null)}:${String(Boolean(activeDetail?.media_art_hidden))}:${activeDetail?.media_art_ai_model ?? ""}:${slotsRefreshSeq}`}
           onMediaArtUpdated={(res) => {
             if (!activeDetail) return;
+            const targetId = activeDetail.release_id;
             setDetail((cur) =>
-              cur && cur.release_id === activeDetail.release_id
+              cur && cur.release_id === targetId
                 ? {
                     ...cur,
                     media_art: res.media_art,
@@ -5075,12 +5103,16 @@ export function ReleaseDetailPage({
                   }
                 : cur,
             );
+            refreshDetail(targetId);
             onChanged();
           }}
           onDetailPatched={(patch) => {
             if (!activeDetail) return;
             const targetId = activeDetail.release_id;
             setDetail((cur) => (cur && cur.release_id === targetId ? { ...cur, ...patch } : cur));
+          }}
+          onRefreshDetail={() => {
+            if (!isSandbox && activeDetail) refreshDetail(activeDetail.release_id, "full");
           }}
           onSlotsRefresh={() => setSlotsRefreshSeq((n) => n + 1)}
           onChanged={onChanged}
@@ -5149,7 +5181,11 @@ export function ReleaseDetailPage({
             if (isSandbox) {
               persistSandboxPatch({ inner_sleeves });
             } else {
-              setDetail((cur) => cur && cur.release_id === releaseId ? { ...cur, inner_sleeves } : cur);
+              const changedId = activeDetail?.release_id ?? releaseId;
+              setDetail((cur) =>
+                cur && cur.release_id === changedId ? { ...cur, inner_sleeves } : cur,
+              );
+              refreshDetail(changedId);
             }
           }}
           onGatefoldChange={(url, rightUrl = null, automatic = false) => {
@@ -5167,6 +5203,7 @@ export function ReleaseDetailPage({
             setDetail((cur) =>
               cur && cur.release_id === changedId ? { ...cur, ...gatefold } : cur,
             );
+            if (changedId !== undefined) refreshDetail(changedId);
             showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
           }}
           onBackCoverChange={(url) => {
@@ -5181,17 +5218,12 @@ export function ReleaseDetailPage({
                 ? { ...cur, back_cover_image: url, back_cover_automatic: false }
                 : cur,
             );
+            if (changedId !== undefined) refreshDetail(changedId);
             showToast(url ? "Back cover saved" : "Back cover removed");
           }}
           onPreviewsChanged={() => {
             if (isSandbox || !activeDetail) return;
-            const changedId = activeDetail.release_id;
-            api
-              .getRelease(changedId)
-              .then((refreshed) => {
-                setDetail((cur) => (cur && cur.release_id === changedId ? refreshed : cur));
-              })
-              .catch(() => {});
+            refreshDetail(activeDetail.release_id, "full");
             onChanged();
           }}
           queueReleaseIds={isSandbox ? undefined : queueReleaseIds}

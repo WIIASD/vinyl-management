@@ -141,6 +141,7 @@ export function BulkAiScanWorkbench({
   useEffect(() => {
     if (!llmConfigured || !mediaArtEnabled || selectedTargets.length === 0) {
       setPreview(null);
+      setLoadingPreview(false);
       return undefined;
     }
     const fn = api.previewMediaArtAiAssist;
@@ -338,17 +339,24 @@ export function BulkAiScanWorkbench({
             </div>
 
             {mediaArtStatus && mediaArtStatus.available_models.length > 0 && (
-              <label className="flex items-center gap-2 text-[11px] text-[#a39686]">
-                <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                  Model
+              <label className="flex shrink-0 flex-col gap-1 text-[11px] text-[#a39686] lg:items-end">
+                <span className="flex w-full items-center justify-between gap-3 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                  <span>Model</span>
+                  <span className="normal-case tracking-normal text-[#796d5e]">
+                    {modelOverride ? "Temporary override" : "Inherits Settings"}
+                  </span>
                 </span>
                 <select
                   aria-label="Bulk AI scan model"
                   disabled={isRunning || startingAiScan}
-                  value={activeModel}
+                  value={modelOverride}
                   onChange={(e) => setModelOverride(e.target.value)}
-                  className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45"
+                  className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45 lg:w-auto"
                 >
+                  <option value="" className="bg-[#171310] text-[#f2ece1]">
+                    Inherit default (
+                    {formatModelShort(defaultAiModel || mediaArtStatus.ai_model, modelById)})
+                  </option>
                   {mediaArtStatus.available_models.map((opt) => (
                     <option
                       key={opt.id}
@@ -358,11 +366,12 @@ export function BulkAiScanWorkbench({
                       {opt.short_label}
                     </option>
                   ))}
-                  {!mediaArtStatus.available_models.some((m) => m.id === activeModel) && (
-                    <option value={activeModel} className="bg-[#171310] text-[#f2ece1]">
-                      {activeModelShort}
-                    </option>
-                  )}
+                  {modelOverride &&
+                    !mediaArtStatus.available_models.some((m) => m.id === modelOverride) && (
+                      <option value={modelOverride} className="bg-[#171310] text-[#f2ece1]">
+                        {activeModelShort}
+                      </option>
+                    )}
                 </select>
               </label>
             )}

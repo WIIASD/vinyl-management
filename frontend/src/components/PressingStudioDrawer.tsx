@@ -70,6 +70,7 @@ export interface PressingStudioDrawerProps {
   slotsRefreshKey: string;
   onMediaArtUpdated: (res: MediaArtSlotsResponse) => void;
   onDetailPatched?: (patch: Partial<ReleaseDetail>) => void;
+  onRefreshDetail?: () => void;
   onSlotsRefresh?: () => void;
   onChanged?: () => void;
   draftPressing: PressingOverrideRecord | null;
@@ -949,6 +950,7 @@ export function PressingStudioDrawer({
   slotsRefreshKey,
   onMediaArtUpdated,
   onDetailPatched,
+  onRefreshDetail,
   onSlotsRefresh,
   onChanged,
   draftPressing,
@@ -1863,6 +1865,7 @@ export function PressingStudioDrawer({
                   setActiveTab("sleeve");
                 }}
                 onDetailPatched={(patch) => onDetailPatched?.(patch)}
+                onRefreshDetail={onRefreshDetail}
                 onSlotsRefresh={() => onSlotsRefresh?.()}
                 onChanged={() => onChanged?.()}
                 onToast={onToast}
