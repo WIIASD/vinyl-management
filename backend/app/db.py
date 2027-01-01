@@ -243,6 +243,7 @@ CREATE TABLE IF NOT EXISTS preorders (
     status TEXT NOT NULL DEFAULT 'pending',
     notes TEXT,
     linked_release_id INTEGER,
+    linked_release_meta_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -1005,6 +1006,7 @@ class VinylStore:
                 ("tax_amount", "REAL"),
                 ("order_total", "REAL"),
                 ("order_type", "TEXT NOT NULL DEFAULT 'preorder'"),
+                ("linked_release_meta_json", "TEXT"),
             ):
                 if col_name not in po_cols:
                     conn.execute(f"ALTER TABLE preorders ADD COLUMN {col_name} {col_def}")
@@ -2192,6 +2194,15 @@ class VinylStore:
             f"/api/receipts/{receipt_id}/file" if receipt_id is not None else None
         )
         data["order_type"] = _clean_order_type(data.get("order_type"), default="preorder")
+        raw_meta = data.get("linked_release_meta_json")
+        if isinstance(raw_meta, str) and raw_meta.strip():
+            try:
+                parsed_meta = json.loads(raw_meta)
+                data["linked_release_meta"] = parsed_meta if isinstance(parsed_meta, dict) else None
+            except (TypeError, ValueError, json.JSONDecodeError):
+                data["linked_release_meta"] = None
+        else:
+            data["linked_release_meta"] = None
         return data
 
     def list_preorders(self) -> list[dict[str, Any]]:
@@ -2239,6 +2250,7 @@ class VinylStore:
         status: str = "pending",
         notes: str | None = None,
         linked_release_id: int | None = None,
+        linked_release_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         cleaned_price = _clean_non_neg_money(price_usd, "price_usd")
         if cleaned_price is None:
@@ -2253,6 +2265,11 @@ class VinylStore:
         cleaned_order_number = _clean_optional_str(order_number, 120)
         cleaned_order_type = _clean_order_type(order_type, default="order")
         cleaned_notes = _clean_optional_str(notes, 1000)
+        cleaned_meta_json = (
+            _dumps(linked_release_meta)
+            if linked_release_id is not None and isinstance(linked_release_meta, dict)
+            else None
+        )
         now = utc_now_iso()
         with self.connect() as conn:
             cur = conn.execute(
@@ -2261,8 +2278,8 @@ class VinylStore:
                     title, price_usd, retailer, order_date, expected_ship_date,
                     order_number, currency, item_price, shipping_cost, tax_amount,
                     order_total, receipt_id, order_type, status, notes, linked_release_id,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    linked_release_meta_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title.strip(),
@@ -2281,6 +2298,7 @@ class VinylStore:
                     status,
                     cleaned_notes,
                     linked_release_id,
+                    cleaned_meta_json,
                     now,
                     now,
                 ),
@@ -2314,6 +2332,8 @@ class VinylStore:
             "status",
             "notes",
             "linked_release_id",
+            "linked_release_meta",
+            "linked_release_meta_json",
         }
         filtered: dict[str, Any] = {}
         for k, v in updates.items():
@@ -2343,8 +2363,16 @@ class VinylStore:
             elif k == "order_type":
                 if v is not None:
                     filtered[k] = _clean_order_type(v, default="order")
+            elif k == "linked_release_meta":
+                filtered["linked_release_meta_json"] = (
+                    _dumps(v) if isinstance(v, dict) else None
+                )
+            elif k == "linked_release_id":
+                filtered["linked_release_id"] = int(v) if v is not None else None
             else:
                 filtered[k] = v
+        if "linked_release_id" in updates and updates["linked_release_id"] is None:
+            filtered["linked_release_meta_json"] = None
         if not filtered:
             return self.get_preorder(preorder_id)
         filtered["updated_at"] = utc_now_iso()

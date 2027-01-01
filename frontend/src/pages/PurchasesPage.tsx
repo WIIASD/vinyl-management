@@ -25,6 +25,7 @@ import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
+  FolderInfo,
   InboxItem,
   PreorderRecord,
   PurchasesSubTab,
@@ -41,6 +42,7 @@ interface PurchasesPageProps {
   unassigned: UnassignedRecord[];
   releases: ReleaseSummary[];
   retailers: string[];
+  folders?: FolderInfo[];
   onRefresh: () => void;
   onSelectRelease: (releaseId: number) => void;
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
@@ -57,6 +59,7 @@ export function PurchasesPage({
   unassigned,
   releases,
   retailers,
+  folders = [],
   onRefresh,
   onSelectRelease,
   onPrepareTransition,
@@ -452,6 +455,7 @@ export function PurchasesPage({
               unassigned={unassigned}
               releases={releases}
               retailers={retailers}
+              folders={folders}
               onRefresh={onRefresh}
               onScanPreorderReceipt={() => {
                 setReceiptScanScope("new_preorders");

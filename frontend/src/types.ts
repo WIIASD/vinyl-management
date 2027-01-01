@@ -768,6 +768,60 @@ export interface InboxItem {
   hint: ParsedNoteHint;
 }
 
+export interface DiscogsReleasePreview {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  thumb: string | null;
+  cover_image: string | null;
+  format_summary: string | null;
+  catno: string | null;
+  label: string | null;
+  in_collection: boolean;
+  in_wantlist: boolean;
+}
+
+export interface DiscogsSearchResult {
+  release_id: number;
+  title: string;
+  year: number | null;
+  thumb: string | null;
+  cover_image: string | null;
+  format_summary: string | null;
+  catno: string | null;
+  label: string | null;
+  country: string | null;
+  in_collection: boolean;
+  in_wantlist: boolean;
+}
+
+export interface PreorderLinkInput {
+  release_id?: number | null;
+  url_or_id?: string | null;
+  preview?: DiscogsReleasePreview | null;
+}
+
+export interface PreorderArriveInput {
+  release_id?: number;
+  price_usd?: number;
+  retailer?: string;
+  purchase_date?: string | null;
+  notes?: string | null;
+  remove_preorder?: boolean;
+  add_to_discogs?: boolean;
+  folder_id?: number;
+  remove_from_wantlist?: boolean;
+  allow_duplicate?: boolean;
+}
+
+export interface PreorderArriveResponse extends PurchaseRecord {
+  added_to_discogs: boolean;
+  discogs_instance_id: number | null;
+  removed_from_wantlist: boolean;
+  warnings: string[];
+}
+
 export interface PreorderRecord {
   id: number;
   title: string;
@@ -788,6 +842,7 @@ export interface PreorderRecord {
   status: PreorderStatus;
   notes: string | null;
   linked_release_id: number | null;
+  linked_release?: DiscogsReleasePreview | null;
   created_at: string;
   updated_at: string;
 }

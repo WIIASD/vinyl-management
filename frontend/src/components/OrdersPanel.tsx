@@ -1,15 +1,34 @@
-import { FileText, Link2, Package, Plus, Sparkles, Trash2, Unlink } from "lucide-react";
-import { useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  Heart,
+  Link2,
+  Package,
+  Plus,
+  Sparkles,
+  Trash2,
+  Unlink,
+  X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
 import type {
+  DiscogsReleasePreview,
+  FolderInfo,
   OrderType,
+  PreorderArriveInput,
   PreorderRecord,
   PreorderStatus,
   ReleaseSummary,
   UnassignedRecord,
 } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { CoverArt } from "./CoverArt";
+import { OrderArriveModal } from "./OrderArriveModal";
+import { OrderDiscogsLinkModal } from "./OrderDiscogsLinkModal";
 import { ReleasePickerModal } from "./ReleasePickerModal";
 
 function resolveOrderType(po: PreorderRecord): OrderType {
@@ -21,6 +40,7 @@ interface OrdersPanelProps {
   unassigned: UnassignedRecord[];
   releases: ReleaseSummary[];
   retailers: string[];
+  folders?: FolderInfo[];
   onRefresh: () => void;
   onScanPreorderReceipt?: () => void;
 }
@@ -30,10 +50,12 @@ export function OrdersPanel({
   unassigned,
   releases,
   retailers,
+  folders = [],
   onRefresh,
   onScanPreorderReceipt,
 }: OrdersPanelProps) {
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; warnings: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [showPreorderForm, setShowPreorderForm] = useState(false);
@@ -44,6 +66,7 @@ export function OrdersPanel({
   const [poDate, setPoDate] = useState("");
   const [poExpectedShip, setPoExpectedShip] = useState("");
   const [poNotes, setPoNotes] = useState("");
+  const [poDraftLink, setPoDraftLink] = useState<DiscogsReleasePreview | null>(null);
   const [typeFilter, setTypeFilter] = useState<"all" | OrderType>("all");
 
   const [showUnassignedForm, setShowUnassignedForm] = useState(false);
@@ -58,11 +81,22 @@ export function OrdersPanel({
     | { kind: "unassigned"; item: UnassignedRecord }
     | null
   >(null);
+  const [linkTarget, setLinkTarget] = useState<
+    | { kind: "draft" }
+    | { kind: "preorder"; item: PreorderRecord }
+    | null
+  >(null);
+  const [arriveTarget, setArriveTarget] = useState<PreorderRecord | null>(null);
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<
     | { kind: "preorder"; item: PreorderRecord }
     | { kind: "unassigned"; item: UnassignedRecord }
     | null
   >(null);
+
+  const collectionReleaseIds = useMemo(
+    () => new Set(releases.map((r) => r.release_id)),
+    [releases],
+  );
 
   const handleAddPreorder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +113,22 @@ export function OrdersPanel({
         expected_ship_date: poExpectedShip.trim() || null,
         order_type: poOrderType,
         notes: poNotes.trim() || null,
+        ...(poDraftLink
+          ? {
+              linked_release_id: poDraftLink.release_id,
+              linked_release_meta: {
+                release_id: poDraftLink.release_id,
+                title: poDraftLink.title,
+                artists: poDraftLink.artists,
+                year: poDraftLink.year,
+                thumb: poDraftLink.thumb,
+                cover_image: poDraftLink.cover_image,
+                format_summary: poDraftLink.format_summary,
+                catno: poDraftLink.catno,
+                label: poDraftLink.label,
+              },
+            }
+          : {}),
       });
       setPoOrderType("order");
       setPoTitle("");
@@ -87,6 +137,7 @@ export function OrdersPanel({
       setPoDate("");
       setPoExpectedShip("");
       setPoNotes("");
+      setPoDraftLink(null);
       setShowPreorderForm(false);
       onRefresh();
     } catch (err) {
@@ -210,6 +261,75 @@ export function OrdersPanel({
     }
   };
 
+  const handleSelectDiscogsLink = async (preview: DiscogsReleasePreview) => {
+    if (!linkTarget) return;
+    if (linkTarget.kind === "draft") {
+      setPoDraftLink(preview);
+      if (!poTitle.trim()) {
+        setPoTitle(
+          preview.artists.length > 0
+            ? `${preview.artists.join(", ")} — ${preview.title}`
+            : preview.title,
+        );
+      }
+      setLinkTarget(null);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.linkPreorderDiscogs(linkTarget.item.id, {
+        release_id: preview.release_id,
+        preview,
+      });
+      setLinkTarget(null);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to link Discogs release");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnlinkPreorder = async (id: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.linkPreorderDiscogs(id, { release_id: null, url_or_id: null });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to unlink Discogs release");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmArrive = async (payload: PreorderArriveInput) => {
+    if (!arriveTarget) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.arrivePreorder(arriveTarget.id, payload);
+      const parts = [
+        res.added_to_discogs
+          ? `Added "${arriveTarget.title}" to Discogs (#${res.release_id})`
+          : `Linked "${arriveTarget.title}" locally (#${res.release_id})`,
+      ];
+      if (res.removed_from_wantlist) parts.push("and removed from Wantlist");
+      setNotice({
+        message: `${parts.join(" ")}.`,
+        warnings: res.warnings || [],
+      });
+      setArriveTarget(null);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to mark order arrived");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const activePreordersTotal = preorders
     .filter((p) => p.status !== "arrived")
     .reduce((acc, p) => acc + p.price_usd, 0);
@@ -226,6 +346,35 @@ export function OrdersPanel({
       {error && (
         <div className="rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-4 py-3 text-xs text-[#f0b4ab]">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="space-y-1.5 rounded-[2px] border border-gain/40 border-l-2 border-l-gain bg-gain/10 px-4 py-3 text-xs text-ink">
+          <div className="flex items-start justify-between gap-2">
+            <span className="flex items-center gap-2 text-gain">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>{notice.message}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss notice"
+              className="rounded-[2px] p-0.5 text-muted hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {notice.warnings.length > 0 && (
+            <ul className="space-y-1 pl-5 text-[11px] text-accent">
+              {notice.warnings.map((w, i) => (
+                <li key={i} className="flex items-start gap-1.5">
+                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span>{w}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -317,7 +466,7 @@ export function OrdersPanel({
             onSubmit={handleAddPreorder}
             className="mt-4 grid grid-cols-1 gap-2.5 rounded-[3px] border border-ink/[0.13] bg-surface p-4 md:grid-cols-6"
           >
-            <div className="flex items-center gap-2 md:col-span-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-6">
               <div
                 className="inline-flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]"
                 role="group"
@@ -344,6 +493,38 @@ export function OrdersPanel({
                   </button>
                 ))}
               </div>
+              {poDraftLink ? (
+                <div className="flex min-w-0 items-center gap-2 rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 text-[11px]">
+                  <CoverArt
+                    src={poDraftLink.thumb || poDraftLink.cover_image}
+                    title={poDraftLink.title}
+                    className="h-5 w-5 shrink-0 rounded-[1.5px]"
+                  />
+                  <span className="max-w-[200px] truncate font-serif text-ink">
+                    {poDraftLink.title}
+                  </span>
+                  <span className="font-mono text-[10px] text-dim">
+                    #{poDraftLink.release_id}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPoDraftLink(null)}
+                    aria-label="Remove linked Discogs release"
+                    className="rounded-[2px] p-0.5 text-muted hover:text-ink"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setLinkTarget({ kind: "draft" })}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
+                >
+                  <Link2 className="h-3 w-3 text-accent" />
+                  Link Discogs
+                </button>
+              )}
             </div>
             <input
               type="text"
@@ -481,6 +662,75 @@ export function OrdersPanel({
                     </div>
                   )}
                   {po.notes && <div className="mt-1 text-[11px] text-dim">{po.notes}</div>}
+                  {po.linked_release && (
+                    <div className="mt-2 flex flex-col gap-2 rounded-[2px] border border-ink/[0.11] bg-canvas-deep px-2.5 py-2 sm:flex-row sm:items-center sm:py-1.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <CoverArt
+                          src={po.linked_release.thumb || po.linked_release.cover_image}
+                          title={po.linked_release.title}
+                          className="h-9 w-9 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-serif text-[12.5px] text-ink">
+                              {po.linked_release.title}
+                            </span>
+                            {po.linked_release.in_collection && (
+                              <span className="rounded-[2px] border border-gain/40 bg-gain/10 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-gain">
+                                In Collection
+                              </span>
+                            )}
+                            {po.linked_release.in_wantlist && (
+                              <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-accent/45 bg-accent/15 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-accent">
+                                <Heart className="h-2.5 w-2.5" />
+                                In Wantlist
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] text-muted">
+                            {[po.linked_release.format_summary, po.linked_release.catno]
+                              .filter(Boolean)
+                              .join(" · ") && (
+                              <span className="min-w-0 break-words">
+                                {[po.linked_release.format_summary, po.linked_release.catno]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            )}
+                            <a
+                              href={`https://www.discogs.com/release/${po.linked_release.release_id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex shrink-0 items-center gap-0.5 text-[#89b4c4] hover:underline"
+                            >
+                              Discogs #{po.linked_release.release_id}
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                      {po.status !== "arrived" && (
+                        <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-ink/[0.08] pt-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] sm:border-t-0 sm:pt-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setLinkTarget({ kind: "preorder", item: po })}
+                            className="rounded-[2px] border border-ink/[0.14] px-2 py-1 text-muted transition hover:border-ink/30 hover:text-ink disabled:opacity-50"
+                          >
+                            Change
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleUnlinkPreorder(po.id)}
+                            className="rounded-[2px] border border-ink/[0.12] px-2 py-1 text-dim transition hover:border-loss/40 hover:text-loss disabled:opacity-50"
+                          >
+                            Unlink
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -503,15 +753,37 @@ export function OrdersPanel({
                     <option value="shipped">Shipped</option>
                     <option value="arrived">Arrived</option>
                   </select>
-                  {po.status !== "arrived" && (
+                  {po.status !== "arrived" && po.linked_release && (
                     <button
                       type="button"
-                      onClick={() => setPickerTarget({ kind: "preorder", item: po })}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
+                      onClick={() => setArriveTarget(po)}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-gain/45 bg-gain/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-gain transition hover:bg-gain/25"
                     >
-                      <Link2 className="h-3 w-3" />
-                      Arrived → Link
+                      <Package className="h-3 w-3" />
+                      {po.linked_release.in_collection
+                        ? "Arrived → Link"
+                        : "Arrived → Add to Collection"}
                     </button>
+                  )}
+                  {po.status !== "arrived" && !po.linked_release && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setLinkTarget({ kind: "preorder", item: po })}
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20"
+                      >
+                        <Link2 className="h-3 w-3" />
+                        Link Discogs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPickerTarget({ kind: "preorder", item: po })}
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
+                      >
+                        <Link2 className="h-3 w-3" />
+                        Arrived → Link
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -699,6 +971,34 @@ export function OrdersPanel({
         releases={releases}
         onPick={handlePickRelease}
         onClose={() => setPickerTarget(null)}
+      />
+
+      <OrderDiscogsLinkModal
+        open={linkTarget !== null}
+        orderTitle={
+          linkTarget?.kind === "preorder"
+            ? linkTarget.item.title
+            : poTitle
+        }
+        collectionReleaseIds={collectionReleaseIds}
+        busy={busy}
+        onSelect={handleSelectDiscogsLink}
+        onClose={() => setLinkTarget(null)}
+      />
+
+      <OrderArriveModal
+        open={arriveTarget !== null}
+        preorder={arriveTarget}
+        folders={folders}
+        busy={busy}
+        onConfirm={handleConfirmArrive}
+        onChangeRelease={() => {
+          if (!arriveTarget) return;
+          const target = arriveTarget;
+          setArriveTarget(null);
+          setLinkTarget({ kind: "preorder", item: target });
+        }}
+        onClose={() => setArriveTarget(null)}
       />
 
       <ConfirmDialog

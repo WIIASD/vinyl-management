@@ -817,6 +817,40 @@ class InboxItem(BaseModel):
     hint: ParsedNoteHint
 
 
+class DiscogsReleasePreview(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str] = Field(default_factory=list)
+    year: int | None = None
+    thumb: str | None = None
+    cover_image: str | None = None
+    format_summary: str | None = None
+    catno: str | None = None
+    label: str | None = None
+    in_collection: bool = False
+    in_wantlist: bool = False
+
+
+class DiscogsSearchResult(BaseModel):
+    release_id: int
+    title: str
+    year: int | None = None
+    thumb: str | None = None
+    cover_image: str | None = None
+    format_summary: str | None = None
+    catno: str | None = None
+    label: str | None = None
+    country: str | None = None
+    in_collection: bool = False
+    in_wantlist: bool = False
+
+
+class PreorderLinkInput(BaseModel):
+    release_id: int | None = None
+    url_or_id: str | None = None
+    preview: DiscogsReleasePreview | None = None
+
+
 class PreorderRecord(BaseModel):
     id: int
     title: str
@@ -837,6 +871,7 @@ class PreorderRecord(BaseModel):
     status: PreorderStatus = "pending"
     notes: str | None = None
     linked_release_id: int | None = None
+    linked_release: DiscogsReleasePreview | None = None
     created_at: str
     updated_at: str
 
@@ -857,6 +892,8 @@ class PreorderInput(BaseModel):
     order_type: OrderType = "order"
     status: PreorderStatus = "pending"
     notes: str | None = None
+    linked_release_id: int | None = None
+    linked_release_meta: dict[str, Any] | None = None
 
 
 class PreorderUpdate(BaseModel):
@@ -875,15 +912,28 @@ class PreorderUpdate(BaseModel):
     order_type: OrderType | None = None
     status: PreorderStatus | None = None
     notes: str | None = None
+    linked_release_id: int | None = None
+    linked_release_meta: dict[str, Any] | None = None
 
 
 class PreorderArriveInput(BaseModel):
-    release_id: int
+    release_id: int | None = None
     price_usd: float | None = Field(default=None, ge=0)
     retailer: str | None = None
     purchase_date: str | None = None
     notes: str | None = None
     remove_preorder: bool = False
+    add_to_discogs: bool = False
+    folder_id: int = Field(default=1, ge=1)
+    remove_from_wantlist: bool = False
+    allow_duplicate: bool = False
+
+
+class PreorderArriveResponse(PurchaseRecord):
+    added_to_discogs: bool = False
+    discogs_instance_id: int | None = None
+    removed_from_wantlist: bool = False
+    warnings: list[str] = Field(default_factory=list)
 
 
 class UnassignedRecord(BaseModel):

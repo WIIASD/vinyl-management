@@ -209,6 +209,86 @@ class DiscogsClient:
     async def get_release(self, release_id: int) -> dict[str, Any]:
         return await self._request("GET", f"/releases/{release_id}")
 
+    async def search_releases(self, query: str, *, per_page: int = 12) -> list[dict[str, Any]]:
+        data = await self._request(
+            "GET",
+            "/database/search",
+            params={
+                "q": query.strip(),
+                "type": "release",
+                "per_page": min(max(1, per_page), 25),
+                "page": 1,
+            },
+        )
+        raw_results = data.get("results", []) if isinstance(data, dict) else []
+        normalized: list[dict[str, Any]] = []
+        for item in raw_results:
+            if not isinstance(item, dict):
+                continue
+            raw_id = item.get("id")
+            if isinstance(raw_id, bool):
+                continue
+            try:
+                release_id = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if release_id <= 0:
+                continue
+
+            raw_year = item.get("year")
+            year: int | None = None
+            if raw_year not in (None, "") and not isinstance(raw_year, bool):
+                try:
+                    parsed_year = int(raw_year)
+                    if parsed_year > 0:
+                        year = parsed_year
+                except (TypeError, ValueError):
+                    year = None
+
+            raw_formats = item.get("format")
+            format_summary: str | None = None
+            if isinstance(raw_formats, list):
+                parts = [str(f).strip() for f in raw_formats if str(f).strip()]
+                if parts:
+                    format_summary = " · ".join(parts)
+            elif isinstance(raw_formats, str) and raw_formats.strip():
+                format_summary = raw_formats.strip()
+
+            raw_label = item.get("label")
+            label: str | None = None
+            if isinstance(raw_label, list):
+                for entry in raw_label:
+                    text = str(entry).strip()
+                    if text:
+                        label = text
+                        break
+            elif isinstance(raw_label, str) and raw_label.strip():
+                label = raw_label.strip()
+
+            catno_raw = item.get("catno")
+            catno = str(catno_raw).strip() or None if catno_raw is not None else None
+            country_raw = item.get("country")
+            country = str(country_raw).strip() or None if country_raw is not None else None
+            thumb_raw = item.get("thumb")
+            thumb = str(thumb_raw).strip() or None if thumb_raw is not None else None
+            cover_raw = item.get("cover_image")
+            cover_image = str(cover_raw).strip() or None if cover_raw is not None else None
+
+            normalized.append(
+                {
+                    "release_id": release_id,
+                    "title": str(item.get("title") or "").strip() or f"Release #{release_id}",
+                    "year": year,
+                    "thumb": thumb,
+                    "cover_image": cover_image,
+                    "format_summary": format_summary,
+                    "catno": catno,
+                    "label": label,
+                    "country": country,
+                }
+            )
+        return normalized
+
     async def get_master(self, master_id: int) -> dict[str, Any]:
         return await self._request("GET", f"/masters/{master_id}")
 
@@ -274,6 +354,29 @@ class DiscogsClient:
         return wants
 
     # ── Write endpoints (V1 scope) ───────────────────────────────────────────
+    async def add_to_collection(
+        self,
+        username: str,
+        folder_id: int,
+        release_id: int,
+    ) -> dict[str, Any]:
+        data = await self._request(
+            "POST",
+            f"/users/{username}/collection/folders/{int(folder_id)}/releases/{int(release_id)}",
+        )
+        if not isinstance(data, dict):
+            raise DiscogsError("Unexpected Discogs response when adding release to collection")
+        raw_instance_id = data.get("instance_id")
+        if isinstance(raw_instance_id, bool):
+            raise DiscogsError("Discogs did not return a valid instance_id")
+        try:
+            instance_id = int(raw_instance_id)
+        except (TypeError, ValueError) as exc:
+            raise DiscogsError("Discogs did not return a valid instance_id") from exc
+        if instance_id <= 0:
+            raise DiscogsError("Discogs did not return a positive instance_id")
+        return data
+
     async def update_instance(
         self,
         username: str,

@@ -11,6 +11,8 @@ import type {
   CoverPalettesResponse,
   DirectReceiptAttachInput,
   DirectReceiptAttachResponse,
+  DiscogsReleasePreview,
+  DiscogsSearchResult,
   DiscogsUpdateInput,
   EditionBackfillResponse,
   InboxItem,
@@ -33,6 +35,9 @@ import type {
   MediaArtStatusResponse,
   OrderType,
   PortfolioStats,
+  PreorderArriveInput,
+  PreorderArriveResponse,
+  PreorderLinkInput,
   PreorderRecord,
   PreorderStatus,
   PressingOverrideInput,
@@ -444,6 +449,11 @@ export const api = {
       method: "DELETE",
     }),
 
+  lookupDiscogsRelease: (q: string) =>
+    request<DiscogsReleasePreview>(`/api/purchases/discogs/lookup?q=${encodeURIComponent(q)}`),
+  searchDiscogsReleases: (q: string) =>
+    request<DiscogsSearchResult[]>(`/api/purchases/discogs/search?q=${encodeURIComponent(q)}`),
+
   getPreorders: () => request<PreorderRecord[]>("/api/preorders"),
   createPreorder: (payload: {
     title: string;
@@ -461,6 +471,8 @@ export const api = {
     order_type?: OrderType;
     status?: PreorderStatus;
     notes?: string | null;
+    linked_release_id?: number | null;
+    linked_release_meta?: Record<string, unknown> | null;
   }) =>
     request<PreorderRecord>("/api/preorders", {
       method: "POST",
@@ -484,25 +496,22 @@ export const api = {
       order_type: OrderType;
       status: PreorderStatus;
       notes: string | null;
+      linked_release_id: number | null;
+      linked_release_meta: Record<string, unknown> | null;
     }>,
   ) =>
     request<PreorderRecord>(`/api/preorders/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  linkPreorderDiscogs: (id: number, payload: PreorderLinkInput) =>
+    request<PreorderRecord>(`/api/preorders/${id}/link`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   deletePreorder: (id: number) => request<void>(`/api/preorders/${id}`, { method: "DELETE" }),
-  arrivePreorder: (
-    id: number,
-    payload: {
-      release_id: number;
-      price_usd?: number;
-      retailer?: string;
-      purchase_date?: string | null;
-      notes?: string | null;
-      remove_preorder?: boolean;
-    },
-  ) =>
-    request<PurchaseRecord>(`/api/preorders/${id}/arrive`, {
+  arrivePreorder: (id: number, payload: PreorderArriveInput) =>
+    request<PreorderArriveResponse>(`/api/preorders/${id}/arrive`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

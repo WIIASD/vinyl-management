@@ -2086,6 +2086,7 @@ export function App() {
                 unassigned={unassigned}
                 releases={items}
                 retailers={retailers}
+                folders={facets.folders}
                 onRefresh={loadAll}
                 onSelectRelease={handleSelectPurchasesRelease}
                 onPrepareTransition={handlePrepareTransition}
