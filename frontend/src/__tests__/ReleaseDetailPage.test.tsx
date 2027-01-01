@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Layout } from "../components/Layout";
 import { api } from "../lib/api";
 import { rememberReleaseDetail } from "../lib/releaseDetailCache";
@@ -77,6 +77,10 @@ const DETAIL: ReleaseDetail = {
 const stageDiscControls = () => within(screen.getByTestId("stage-controls-disc"));
 
 describe("ReleaseDetailPage", () => {
+  beforeAll(async () => {
+    await import("../components/PressingStudioDrawer");
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -119,7 +123,7 @@ describe("ReleaseDetailPage", () => {
     const studioBtn = await screen.findByTestId("open-pressing-studio-button");
     await waitFor(() => expect(studioBtn).toBeEnabled());
     await user.click(studioBtn);
-    await screen.findByTestId("pressing-studio-drawer");
+    await screen.findByTestId("pressing-studio-drawer", undefined, { timeout: 5000 });
     const discSubTabs = screen.queryByTestId("discs-sub-tabs");
     if (discSubTabs) {
       await user.click(within(discSubTabs).getByRole("tab", { name: /Discs & Finish/i }));

@@ -56,11 +56,41 @@ export function LlmSettingsPanel({
   const [loading, setLoading] = useState(!isControlled);
   const status = isControlled ? controlledStatus : internalStatus;
 
-  const [globalSelect, setGlobalSelect] = useState("");
-  const [globalCustom, setGlobalCustom] = useState("");
-  const [mediaSelect, setMediaSelect] = useState("");
-  const [mediaCustom, setMediaCustom] = useState("");
-  const [fallbackEnabled, setFallbackEnabled] = useState(false);
+  const [syncedStatus, setSyncedStatus] = useState<LlmStatusResponse | null>(status ?? null);
+  const [globalSelect, setGlobalSelect] = useState(() =>
+    status
+      ? resolveSelectState(status.saved_default_model, status.available_models).selectValue
+      : "",
+  );
+  const [globalCustom, setGlobalCustom] = useState(() =>
+    status
+      ? resolveSelectState(status.saved_default_model, status.available_models).customValue
+      : "",
+  );
+  const [mediaSelect, setMediaSelect] = useState(() =>
+    status
+      ? resolveSelectState(status.media_art_model_override, status.available_models).selectValue
+      : "",
+  );
+  const [mediaCustom, setMediaCustom] = useState(() =>
+    status
+      ? resolveSelectState(status.media_art_model_override, status.available_models).customValue
+      : "",
+  );
+  const [fallbackEnabled, setFallbackEnabled] = useState(() =>
+    Boolean(status?.media_art_ai_fallback),
+  );
+
+  if (status && status !== syncedStatus) {
+    const g = resolveSelectState(status.saved_default_model, status.available_models);
+    const m = resolveSelectState(status.media_art_model_override, status.available_models);
+    setSyncedStatus(status);
+    setGlobalSelect(g.selectValue);
+    setGlobalCustom(g.customValue);
+    setMediaSelect(m.selectValue);
+    setMediaCustom(m.customValue);
+    setFallbackEnabled(Boolean(status.media_art_ai_fallback));
+  }
 
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -117,17 +147,6 @@ export function LlmSettingsPanel({
       active = false;
     };
   }, [isControlled]);
-
-  useEffect(() => {
-    if (!status) return;
-    const g = resolveSelectState(status.saved_default_model, status.available_models);
-    const m = resolveSelectState(status.media_art_model_override, status.available_models);
-    setGlobalSelect(g.selectValue);
-    setGlobalCustom(g.customValue);
-    setMediaSelect(m.selectValue);
-    setMediaCustom(m.customValue);
-    setFallbackEnabled(Boolean(status.media_art_ai_fallback));
-  }, [status]);
 
   const draftGlobalModel = useMemo(
     () => (globalSelect === CUSTOM_OPTION ? globalCustom.trim() : globalSelect),
