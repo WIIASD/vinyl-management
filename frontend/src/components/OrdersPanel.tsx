@@ -1,7 +1,10 @@
 import {
   AlertTriangle,
+  Archive,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileText,
   Heart,
@@ -70,6 +73,7 @@ export function OrdersPanel({
   const [poNotes, setPoNotes] = useState("");
   const [poDraftLink, setPoDraftLink] = useState<DiscogsReleasePreview | null>(null);
   const [typeFilter, setTypeFilter] = useState<"all" | OrderType>("all");
+  const [archiveExpanded, setArchiveExpanded] = useState(false);
 
   const [showUnassignedForm, setShowUnassignedForm] = useState(false);
   const [uaTitle, setUaTitle] = useState("");
@@ -398,16 +402,372 @@ export function OrdersPanel({
     }
   };
 
-  const activePreordersTotal = preorders
-    .filter((p) => p.status !== "arrived")
-    .reduce((acc, p) => acc + p.price_usd, 0);
-  const orderCount = preorders.filter((p) => resolveOrderType(p) === "order").length;
-  const preorderCount = preorders.length - orderCount;
-  const filteredPreorders =
+  const activePreorders = preorders.filter((p) => p.status !== "arrived");
+  const arrivedPreorders = preorders.filter((p) => p.status === "arrived");
+  const activeOrderCount = activePreorders.filter((p) => resolveOrderType(p) === "order").length;
+  const activePreorderCount = activePreorders.length - activeOrderCount;
+  const filteredActivePreorders =
     typeFilter === "all"
-      ? preorders
-      : preorders.filter((p) => resolveOrderType(p) === typeFilter);
+      ? activePreorders
+      : activePreorders.filter((p) => resolveOrderType(p) === typeFilter);
+  const activePreordersTotal = activePreorders.reduce((acc, p) => acc + p.price_usd, 0);
+  const arrivedPreordersTotal = arrivedPreorders.reduce((acc, p) => acc + p.price_usd, 0);
   const unassignedTotal = unassigned.reduce((acc, u) => acc + u.price_usd, 0);
+
+  const renderOrderRow = (po: PreorderRecord, archived = false) => {
+    const poType = resolveOrderType(po);
+    const isPreorder = poType === "preorder";
+    const isEditing = editingOrderId === po.id;
+    return (
+      <div
+        key={po.id}
+        className={`py-2.5 sm:py-3.5 ${
+          archived ? "opacity-80 transition-opacity hover:opacity-100" : ""
+        }`}
+      >
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-serif text-[15px] text-ink">{po.title}</span>
+              <span
+                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
+                  isPreorder
+                    ? "border-accent/45 bg-accent/15 text-accent"
+                    : "border-ink/[0.18] bg-canvas-deep text-muted"
+                }`}
+              >
+                {isPreorder ? "PRE-ORDER" : "ORDER"}
+              </span>
+              <span
+                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
+                  po.status === "arrived"
+                    ? "border-gain/35 bg-gain/10 text-gain"
+                    : po.status === "shipped"
+                      ? "border-[#89b4c4]/35 bg-[#89b4c4]/10 text-[#89b4c4]"
+                      : "border-accent/35 bg-accent/10 text-accent"
+                }`}
+              >
+                {po.status}
+              </span>
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
+              <span className="font-mono text-ink tabular-nums">
+                {formatUsd(po.price_usd)}
+              </span>
+              <span>· {po.retailer}</span>
+              <span>· {formatDateShort(po.order_date)}</span>
+              {po.expected_ship_date && (
+                <span
+                  className={`font-mono text-[11px] ${
+                    isPreorder ? "text-accent" : "text-[#89b4c4]"
+                  }`}
+                >
+                  · {isPreorder ? "Est. ship:" : "Est. delivery:"} {po.expected_ship_date}
+                </span>
+              )}
+            </div>
+            {(po.order_number || po.receipt_url) && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                {po.order_number && (
+                  <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                    Order #{po.order_number}
+                  </span>
+                )}
+                {po.receipt_url && (
+                  <a
+                    href={po.receipt_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
+                  >
+                    <FileText className="h-2.5 w-2.5" />
+                    View Receipt
+                  </a>
+                )}
+              </div>
+            )}
+            {po.notes && <div className="mt-1 text-[11px] text-dim">{po.notes}</div>}
+            {po.linked_release && (
+              <div className="mt-2 flex flex-col gap-2 rounded-[2px] border border-ink/[0.11] bg-canvas-deep px-2.5 py-2 sm:flex-row sm:items-center sm:py-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <CoverArt
+                    src={po.linked_release.thumb || po.linked_release.cover_image}
+                    title={po.linked_release.title}
+                    className="h-9 w-9 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate font-serif text-[12.5px] text-ink">
+                        {po.linked_release.title}
+                      </span>
+                      {po.linked_release.in_collection && (
+                        <span className="rounded-[2px] border border-gain/40 bg-gain/10 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-gain">
+                          In Collection
+                        </span>
+                      )}
+                      {po.linked_release.in_wantlist && (
+                        <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-accent/45 bg-accent/15 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-accent">
+                          <Heart className="h-2.5 w-2.5" />
+                          In Wantlist
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] text-muted">
+                      {[po.linked_release.format_summary, po.linked_release.catno]
+                        .filter(Boolean)
+                        .join(" · ") && (
+                        <span className="min-w-0 break-words">
+                          {[po.linked_release.format_summary, po.linked_release.catno]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
+                      <a
+                        href={`https://www.discogs.com/release/${po.linked_release.release_id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex shrink-0 items-center gap-0.5 text-[#89b4c4] hover:underline"
+                      >
+                        Discogs #{po.linked_release.release_id}
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+                {po.status !== "arrived" && (
+                  <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-ink/[0.08] pt-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] sm:border-t-0 sm:pt-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setLinkTarget({ kind: "preorder", item: po })}
+                      className="rounded-[2px] border border-ink/[0.14] px-2 py-1 text-muted transition hover:border-ink/30 hover:text-ink disabled:opacity-50"
+                    >
+                      Change
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleUnlinkPreorder(po.id)}
+                      className="rounded-[2px] border border-ink/[0.12] px-2 py-1 text-dim transition hover:border-loss/40 hover:text-loss disabled:opacity-50"
+                    >
+                      Unlink
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label={`Order type for ${po.title}`}
+              value={poType}
+              onChange={(e) => handlePreorderType(po.id, e.target.value as OrderType)}
+              className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
+            >
+              <option value="order">Order</option>
+              <option value="preorder">Pre-order</option>
+            </select>
+            <select
+              aria-label={`Status for ${po.title}`}
+              value={po.status}
+              onChange={(e) => handlePreorderStatus(po.id, e.target.value as PreorderStatus)}
+              className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
+            >
+              <option value="pending">Pending</option>
+              <option value="shipped">Shipped</option>
+              <option value="arrived">Arrived</option>
+            </select>
+            {po.status !== "arrived" && po.linked_release && (
+              <button
+                type="button"
+                onClick={() => setArriveTarget(po)}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-gain/45 bg-gain/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-gain transition hover:bg-gain/25"
+              >
+                <Package className="h-3 w-3" />
+                {po.linked_release.in_collection
+                  ? "Arrived → Link"
+                  : "Arrived → Add to Collection"}
+              </button>
+            )}
+            {po.status !== "arrived" && !po.linked_release && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setLinkTarget({ kind: "preorder", item: po })}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20"
+                >
+                  <Link2 className="h-3 w-3" />
+                  Link Discogs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerTarget({ kind: "preorder", item: po })}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
+                >
+                  <Link2 className="h-3 w-3" />
+                  Arrived → Link
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openOrderEditor(po)}
+              aria-label={`Edit order ${po.title}`}
+              aria-expanded={isEditing}
+              className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-1 font-mono text-[10px] font-medium transition disabled:opacity-50 ${
+                isEditing
+                  ? "border-accent/55 bg-accent/15 text-accent"
+                  : "border-ink/[0.16] text-muted hover:border-accent/50 hover:text-ink"
+              }`}
+            >
+              <Pencil className="h-3 w-3" />
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteTarget({ kind: "preorder", item: po })}
+              aria-label={`Delete order ${po.title}`}
+              className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {isEditing && (
+          <form
+            onSubmit={(e) => void handleSaveOrderEdit(e, po)}
+            className="mt-2.5 space-y-2.5 rounded-[3px] border border-accent/35 bg-surface p-3"
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+              <label className="block min-w-0 sm:col-span-2">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  Title
+                </span>
+                <input
+                  type="text"
+                  required
+                  autoComplete="off"
+                  aria-label={`Edit title for ${po.title}`}
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  Price USD
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  aria-label={`Edit price USD for ${po.title}`}
+                  value={editPrice}
+                  onChange={(e) => setEditPrice(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  Retailer
+                </span>
+                <input
+                  type="text"
+                  required
+                  list="global-retailers"
+                  autoComplete="off"
+                  aria-label={`Edit retailer for ${po.title}`}
+                  value={editRetailer}
+                  onChange={(e) => setEditRetailer(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  Order Date
+                </span>
+                <input
+                  type="date"
+                  aria-label={`Edit order date for ${po.title}`}
+                  value={editOrderDate}
+                  onChange={(e) => setEditOrderDate(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  {isPreorder ? "Est. Ship" : "Est. Delivery"}
+                </span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  aria-label={
+                    isPreorder
+                      ? `Edit estimated ship for ${po.title}`
+                      : `Edit estimated delivery for ${po.title}`
+                  }
+                  placeholder={isPreorder ? "e.g. 2027-Q2" : "optional"}
+                  value={editExpectedShip}
+                  onChange={(e) => setEditExpectedShip(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+              <label className="block min-w-0 sm:col-span-2">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  Order #
+                </span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  aria-label={`Edit order number for ${po.title}`}
+                  value={editOrderNumber}
+                  onChange={(e) => setEditOrderNumber(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="block min-w-0 sm:col-span-4">
+                <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
+                  Notes
+                </span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  aria-label={`Edit notes for ${po.title}`}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setEditingOrderId(null)}
+                className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] font-medium text-muted transition hover:text-ink disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
+              >
+                <Check className="h-3 w-3" />
+                Save Changes
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -458,7 +818,7 @@ export function OrdersPanel({
           <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
             <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
               <Package className="h-4 w-4 text-accent" />
-              Orders &amp; Pre-orders ({preorders.length})
+              Orders &amp; Pre-orders ({activePreorders.length})
             </h2>
             <span className="font-mono text-[10.5px] text-accent tabular-nums sm:text-[11px]">
               Active spend: {formatUsd(activePreordersTotal)}
@@ -499,7 +859,7 @@ export function OrdersPanel({
           </div>
         </div>
 
-        {preorders.length > 0 && (
+        {activePreorders.length > 0 && (
           <div
             className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-ink/[0.08] font-mono text-[10px] uppercase tracking-[0.05em]"
             role="group"
@@ -507,9 +867,9 @@ export function OrdersPanel({
           >
             {(
               [
-                ["all", `All (${preorders.length})`],
-                ["order", `Orders (${orderCount})`],
-                ["preorder", `Pre-orders (${preorderCount})`],
+                ["all", `All (${activePreorders.length})`],
+                ["order", `Orders (${activeOrderCount})`],
+                ["preorder", `Pre-orders (${activePreorderCount})`],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -661,362 +1021,55 @@ export function OrdersPanel({
         )}
 
         <div className="divide-y divide-ink/[0.08]">
-          {filteredPreorders.map((po) => {
-            const poType = resolveOrderType(po);
-            const isPreorder = poType === "preorder";
-            const isEditing = editingOrderId === po.id;
-            return (
-              <div key={po.id} className="py-2.5 sm:py-3.5">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-serif text-[15px] text-ink">{po.title}</span>
-                    <span
-                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
-                        isPreorder
-                          ? "border-accent/45 bg-accent/15 text-accent"
-                          : "border-ink/[0.18] bg-canvas-deep text-muted"
-                      }`}
-                    >
-                      {isPreorder ? "PRE-ORDER" : "ORDER"}
-                    </span>
-                    <span
-                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
-                        po.status === "arrived"
-                          ? "border-gain/35 bg-gain/10 text-gain"
-                          : po.status === "shipped"
-                            ? "border-[#89b4c4]/35 bg-[#89b4c4]/10 text-[#89b4c4]"
-                            : "border-accent/35 bg-accent/10 text-accent"
-                      }`}
-                    >
-                      {po.status}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
-                    <span className="font-mono text-ink tabular-nums">
-                      {formatUsd(po.price_usd)}
-                    </span>
-                    <span>· {po.retailer}</span>
-                    <span>· {formatDateShort(po.order_date)}</span>
-                    {po.expected_ship_date && (
-                      <span
-                        className={`font-mono text-[11px] ${
-                          isPreorder ? "text-accent" : "text-[#89b4c4]"
-                        }`}
-                      >
-                        · {isPreorder ? "Est. ship:" : "Est. delivery:"} {po.expected_ship_date}
-                      </span>
-                    )}
-                  </div>
-                  {(po.order_number || po.receipt_url) && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                      {po.order_number && (
-                        <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
-                          Order #{po.order_number}
-                        </span>
-                      )}
-                      {po.receipt_url && (
-                        <a
-                          href={po.receipt_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
-                        >
-                          <FileText className="h-2.5 w-2.5" />
-                          View Receipt
-                        </a>
-                      )}
-                    </div>
-                  )}
-                  {po.notes && <div className="mt-1 text-[11px] text-dim">{po.notes}</div>}
-                  {po.linked_release && (
-                    <div className="mt-2 flex flex-col gap-2 rounded-[2px] border border-ink/[0.11] bg-canvas-deep px-2.5 py-2 sm:flex-row sm:items-center sm:py-1.5">
-                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                        <CoverArt
-                          src={po.linked_release.thumb || po.linked_release.cover_image}
-                          title={po.linked_release.title}
-                          className="h-9 w-9 shrink-0 rounded-[1.5px] ring-1 ring-ink/10"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate font-serif text-[12.5px] text-ink">
-                              {po.linked_release.title}
-                            </span>
-                            {po.linked_release.in_collection && (
-                              <span className="rounded-[2px] border border-gain/40 bg-gain/10 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-gain">
-                                In Collection
-                              </span>
-                            )}
-                            {po.linked_release.in_wantlist && (
-                              <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-accent/45 bg-accent/15 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-accent">
-                                <Heart className="h-2.5 w-2.5" />
-                                In Wantlist
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] text-muted">
-                            {[po.linked_release.format_summary, po.linked_release.catno]
-                              .filter(Boolean)
-                              .join(" · ") && (
-                              <span className="min-w-0 break-words">
-                                {[po.linked_release.format_summary, po.linked_release.catno]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                              </span>
-                            )}
-                            <a
-                              href={`https://www.discogs.com/release/${po.linked_release.release_id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex shrink-0 items-center gap-0.5 text-[#89b4c4] hover:underline"
-                            >
-                              Discogs #{po.linked_release.release_id}
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          </div>
-                        </div>
-                      </div>
-                      {po.status !== "arrived" && (
-                        <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-ink/[0.08] pt-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] sm:border-t-0 sm:pt-0">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => setLinkTarget({ kind: "preorder", item: po })}
-                            className="rounded-[2px] border border-ink/[0.14] px-2 py-1 text-muted transition hover:border-ink/30 hover:text-ink disabled:opacity-50"
-                          >
-                            Change
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleUnlinkPreorder(po.id)}
-                            className="rounded-[2px] border border-ink/[0.12] px-2 py-1 text-dim transition hover:border-loss/40 hover:text-loss disabled:opacity-50"
-                          >
-                            Unlink
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label={`Order type for ${po.title}`}
-                    value={poType}
-                    onChange={(e) => handlePreorderType(po.id, e.target.value as OrderType)}
-                    className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
-                  >
-                    <option value="order">Order</option>
-                    <option value="preorder">Pre-order</option>
-                  </select>
-                  <select
-                    aria-label={`Status for ${po.title}`}
-                    value={po.status}
-                    onChange={(e) => handlePreorderStatus(po.id, e.target.value as PreorderStatus)}
-                    className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
-                  >
-                    <option value="pending">Pending</option>
-                    <option value="shipped">Shipped</option>
-                    <option value="arrived">Arrived</option>
-                  </select>
-                  {po.status !== "arrived" && po.linked_release && (
-                    <button
-                      type="button"
-                      onClick={() => setArriveTarget(po)}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-gain/45 bg-gain/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-gain transition hover:bg-gain/25"
-                    >
-                      <Package className="h-3 w-3" />
-                      {po.linked_release.in_collection
-                        ? "Arrived → Link"
-                        : "Arrived → Add to Collection"}
-                    </button>
-                  )}
-                  {po.status !== "arrived" && !po.linked_release && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setLinkTarget({ kind: "preorder", item: po })}
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20"
-                      >
-                        <Link2 className="h-3 w-3" />
-                        Link Discogs
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPickerTarget({ kind: "preorder", item: po })}
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
-                      >
-                        <Link2 className="h-3 w-3" />
-                        Arrived → Link
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => openOrderEditor(po)}
-                    aria-label={`Edit order ${po.title}`}
-                    aria-expanded={isEditing}
-                    className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-1 font-mono text-[10px] font-medium transition disabled:opacity-50 ${
-                      isEditing
-                        ? "border-accent/55 bg-accent/15 text-accent"
-                        : "border-ink/[0.16] text-muted hover:border-accent/50 hover:text-ink"
-                    }`}
-                  >
-                    <Pencil className="h-3 w-3" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteTarget({ kind: "preorder", item: po })}
-                    aria-label={`Delete order ${po.title}`}
-                    className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                </div>
-
-                {isEditing && (
-                  <form
-                    onSubmit={(e) => void handleSaveOrderEdit(e, po)}
-                    className="mt-2.5 space-y-2.5 rounded-[3px] border border-accent/35 bg-surface p-3"
-                  >
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
-                      <label className="block min-w-0 sm:col-span-2">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Title
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          autoComplete="off"
-                          aria-label={`Edit title for ${po.title}`}
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                      <label className="block min-w-0">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Price USD
-                        </span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          required
-                          aria-label={`Edit price USD for ${po.title}`}
-                          value={editPrice}
-                          onChange={(e) => setEditPrice(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-accent/40 bg-canvas-deep px-2 py-1 font-mono text-xs text-ink tabular-nums focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                      <label className="block min-w-0">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Retailer
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          list="global-retailers"
-                          autoComplete="off"
-                          aria-label={`Edit retailer for ${po.title}`}
-                          value={editRetailer}
-                          onChange={(e) => setEditRetailer(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                      <label className="block min-w-0">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Order Date
-                        </span>
-                        <input
-                          type="date"
-                          aria-label={`Edit order date for ${po.title}`}
-                          value={editOrderDate}
-                          onChange={(e) => setEditOrderDate(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                      <label className="block min-w-0">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          {isPreorder ? "Est. Ship" : "Est. Delivery"}
-                        </span>
-                        <input
-                          type="text"
-                          autoComplete="off"
-                          aria-label={
-                            isPreorder
-                              ? `Edit estimated ship for ${po.title}`
-                              : `Edit estimated delivery for ${po.title}`
-                          }
-                          placeholder={isPreorder ? "e.g. 2027-Q2" : "optional"}
-                          value={editExpectedShip}
-                          onChange={(e) => setEditExpectedShip(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
-                      <label className="block min-w-0 sm:col-span-2">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Order #
-                        </span>
-                        <input
-                          type="text"
-                          autoComplete="off"
-                          aria-label={`Edit order number for ${po.title}`}
-                          value={editOrderNumber}
-                          onChange={(e) => setEditOrderNumber(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 font-mono text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                      <label className="block min-w-0 sm:col-span-4">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Notes
-                        </span>
-                        <input
-                          type="text"
-                          autoComplete="off"
-                          aria-label={`Edit notes for ${po.title}`}
-                          value={editNotes}
-                          onChange={(e) => setEditNotes(e.target.value)}
-                          className="mt-0.5 block h-7 w-full min-w-0 rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setEditingOrderId(null)}
-                        className="rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] font-medium text-muted transition hover:text-ink disabled:opacity-50"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={busy}
-                        className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
-                      >
-                        <Check className="h-3 w-3" />
-                        Save Changes
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            );
-          })}
+          {filteredActivePreorders.map((po) => renderOrderRow(po, false))}
           {preorders.length === 0 && !showPreorderForm && (
             <p className="py-4 text-xs text-dim">No orders or pre-orders tracked.</p>
           )}
-          {preorders.length > 0 && filteredPreorders.length === 0 && (
-            <p className="py-4 text-xs text-dim">No matching orders.</p>
+          {activePreorders.length === 0 && arrivedPreorders.length > 0 && !showPreorderForm && (
+            <p className="py-4 text-xs text-dim">All orders have arrived.</p>
+          )}
+          {activePreorders.length > 0 && filteredActivePreorders.length === 0 && (
+            <p className="py-4 text-xs text-dim">No active orders match this filter.</p>
           )}
         </div>
+
+        {arrivedPreorders.length > 0 && (
+          <div className="mt-3 border-t border-ink/[0.1] pt-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3">
+                <h3 className="flex items-center gap-1.5 font-serif text-[15px] font-medium text-muted">
+                  <Archive className="h-3.5 w-3.5 text-muted" />
+                  Arrived Archive ({arrivedPreorders.length})
+                </h3>
+                <span className="font-mono text-[10.5px] text-dim tabular-nums">
+                  Arrived total: {formatUsd(arrivedPreordersTotal)}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-expanded={archiveExpanded}
+                aria-label="Toggle arrived orders archive"
+                onClick={() => setArchiveExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-muted transition hover:text-ink"
+              >
+                {archiveExpanded ? (
+                  <>
+                    Hide Archive <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Show Archive <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
+            {archiveExpanded && (
+              <div className="mt-1 divide-y divide-ink/[0.08]">
+                {arrivedPreorders.map((po) => renderOrderRow(po, true))}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Unassigned Purchases */}

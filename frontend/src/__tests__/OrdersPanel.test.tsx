@@ -545,3 +545,144 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("OrdersPanel arrived archive", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("scopes active list and filter counts to unarrived rows and hides arrived rows by default", () => {
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({ id: 1, title: "Active Order", order_type: "order", status: "pending", price_usd: 30 }),
+          makeOrder({ id: 2, title: "Shipped Preorder", order_type: "preorder", status: "shipped", price_usd: 50 }),
+          makeOrder({ id: 3, title: "Arrived LP One", order_type: "order", status: "arrived", price_usd: 25 }),
+          makeOrder({ id: 4, title: "Arrived LP Two", order_type: "preorder", status: "arrived", price_usd: 45 }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer"]}
+        folders={FOLDERS}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Orders & Pre-orders (2)")).toBeInTheDocument();
+    expect(screen.getByText("Active spend: $80.00")).toBeInTheDocument();
+    const filterGroup = screen.getByRole("group", { name: "Filter by order type" });
+    expect(within(filterGroup).getByRole("button", { name: "All (2)" })).toBeInTheDocument();
+    expect(within(filterGroup).getByRole("button", { name: "Orders (1)" })).toBeInTheDocument();
+    expect(within(filterGroup).getByRole("button", { name: "Pre-orders (1)" })).toBeInTheDocument();
+
+    expect(screen.getByText("Active Order")).toBeInTheDocument();
+    expect(screen.getByText("Shipped Preorder")).toBeInTheDocument();
+
+    expect(screen.getByText("Arrived Archive (2)")).toBeInTheDocument();
+    expect(screen.getByText("Arrived total: $70.00")).toBeInTheDocument();
+    expect(screen.queryByText("Arrived LP One")).not.toBeInTheDocument();
+    expect(screen.queryByText("Arrived LP Two")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Toggle arrived orders archive" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("expands and collapses arrived rows with restore, edit, linked release, and delete controls", async () => {
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/preorders/3" && init?.method === "PATCH") {
+          patchCalls.push({ url, body: JSON.parse(String(init.body || "{}")) as Record<string, unknown> });
+          return new Response(JSON.stringify(makeOrder({ id: 3, status: "shipped" })), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({ id: 1, title: "Pending LP", order_type: "order", status: "pending", price_usd: 40 }),
+          makeOrder({
+            id: 3,
+            title: "Archived OST",
+            order_type: "order",
+            status: "arrived",
+            price_usd: 60,
+            linked_release_id: 5001,
+            linked_release: LINKED_COLLECTION_PREVIEW,
+          }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer"]}
+        folders={FOLDERS}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Toggle arrived orders archive" });
+    expect(toggle).toHaveTextContent("Show Archive");
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveTextContent("Hide Archive");
+    expect(screen.getByText("Archived OST")).toBeInTheDocument();
+    expect(screen.getByText("Already Owned OST")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit order Archived OST" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete order Archived OST" })).toBeInTheDocument();
+
+    // Restore archived row back to shipped
+    await user.selectOptions(screen.getByLabelText("Status for Archived OST"), "shipped");
+    await waitFor(() =>
+      expect(patchCalls).toEqual([{ url: "/api/preorders/3", body: { status: "shipped" } }]),
+    );
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    // Inline edit opens cleanly on archived row
+    await user.click(screen.getByRole("button", { name: "Edit order Archived OST" }));
+    expect(screen.getByLabelText("Edit title for Archived OST")).toHaveValue("Archived OST");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Collapse again
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Show Archive");
+    expect(screen.queryByText("Archived OST")).not.toBeInTheDocument();
+  });
+
+  it("shows 'All orders have arrived.' when all rows are arrived while archive remains toggleable", async () => {
+    const user = userEvent.setup();
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({ id: 7, title: "Past Order A", order_type: "order", status: "arrived", price_usd: 20 }),
+          makeOrder({ id: 8, title: "Past Order B", order_type: "preorder", status: "arrived", price_usd: 35 }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer"]}
+        folders={FOLDERS}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Orders & Pre-orders (0)")).toBeInTheDocument();
+    expect(screen.getByText("Active spend: $0.00")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Filter by order type" })).not.toBeInTheDocument();
+    expect(screen.getByText("All orders have arrived.")).toBeInTheDocument();
+    expect(screen.getByText("Arrived Archive (2)")).toBeInTheDocument();
+    expect(screen.getByText("Arrived total: $55.00")).toBeInTheDocument();
+    expect(screen.queryByText("Past Order A")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Toggle arrived orders archive" }));
+    expect(screen.getByText("Past Order A")).toBeInTheDocument();
+    expect(screen.getByText("Past Order B")).toBeInTheDocument();
+  });
+});
