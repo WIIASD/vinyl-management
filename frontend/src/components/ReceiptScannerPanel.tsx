@@ -1025,6 +1025,94 @@ export function ReceiptScannerPanel({
     }
   };
 
+  const handleSplitDraft = async (draft: TriagePreorderDraftRecord) => {
+    setScanError(null);
+    const edit = getDraftEdit(draft);
+    let priceUsd: number | null;
+    try {
+      priceUsd = parseOptionalNonNegFloat(edit.priceUsd, "Landed USD");
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Invalid Landed USD value");
+      return;
+    }
+    const existingIds = new Set((queueState?.preorder_drafts ?? []).map((d) => d.id));
+    setSavingKey(`draft-split-${draft.id}`);
+    try {
+      const next = await api.splitTriagePreorderDraft(draft.id, {
+        count: 2,
+        title: edit.title.trim() || undefined,
+        retailer: edit.retailer.trim(),
+        order_date: edit.orderDate.trim() || null,
+        expected_ship_date: edit.expectedShipDate.trim() || null,
+        order_type: edit.orderType,
+        price_usd: priceUsd,
+      });
+      if (isValidQueueResponse(next)) {
+        setDraftEdits((prev) => {
+          if (!(draft.id in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[draft.id];
+          return copy;
+        });
+        onQueueStateChange(next);
+        if (editingDraftId === draft.id) {
+          setEditingDraftId(null);
+        }
+        const created = (next.preorder_drafts ?? []).find((d) => !existingIds.has(d.id));
+        if (created) {
+          handleJumpToDraft(created.id);
+        }
+      } else {
+        await onRefreshQueue();
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to split order draft");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleAddOrderDraft = async (source: {
+    receiptId: number;
+    sourceItemId?: number | null;
+    detectedSummary?: TriageQueueItemRecord["detected_summary"];
+  }) => {
+    setScanError(null);
+    const existingDrafts = queueState?.preorder_drafts ?? [];
+    const existingIds = new Set(existingDrafts.map((d) => d.id));
+    const hasSibling = existingDrafts.some((d) => d.receipt_id === source.receiptId);
+    const summary = !hasSibling ? source.detectedSummary : null;
+    setSavingKey(`draft-add-${source.receiptId}`);
+    try {
+      const next = await api.createTriagePreorderDraft({
+        receipt_id: source.receiptId,
+        ...(source.sourceItemId != null ? { source_item_id: source.sourceItemId } : {}),
+        ...(summary
+          ? {
+              ...(summary.retailer_detected ? { retailer: summary.retailer_detected } : {}),
+              ...(summary.purchase_date ? { order_date: summary.purchase_date } : {}),
+              ...(summary.order_number ? { order_number: summary.order_number } : {}),
+              ...(summary.currency ? { currency: summary.currency } : {}),
+              ...(summary.order_total != null ? { order_total: summary.order_total } : {}),
+            }
+          : {}),
+      });
+      if (isValidQueueResponse(next)) {
+        onQueueStateChange(next);
+        const created = (next.preorder_drafts ?? []).find((d) => !existingIds.has(d.id));
+        if (created) {
+          handleJumpToDraft(created.id);
+        }
+      } else {
+        await onRefreshQueue();
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Failed to add order draft");
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
   const handleSplitPreorderBundle = async (bundle: PreorderBundleGroup) => {
     const count = bundle.drafts.length;
     if (count < 2) return;
@@ -1820,6 +1908,24 @@ export function ReceiptScannerPanel({
                       )}
                       <span className="truncate">{item.filename}</span>
                       <span className="shrink-0 uppercase opacity-80">{item.status}</span>
+                      {item.status === "done" && item.receipt_id != null && item.scope === "new_preorders" && (
+                        <button
+                          type="button"
+                          aria-label={`Add order draft to ${item.filename}`}
+                          title="Add another order item from this receipt"
+                          disabled={savingKey !== null}
+                          onClick={() =>
+                            void handleAddOrderDraft({
+                              receiptId: item.receipt_id as number,
+                              sourceItemId: item.id,
+                              detectedSummary: item.detected_summary,
+                            })
+                          }
+                          className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] bg-ink/10 text-current transition hover:bg-accent hover:text-canvas disabled:opacity-40"
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                        </button>
+                      )}
                       {item.status === "done" && item.receipt_id != null && item.scope !== "new_preorders" && (
                         <button
                           type="button"
@@ -1961,20 +2067,41 @@ export function ReceiptScannerPanel({
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        aria-label={`Split preorder bundle equally for ${bundle.label}`}
-                        disabled={savingKey !== null}
-                        onClick={() => void handleSplitPreorderBundle(bundle)}
-                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/45 bg-canvas-deep px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/15 disabled:opacity-40"
-                      >
-                        {isSplitting ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Divide className="h-3 w-3" />
-                        )}
-                        Split equally
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Add another order item to bundle ${bundle.label}`}
+                          disabled={savingKey !== null}
+                          onClick={() =>
+                            void handleAddOrderDraft({
+                              receiptId: bundle.receiptId,
+                              sourceItemId: bundle.drafts[0]?.source_item_id ?? null,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.18] bg-canvas-deep px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent disabled:opacity-40"
+                        >
+                          {savingKey === `draft-add-${bundle.receiptId}` ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Plus className="h-3 w-3" />
+                          )}
+                          Add Item
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Split preorder bundle equally for ${bundle.label}`}
+                          disabled={savingKey !== null}
+                          onClick={() => void handleSplitPreorderBundle(bundle)}
+                          className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/45 bg-canvas-deep px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/15 disabled:opacity-40"
+                        >
+                          {isSplitting ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Divide className="h-3 w-3" />
+                          )}
+                          Split equally
+                        </button>
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {bundle.drafts.map((d) => (
@@ -2081,6 +2208,21 @@ export function ReceiptScannerPanel({
                           </button>
                         ))}
                       </div>
+                      <button
+                        type="button"
+                        aria-label={`Split draft for ${draft.title}`}
+                        title="Split into 2 order items sharing this receipt"
+                        disabled={savingKey !== null}
+                        onClick={() => void handleSplitDraft(draft)}
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] font-medium text-muted transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                      >
+                        {savingKey === `draft-split-${draft.id}` ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Divide className="h-3 w-3" />
+                        )}
+                        Split
+                      </button>
                       <button
                         type="button"
                         aria-label={`Edit breakdown for ${draft.title}`}

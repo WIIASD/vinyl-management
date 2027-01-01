@@ -19,7 +19,13 @@ from app.services.llm_client import (
     LLMNotConfiguredError,
     extract_json_object,
 )
-from app.services.purchase_triage import decode_receipt_data_url_bytes, normalize_iso_date
+from app.services.purchase_triage import (
+    _PREORDER_SYSTEM_PROMPT,
+    _RECEIPT_METADATA_SYSTEM_PROMPT,
+    _SYSTEM_PROMPT,
+    decode_receipt_data_url_bytes,
+    normalize_iso_date,
+)
 
 
 class DummyDiscogs:
@@ -2852,3 +2858,247 @@ def test_decode_receipt_data_url_bytes_rfc2397_pdf_and_edge_cases(tmp_path: Path
         assert res.status_code == 400
         assert res.json()["detail"].startswith("broken.pdf: ")
         assert "empty (0 bytes)" in res.json()["detail"]
+
+
+def test_split_and_manual_create_preorder_drafts(tmp_path: Path) -> None:
+    data_dir = tmp_path / "split_po"
+    pdf_bytes = b"%PDF-1.4\n%split-bundle\n"
+    with _build_client(data_dir, llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+        receipts_dir: Path = client.app.state.triage_queue.receipts_dir
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+        fname = "bundle.pdf"
+        receipt_path = receipts_dir / fname
+        receipt_path.write_bytes(pdf_bytes)
+        rec = store.get_or_create_purchase_receipt(
+            sha256="a" * 64,
+            filename=fname,
+            content_type="application/pdf",
+            file_ext="pdf",
+            local_filename=fname,
+            byte_size=len(pdf_bytes),
+        )
+        receipt_id = int(rec["id"])
+        with store.connect() as conn:
+            q_cur = conn.execute(
+                """
+                INSERT INTO triage_queue_items (
+                    filename, status, scope, receipt_id, content_type,
+                    created_at, updated_at
+                ) VALUES (?, 'done', 'new_preorders', ?, 'application/pdf', ?, ?)
+                """,
+                (fname, receipt_id, "2026-12-28T00:00:00+00:00", "2026-12-28T00:00:00+00:00"),
+            )
+            q_item_id = int(q_cur.lastrowid)
+
+        [draft] = store.insert_triage_preorder_drafts(
+            [
+                {
+                    "title": "Soundtrack Bundle (2LP)",
+                    "retailer": "Sample Shop",
+                    "order_date": "2026-12-30",
+                    "order_number": "ORD-101",
+                    "currency": "USD",
+                    "item_price": 80.0,
+                    "shipping_cost": 7.25,
+                    "tax_amount": None,
+                    "order_total": None,
+                    "price_usd": 87.25,
+                    "receipt_id": receipt_id,
+                    "source_item_id": q_item_id,
+                }
+            ]
+        )
+        draft_id = int(draft["id"])
+
+        # CSRF & validation errors
+        assert (
+            client.post(
+                f"/api/purchases/triage/queue/preorders/{draft_id}/split",
+                json={"count": 2},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/preorders/99999/split",
+                json={"count": 2},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                f"/api/purchases/triage/queue/preorders/{draft_id}/split",
+                json={"count": 1},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/purchases/triage/queue/preorders/{draft_id}/split",
+                json={"order_date": "not-a-date"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                f"/api/purchases/triage/queue/preorders/{draft_id}/split",
+                json={"title": "   "},
+            ).status_code
+            == 400
+        )
+
+        # Split sole draft with inline overrides; exact cents & order_total populated
+        split_res = client.post(
+            f"/api/purchases/triage/queue/preorders/{draft_id}/split",
+            json={
+                "count": 2,
+                "title": "Renamed Bundle",
+                "retailer": "Updated Shop",
+                "order_date": "2026-12-28",
+                "price_usd": 87.25,
+            },
+        )
+        assert split_res.status_code == 201
+        split_drafts = split_res.json()["preorder_drafts"]
+        assert len(split_drafts) == 2
+        first, second = split_drafts[0], split_drafts[1]
+        assert first["id"] == draft_id
+        assert first["title"] == "Renamed Bundle"
+        assert second["title"] == "Renamed Bundle (2)"
+        assert first["retailer"] == "Updated Shop"
+        assert second["retailer"] == "Updated Shop"
+        assert first["order_date"] == "2026-12-28"
+        assert second["order_date"] == "2026-12-28"
+        assert first["price_usd"] == 43.63
+        assert second["price_usd"] == 43.62
+        assert first["item_price"] == 40.0
+        assert second["item_price"] == 40.0
+        assert first["shipping_cost"] == 3.63
+        assert second["shipping_cost"] == 3.62
+        assert first["order_total"] == 87.25
+        assert second["order_total"] == 87.25
+        assert first["receipt_id"] == receipt_id
+        assert second["receipt_id"] == receipt_id
+
+        # Manual add inherits shared metadata from sibling draft; 404 on missing receipt
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/preorders",
+                json={"receipt_id": 99999},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/preorders",
+                json={"receipt_id": receipt_id, "order_date": "bad-date"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/purchases/triage/queue/preorders",
+                json={"receipt_id": receipt_id},
+                headers={"Origin": "https://evil.example"},
+            ).status_code
+            == 403
+        )
+        add_res = client.post(
+            "/api/purchases/triage/queue/preorders",
+            json={"receipt_id": receipt_id},
+        )
+        assert add_res.status_code == 201
+        all_drafts = add_res.json()["preorder_drafts"]
+        assert len(all_drafts) == 3
+        manual = all_drafts[2]
+        assert manual["title"] == "New Order Item"
+        assert manual["retailer"] == "Updated Shop"
+        assert manual["order_date"] == "2026-12-28"
+        assert manual["order_number"] == "ORD-101"
+        assert manual["currency"] == "USD"
+        assert manual["order_total"] == 87.25
+        assert manual["source_item_id"] == q_item_id
+        assert manual["receipt_id"] == receipt_id
+        assert manual["evidence"] == "Manually added from receipt"
+
+        # Dismissing one draft does NOT unlink shared receipt file
+        assert (
+            client.delete(f"/api/purchases/triage/queue/preorders/{manual['id']}").status_code
+            == 204
+        )
+        assert receipt_path.is_file()
+
+        # Applying 1 of 2 split drafts does NOT prematurely prune the queue item
+        apply_one = client.post(
+            "/api/purchases/triage/queue/preorders/apply",
+            json={"items": [{"draft_id": first["id"]}]},
+        )
+        assert apply_one.status_code == 200
+        state_after_one = apply_one.json()
+        assert len(state_after_one["preorder_drafts"]) == 1
+        assert state_after_one["preorder_drafts"][0]["id"] == second["id"]
+        assert len(state_after_one["items"]) == 1
+        assert receipt_path.is_file()
+
+    # read_only=True -> 403 for new mutation routes
+    with _build_client(tmp_path / "split_ro", llm_client=LLMClient(None), read_only=True) as ro:
+        assert (
+            ro.post("/api/purchases/triage/queue/preorders", json={"title": "Test"}).status_code
+            == 403
+        )
+        assert (
+            ro.post("/api/purchases/triage/queue/preorders/1/split", json={"count": 2}).status_code
+            == 403
+        )
+
+
+def test_patch_preorder_validation_and_cjk_order_date_prompts(tmp_path: Path) -> None:
+    with _build_client(tmp_path / "patch_po", llm_client=LLMClient(None)) as client:
+        store: VinylStore = client.app.state.store
+        po = store.create_preorder(
+            title="Original LP",
+            price_usd=45.0,
+            retailer="Sample Shop",
+            order_date="2026-10-01",
+            order_number="ORD-1",
+            notes="Initial note",
+        )
+        pid = int(po["id"])
+
+        assert (
+            client.patch(f"/api/preorders/{pid}", json={"title": "   "}).status_code == 400
+        )
+        assert (
+            client.patch(f"/api/preorders/{pid}", json={"retailer": "  "}).status_code == 400
+        )
+        assert (
+            client.patch(f"/api/preorders/{pid}", json={"order_date": "not-a-date"}).status_code
+            == 400
+        )
+
+        # Valid edit + clearing optional fields
+        updated = client.patch(
+            f"/api/preorders/{pid}",
+            json={
+                "title": "Edited LP",
+                "price_usd": 49.5,
+                "retailer": "New Shop",
+                "order_date": "",
+                "order_number": None,
+                "notes": None,
+            },
+        )
+        assert updated.status_code == 200
+        body = updated.json()
+        assert body["title"] == "Edited LP"
+        assert body["price_usd"] == 49.5
+        assert body["retailer"] == "New Shop"
+        assert body["order_date"] is None
+        assert body["order_number"] is None
+        assert body["notes"] is None
+
+    for prompt in (_SYSTEM_PROMPT, _RECEIPT_METADATA_SYSTEM_PROMPT, _PREORDER_SYSTEM_PROMPT):
+        assert "下单时间" in prompt
+        assert "成交时间" in prompt

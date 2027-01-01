@@ -447,4 +447,242 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
       });
     }
   });
+
+  it("edits a saved order inline via PATCH /api/preorders/:id and cancels cleanly without sending a request", async () => {
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/preorders/33" && init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+          patchCalls.push({ url, body });
+          return new Response(
+            JSON.stringify(makeOrder({ id: 33, ...body })),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({
+            id: 33,
+            title: "Original Vinyl",
+            price_usd: 45,
+            retailer: "Fangamer",
+            order_date: "2026-10-05",
+            expected_ship_date: "2027-Q1",
+            order_number: "ORD-33",
+            notes: "Old note",
+            order_type: "preorder",
+          }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer", "Bandcamp"]}
+        folders={FOLDERS}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    // Open editor and Cancel -> zero network requests
+    await user.click(screen.getByRole("button", { name: "Edit order Original Vinyl" }));
+    const titleInput = screen.getByLabelText("Edit title for Original Vinyl");
+    expect(titleInput).toHaveValue("Original Vinyl");
+    await user.clear(titleInput);
+    await user.type(titleInput, "Discarded Edit");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Edit title for Original Vinyl")).not.toBeInTheDocument();
+    expect(patchCalls).toHaveLength(0);
+
+    // Re-open, edit all fields, and submit
+    await user.click(screen.getByRole("button", { name: "Edit order Original Vinyl" }));
+    const titleEdit = screen.getByLabelText("Edit title for Original Vinyl");
+    const priceEdit = screen.getByLabelText("Edit price USD for Original Vinyl");
+    const retailerEdit = screen.getByLabelText("Edit retailer for Original Vinyl");
+    const dateEdit = screen.getByLabelText("Edit order date for Original Vinyl");
+    const shipEdit = screen.getByLabelText("Edit estimated ship for Original Vinyl");
+    const orderNumEdit = screen.getByLabelText("Edit order number for Original Vinyl");
+    const notesEdit = screen.getByLabelText("Edit notes for Original Vinyl");
+
+    await user.clear(titleEdit);
+    await user.type(titleEdit, "Edited Vinyl LP");
+    await user.clear(priceEdit);
+    await user.type(priceEdit, "52.25");
+    await user.clear(retailerEdit);
+    await user.type(retailerEdit, "Bandcamp");
+    await user.clear(dateEdit);
+    await user.type(dateEdit, "2026-10-01");
+    await user.clear(shipEdit);
+    await user.type(shipEdit, "2027-Q2");
+    await user.clear(orderNumEdit);
+    await user.type(orderNumEdit, "BC-900");
+    await user.clear(notesEdit);
+    await user.type(notesEdit, "Updated note");
+
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    expect(patchCalls[0]).toEqual({
+      url: "/api/preorders/33",
+      body: {
+        title: "Edited Vinyl LP",
+        price_usd: 52.25,
+        retailer: "Bandcamp",
+        order_date: "2026-10-01",
+        expected_ship_date: "2027-Q2",
+        order_number: "BC-900",
+        notes: "Updated note",
+      },
+    });
+    expect(screen.queryByLabelText("Edit title for Original Vinyl")).not.toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("OrdersPanel arrived archive", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("scopes active list and filter counts to unarrived rows and hides arrived rows by default", () => {
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({ id: 1, title: "Active Order", order_type: "order", status: "pending", price_usd: 30 }),
+          makeOrder({ id: 2, title: "Shipped Preorder", order_type: "preorder", status: "shipped", price_usd: 50 }),
+          makeOrder({ id: 3, title: "Arrived LP One", order_type: "order", status: "arrived", price_usd: 25 }),
+          makeOrder({ id: 4, title: "Arrived LP Two", order_type: "preorder", status: "arrived", price_usd: 45 }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer"]}
+        folders={FOLDERS}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Orders & Pre-orders (2)")).toBeInTheDocument();
+    expect(screen.getByText("Active spend: $80.00")).toBeInTheDocument();
+    const filterGroup = screen.getByRole("group", { name: "Filter by order type" });
+    expect(within(filterGroup).getByRole("button", { name: "All (2)" })).toBeInTheDocument();
+    expect(within(filterGroup).getByRole("button", { name: "Orders (1)" })).toBeInTheDocument();
+    expect(within(filterGroup).getByRole("button", { name: "Pre-orders (1)" })).toBeInTheDocument();
+
+    expect(screen.getByText("Active Order")).toBeInTheDocument();
+    expect(screen.getByText("Shipped Preorder")).toBeInTheDocument();
+
+    expect(screen.getByText("Arrived Archive (2)")).toBeInTheDocument();
+    expect(screen.getByText("Arrived total: $70.00")).toBeInTheDocument();
+    expect(screen.queryByText("Arrived LP One")).not.toBeInTheDocument();
+    expect(screen.queryByText("Arrived LP Two")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Toggle arrived orders archive" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("expands and collapses arrived rows with restore, edit, linked release, and delete controls", async () => {
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/preorders/3" && init?.method === "PATCH") {
+          patchCalls.push({ url, body: JSON.parse(String(init.body || "{}")) as Record<string, unknown> });
+          return new Response(JSON.stringify(makeOrder({ id: 3, status: "shipped" })), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({ id: 1, title: "Pending LP", order_type: "order", status: "pending", price_usd: 40 }),
+          makeOrder({
+            id: 3,
+            title: "Archived OST",
+            order_type: "order",
+            status: "arrived",
+            price_usd: 60,
+            linked_release_id: 5001,
+            linked_release: LINKED_COLLECTION_PREVIEW,
+          }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer"]}
+        folders={FOLDERS}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Toggle arrived orders archive" });
+    expect(toggle).toHaveTextContent("Show Archive");
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveTextContent("Hide Archive");
+    expect(screen.getByText("Archived OST")).toBeInTheDocument();
+    expect(screen.getByText("Already Owned OST")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit order Archived OST" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete order Archived OST" })).toBeInTheDocument();
+
+    // Restore archived row back to shipped
+    await user.selectOptions(screen.getByLabelText("Status for Archived OST"), "shipped");
+    await waitFor(() =>
+      expect(patchCalls).toEqual([{ url: "/api/preorders/3", body: { status: "shipped" } }]),
+    );
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    // Inline edit opens cleanly on archived row
+    await user.click(screen.getByRole("button", { name: "Edit order Archived OST" }));
+    expect(screen.getByLabelText("Edit title for Archived OST")).toHaveValue("Archived OST");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Collapse again
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Show Archive");
+    expect(screen.queryByText("Archived OST")).not.toBeInTheDocument();
+  });
+
+  it("shows 'All orders have arrived.' when all rows are arrived while archive remains toggleable", async () => {
+    const user = userEvent.setup();
+    render(
+      <OrdersPanel
+        preorders={[
+          makeOrder({ id: 7, title: "Past Order A", order_type: "order", status: "arrived", price_usd: 20 }),
+          makeOrder({ id: 8, title: "Past Order B", order_type: "preorder", status: "arrived", price_usd: 35 }),
+        ]}
+        unassigned={[]}
+        releases={[]}
+        retailers={["Fangamer"]}
+        folders={FOLDERS}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Orders & Pre-orders (0)")).toBeInTheDocument();
+    expect(screen.getByText("Active spend: $0.00")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Filter by order type" })).not.toBeInTheDocument();
+    expect(screen.getByText("All orders have arrived.")).toBeInTheDocument();
+    expect(screen.getByText("Arrived Archive (2)")).toBeInTheDocument();
+    expect(screen.getByText("Arrived total: $55.00")).toBeInTheDocument();
+    expect(screen.queryByText("Past Order A")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Toggle arrived orders archive" }));
+    expect(screen.getByText("Past Order A")).toBeInTheDocument();
+    expect(screen.getByText("Past Order B")).toBeInTheDocument();
+  });
 });

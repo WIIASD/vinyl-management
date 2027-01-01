@@ -2020,4 +2020,171 @@ describe("PurchasesPage", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteCalls).toEqual(["/api/preorders/1", "/api/unassigned/9"]));
   });
+
+  it("splits a single extracted order draft with inline overrides and adds items via bundle banner and queue pill", async () => {
+    let nextId = 20;
+    let drafts: Array<Record<string, unknown>> = [
+      {
+        id: 13,
+        title: "Soundtrack Bundle (2LP)",
+        retailer: "Sample Shop",
+        order_date: "2026-12-30",
+        expected_ship_date: null,
+        order_number: "ORD-101",
+        order_type: "order",
+        currency: "USD",
+        item_price: 87.25,
+        shipping_cost: null,
+        tax_amount: null,
+        order_total: null,
+        price_usd: 87.25,
+        confidence: "high",
+        evidence: "2 vinyl bundle",
+        notes: null,
+        source_item_id: 7,
+        receipt_id: 55,
+        receipt_filename: "bundle-receipt.png",
+        receipt_url: "/api/receipts/55/file",
+        duplicate_preorder_id: null,
+        duplicate_preorder_title: null,
+        created_at: "2026-12-30T00:00:00Z",
+        updated_at: "2026-12-30T00:00:00Z",
+      },
+    ];
+    let splitBody: Record<string, unknown> | null = null;
+    const createBodies: Array<Record<string, unknown>> = [];
+
+    const buildState = () => ({
+      ...emptyQueueResponse(),
+      counts: { queued: 0, scanning: 0, done: 1, error: 0, total: 1 },
+      items: [
+        {
+          id: 7,
+          filename: "bundle-receipt.png",
+          status: "done",
+          scope: "new_preorders",
+          receipt_id: 55,
+          content_type: "image/png",
+          receipt_url: "/api/receipts/55/file",
+          match_count: 0,
+          unmatched_count: 0,
+          total_tokens: 150,
+          cost_usd: 0.00001,
+          model: "google/gemini-2.5-flash-lite",
+          error_message: null,
+          detected_summary: null,
+          created_at: "2026-12-30T00:00:00Z",
+          updated_at: "2026-12-30T00:00:00Z",
+        },
+      ],
+      preorder_drafts: drafts,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify(buildState()), { status: 200 });
+        }
+        if (url === "/api/purchases/triage/queue/preorders/13/split" && init?.method === "POST") {
+          splitBody = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+          const first = {
+            ...drafts[0],
+            order_date: splitBody.order_date,
+            price_usd: 43.63,
+            item_price: 43.63,
+            order_total: 87.25,
+            updated_at: "2026-12-30T00:01:00Z",
+          };
+          const second = {
+            ...first,
+            id: nextId++,
+            title: `${String(splitBody.title)} (2)`,
+            price_usd: 43.62,
+            item_price: 43.62,
+          };
+          drafts = [first, second];
+          return new Response(JSON.stringify(buildState()), { status: 201 });
+        }
+        if (url === "/api/purchases/triage/queue/preorders" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+          createBodies.push(body);
+          drafts = [
+            ...drafts,
+            {
+              ...drafts[0],
+              id: nextId++,
+              title: "New Order Item",
+              item_price: null,
+              price_usd: null,
+              evidence: "Manually added from receipt",
+              updated_at: `2026-12-30T00:02:0${createBodies.length}Z`,
+            },
+          ];
+          return new Response(JSON.stringify(buildState()), { status: 201 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={RELEASES}
+        retailers={["Sample Shop"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    const dateInput = await screen.findByLabelText("Draft order date for Soundtrack Bundle (2LP)");
+    await user.clear(dateInput);
+    await user.type(dateInput, "2026-12-28");
+
+    await user.click(
+      screen.getByRole("button", { name: "Split draft for Soundtrack Bundle (2LP)" }),
+    );
+    await waitFor(() => {
+      expect(splitBody).toEqual({
+        count: 2,
+        title: "Soundtrack Bundle (2LP)",
+        retailer: "Sample Shop",
+        order_date: "2026-12-28",
+        expected_ship_date: null,
+        order_type: "order",
+        price_usd: 87.25,
+      });
+    });
+
+    expect(await screen.findByText("Extracted Order Drafts (2)")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Draft landed USD for Soundtrack Bundle (2LP)"),
+    ).toHaveValue(43.63);
+    expect(
+      screen.getByLabelText("Draft landed USD for Soundtrack Bundle (2LP) (2)"),
+    ).toHaveValue(43.62);
+    expect(
+      screen.getByRole("button", { name: "Split preorder bundle equally for bundle-receipt.png" }),
+    ).toBeInTheDocument();
+
+    // Add item from bundle banner
+    await user.click(
+      screen.getByRole("button", {
+        name: "Add another order item to bundle bundle-receipt.png",
+      }),
+    );
+    expect(await screen.findByText("Extracted Order Drafts (3)")).toBeInTheDocument();
+    expect(createBodies[0]).toEqual({ receipt_id: 55, source_item_id: 7 });
+
+    // Add item from queue pill '+'
+    await user.click(
+      screen.getByRole("button", { name: "Add order draft to bundle-receipt.png" }),
+    );
+    expect(await screen.findByText("Extracted Order Drafts (4)")).toBeInTheDocument();
+    expect(createBodies[1]).toEqual({ receipt_id: 55, source_item_id: 7 });
+  });
 });

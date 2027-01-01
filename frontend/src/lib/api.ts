@@ -71,6 +71,8 @@ import type {
   TelegramNotificationStatus,
   TelegramTestResponse,
   TriagePreorderApplyItem,
+  TriagePreorderDraftCreateInput,
+  TriagePreorderDraftSplitInput,
   TriagePreorderDraftUpdateInput,
   TriageQueueStateResponse,
   TriageScope,
@@ -451,6 +453,19 @@ export const api = {
   dismissTriageMatch: (releaseId: number) =>
     request<void>(`/api/purchases/triage/queue/matches/${releaseId}`, {
       method: "DELETE",
+    }),
+  createTriagePreorderDraft: (payload: TriagePreorderDraftCreateInput) =>
+    request<TriageQueueStateResponse>("/api/purchases/triage/queue/preorders", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  splitTriagePreorderDraft: (
+    draftId: number,
+    payload: TriagePreorderDraftSplitInput = {},
+  ) =>
+    request<TriageQueueStateResponse>(`/api/purchases/triage/queue/preorders/${draftId}/split`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   updateTriagePreorderDraft: (
     draftId: number,
