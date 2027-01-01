@@ -1104,9 +1104,17 @@ export function MediaAiQueuePanel({
 
                 const backSlideIdx = item.preview_urls.length;
                 const gatefoldSlideIdx = backSlideIdx + (item.back_cover_url ? 1 : 0);
-                const innerSlideIdx =
-                  gatefoldSlideIdx +
-                  (item.gatefold_url ? (item.gatefold_right_url ? 2 : 1) : 0);
+                const isTrifold =
+                  item.gatefold_panels === 3 ||
+                  Boolean(item.gatefold_center_url && item.gatefold_right_url);
+                const gatefoldSlideCount = item.gatefold_url
+                  ? item.gatefold_center_url && item.gatefold_right_url
+                    ? 3
+                    : item.gatefold_right_url
+                      ? 2
+                      : 1
+                  : 0;
+                const innerSlideIdx = gatefoldSlideIdx + gatefoldSlideCount;
 
                 return (
                   <div
@@ -1180,8 +1188,8 @@ export function MediaAiQueuePanel({
                             (item.gatefold_url ? (
                               <button
                                 type="button"
-                                aria-label={`Preview ${item.title} gatefold`}
-                                title="Click to enlarge gatefold interior"
+                                aria-label={`Preview ${item.title} ${isTrifold ? "trifold" : "gatefold"}`}
+                                title={`Click to enlarge ${isTrifold ? "trifold" : "gatefold"} interior`}
                                 onClick={() =>
                                   setLightboxState({
                                     releaseId: item.release_id,
@@ -1190,11 +1198,11 @@ export function MediaAiQueuePanel({
                                 }
                                 className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
                               >
-                                Gatefold
+                                {isTrifold ? "Trifold" : "Gatefold"}
                               </button>
                             ) : (
                               <span className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80">
-                                Gatefold
+                                {isTrifold ? "Trifold" : "Gatefold"}
                               </span>
                             ))}
                           {(item.inner_sleeves_found ?? 0) > 0 &&

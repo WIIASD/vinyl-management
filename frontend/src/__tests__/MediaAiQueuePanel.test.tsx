@@ -1191,6 +1191,124 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     );
   });
 
+  it("renders Trifold chips, 3 lightbox slides for triptych trifolds, single Trifold slide for 3:1 spreads, and accurate inner-sleeve slide offsets", async () => {
+    const relTriptych = makeRelease(4001, "Triptych Pressing", false);
+    const relPanoramic = makeRelease(4002, "Panoramic Pressing", false);
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 2,
+      found_art_count: 2,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      gatefold_count: 2,
+      inner_sleeves_count: 1,
+      items: [
+        {
+          release_id: 4001,
+          title: "Triptych Pressing",
+          artists: ["Artist"],
+          cover_image: null,
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "Gemini 3.5",
+          updated_at: "2026-04-01T10:00:00Z",
+          hidden: false,
+          category: "found_art",
+          expected_sides: 2,
+          matched_sides: 2,
+          back_cover_found: true,
+          preview_urls: ["https://example.invalid/4001_a.jpg"],
+          back_cover_url: "https://example.invalid/4001_back.jpg",
+          gatefold_found: true,
+          gatefold_url: "https://example.invalid/4001_l.jpg",
+          gatefold_center_url: "https://example.invalid/4001_c.jpg",
+          gatefold_right_url: "https://example.invalid/4001_r.jpg",
+          gatefold_panels: 3,
+          inner_sleeves_found: 1,
+          inner_sleeve_urls: ["https://example.invalid/4001_inner1.jpg"],
+        },
+        {
+          release_id: 4002,
+          title: "Panoramic Pressing",
+          artists: ["Artist"],
+          cover_image: null,
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "Gemini 3.5",
+          updated_at: "2026-04-01T10:00:00Z",
+          hidden: false,
+          category: "found_art",
+          expected_sides: 2,
+          matched_sides: 2,
+          back_cover_found: false,
+          preview_urls: [],
+          back_cover_url: null,
+          gatefold_found: true,
+          gatefold_url: "https://example.invalid/4002_pano.jpg",
+          gatefold_center_url: null,
+          gatefold_right_url: null,
+          gatefold_panels: 3,
+          inner_sleeves_found: 0,
+          inner_sleeve_urls: [],
+        },
+      ],
+    });
+
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_MEDIA_STATUS);
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
+    const user = userEvent.setup();
+    render(
+      <MediaAiQueuePanel
+        items={[relTriptych, relPanoramic]}
+        discogsConfigured
+        onOpenRecordStudio={vi.fn()}
+      />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    const triRow = await within(panel).findByTestId("ai-review-item-4001");
+    const triBtn = within(triRow).getByRole("button", { name: "Preview Triptych Pressing trifold" });
+    expect(triBtn).toHaveTextContent("Trifold");
+    await user.click(triBtn);
+
+    let lightbox = await screen.findByTestId("ai-review-lightbox");
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Trifold (Left) · 3 of 6",
+    );
+    await user.click(within(lightbox).getByRole("button", { name: "Next preview" }));
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Trifold (Center) · 4 of 6",
+    );
+    expect(within(lightbox).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
+      "src",
+      "https://example.invalid/4001_c.jpg",
+    );
+    await user.click(within(lightbox).getByRole("button", { name: "Next preview" }));
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Trifold (Right) · 5 of 6",
+    );
+    await user.click(within(lightbox).getByRole("button", { name: "Close preview" }));
+
+    // Clicking Inner (1) jumps past all 3 trifold slides directly to slide 6.
+    await user.click(
+      within(triRow).getByRole("button", { name: "Preview Triptych Pressing inner sleeves" }),
+    );
+    lightbox = await screen.findByTestId("ai-review-lightbox");
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Inner Sleeve 1 · 6 of 6",
+    );
+    await user.click(within(lightbox).getByRole("button", { name: "Close preview" }));
+
+    // Single panoramic 3:1 trifold renders a single "Trifold" slide.
+    const panoRow = await screen.findByTestId("ai-review-item-4002");
+    await user.click(
+      within(panoRow).getByRole("button", { name: "Preview Panoramic Pressing trifold" }),
+    );
+    lightbox = await screen.findByTestId("ai-review-lightbox");
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Trifold · 1 of 1",
+    );
+  });
+
   it("shows plain-English Needs Attention pills with zero healthy clutter, supports reason sub-filters, 1-click Use Drawn, and selective-scan awareness", async () => {
     const relPartial = makeRelease(3001, "Midnight Vinyl", false);
     const relSleeveOnly = makeRelease(3002, "Amber Sleeve", false);

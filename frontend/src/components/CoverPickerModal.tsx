@@ -1,6 +1,11 @@
 import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import {
+  type GatefoldPanelCount,
+  inferAspectRatioFromUrl,
+  TRIFOLD_ASPECT_THRESHOLD,
+} from "../lib/gatefold";
 import type {
   CoverCandidate,
   CoverCandidatesResponse,
@@ -15,9 +20,17 @@ import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 import { OverlayModal } from "./OverlayPrimitives";
 
 interface GatefoldProps {
-  onGatefoldChange?: (url: string | null, rightUrl: string | null, automatic?: boolean) => void;
+  onGatefoldChange?: (
+    url: string | null,
+    rightUrl: string | null,
+    automatic?: boolean,
+    centerUrl?: string | null,
+    panelCount?: GatefoldPanelCount,
+  ) => void;
   gatefoldImage?: string | null;
+  gatefoldCenterImage?: string | null;
   gatefoldRightImage?: string | null;
+  gatefoldPanels?: GatefoldPanelCount;
   /** The gatefold interior was matched automatically rather than picked. */
   gatefoldAutomatic?: boolean;
   /** AI model ID when the release has AI-matched media art. */
@@ -73,40 +86,126 @@ function issueLabel(issue: string, w: number | null, h: number | null): string {
   return issue;
 }
 
-function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, zIndexClass, onZoom, onSave }: {
+type GatefoldLayoutMode = "spread" | "two" | "three";
+type TriPanelSlot = "left" | "center" | "right";
+
+function GatefoldPhotos({
+  releaseId,
+  image,
+  centerImage,
+  rightImage,
+  panelCount = 2,
+  embedded,
+  disabled,
+  zIndexClass,
+  onZoom,
+  onSave,
+}: {
   releaseId: number;
   image: string | null;
+  centerImage: string | null;
   rightImage: string | null;
+  panelCount?: GatefoldPanelCount;
   embedded: boolean;
   disabled: boolean;
   zIndexClass: string;
   onZoom?: (url: string, label: string) => void;
-  onSave: (url: string, rightUrl?: string) => void;
+  onSave: (
+    url: string,
+    rightUrl?: string,
+    centerUrl?: string,
+    panelCount?: GatefoldPanelCount,
+  ) => void;
 }) {
-  const [paired, setPaired] = useState(Boolean(rightImage));
+  const savedIsTri = Boolean(centerImage && rightImage);
+  const savedIsTwo = Boolean(rightImage && !centerImage);
+  const savedSpreadPanels: GatefoldPanelCount = !rightImage && panelCount === 3 ? 3 : 2;
+
+  const [mode, setMode] = useState<GatefoldLayoutMode>(
+    savedIsTri ? "three" : savedIsTwo ? "two" : "spread",
+  );
+  const [spreadPanels, setSpreadPanels] = useState<GatefoldPanelCount>(savedSpreadPanels);
+  const [detectedPanoramic, setDetectedPanoramic] = useState(false);
+
   const [side, setSide] = useState<"left" | "right">("left");
-  const [panels, setPanels] = useState({ left: rightImage ? image : null, right: rightImage });
+  const [panels, setPanels] = useState({
+    left: savedIsTwo ? image : null,
+    right: savedIsTwo ? rightImage : null,
+  });
+
+  const [triSide, setTriSide] = useState<TriPanelSlot>("left");
+  const [triPanels, setTriPanels] = useState<{
+    left: string | null;
+    center: string | null;
+    right: string | null;
+  }>({
+    left: savedIsTri ? image : null,
+    center: savedIsTri ? centerImage : null,
+    right: savedIsTri ? rightImage : null,
+  });
+
   const { left, right } = panels;
-  const complete = left && right && left !== right;
-  const unchanged = left === image && right === rightImage;
+  const twoComplete = Boolean(left && right && left !== right);
+  const twoUnchanged = savedIsTwo && left === image && right === rightImage;
+
+  const { left: triLeft, center: triCenter, right: triRight } = triPanels;
+  const triFilledUrls = [triLeft, triCenter, triRight].filter((u): u is string => Boolean(u));
+  const triHasDuplicates = new Set(triFilledUrls).size !== triFilledUrls.length;
+  const triComplete = Boolean(triLeft && triCenter && triRight && !triHasDuplicates);
+  const triUnchanged =
+    savedIsTri && triLeft === image && triCenter === centerImage && triRight === rightImage;
+
+  const spreadHasExisting = Boolean(image && !rightImage);
+  const spreadFoldChanged = spreadHasExisting && spreadPanels !== savedSpreadPanels;
+
+  const slotLabel =
+    mode === "two"
+      ? side === "left"
+        ? "Gatefold Left Panel"
+        : "Gatefold Right Panel"
+      : mode === "three"
+        ? triSide === "left"
+          ? "Trifold Left Panel"
+          : triSide === "center"
+            ? "Trifold Center Panel"
+            : "Trifold Right Panel"
+        : spreadPanels === 3
+          ? "Trifold Interior"
+          : "Gatefold Interior";
+
+  const selectedPhoto =
+    mode === "two"
+      ? panels[side]
+      : mode === "three"
+        ? triPanels[triSide]
+        : rightImage
+          ? null
+          : image;
 
   return (
     <>
       <div className="flex gap-1 rounded-[2px] bg-canvas-deep p-1" role="group" aria-label="Gatefold layout">
-        {[false, true].map((pair) => (
+        {(
+          [
+            { id: "spread", label: "Full spread" },
+            { id: "two", label: "2 panels" },
+            { id: "three", label: "3 panels" },
+          ] as const
+        ).map((opt) => (
           <button
-            key={String(pair)}
+            key={opt.id}
             type="button"
             disabled={disabled}
-            aria-pressed={paired === pair}
-            onClick={() => setPaired(pair)}
+            aria-pressed={mode === opt.id}
+            onClick={() => setMode(opt.id)}
             className="flex-1 rounded-[2px] px-2 py-1.5 text-xs text-muted hover:text-ink aria-pressed:bg-surface-elevated aria-pressed:text-accent"
           >
-            {pair ? "Two photos" : "Full spread"}
+            {opt.label}
           </button>
         ))}
       </div>
-      {paired ? (
+
+      {mode === "two" ? (
         <>
           <div className="mx-auto grid max-w-72 grid-cols-2">
             {(["left", "right"] as const).map((panel) => (
@@ -135,7 +234,7 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, zInd
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              disabled={disabled || !complete}
+              disabled={disabled || !twoComplete}
               onClick={() => setPanels({ left: right, right: left })}
               className="text-xs text-accent hover:text-ink disabled:opacity-50"
             >
@@ -143,60 +242,225 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, zInd
             </button>
             <button
               type="button"
-              disabled={disabled || !complete || unchanged}
-              onClick={() => complete && onSave(left, right)}
+              disabled={disabled || !twoComplete || twoUnchanged}
+              onClick={() => twoComplete && left && right && onSave(left, right)}
               className="rounded-[2px] bg-accent px-3 py-2 text-xs font-semibold text-canvas disabled:opacity-50"
             >
               Save gatefold
             </button>
           </div>
           <p aria-live="polite" className="text-xs text-muted">
-            {complete
+            {twoComplete
               ? `Choose another photo to replace the ${side} panel.`
               : left && left === right
                 ? "Choose a different photo for each panel."
                 : `Choose a photo for the ${side} panel.`}
           </p>
         </>
+      ) : mode === "three" ? (
+        <>
+          <div className="mx-auto grid max-w-96 grid-cols-3">
+            {(
+              [
+                { id: "left", label: "Left panel", pos: "object-right" },
+                { id: "center", label: "Center panel", pos: "object-center" },
+                { id: "right", label: "Right panel", pos: "object-left" },
+              ] as const
+            ).map((panel) => (
+              <button
+                key={panel.id}
+                type="button"
+                aria-pressed={triSide === panel.id}
+                disabled={disabled}
+                onClick={() => setTriSide(panel.id)}
+                className="rounded-[2px] border border-ink/15 bg-canvas-deep pt-2 text-xs text-muted hover:border-accent/60 aria-pressed:border-accent aria-pressed:text-accent"
+              >
+                {panel.label}
+                {triPanels[panel.id] ? (
+                  <img
+                    src={triPanels[panel.id]!}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className={`mt-2 aspect-square w-full object-contain ${panel.pos}`}
+                  />
+                ) : (
+                  <span aria-hidden="true" className="mt-2 grid aspect-square place-items-center text-xl">+</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Swap left and center panels"
+                disabled={disabled || (!triLeft && !triCenter) || triLeft === triCenter}
+                onClick={() =>
+                  setTriPanels((cur) => ({ ...cur, left: cur.center, center: cur.left }))
+                }
+                className="rounded-[2px] border border-ink/15 px-2 py-1 text-[11px] text-accent hover:border-accent/60 hover:text-ink disabled:opacity-50"
+              >
+                L ↔ C
+              </button>
+              <button
+                type="button"
+                aria-label="Swap center and right panels"
+                disabled={disabled || (!triCenter && !triRight) || triCenter === triRight}
+                onClick={() =>
+                  setTriPanels((cur) => ({ ...cur, center: cur.right, right: cur.center }))
+                }
+                className="rounded-[2px] border border-ink/15 px-2 py-1 text-[11px] text-accent hover:border-accent/60 hover:text-ink disabled:opacity-50"
+              >
+                C ↔ R
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={disabled || !triComplete || triUnchanged}
+              onClick={() =>
+                triComplete && triLeft && triCenter && triRight && onSave(triLeft, triRight, triCenter, 3)
+              }
+              className="rounded-[2px] bg-accent px-3 py-2 text-xs font-semibold text-canvas disabled:opacity-50"
+            >
+              Save trifold
+            </button>
+          </div>
+          <p aria-live="polite" className="text-xs text-muted">
+            {triHasDuplicates
+              ? "Choose a different photo for each panel."
+              : triComplete
+                ? `Choose another photo to replace the ${triSide} panel.`
+                : `Choose a photo for the ${triSide} panel.`}
+          </p>
+        </>
       ) : (
         <>
           <p className="text-[11px] text-dim">
-            Choose one photo of the full inside spread. Open it with the Gatefold button
-            below the album art.
+            Choose one photo of the full inside spread. Open it with the{" "}
+            {spreadPanels === 3 ? "Trifold" : "Gatefold"} button below the album art.
           </p>
-          {image && !rightImage && (
-            <div className={embedded ? "rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5" : ""}>
+          {spreadHasExisting && image && (
+            <div
+              className={
+                embedded
+                  ? "relative overflow-hidden rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5"
+                  : "relative inline-block overflow-hidden"
+              }
+            >
               <img
                 src={image}
-                alt="Current gatefold interior"
+                alt={spreadPanels === 3 ? "Current trifold interior" : "Current gatefold interior"}
                 referrerPolicy="no-referrer"
+                onLoad={(e) => {
+                  const { naturalWidth, naturalHeight } = e.currentTarget;
+                  if (naturalWidth > 0 && naturalHeight > 0) {
+                    setDetectedPanoramic(naturalWidth / naturalHeight >= TRIFOLD_ASPECT_THRESHOLD);
+                  }
+                }}
                 className={embedded ? "max-h-36 w-full object-contain" : "h-20 max-w-full object-contain"}
               />
+              {spreadPanels === 3 ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    data-testid="spread-crease-guide"
+                    className="pointer-events-none absolute inset-y-2 left-1/3 w-px bg-ink/30"
+                  />
+                  <span
+                    aria-hidden="true"
+                    data-testid="spread-crease-guide"
+                    className="pointer-events-none absolute inset-y-2 left-2/3 w-px bg-ink/30"
+                  />
+                </>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  data-testid="spread-crease-guide"
+                  className="pointer-events-none absolute inset-y-2 left-1/2 w-px bg-ink/30"
+                />
+              )}
             </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5"
+              role="group"
+              aria-label="Spread fold panels"
+            >
+              {([2, 3] as const).map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={spreadPanels === count}
+                  onClick={() => setSpreadPanels(count)}
+                  className="rounded-[2px] px-2 py-0.5 font-mono text-[10px] text-muted hover:text-ink aria-pressed:bg-surface-elevated aria-pressed:text-accent"
+                >
+                  {count}-panel
+                </button>
+              ))}
+            </div>
+            {spreadFoldChanged && image && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onSave(image, undefined, undefined, spreadPanels)}
+                className="rounded-[2px] bg-accent px-2.5 py-1 text-[11px] font-semibold text-canvas disabled:opacity-50"
+              >
+                Save {spreadPanels}-panel
+              </button>
+            )}
+          </div>
+          {detectedPanoramic && spreadPanels === 2 && (
+            <p className="text-[11px] text-accent">
+              Panoramic spread detected — switch to 3-panel for trifold folding.
+            </p>
           )}
         </>
       )}
+
       <DiscogsArtworkPicker
-        key={paired ? "panels" : "spread"}
+        key={mode}
         presentation="floating"
-        slotLabel={
-          paired
-            ? side === "left"
-              ? "Gatefold Left Panel"
-              : "Gatefold Right Panel"
-            : "Gatefold Interior"
-        }
-        requireConfirm={!paired}
+        slotLabel={slotLabel}
+        requireConfirm={mode === "spread"}
         zIndexClass={zIndexClass}
         releaseId={releaseId}
         disabled={disabled}
-        selected={paired ? panels[side] : rightImage ? null : image}
+        selected={selectedPhoto}
         browseLabel="Choose gatefold from Discogs"
         onSelect={(url) => {
-          if (!paired) return onSave(url);
-          setPanels({ ...panels, [side]: url });
-          if (side === "left" && !right) setSide("right");
-          if (side === "right" && !left) setSide("left");
+          if (mode === "spread") {
+            const urlAspect = inferAspectRatioFromUrl(url);
+            const resolvedPanels: GatefoldPanelCount =
+              urlAspect !== null
+                ? urlAspect >= TRIFOLD_ASPECT_THRESHOLD
+                  ? 3
+                  : 2
+                : spreadPanels;
+            setSpreadPanels(resolvedPanels);
+            onSave(url, undefined, undefined, resolvedPanels);
+            return;
+          }
+          if (mode === "two") {
+            setPanels({ ...panels, [side]: url });
+            if (side === "left" && !right) setSide("right");
+            if (side === "right" && !left) setSide("left");
+            return;
+          }
+          const next = { ...triPanels, [triSide]: url };
+          setTriPanels(next);
+          if (triSide === "left") {
+            if (!next.center) setTriSide("center");
+            else if (!next.right) setTriSide("right");
+          } else if (triSide === "center") {
+            if (!next.right) setTriSide("right");
+            else if (!next.left) setTriSide("left");
+          } else if (!next.left) {
+            setTriSide("left");
+          } else if (!next.center) {
+            setTriSide("center");
+          }
         }}
         onZoom={onZoom}
       />
@@ -212,7 +476,9 @@ export function CoverPickerBody({
   onClose,
   onGatefoldChange,
   gatefoldImage = null,
+  gatefoldCenterImage = null,
   gatefoldRightImage = null,
+  gatefoldPanels = 2,
   gatefoldAutomatic = false,
   gatefoldAiModel = null,
   onBackCoverChange,
@@ -364,14 +630,36 @@ export function CoverPickerBody({
     }
   };
 
-  const saveSleevePhoto = async (kind: "back" | "gatefold", url: string | null, rightUrl?: string) => {
+  const saveSleevePhoto = async (
+    kind: "back" | "gatefold",
+    url: string | null,
+    rightUrl?: string,
+    centerUrl?: string,
+    panelCount?: GatefoldPanelCount,
+  ) => {
     setApplying(url ?? `${kind}-reset`);
     setError(null);
     try {
       if (kind === "gatefold") {
-        const res = await api.setGatefold(release.release_id, url, rightUrl);
+        const isTrifoldSave = Boolean(centerUrl) || panelCount === 3;
+        const res = isTrifoldSave
+          ? await api.setGatefold(release.release_id, url, rightUrl, {
+              ...(centerUrl ? { centerImageUrl: centerUrl } : {}),
+              panelCount: 3,
+            })
+          : await api.setGatefold(release.release_id, url, rightUrl);
         if (res.inner_sleeves) onInnerSleevesRefresh?.(res.inner_sleeves);
-        if (res.gatefold_automatic !== undefined) {
+        const hasTrifoldFields =
+          res.gatefold_center_image !== undefined || res.gatefold_panels !== undefined;
+        if (hasTrifoldFields) {
+          onGatefoldChange?.(
+            res.gatefold_image,
+            res.gatefold_right_image ?? null,
+            res.gatefold_automatic,
+            res.gatefold_center_image ?? null,
+            res.gatefold_panels ?? (res.gatefold_center_image ? 3 : 2),
+          );
+        } else if (res.gatefold_automatic !== undefined) {
           onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null, res.gatefold_automatic);
         } else {
           onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null);
@@ -650,6 +938,7 @@ export function CoverPickerBody({
     </div>
   );
 
+  const isTrifoldSaved = gatefoldPanels === 3 || Boolean(gatefoldCenterImage && gatefoldRightImage);
   const gatefoldSection = onGatefoldChange && (
     <div className={showSleeveSubTabs ? "space-y-3" : "space-y-2 border-b border-ink/[0.1] pb-5"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -665,9 +954,15 @@ export function CoverPickerBody({
             >
               {gatefoldAutomatic
                 ? gatefoldAiModel
-                  ? "Auto-matched (AI)"
-                  : "Auto-matched"
-                : "Custom gatefold"}
+                  ? isTrifoldSaved
+                    ? "Auto-matched (AI) · Trifold"
+                    : "Auto-matched (AI)"
+                  : isTrifoldSaved
+                    ? "Auto-matched · Trifold"
+                    : "Auto-matched"
+                : isTrifoldSaved
+                  ? "Custom trifold"
+                  : "Custom gatefold"}
             </span>
           )}
         </div>
@@ -704,19 +999,25 @@ export function CoverPickerBody({
         </p>
       ) : gatefoldImage && showSleeveSubTabs ? (
         <p data-testid="gatefold-provenance" className="text-[11px] text-dim">
-          Custom gatefold selected — pick another photo to change&nbsp;it.
+          {isTrifoldSaved
+            ? "Custom trifold selected — pick another photo to change\u00a0it."
+            : "Custom gatefold selected — pick another photo to change\u00a0it."}
         </p>
       ) : null}
       <GatefoldPhotos
-        key={`${release.release_id}:${gatefoldImage}:${gatefoldRightImage}`}
+        key={`${release.release_id}:${gatefoldImage}:${gatefoldCenterImage}:${gatefoldRightImage}:${gatefoldPanels}`}
         releaseId={release.release_id}
         embedded={showSleeveSubTabs}
         disabled={applying !== null}
         zIndexClass={pickerZIndex}
         onZoom={zoom}
         image={gatefoldImage}
+        centerImage={gatefoldCenterImage}
         rightImage={gatefoldRightImage}
-        onSave={(url, rightUrl) => saveSleevePhoto("gatefold", url, rightUrl)}
+        panelCount={gatefoldPanels}
+        onSave={(url, rightUrl, centerUrl, nextPanels) =>
+          saveSleevePhoto("gatefold", url, rightUrl, centerUrl, nextPanels)
+        }
       />
     </div>
   );
@@ -956,7 +1257,9 @@ export function CoverPickerModal({
   onClose,
   onGatefoldChange,
   gatefoldImage = null,
+  gatefoldCenterImage = null,
   gatefoldRightImage = null,
+  gatefoldPanels = 2,
   gatefoldAutomatic = false,
   gatefoldAiModel = null,
   onBackCoverChange,
@@ -1021,7 +1324,9 @@ export function CoverPickerModal({
         onClose={onClose}
         onGatefoldChange={onGatefoldChange}
         gatefoldImage={gatefoldImage}
+        gatefoldCenterImage={gatefoldCenterImage}
         gatefoldRightImage={gatefoldRightImage}
+        gatefoldPanels={gatefoldPanels}
         gatefoldAutomatic={gatefoldAutomatic}
         gatefoldAiModel={gatefoldAiModel}
         onBackCoverChange={onBackCoverChange}

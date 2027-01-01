@@ -41,6 +41,7 @@ import type {
   StudioQueueSection,
 } from "../components/PressingStudioDrawer";
 import { TracklistLoading, TracklistView } from "../components/TracklistView";
+import { normalizeGatefoldPanels } from "../lib/gatefold";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { OverlayHostProvider } from "../lib/overlayHost";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
@@ -2416,7 +2417,7 @@ export function ReleaseDetailPage({
         detail.gatefold_image &&
         targets.gatefold?.source === "ai"
       ) {
-        parts.push("Gatefold");
+        parts.push(detail.gatefold_panels === 3 ? "Trifold" : "Gatefold");
       }
       if (
         targets.inner_sleeves?.source === "ai" &&
@@ -2438,7 +2439,9 @@ export function ReleaseDetailPage({
         parts.push("Shell art");
       }
       if (detail.back_cover_automatic && detail.back_cover_image) parts.push("Back cover");
-      if (detail.gatefold_automatic && detail.gatefold_image) parts.push("Gatefold");
+      if (detail.gatefold_automatic && detail.gatefold_image) {
+        parts.push(detail.gatefold_panels === 3 ? "Trifold" : "Gatefold");
+      }
       if (parts.length === 0) return null;
     }
     if (parts.length === 1) return parts[0];
@@ -3224,7 +3227,9 @@ export function ReleaseDetailPage({
                 onCoverSettled={setSettledCoverSrc}
                 backCoverSrc={activeDetail?.back_cover_image ?? null}
                 gatefoldSrc={activeDetail?.gatefold_image}
+                gatefoldCenterSrc={activeDetail?.gatefold_center_image}
                 gatefoldRightSrc={activeDetail?.gatefold_right_image}
+                gatefoldPanels={activeDetail?.gatefold_panels}
                 innerSleeves={activeDetail?.inner_sleeves}
                 pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
@@ -5188,15 +5193,29 @@ export function ReleaseDetailPage({
               refreshDetail(changedId);
             }
           }}
-          onGatefoldChange={(url, rightUrl = null, automatic = false) => {
+          onGatefoldChange={(url, rightUrl = null, automatic = false, centerUrl = null, panelCount) => {
+            const normalized = normalizeGatefoldPanels({
+              image: url,
+              centerImage: centerUrl,
+              rightImage: rightUrl,
+              panelCount,
+            });
             const gatefold = {
-              gatefold_image: url,
-              gatefold_right_image: url ? rightUrl : null,
-              gatefold_automatic: url ? Boolean(automatic) : false,
+              gatefold_image: normalized.image,
+              gatefold_center_image: normalized.centerImage,
+              gatefold_right_image: normalized.rightImage,
+              gatefold_panels: normalized.panelCount,
+              gatefold_automatic: normalized.image ? Boolean(automatic) : false,
             };
             if (isSandbox) {
               persistSandboxPatch(gatefold);
-              showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
+              showToast(
+                normalized.image
+                  ? normalized.isTrifold
+                    ? "Sandbox trifold saved"
+                    : "Sandbox gatefold saved"
+                  : "Sandbox gatefold removed",
+              );
               return;
             }
             const changedId = activeDetail?.release_id;
@@ -5204,7 +5223,13 @@ export function ReleaseDetailPage({
               cur && cur.release_id === changedId ? { ...cur, ...gatefold } : cur,
             );
             if (changedId !== undefined) refreshDetail(changedId);
-            showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
+            showToast(
+              normalized.image
+                ? normalized.isTrifold
+                  ? "Trifold interior saved"
+                  : "Gatefold interior saved"
+                : "Gatefold interior removed",
+            );
           }}
           onBackCoverChange={(url) => {
             if (isSandbox) {
@@ -5272,17 +5297,32 @@ export function ReleaseDetailPage({
           }
           onSandboxGatefoldChange={
             isSandbox
-              ? (url) => {
+              ? (url, panelCount) => {
+                  const resolvedPanels: 2 | 3 = panelCount === 3 ? 3 : 2;
                   persistSandboxPatch(
                     url
-                      ? { gatefold_image: url, gatefold_automatic: false }
+                      ? {
+                          gatefold_image: url,
+                          gatefold_center_image: null,
+                          gatefold_right_image: null,
+                          gatefold_panels: resolvedPanels,
+                          gatefold_automatic: false,
+                        }
                       : {
                           gatefold_image: null,
+                          gatefold_center_image: null,
                           gatefold_right_image: null,
+                          gatefold_panels: 2,
                           gatefold_automatic: false,
                         },
                   );
-                  showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
+                  showToast(
+                    url
+                      ? resolvedPanels === 3
+                        ? "Sandbox trifold saved"
+                        : "Sandbox gatefold saved"
+                      : "Sandbox gatefold removed",
+                  );
                 }
               : undefined
           }

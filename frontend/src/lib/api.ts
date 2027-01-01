@@ -337,16 +337,35 @@ export const api = {
       `/api/covers/${releaseId}/back`,
       { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
     ),
-  setGatefold: (releaseId: number, imageUrl: string | null, rightImageUrl?: string) =>
+  setGatefold: (
+    releaseId: number,
+    imageUrl: string | null,
+    rightImageUrl?: string,
+    options?: { centerImageUrl?: string; panelCount?: 2 | 3 },
+  ) =>
     request<{
       release_id: number;
       gatefold_image: string | null;
+      gatefold_center_image?: string | null;
       gatefold_right_image?: string | null;
+      gatefold_panels?: 2 | 3;
       gatefold_automatic?: boolean;
       inner_sleeves?: InnerSleeve[];
     }>(
       `/api/covers/${releaseId}/gatefold`,
-      { method: "PUT", body: JSON.stringify({ image_url: imageUrl, right_image_url: rightImageUrl }) },
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          image_url: imageUrl,
+          right_image_url: rightImageUrl,
+          ...(options?.centerImageUrl !== undefined
+            ? { center_image_url: options.centerImageUrl }
+            : {}),
+          ...(options?.panelCount !== undefined
+            ? { panel_count: options.panelCount }
+            : {}),
+        }),
+      },
     ),
   setInnerSleeve: (
     releaseId: number, disc: number, face: "front" | "back", imageUrl: string | null, automatic = false,

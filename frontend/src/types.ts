@@ -260,7 +260,9 @@ export interface MediaArtAIScanResponse {
   back_cover_image: string | null;
   back_cover_automatic: boolean;
   gatefold_image?: string | null;
+  gatefold_center_image?: string | null;
   gatefold_right_image?: string | null;
+  gatefold_panels?: 2 | 3;
   gatefold_automatic?: boolean;
   model_used: string;
   matched_sides: number;
@@ -291,7 +293,9 @@ export interface MediaArtAIReviewItem {
   back_cover_url: string | null;
   gatefold_found?: boolean;
   gatefold_url?: string | null;
+  gatefold_center_url?: string | null;
   gatefold_right_url?: string | null;
+  gatefold_panels?: 2 | 3;
   inner_sleeves_found?: number;
   inner_sleeve_urls?: string[];
   scanned_targets?: MediaAiTarget[];
@@ -587,7 +591,9 @@ export interface ReleaseDetail extends ReleaseSummary {
   receipts?: ReleaseReceiptRecord[];
   cover_palette?: CoverPaletteInfo | null;
   gatefold_image?: string | null;
+  gatefold_center_image?: string | null;
   gatefold_right_image?: string | null;
+  gatefold_panels?: 2 | 3;
   /** The gatefold interior was matched automatically rather than picked by the owner. */
   gatefold_automatic?: boolean;
   inner_sleeves?: InnerSleeve[];

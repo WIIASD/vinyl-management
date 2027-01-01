@@ -77,7 +77,9 @@ interface VinylStageProps {
   /** Called once the full-size front cover has loaded or failed (null when there is none). */
   onCoverSettled?: (coverSrc: string | null) => void;
   gatefoldSrc?: string | null;
+  gatefoldCenterSrc?: string | null;
   gatefoldRightSrc?: string | null;
+  gatefoldPanels?: 2 | 3;
   innerSleeves?: InnerSleeve[];
   pressing: VinylPressingSpec;
   activeDiscIdx: number;
@@ -408,7 +410,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     backCoverSrc = null,
     onCoverSettled,
     gatefoldSrc,
+    gatefoldCenterSrc,
     gatefoldRightSrc,
+    gatefoldPanels,
     innerSleeves,
     pressing,
     activeDiscIdx,
@@ -3327,10 +3331,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               )}
               {gatefoldSrc && (
                 <GatefoldInterior
-                  key={`${releaseId}:${gatefoldSrc}:${gatefoldRightSrc ?? ""}`}
+                  key={`${releaseId}:${gatefoldSrc}:${gatefoldCenterSrc ?? ""}:${gatefoldRightSrc ?? ""}:${gatefoldPanels ?? 2}`}
                   title={title}
                   interior={gatefoldSrc}
+                  centerInterior={gatefoldCenterSrc}
                   rightInterior={gatefoldRightSrc}
+                  panelCount={gatefoldPanels}
                   cover={stageCoverSrc}
                   backCover={backCoverSrc}
                   initialFace={showingBackCover ? "back" : "front"}

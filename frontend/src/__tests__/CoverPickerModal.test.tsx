@@ -237,7 +237,7 @@ describe("CoverPickerModal", () => {
     const user = userEvent.setup();
     const { rerender } = render(<CoverPickerBody {...props} />);
     await user.click(screen.getByRole("tab", { name: "Gatefold" }));
-    await user.click(screen.getByRole("button", { name: "Two photos" }));
+    await user.click(screen.getByRole("button", { name: "2 panels" }));
     const submit = screen.getByRole("button", { name: "Save gatefold" });
     await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
@@ -635,5 +635,128 @@ describe("CoverPickerModal", () => {
     expect(screen.getByTestId("gatefold-provenance")).toHaveTextContent(
       /Custom gatefold selected — pick another photo to change/i,
     );
+  });
+
+  it("previews, validates duplicates, swaps L<->C / C<->R, and saves a 3-panel trifold triptych", async () => {
+    const left = "https://i.discogs.com/demo/tri-left.jpg";
+    const center = "https://i.discogs.com/demo/tri-center.jpg";
+    const right = "https://i.discogs.com/demo/tri-right.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue(
+      [center, right, left].map((url) => ({ url, thumbnail: url.replace(".jpg", "-thumb.jpg") })),
+    );
+    const save = vi.spyOn(api, "setGatefold").mockResolvedValue({
+      release_id: 500,
+      gatefold_image: left,
+      gatefold_center_image: center,
+      gatefold_right_image: right,
+      gatefold_panels: 3,
+      gatefold_automatic: false,
+    });
+    const onGatefoldChange = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        onUpdated={vi.fn()}
+        onGatefoldChange={onGatefoldChange}
+      />,
+    );
+    await user.click(screen.getByRole("tab", { name: "Gatefold" }));
+    await user.click(screen.getByRole("button", { name: "3 panels" }));
+
+    const submit = screen.getByRole("button", { name: "Save trifold" });
+    expect(submit).toBeDisabled();
+
+    // Pick left -> auto-advances to center.
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(screen.getByRole("button", { name: "Center panel" })).toHaveAttribute("aria-pressed", "true");
+
+    // Picking duplicate photo disables Save trifold and shows duplicate warning.
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(screen.getByText("Choose a different photo for each panel.")).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    // Pick distinct center (photo 2) -> auto-advances to right.
+    await user.click(screen.getByRole("button", { name: "Center panel" }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 2" }));
+    expect(screen.getByRole("button", { name: "Right panel" })).toHaveAttribute("aria-pressed", "true");
+
+    // Pick right (photo 3): currently [center, right, left].
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 3" }));
+    expect(submit).toBeEnabled();
+
+    // Swap C <-> R -> [center, left, right], then L <-> C -> [left, center, right].
+    await user.click(screen.getByRole("button", { name: "Swap center and right panels" }));
+    await user.click(screen.getByRole("button", { name: "Swap left and center panels" }));
+
+    await user.click(submit);
+    expect(save).toHaveBeenCalledWith(500, left, right, {
+      centerImageUrl: center,
+      panelCount: 3,
+    });
+    expect(onGatefoldChange).toHaveBeenCalledWith(left, right, false, center, 3);
+  });
+
+  it("auto-detects 3-panel panoramic spread aspect, shows crease guides, and renders trifold provenance badges", async () => {
+    const pano = "https://i.discogs.com/abc/h:600/w:1800/trifold-spread.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url: pano, thumbnail: "https://i.discogs.com/abc/thumb.jpg" },
+    ]);
+    const save = vi.spyOn(api, "setGatefold").mockResolvedValue({
+      release_id: 500,
+      gatefold_image: pano,
+      gatefold_center_image: null,
+      gatefold_right_image: null,
+      gatefold_panels: 3,
+      gatefold_automatic: false,
+    });
+    const onGatefoldChange = vi.fn();
+    const user = userEvent.setup();
+
+    const { rerender } = render(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        onUpdated={vi.fn()}
+        onGatefoldChange={onGatefoldChange}
+      />,
+    );
+    await user.click(screen.getByRole("tab", { name: "Gatefold" }));
+    await user.click(screen.getByRole("button", { name: "Choose gatefold from Discogs" }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    await user.click(screen.getByRole("button", { name: "Apply Photo" }));
+
+    expect(save).toHaveBeenCalledWith(500, pano, undefined, { panelCount: 3 });
+    expect(onGatefoldChange).toHaveBeenCalledWith(pano, null, false, null, 3);
+
+    rerender(
+      <CoverPickerBody
+        embedded
+        release={RELEASE}
+        gatefoldImage={pano}
+        gatefoldPanels={3}
+        gatefoldAutomatic
+        gatefoldAiModel="google/gemini-3.5-flash-lite"
+        onUpdated={vi.fn()}
+        onGatefoldChange={onGatefoldChange}
+      />,
+    );
+    expect(screen.getByTestId("gatefold-provenance-badge")).toHaveTextContent(
+      "Auto-matched (AI) · Trifold",
+    );
+    expect(screen.getAllByTestId("spread-crease-guide")).toHaveLength(2);
+
+    // Toggling to 2-panel reveals explicit non-destructive Save 2-panel button.
+    await user.click(screen.getByRole("button", { name: "2-panel" }));
+    expect(screen.getAllByTestId("spread-crease-guide")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Save 2-panel" })).toBeInTheDocument();
   });
 });

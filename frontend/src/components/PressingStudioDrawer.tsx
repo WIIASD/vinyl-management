@@ -80,7 +80,13 @@ export interface PressingStudioDrawerProps {
   onPressingReset: () => void;
   onCoverUpdated: () => void;
   onBackCoverChange: (url: string | null) => void;
-  onGatefoldChange: (url: string | null, rightUrl?: string | null, automatic?: boolean) => void;
+  onGatefoldChange: (
+    url: string | null,
+    rightUrl?: string | null,
+    automatic?: boolean,
+    centerUrl?: string | null,
+    panelCount?: 2 | 3,
+  ) => void;
   onInnerSleevesChange: (sleeves: InnerSleeve[]) => void;
   onPreviewsChanged?: () => void;
   queueReleaseIds?: number[];
@@ -101,7 +107,7 @@ export interface PressingStudioDrawerProps {
     source?: "custom_url" | "custom_upload",
   ) => void;
   onSandboxBackCoverChange?: (url: string | null) => void;
-  onSandboxGatefoldChange?: (url: string | null) => void;
+  onSandboxGatefoldChange?: (url: string | null, panelCount?: 2 | 3) => void;
   onSandboxUploadFile?: (file: File) => Promise<string>;
   onSandboxMediaArtChange?: (art: MediaArt | null) => void;
 }
@@ -236,7 +242,7 @@ function SandboxCoverEditor({
   innerSleeveEditor?: ReactNode;
   onFrontCoverChange?: (url: string | null, source?: "custom_url" | "custom_upload") => void;
   onBackCoverChange?: (url: string | null) => void;
-  onGatefoldChange?: (url: string | null) => void;
+  onGatefoldChange?: (url: string | null, panelCount?: 2 | 3) => void;
   onUploadFile?: (file: File) => Promise<string>;
   onError: (msg: string | null) => void;
 }) {
@@ -274,6 +280,12 @@ function SandboxCoverEditor({
   const frontImage = detail?.cover_image ?? release.cover_image ?? null;
   const backImage = detail?.back_cover_image ?? null;
   const gatefoldImage = detail?.gatefold_image ?? null;
+  const gatefoldPanels: 2 | 3 = detail?.gatefold_panels === 3 ? 3 : 2;
+  const [sandboxPanels, setSandboxPanels] = useState<2 | 3>(gatefoldPanels);
+
+  useEffect(() => {
+    setSandboxPanels(gatefoldPanels);
+  }, [gatefoldPanels, release.release_id]);
   const discogsCover = detail?.discogs_cover_image ?? null;
   const coverSource = detail?.cover_source ?? release.cover_source ?? "discogs";
   const sourceBadge =
@@ -626,13 +638,37 @@ function SandboxCoverEditor({
             )}
           </div>
           <p className="text-[11px] leading-snug text-[#a39686]">
-            Set a local spread image URL or upload to preview Open Gatefold on this sandbox sleeve.
+            Set a local spread image URL or upload to preview Open{" "}
+            {sandboxPanels === 3 ? "Trifold" : "Gatefold"} on this sandbox sleeve.
           </p>
+          <div
+            className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-[#15120f] p-0.5"
+            role="group"
+            aria-label="Sandbox spread fold panels"
+          >
+            {([2, 3] as const).map((count) => (
+              <button
+                key={count}
+                type="button"
+                disabled={uploading !== null}
+                aria-pressed={sandboxPanels === count}
+                onClick={() => {
+                  setSandboxPanels(count);
+                  if (gatefoldImage && count !== gatefoldPanels) {
+                    onGatefoldChange?.(gatefoldImage, count);
+                  }
+                }}
+                className="rounded-[2px] px-2.5 py-1 font-mono text-[10px] text-[#a39686] transition hover:text-[#f2ece1] aria-pressed:bg-[#231e19] aria-pressed:text-[#e6c38d]"
+              >
+                {count}-panel
+              </button>
+            ))}
+          </div>
           {gatefoldImage && (
-            <div className="rounded-[2px] border border-ink/[0.1] bg-[#15120f] p-2.5">
+            <div className="relative overflow-hidden rounded-[2px] border border-ink/[0.1] bg-[#15120f] p-2.5">
               <img
                 src={gatefoldImage}
-                alt="Sandbox gatefold interior"
+                alt={sandboxPanels === 3 ? "Sandbox trifold interior" : "Sandbox gatefold interior"}
                 referrerPolicy="no-referrer"
                 className="max-h-36 w-full object-contain"
               />
@@ -643,7 +679,7 @@ function SandboxCoverEditor({
               applyUrl(
                 e,
                 gatefoldUrl,
-                (url) => onGatefoldChange?.(url),
+                (url) => onGatefoldChange?.(url, sandboxPanels),
                 () => setGatefoldUrl(""),
               )
             }
@@ -666,7 +702,9 @@ function SandboxCoverEditor({
                     className="hidden"
                     aria-label="Upload gatefold image"
                     onChange={(e) =>
-                      void handleUpload("gatefold", e, (dataUrl) => onGatefoldChange?.(dataUrl))
+                      void handleUpload("gatefold", e, (dataUrl) =>
+                        onGatefoldChange?.(dataUrl, sandboxPanels),
+                      )
                     }
                   />
                   <button
@@ -1578,7 +1616,9 @@ export function PressingStudioDrawer({
                   backCoverImage={detail?.back_cover_image ?? null}
                   backCoverAutomatic={detail?.back_cover_automatic ?? false}
                   gatefoldImage={detail?.gatefold_image ?? null}
+                  gatefoldCenterImage={detail?.gatefold_center_image ?? null}
                   gatefoldRightImage={detail?.gatefold_right_image ?? null}
+                  gatefoldPanels={detail?.gatefold_panels ?? 2}
                   gatefoldAutomatic={detail?.gatefold_automatic ?? false}
                   gatefoldAiModel={detail?.media_art_ai_model ?? null}
                   onUpdated={onCoverUpdated}

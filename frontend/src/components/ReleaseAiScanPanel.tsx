@@ -190,8 +190,14 @@ export function ReleaseAiScanPanel({
       }
       if (scannedSet.has("gatefold")) {
         if (res.gatefold_image !== undefined) patch.gatefold_image = res.gatefold_image;
+        if (res.gatefold_center_image !== undefined) {
+          patch.gatefold_center_image = res.gatefold_center_image;
+        }
         if (res.gatefold_right_image !== undefined) {
           patch.gatefold_right_image = res.gatefold_right_image;
+        }
+        if (res.gatefold_panels !== undefined) {
+          patch.gatefold_panels = res.gatefold_panels;
         }
         if (res.gatefold_automatic !== undefined) {
           patch.gatefold_automatic = res.gatefold_automatic;
@@ -226,7 +232,7 @@ export function ReleaseAiScanPanel({
           parts.push("back cover");
         }
         if (scannedSet.has("gatefold") && res.gatefold_found) {
-          parts.push("gatefold");
+          parts.push(res.gatefold_panels === 3 ? "trifold" : "gatefold");
         }
         if (scannedSet.has("inner_sleeves") && (res.inner_sleeves_found ?? 0) > 0) {
           const n = res.inner_sleeves_found ?? 0;
@@ -554,7 +560,9 @@ export function ReleaseAiScanPanel({
                   onClick={() => onJumpToResult("gatefold")}
                   className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
                 >
-                  Gatefold: {lastResult.gatefold_found ? "Found" : "None"} →
+                  {lastResult.gatefold_found && lastResult.gatefold_panels === 3
+                    ? "Trifold: Found →"
+                    : `Gatefold: ${lastResult.gatefold_found ? "Found" : "None"} →`}
                 </button>
               )}
               {(lastResult.scanned_targets ?? selectedTargets).includes("inner_sleeves") && (

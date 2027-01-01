@@ -54,7 +54,25 @@ export function MediaArtReviewLightbox({
       });
     }
     if (item.gatefold_url) {
-      if (item.gatefold_right_url) {
+      if (item.gatefold_center_url && item.gatefold_right_url) {
+        list.push(
+          {
+            url: item.gatefold_url,
+            label: "Trifold (Left)",
+            kind: "gatefold",
+          },
+          {
+            url: item.gatefold_center_url,
+            label: "Trifold (Center)",
+            kind: "gatefold",
+          },
+          {
+            url: item.gatefold_right_url,
+            label: "Trifold (Right)",
+            kind: "gatefold",
+          },
+        );
+      } else if (item.gatefold_right_url) {
         list.push({
           url: item.gatefold_url,
           label: "Gatefold (Left)",
@@ -68,7 +86,7 @@ export function MediaArtReviewLightbox({
       } else {
         list.push({
           url: item.gatefold_url,
-          label: "Gatefold",
+          label: item.gatefold_panels === 3 ? "Trifold" : "Gatefold",
           kind: "gatefold",
         });
       }
@@ -86,7 +104,9 @@ export function MediaArtReviewLightbox({
     item.preview_urls,
     item.back_cover_url,
     item.gatefold_url,
+    item.gatefold_center_url,
     item.gatefold_right_url,
+    item.gatefold_panels,
     item.inner_sleeve_urls,
   ]);
 

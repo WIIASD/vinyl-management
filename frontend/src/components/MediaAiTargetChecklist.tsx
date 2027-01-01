@@ -74,7 +74,7 @@ function targetTitleAndDesc(
   if (target === "gatefold") {
     return {
       title: "Gatefold Interior",
-      desc: "Wide spread or left/right interior panels (vinyl only)",
+      desc: "Wide spread or 2–3 interior panels (gatefold / trifold, vinyl only)",
     };
   }
   return {

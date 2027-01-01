@@ -2961,6 +2961,39 @@ describe("ShowcaseApp", () => {
     }
   });
 
+  it("ShowcaseReleaseDetail renders Open trifold for 3-panel trifold data and defaults missing gatefold_panels to 2-panel gatefold", async () => {
+    const trifoldRelease = {
+      ...MOCK_DATA.items[0],
+      gatefold_image: "https://example.invalid/tri-l.jpg",
+      gatefold_center_image: "https://example.invalid/tri-c.jpg",
+      gatefold_right_image: "https://example.invalid/tri-r.jpg",
+      gatefold_panels: 3 as const,
+    };
+    const { rerender } = render(
+      <ShowcaseReleaseDetail
+        release={trifoldRelease}
+        navReleases={[trifoldRelease]}
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Open trifold" })).toHaveTextContent("Trifold");
+
+    const legacyGatefoldRelease = {
+      ...MOCK_DATA.items[0],
+      gatefold_image: "https://example.invalid/legacy-gf.jpg",
+    };
+    rerender(
+      <ShowcaseReleaseDetail
+        release={legacyGatefoldRelease}
+        navReleases={[legacyGatefoldRelease]}
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Open gatefold" })).toHaveTextContent("Gatefold");
+  });
+
   it("falls back to collection.json when shelf.json returns 404", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);

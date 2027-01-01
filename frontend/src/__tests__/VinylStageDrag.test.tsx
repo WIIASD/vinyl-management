@@ -135,7 +135,9 @@ function Harness({
   coverSrc = null,
   backCoverSrc = null,
   gatefoldSrc = null,
+  gatefoldCenterSrc = null,
   gatefoldRightSrc = null,
+  gatefoldPanels,
   withFlipDisc = false,
   flipDiscDisabled = false,
   innerSleeves,
@@ -153,7 +155,9 @@ function Harness({
   coverSrc?: string | null;
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
+  gatefoldCenterSrc?: string | null;
   gatefoldRightSrc?: string | null;
+  gatefoldPanels?: 2 | 3;
   withFlipDisc?: boolean;
   flipDiscDisabled?: boolean;
   innerSleeves?: import("../types").InnerSleeve[];
@@ -220,7 +224,9 @@ function Harness({
         coverSrc={coverSrc}
         backCoverSrc={backCoverSrc}
         gatefoldSrc={gatefoldSrc}
+        gatefoldCenterSrc={gatefoldCenterSrc}
         gatefoldRightSrc={gatefoldRightSrc}
+        gatefoldPanels={gatefoldPanels}
         innerSleeves={innerSleeves}
         pressing={pressing}
         activeDiscIdx={active}
@@ -2223,6 +2229,274 @@ describe("VinylStage drag pull-out", () => {
     expect(reducedDialog).toHaveAttribute("data-phase", "closed");
   });
 
+  it("opens and closes a 3-panel trifold triptych from Front Cover with center-anchored staggered C-fold choreography", () => {
+    const left = "https://i.discogs.com/demo/tri-left.jpg";
+    const center = "https://i.discogs.com/demo/tri-center.jpg";
+    const right = "https://i.discogs.com/demo/tri-right.jpg";
+    const cover = "https://i.discogs.com/demo/front-cover.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(60, 150, 1200, 400);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      if (this.classList.contains("sleeve-stage")) {
+        return makeRect(100, 120, 452, 246);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    render(
+      <Harness
+        coverSrc={cover}
+        gatefoldSrc={left}
+        gatefoldCenterSrc={center}
+        gatefoldRightSrc={right}
+        gatefoldPanels={3}
+      />,
+    );
+
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open trifold" });
+    expect(button).toHaveTextContent("Trifold");
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      if (!dialog.hasAttribute("open")) return;
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const spread = dialog.querySelector<HTMLElement>(".gatefold-spread")!;
+    expect(dialog).toHaveAttribute("data-phase", "flying-in");
+    expect(dialog).toHaveAttribute("data-panels", "3");
+    expect(spread).toHaveAttribute("data-panels", "3");
+    expect(spread).toHaveAttribute("data-paired", "true");
+    expect(spread).toHaveAttribute("data-face", "front");
+    expect(heroCover.style.visibility).toBe("hidden");
+
+    const coverPanel = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    const flapBack = dialog.querySelector<HTMLElement>(".gatefold-flap-back")!;
+    expect(flapBack).not.toBeNull();
+
+    // Target center third: targetW = 1200 / 3 = 400, targetLeft = 60 + 400 = 460 -> dx = 100 - 460 = -360.00px.
+    const flyInAnim = animRecords.find((r) => r.el === coverPanel && !r.cancelled)!;
+    expect(flyInAnim.options.duration).toBe(340);
+    expect(flyInAnim.keyframes[0].transform).toContain("translate3d(-360.00px, -30.00px, 0)");
+
+    // Preload requires all 3 photos before ready.
+    fireEvent.load(screen.getByAltText("Test 3LP (left panel)"));
+    fireEvent.load(screen.getByAltText("Test 3LP (center panel)"));
+    expect(spread).toHaveAttribute("data-state", "loading");
+    fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+    expect(spread).toHaveAttribute("data-state", "ready");
+
+    const leftImg = dialog.querySelector<HTMLImageElement>(".gatefold-left")!;
+    const rightImg = dialog.querySelector<HTMLImageElement>(".gatefold-right")!;
+
+    act(() => {
+      flyInAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "opening");
+    expect(coverPanel.style.transformOrigin).toBe("left center");
+    expect(flapBack.style.transformOrigin).toBe("right center");
+
+    const openCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    const openLeft = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+    const openFlap = animRecords.filter((r) => r.el === flapBack && !r.cancelled).pop()!;
+    const openRight = animRecords.filter((r) => r.el === rightImg && !r.cancelled).pop()!;
+
+    expect(openCover.options.duration).toBe(620);
+    expect(openCover.keyframes[0].transform).toBe("rotateY(0deg)");
+    expect(openCover.keyframes[1].transform).toBe("rotateY(-180deg)");
+    expect(openLeft.keyframes[0].transform).toBe("rotateY(180deg)");
+    expect(openLeft.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    expect(openFlap.options.duration).toBe(620);
+    expect(openFlap.options.delay).toBe(180);
+    expect(openFlap.keyframes[0].transform).toBe("rotateY(0deg)");
+    expect(openFlap.keyframes[1].transform).toBe("rotateY(180deg)");
+    expect(openRight.options.delay).toBe(180);
+    expect(openRight.keyframes[0].transform).toBe("rotateY(-180deg)");
+    expect(openRight.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    act(() => {
+      openFlap.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "open");
+    expect(screen.getByRole("button", { name: "Zoom in (3×)" })).toHaveTextContent("3×");
+
+    // Reverse stagger close: inner wing (0..240ms) then outer wing (120..360ms), then fly-out.
+    fireEvent.click(screen.getByRole("button", { name: "Close trifold" }));
+    expect(dialog).toHaveAttribute("data-phase", "folding");
+
+    const foldFlap = animRecords.filter((r) => r.el === flapBack && !r.cancelled).pop()!;
+    const foldRight = animRecords.filter((r) => r.el === rightImg && !r.cancelled).pop()!;
+    const foldCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    const foldLeft = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+
+    expect(foldFlap.options.duration).toBe(240);
+    expect(foldFlap.keyframes[0].transform).toBe("rotateY(180.00deg)");
+    expect(foldFlap.keyframes[1].transform).toBe("rotateY(0deg)");
+    expect(foldRight.keyframes[1].transform).toBe("rotateY(-180deg)");
+
+    expect(foldCover.options.duration).toBe(240);
+    expect(foldCover.options.delay).toBe(120);
+    expect(foldCover.keyframes[0].transform).toBe("rotateY(-180.00deg)");
+    expect(foldCover.keyframes[1].transform).toBe("rotateY(0deg)");
+    expect(foldLeft.options.delay).toBe(120);
+    expect(foldLeft.keyframes[1].transform).toBe("rotateY(180deg)");
+
+    act(() => {
+      foldCover.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "flying-out");
+    expect(flapBack.style.visibility).toBe("hidden");
+
+    const flyOutAnim = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    expect(flyOutAnim.keyframes[1].transform).toContain("translate3d(-360.00px, -30.00px, 0)");
+
+    act(() => {
+      flyOutAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(heroCover.style.visibility).toBe("");
+  });
+
+  it("mirror-hinges a 3:1 panoramic trifold from Back Cover, handles early-interrupt close without dead delay, and respects reduced motion", () => {
+    const spreadUrl = "https://i.discogs.com/demo/trifold-panoramic.jpg";
+    const cover = "https://i.discogs.com/demo/front-cover.jpg";
+    const backCover = "https://i.discogs.com/demo/back-cover.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(60, 150, 1200, 400);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      if (this.classList.contains("sleeve-stage")) {
+        return makeRect(100, 120, 452, 246);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    const { unmount } = render(
+      <Harness
+        coverSrc={cover}
+        backCoverSrc={backCover}
+        gatefoldSrc={spreadUrl}
+        gatefoldPanels={3}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open trifold" });
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      if (!dialog.hasAttribute("open")) return;
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const spread = dialog.querySelector<HTMLElement>(".gatefold-spread")!;
+    expect(spread).toHaveAttribute("data-panels", "3");
+    expect(spread).toHaveAttribute("data-paired", "false");
+    expect(spread).toHaveAttribute("data-face", "back");
+
+    const coverPanel = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    const flapBack = dialog.querySelector<HTMLElement>(".gatefold-flap-back")!;
+    expect(coverPanel.getAttribute("src")).toBe(backCover);
+
+    // Single panoramic 3:1 loads via center image, then mounts left & right wings.
+    fireEvent.load(screen.getByAltText("Test 3LP (trifold interior)"));
+    expect(spread).toHaveAttribute("data-state", "ready");
+    const leftImg = dialog.querySelector<HTMLImageElement>(".gatefold-left")!;
+    const rightImg = dialog.querySelector<HTMLImageElement>(".gatefold-right")!;
+    expect(leftImg).not.toBeNull();
+    expect(rightImg).not.toBeNull();
+
+    const flyInAnim = animRecords.find((r) => r.el === coverPanel && !r.cancelled)!;
+    act(() => {
+      flyInAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "opening");
+    expect(coverPanel.style.transformOrigin).toBe("right center");
+    expect(flapBack.style.transformOrigin).toBe("left center");
+
+    const openCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    const openRight = animRecords.filter((r) => r.el === rightImg && !r.cancelled).pop()!;
+    const openFlap = animRecords.filter((r) => r.el === flapBack && !r.cancelled).pop()!;
+    const openLeft = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+
+    expect(openCover.keyframes[1].transform).toBe("rotateY(180deg)");
+    expect(openRight.keyframes[0].transform).toBe("rotateY(-180deg)");
+    expect(openFlap.options.delay).toBe(180);
+    expect(openFlap.keyframes[1].transform).toBe("rotateY(-180deg)");
+    expect(openLeft.options.delay).toBe(180);
+    expect(openLeft.keyframes[0].transform).toBe("rotateY(180deg)");
+
+    // Interrupt mid-opening BEFORE inner wing has moved (flap at 0deg, left at 180deg).
+    coverPanel.style.transform = "rotateY(90deg)";
+    rightImg.style.transform = "rotateY(-90deg)";
+    flapBack.style.transform = "rotateY(0deg)";
+    leftImg.style.transform = "rotateY(180deg)";
+    fireEvent.click(screen.getByRole("button", { name: "Close trifold" }));
+    expect(dialog).toHaveAttribute("data-phase", "folding");
+
+    const foldCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    expect(foldCover.options.delay).toBe(0);
+    expect(foldCover.keyframes[0].transform).toBe("rotateY(90.00deg)");
+    expect(foldCover.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    act(() => {
+      foldCover.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    act(() => {
+      animRecords
+        .filter((r) => r.el === coverPanel && !r.cancelled)
+        .pop()!
+        .anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(heroCover.style.visibility).toBe("");
+    expect(screen.getByTestId("hero-cover-flipper")).toHaveAttribute("data-cover-face", "back");
+    unmount();
+
+    // Reduced motion jumps straight to open and closes immediately.
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    const animBefore = animRecords.length;
+    render(<Harness coverSrc={cover} gatefoldSrc={spreadUrl} gatefoldPanels={3} />);
+    const reducedBtn = screen.getByRole("button", { name: "Open trifold" });
+    const reducedDialog = reducedBtn.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    reducedDialog.showModal = () => reducedDialog.setAttribute("open", "");
+    reducedDialog.close = () => {
+      if (!reducedDialog.hasAttribute("open")) return;
+      reducedDialog.removeAttribute("open");
+      reducedDialog.dispatchEvent(new Event("close"));
+    };
+    fireEvent.click(reducedBtn);
+    expect(reducedDialog).toHaveAttribute("data-phase", "open");
+    expect(animRecords.length).toBe(animBefore);
+    fireEvent.click(screen.getByRole("button", { name: "Close trifold" }));
+    expect(reducedDialog.hasAttribute("open")).toBe(false);
+  });
+
   it("restores stage cover visibility if unmounted mid-flight", () => {
     const left = "https://i.discogs.com/demo/left-unmount.jpg";
     const cover = "https://i.discogs.com/demo/cover-unmount.jpg";
@@ -2504,6 +2778,274 @@ describe("VinylStage drag pull-out", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close gatefold" }));
     expect(reducedDialog.hasAttribute("open")).toBe(false);
     expect(reducedDialog).toHaveAttribute("data-phase", "closed");
+  });
+
+  it("opens and closes a 3-panel trifold triptych from Front Cover with center-anchored staggered C-fold choreography", () => {
+    const left = "https://i.discogs.com/demo/tri-left.jpg";
+    const center = "https://i.discogs.com/demo/tri-center.jpg";
+    const right = "https://i.discogs.com/demo/tri-right.jpg";
+    const cover = "https://i.discogs.com/demo/front-cover.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(60, 150, 1200, 400);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      if (this.classList.contains("sleeve-stage")) {
+        return makeRect(100, 120, 452, 246);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    render(
+      <Harness
+        coverSrc={cover}
+        gatefoldSrc={left}
+        gatefoldCenterSrc={center}
+        gatefoldRightSrc={right}
+        gatefoldPanels={3}
+      />,
+    );
+
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open trifold" });
+    expect(button).toHaveTextContent("Trifold");
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      if (!dialog.hasAttribute("open")) return;
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const spread = dialog.querySelector<HTMLElement>(".gatefold-spread")!;
+    expect(dialog).toHaveAttribute("data-phase", "flying-in");
+    expect(dialog).toHaveAttribute("data-panels", "3");
+    expect(spread).toHaveAttribute("data-panels", "3");
+    expect(spread).toHaveAttribute("data-paired", "true");
+    expect(spread).toHaveAttribute("data-face", "front");
+    expect(heroCover.style.visibility).toBe("hidden");
+
+    const coverPanel = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    const flapBack = dialog.querySelector<HTMLElement>(".gatefold-flap-back")!;
+    expect(flapBack).not.toBeNull();
+
+    // Target center third: targetW = 1200 / 3 = 400, targetLeft = 60 + 400 = 460 -> dx = 100 - 460 = -360.00px.
+    const flyInAnim = animRecords.find((r) => r.el === coverPanel && !r.cancelled)!;
+    expect(flyInAnim.options.duration).toBe(340);
+    expect(flyInAnim.keyframes[0].transform).toContain("translate3d(-360.00px, -30.00px, 0)");
+
+    // Preload requires all 3 photos before ready.
+    fireEvent.load(screen.getByAltText("Test 3LP (left panel)"));
+    fireEvent.load(screen.getByAltText("Test 3LP (center panel)"));
+    expect(spread).toHaveAttribute("data-state", "loading");
+    fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+    expect(spread).toHaveAttribute("data-state", "ready");
+
+    const leftImg = dialog.querySelector<HTMLImageElement>(".gatefold-left")!;
+    const rightImg = dialog.querySelector<HTMLImageElement>(".gatefold-right")!;
+
+    act(() => {
+      flyInAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "opening");
+    expect(coverPanel.style.transformOrigin).toBe("left center");
+    expect(flapBack.style.transformOrigin).toBe("right center");
+
+    const openCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    const openLeft = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+    const openFlap = animRecords.filter((r) => r.el === flapBack && !r.cancelled).pop()!;
+    const openRight = animRecords.filter((r) => r.el === rightImg && !r.cancelled).pop()!;
+
+    expect(openCover.options.duration).toBe(620);
+    expect(openCover.keyframes[0].transform).toBe("rotateY(0deg)");
+    expect(openCover.keyframes[1].transform).toBe("rotateY(-180deg)");
+    expect(openLeft.keyframes[0].transform).toBe("rotateY(180deg)");
+    expect(openLeft.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    expect(openFlap.options.duration).toBe(620);
+    expect(openFlap.options.delay).toBe(180);
+    expect(openFlap.keyframes[0].transform).toBe("rotateY(0deg)");
+    expect(openFlap.keyframes[1].transform).toBe("rotateY(180deg)");
+    expect(openRight.options.delay).toBe(180);
+    expect(openRight.keyframes[0].transform).toBe("rotateY(-180deg)");
+    expect(openRight.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    act(() => {
+      openFlap.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "open");
+    expect(screen.getByRole("button", { name: "Zoom in (3×)" })).toHaveTextContent("3×");
+
+    // Reverse stagger close: inner wing (0..240ms) then outer wing (120..360ms), then fly-out.
+    fireEvent.click(screen.getByRole("button", { name: "Close trifold" }));
+    expect(dialog).toHaveAttribute("data-phase", "folding");
+
+    const foldFlap = animRecords.filter((r) => r.el === flapBack && !r.cancelled).pop()!;
+    const foldRight = animRecords.filter((r) => r.el === rightImg && !r.cancelled).pop()!;
+    const foldCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    const foldLeft = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+
+    expect(foldFlap.options.duration).toBe(240);
+    expect(foldFlap.keyframes[0].transform).toBe("rotateY(180.00deg)");
+    expect(foldFlap.keyframes[1].transform).toBe("rotateY(0deg)");
+    expect(foldRight.keyframes[1].transform).toBe("rotateY(-180deg)");
+
+    expect(foldCover.options.duration).toBe(240);
+    expect(foldCover.options.delay).toBe(120);
+    expect(foldCover.keyframes[0].transform).toBe("rotateY(-180.00deg)");
+    expect(foldCover.keyframes[1].transform).toBe("rotateY(0deg)");
+    expect(foldLeft.options.delay).toBe(120);
+    expect(foldLeft.keyframes[1].transform).toBe("rotateY(180deg)");
+
+    act(() => {
+      foldCover.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "flying-out");
+    expect(flapBack.style.visibility).toBe("hidden");
+
+    const flyOutAnim = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    expect(flyOutAnim.keyframes[1].transform).toContain("translate3d(-360.00px, -30.00px, 0)");
+
+    act(() => {
+      flyOutAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(heroCover.style.visibility).toBe("");
+  });
+
+  it("mirror-hinges a 3:1 panoramic trifold from Back Cover, handles early-interrupt close without dead delay, and respects reduced motion", () => {
+    const spreadUrl = "https://i.discogs.com/demo/trifold-panoramic.jpg";
+    const cover = "https://i.discogs.com/demo/front-cover.jpg";
+    const backCover = "https://i.discogs.com/demo/back-cover.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(60, 150, 1200, 400);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      if (this.classList.contains("sleeve-stage")) {
+        return makeRect(100, 120, 452, 246);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    const { unmount } = render(
+      <Harness
+        coverSrc={cover}
+        backCoverSrc={backCover}
+        gatefoldSrc={spreadUrl}
+        gatefoldPanels={3}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open trifold" });
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      if (!dialog.hasAttribute("open")) return;
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const spread = dialog.querySelector<HTMLElement>(".gatefold-spread")!;
+    expect(spread).toHaveAttribute("data-panels", "3");
+    expect(spread).toHaveAttribute("data-paired", "false");
+    expect(spread).toHaveAttribute("data-face", "back");
+
+    const coverPanel = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    const flapBack = dialog.querySelector<HTMLElement>(".gatefold-flap-back")!;
+    expect(coverPanel.getAttribute("src")).toBe(backCover);
+
+    // Single panoramic 3:1 loads via center image, then mounts left & right wings.
+    fireEvent.load(screen.getByAltText("Test 3LP (trifold interior)"));
+    expect(spread).toHaveAttribute("data-state", "ready");
+    const leftImg = dialog.querySelector<HTMLImageElement>(".gatefold-left")!;
+    const rightImg = dialog.querySelector<HTMLImageElement>(".gatefold-right")!;
+    expect(leftImg).not.toBeNull();
+    expect(rightImg).not.toBeNull();
+
+    const flyInAnim = animRecords.find((r) => r.el === coverPanel && !r.cancelled)!;
+    act(() => {
+      flyInAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "opening");
+    expect(coverPanel.style.transformOrigin).toBe("right center");
+    expect(flapBack.style.transformOrigin).toBe("left center");
+
+    const openCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    const openRight = animRecords.filter((r) => r.el === rightImg && !r.cancelled).pop()!;
+    const openFlap = animRecords.filter((r) => r.el === flapBack && !r.cancelled).pop()!;
+    const openLeft = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+
+    expect(openCover.keyframes[1].transform).toBe("rotateY(180deg)");
+    expect(openRight.keyframes[0].transform).toBe("rotateY(-180deg)");
+    expect(openFlap.options.delay).toBe(180);
+    expect(openFlap.keyframes[1].transform).toBe("rotateY(-180deg)");
+    expect(openLeft.options.delay).toBe(180);
+    expect(openLeft.keyframes[0].transform).toBe("rotateY(180deg)");
+
+    // Interrupt mid-opening BEFORE inner wing has moved (flap at 0deg, left at 180deg).
+    coverPanel.style.transform = "rotateY(90deg)";
+    rightImg.style.transform = "rotateY(-90deg)";
+    flapBack.style.transform = "rotateY(0deg)";
+    leftImg.style.transform = "rotateY(180deg)";
+    fireEvent.click(screen.getByRole("button", { name: "Close trifold" }));
+    expect(dialog).toHaveAttribute("data-phase", "folding");
+
+    const foldCover = animRecords.filter((r) => r.el === coverPanel && !r.cancelled).pop()!;
+    expect(foldCover.options.delay).toBe(0);
+    expect(foldCover.keyframes[0].transform).toBe("rotateY(90.00deg)");
+    expect(foldCover.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    act(() => {
+      foldCover.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    act(() => {
+      animRecords
+        .filter((r) => r.el === coverPanel && !r.cancelled)
+        .pop()!
+        .anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(heroCover.style.visibility).toBe("");
+    expect(screen.getByTestId("hero-cover-flipper")).toHaveAttribute("data-cover-face", "back");
+    unmount();
+
+    // Reduced motion jumps straight to open and closes immediately.
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    const animBefore = animRecords.length;
+    render(<Harness coverSrc={cover} gatefoldSrc={spreadUrl} gatefoldPanels={3} />);
+    const reducedBtn = screen.getByRole("button", { name: "Open trifold" });
+    const reducedDialog = reducedBtn.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    reducedDialog.showModal = () => reducedDialog.setAttribute("open", "");
+    reducedDialog.close = () => {
+      if (!reducedDialog.hasAttribute("open")) return;
+      reducedDialog.removeAttribute("open");
+      reducedDialog.dispatchEvent(new Event("close"));
+    };
+    fireEvent.click(reducedBtn);
+    expect(reducedDialog).toHaveAttribute("data-phase", "open");
+    expect(animRecords.length).toBe(animBefore);
+    fireEvent.click(screen.getByRole("button", { name: "Close trifold" }));
+    expect(reducedDialog.hasAttribute("open")).toBe(false);
   });
 
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {

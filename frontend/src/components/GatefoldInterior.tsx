@@ -1,5 +1,6 @@
 import { BookOpen, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type GatefoldPanelCount, normalizeGatefoldPanels } from "../lib/gatefold";
 import { useCloseDialogOnHostExit } from "../lib/overlayHost";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
@@ -26,7 +27,9 @@ export type GatefoldFace = "front" | "back";
 interface GatefoldInteriorProps {
   title: string;
   interior: string;
+  centerInterior?: string | null;
   rightInterior?: string | null;
+  panelCount?: GatefoldPanelCount;
   cover: string | null;
   backCover?: string | null;
   initialFace?: GatefoldFace;
@@ -40,8 +43,15 @@ const FLY_IN_MS = 340;
 const FLY_IN_SAFETY_MS = 390;
 const OPEN_HINGE_MS = 680;
 const OPEN_HINGE_SAFETY_MS = 740;
+const TRIFOLD_OUTER_OPEN_MS = 620;
+const TRIFOLD_INNER_DELAY_MS = 180;
+const TRIFOLD_INNER_OPEN_MS = 620;
+const TRIFOLD_OPEN_SAFETY_MS = 860;
 const FOLD_HINGE_MS = 280;
 const FOLD_HINGE_SAFETY_MS = 330;
+const TRIFOLD_FOLD_WING_MS = 240;
+const TRIFOLD_FOLD_OUTER_DELAY_MS = 120;
+const TRIFOLD_FOLD_SAFETY_MS = 410;
 const FLY_OUT_MS = 240;
 const FLY_OUT_SAFETY_MS = 290;
 const FLY_OUT_INTERRUPT_MS = 220;
@@ -63,11 +73,17 @@ function computeFlightTransform(
   originRect: DOMRect,
   spreadRect: DOMRect,
   face: GatefoldFace,
+  panelCount: GatefoldPanelCount,
 ): string | null {
-  const targetW = spreadRect.width / 2;
+  const targetW = spreadRect.width / panelCount;
   const targetH = spreadRect.height;
   if (targetW <= 0 || targetH <= 0) return null;
-  const targetLeft = face === "back" ? spreadRect.left : spreadRect.left + targetW;
+  const targetLeft =
+    panelCount === 3
+      ? spreadRect.left + targetW
+      : face === "back"
+        ? spreadRect.left
+        : spreadRect.left + targetW;
   const targetTop = spreadRect.top;
   const sx = originRect.width / targetW;
   const sy = originRect.height / targetH;
@@ -88,17 +104,33 @@ function clampHalfTurn(deg: number, sign: 1 | -1): number {
 export function GatefoldInterior({
   title,
   interior,
-  rightInterior,
+  centerInterior = null,
+  rightInterior = null,
+  panelCount,
   cover,
   backCover = null,
   initialFace = "front",
   coverRef,
 }: GatefoldInteriorProps) {
+  const normalized = normalizeGatefoldPanels({
+    image: interior,
+    centerImage: centerInterior,
+    rightImage: rightInterior,
+    panelCount,
+  });
+  const effectivePanelCount = normalized.panelCount;
+  const isTrifold = normalized.isTrifold;
+  const isPaired = normalized.isPaired;
+  const effectiveCenter = normalized.centerImage;
+  const effectiveRight = normalized.rightImage;
+
   const dialog = useRef<HTMLDialogElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const spreadRef = useRef<HTMLDivElement>(null);
   const frontRef = useRef<HTMLImageElement>(null);
+  const flapBackRef = useRef<HTMLDivElement>(null);
   const leftRef = useRef<HTMLImageElement>(null);
+  const centerRef = useRef<HTMLImageElement>(null);
   const rightRef = useRef<HTMLImageElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
@@ -107,6 +139,8 @@ export function GatefoldInterior({
   const flightAnimRef = useRef<Animation | null>(null);
   const hingeFrontAnimRef = useRef<Animation | null>(null);
   const hingePanelAnimRef = useRef<Animation | null>(null);
+  const hingeFlapAnimRef = useRef<Animation | null>(null);
+  const hingeInnerPanelAnimRef = useRef<Animation | null>(null);
   const timerRef = useRef<number | null>(null);
   const runTokenRef = useRef(0);
 
@@ -114,7 +148,7 @@ export function GatefoldInterior({
   const [phase, setPhase] = useState<GatefoldPhase>("closed");
   const [activeFace, setActiveFace] = useState<GatefoldFace>("front");
   const [zoomed, setZoomed] = useState(false);
-  const [loaded, setLoaded] = useState({ left: false, right: false });
+  const [loaded, setLoaded] = useState({ left: false, center: false, right: false });
   const [failed, setFailed] = useState(false);
 
   const activeFaceRef = useRef<GatefoldFace>(activeFace);
@@ -124,7 +158,11 @@ export function GatefoldInterior({
   );
   const activeCover = activeCoverFor(activeFace);
 
-  const ready = loaded.right && (!rightInterior || loaded.left);
+  const ready = isTrifold
+    ? isPaired
+      ? loaded.left && loaded.center && loaded.right
+      : loaded.center
+    : loaded.right && (!effectiveRight || loaded.left);
   const status: "loading" | "ready" | "error" = failed ? "error" : ready ? "ready" : "loading";
 
   const phaseRef = useRef<GatefoldPhase>(phase);
@@ -160,8 +198,23 @@ export function GatefoldInterior({
     el.style.boxShadow = "";
   }, []);
 
+  const clearFlapStyles = useCallback(() => {
+    const el = flapBackRef.current;
+    if (!el) return;
+    el.style.transform = "";
+    el.style.transformOrigin = "";
+    el.style.visibility = "";
+  }, []);
+
   const clearLeftStyles = useCallback(() => {
     const el = leftRef.current;
+    if (!el) return;
+    el.style.transform = "";
+    el.style.visibility = "";
+  }, []);
+
+  const clearCenterStyles = useCallback(() => {
+    const el = centerRef.current;
     if (!el) return;
     el.style.transform = "";
     el.style.visibility = "";
@@ -174,19 +227,38 @@ export function GatefoldInterior({
     el.style.visibility = "";
   }, []);
 
+  const clearAllPanelStyles = useCallback(() => {
+    clearFlapStyles();
+    clearLeftStyles();
+    clearCenterStyles();
+    clearRightStyles();
+  }, [clearCenterStyles, clearFlapStyles, clearLeftStyles, clearRightStyles]);
+
+  const hideAllInteriorPanels = useCallback(() => {
+    if (leftRef.current) leftRef.current.style.visibility = "hidden";
+    if (centerRef.current) centerRef.current.style.visibility = "hidden";
+    if (rightRef.current) rightRef.current.style.visibility = "hidden";
+    if (flapBackRef.current) flapBackRef.current.style.visibility = "hidden";
+  }, []);
+
   const clearAllAnims = useCallback(() => {
     cancelTrackedAnimations(frontRef.current, {
       trackedOnly: [flightAnimRef.current, hingeFrontAnimRef.current],
     });
+    cancelTrackedAnimations(flapBackRef.current, {
+      trackedOnly: [hingeFlapAnimRef.current],
+    });
     cancelTrackedAnimations(leftRef.current, {
-      trackedOnly: [hingePanelAnimRef.current],
+      trackedOnly: [hingePanelAnimRef.current, hingeInnerPanelAnimRef.current],
     });
     cancelTrackedAnimations(rightRef.current, {
-      trackedOnly: [hingePanelAnimRef.current],
+      trackedOnly: [hingePanelAnimRef.current, hingeInnerPanelAnimRef.current],
     });
     flightAnimRef.current = null;
     hingeFrontAnimRef.current = null;
     hingePanelAnimRef.current = null;
+    hingeFlapAnimRef.current = null;
+    hingeInnerPanelAnimRef.current = null;
   }, []);
 
   const commitPhase = useCallback((next: GatefoldPhase) => {
@@ -195,6 +267,20 @@ export function GatefoldInterior({
     if (spreadRef.current) spreadRef.current.dataset.phase = next;
     setPhase(next);
   }, []);
+
+  const primePreOpenPose = useCallback(() => {
+    if (isTrifold) {
+      if (leftRef.current) leftRef.current.style.transform = "rotateY(180deg)";
+      if (rightRef.current) rightRef.current.style.transform = "rotateY(-180deg)";
+      if (flapBackRef.current) flapBackRef.current.style.transform = "rotateY(0deg)";
+      return;
+    }
+    if (activeFaceRef.current === "back") {
+      if (rightRef.current) rightRef.current.style.transform = "rotateY(-180deg)";
+    } else if (leftRef.current) {
+      leftRef.current.style.transform = "rotateY(180deg)";
+    }
+  }, [isTrifold]);
 
   const closeImmediately = useCallback(() => {
     runTokenRef.current += 1;
@@ -206,9 +292,8 @@ export function GatefoldInterior({
     dialog.current?.close();
     clearAllAnims();
     clearFrontStyles();
-    clearLeftStyles();
-    clearRightStyles();
-  }, [clearAllAnims, clearFrontStyles, clearLeftStyles, clearRightStyles, clearTimer, restoreStageCover]);
+    clearAllPanelStyles();
+  }, [clearAllAnims, clearAllPanelStyles, clearFrontStyles, clearTimer, restoreStageCover]);
 
   const finishCloseAfterFlight = useCallback(() => {
     runTokenRef.current += 1;
@@ -220,9 +305,8 @@ export function GatefoldInterior({
     dialog.current?.close();
     clearAllAnims();
     clearFrontStyles();
-    clearLeftStyles();
-    clearRightStyles();
-  }, [clearAllAnims, clearFrontStyles, clearLeftStyles, clearRightStyles, clearTimer, restoreStageCover]);
+    clearAllPanelStyles();
+  }, [clearAllAnims, clearAllPanelStyles, clearFrontStyles, clearTimer, restoreStageCover]);
 
   const startFlyOutFromRest = useCallback(() => {
     const frontEl = frontRef.current;
@@ -240,31 +324,40 @@ export function GatefoldInterior({
 
     const face = activeFaceRef.current;
     const spreadRect = spreadEl.getBoundingClientRect();
-    const targetTf = computeFlightTransform(freshOrigin, spreadRect, face);
+    const targetTf = computeFlightTransform(freshOrigin, spreadRect, face, effectivePanelCount);
     if (!targetTf) {
       closeImmediately();
       return;
     }
 
-    // Hide both interior panels and switch data-phase synchronously BEFORE
-    // cancelling the fold animation so neither swinging panel can flash flat.
-    if (leftRef.current) leftRef.current.style.visibility = "hidden";
-    if (rightRef.current) rightRef.current.style.visibility = "hidden";
+    // Hide all interior layers and switch data-phase synchronously BEFORE
+    // cancelling the fold animation so no swinging panel can flash flat.
+    hideAllInteriorPanels();
     commitPhase("flying-out");
 
     cancelTrackedAnimations(frontEl, {
       trackedOnly: [hingeFrontAnimRef.current, flightAnimRef.current],
     });
+    cancelTrackedAnimations(flapBackRef.current, {
+      trackedOnly: [hingeFlapAnimRef.current],
+    });
     cancelTrackedAnimations(leftRef.current, {
-      trackedOnly: [hingePanelAnimRef.current],
+      trackedOnly: [hingePanelAnimRef.current, hingeInnerPanelAnimRef.current],
     });
     cancelTrackedAnimations(rightRef.current, {
-      trackedOnly: [hingePanelAnimRef.current],
+      trackedOnly: [hingePanelAnimRef.current, hingeInnerPanelAnimRef.current],
     });
     hingeFrontAnimRef.current = null;
     hingePanelAnimRef.current = null;
+    hingeFlapAnimRef.current = null;
+    hingeInnerPanelAnimRef.current = null;
     if (leftRef.current) leftRef.current.style.transform = "";
+    if (centerRef.current) centerRef.current.style.transform = "";
     if (rightRef.current) rightRef.current.style.transform = "";
+    if (flapBackRef.current) {
+      flapBackRef.current.style.transform = "";
+      flapBackRef.current.style.transformOrigin = "";
+    }
 
     frontEl.style.transformOrigin = "top left";
     frontEl.style.transform = IDENTITY_TRANSFORM;
@@ -286,7 +379,15 @@ export function GatefoldInterior({
     anim.onfinish = done;
     clearTimer();
     timerRef.current = window.setTimeout(done, FLY_OUT_SAFETY_MS);
-  }, [clearTimer, closeImmediately, commitPhase, coverRef, finishCloseAfterFlight]);
+  }, [
+    clearTimer,
+    closeImmediately,
+    commitPhase,
+    coverRef,
+    effectivePanelCount,
+    finishCloseAfterFlight,
+    hideAllInteriorPanels,
+  ]);
 
   const requestClose = useCallback(() => {
     const curPhase = phaseRef.current;
@@ -317,7 +418,7 @@ export function GatefoldInterior({
 
     if (curPhase === "flying-in" || curPhase === "waiting-ready") {
       const spreadRect = spreadEl.getBoundingClientRect();
-      const targetTf = computeFlightTransform(freshOrigin, spreadRect, face);
+      const targetTf = computeFlightTransform(freshOrigin, spreadRect, face, effectivePanelCount);
       if (!targetTf) {
         closeImmediately();
         return;
@@ -330,8 +431,7 @@ export function GatefoldInterior({
           : SHADOW_LIFTED;
       const prevFlight = flightAnimRef.current;
       clearTimer();
-      if (leftRef.current) leftRef.current.style.visibility = "hidden";
-      if (rightRef.current) rightRef.current.style.visibility = "hidden";
+      hideAllInteriorPanels();
       frontEl.style.transformOrigin = "top left";
       commitPhase("flying-out");
 
@@ -362,21 +462,131 @@ export function GatefoldInterior({
 
     // Close from "open" or mid-"opening": Beat 1 folds shut, Beat 2 flies back.
     const isBack = face === "back";
-    const swingEl = isBack ? rightRef.current : leftRef.current;
+    const outerPanelEl = isBack ? rightRef.current : leftRef.current;
     const coverHingeOrigin = isBack ? "right center" : "left center";
     const coverOpenDeg = isBack ? 180 : -180;
-    const panelFoldedDeg = isBack ? -180 : 180;
+    const outerPanelFoldedDeg = isBack ? -180 : 180;
     const wasOpen = curPhase === "open";
     const startCoverDeg = wasOpen
       ? coverOpenDeg
       : clampHalfTurn(sampleRotateYDeg(frontEl, coverOpenDeg), isBack ? 1 : -1);
-    const startPanelDeg = wasOpen
+    const startOuterPanelDeg = wasOpen
       ? 0
-      : clampHalfTurn(sampleRotateYDeg(swingEl, 0), isBack ? -1 : 1);
+      : clampHalfTurn(sampleRotateYDeg(outerPanelEl, 0), isBack ? -1 : 1);
 
     const prevFrontHinge = hingeFrontAnimRef.current;
     const prevPanelHinge = hingePanelAnimRef.current;
+    const prevFlapHinge = hingeFlapAnimRef.current;
+    const prevInnerPanelHinge = hingeInnerPanelAnimRef.current;
     clearTimer();
+
+    if (isTrifold) {
+      const flapEl = flapBackRef.current;
+      const innerPanelEl = isBack ? leftRef.current : rightRef.current;
+      const flapHingeOrigin = isBack ? "left center" : "right center";
+      const flapOpenDeg = isBack ? -180 : 180;
+      const innerPanelFoldedDeg = isBack ? 180 : -180;
+      const startFlapDeg = wasOpen
+        ? flapOpenDeg
+        : clampHalfTurn(sampleRotateYDeg(flapEl, flapOpenDeg), isBack ? -1 : 1);
+      const startInnerPanelDeg = wasOpen
+        ? 0
+        : clampHalfTurn(sampleRotateYDeg(innerPanelEl, 0), isBack ? 1 : -1);
+
+      // If interrupted before the inner wing began swinging, fold the outer wing immediately.
+      const innerUnopened =
+        Math.abs(startFlapDeg) < 1 && Math.abs(startInnerPanelDeg - innerPanelFoldedDeg) < 1;
+      const outerDelay = innerUnopened ? 0 : TRIFOLD_FOLD_OUTER_DELAY_MS;
+
+      frontEl.style.transformOrigin = coverHingeOrigin;
+      if (flapEl) flapEl.style.transformOrigin = flapHingeOrigin;
+      commitPhase("folding");
+
+      const token = ++runTokenRef.current;
+      const finishFold = () => {
+        if (runTokenRef.current !== token) return;
+        clearTimer();
+        startFlyOutFromRest();
+      };
+
+      // Inner wing folds first (0..240ms) so it tucks cleanly inside the outer cover wing.
+      if (flapEl && canAnimateElement(flapEl)) {
+        hingeFlapAnimRef.current = handoffFromLivePose(
+          flapEl,
+          [
+            { transform: `rotateY(${startFlapDeg.toFixed(2)}deg)` },
+            { transform: "rotateY(0deg)" },
+          ],
+          { duration: TRIFOLD_FOLD_WING_MS, easing: EASE_FOLD, fill: "forwards" },
+          {
+            prevAnim: prevFlapHinge,
+            trackedOnly: true,
+            fallbackTransform: `rotateY(${startFlapDeg.toFixed(2)}deg)`,
+          },
+        );
+      }
+      if (innerPanelEl && canAnimateElement(innerPanelEl)) {
+        hingeInnerPanelAnimRef.current = handoffFromLivePose(
+          innerPanelEl,
+          [
+            { transform: `rotateY(${startInnerPanelDeg.toFixed(2)}deg)` },
+            { transform: `rotateY(${innerPanelFoldedDeg}deg)` },
+          ],
+          { duration: TRIFOLD_FOLD_WING_MS, easing: EASE_FOLD, fill: "forwards" },
+          {
+            prevAnim: prevInnerPanelHinge,
+            trackedOnly: true,
+            fallbackTransform: `rotateY(${startInnerPanelDeg.toFixed(2)}deg)`,
+          },
+        );
+      }
+
+      // Outer wing folds second (120..360ms when inner wing was open) over the tucked inner wing.
+      hingeFrontAnimRef.current = handoffFromLivePose(
+        frontEl,
+        [
+          { transform: `rotateY(${startCoverDeg.toFixed(2)}deg)` },
+          { transform: "rotateY(0deg)" },
+        ],
+        {
+          duration: TRIFOLD_FOLD_WING_MS,
+          delay: outerDelay,
+          easing: EASE_FOLD,
+          fill: "both",
+        },
+        {
+          prevAnim: prevFrontHinge,
+          trackedOnly: true,
+          fallbackTransform: `rotateY(${startCoverDeg.toFixed(2)}deg)`,
+          onFinish: finishFold,
+        },
+      );
+
+      if (outerPanelEl && canAnimateElement(outerPanelEl)) {
+        hingePanelAnimRef.current = handoffFromLivePose(
+          outerPanelEl,
+          [
+            { transform: `rotateY(${startOuterPanelDeg.toFixed(2)}deg)` },
+            { transform: `rotateY(${outerPanelFoldedDeg}deg)` },
+          ],
+          {
+            duration: TRIFOLD_FOLD_WING_MS,
+            delay: outerDelay,
+            easing: EASE_FOLD,
+            fill: "both",
+          },
+          {
+            prevAnim: prevPanelHinge,
+            trackedOnly: true,
+            fallbackTransform: `rotateY(${startOuterPanelDeg.toFixed(2)}deg)`,
+          },
+        );
+      }
+
+      timerRef.current = window.setTimeout(finishFold, TRIFOLD_FOLD_SAFETY_MS);
+      return;
+    }
+
     frontEl.style.transformOrigin = coverHingeOrigin;
     commitPhase("folding");
 
@@ -402,18 +612,18 @@ export function GatefoldInterior({
       },
     );
 
-    if (swingEl && canAnimateElement(swingEl)) {
+    if (outerPanelEl && canAnimateElement(outerPanelEl)) {
       hingePanelAnimRef.current = handoffFromLivePose(
-        swingEl,
+        outerPanelEl,
         [
-          { transform: `rotateY(${startPanelDeg.toFixed(2)}deg)` },
-          { transform: `rotateY(${panelFoldedDeg}deg)` },
+          { transform: `rotateY(${startOuterPanelDeg.toFixed(2)}deg)` },
+          { transform: `rotateY(${outerPanelFoldedDeg}deg)` },
         ],
         { duration: FOLD_HINGE_MS, easing: EASE_FOLD, fill: "forwards" },
         {
           prevAnim: prevPanelHinge,
           trackedOnly: true,
-          fallbackTransform: `rotateY(${startPanelDeg.toFixed(2)}deg)`,
+          fallbackTransform: `rotateY(${startOuterPanelDeg.toFixed(2)}deg)`,
         },
       );
     }
@@ -425,13 +635,16 @@ export function GatefoldInterior({
     closeImmediately,
     commitPhase,
     coverRef,
+    effectivePanelCount,
     finishCloseAfterFlight,
+    hideAllInteriorPanels,
+    isTrifold,
     open,
     startFlyOutFromRest,
     zoomed,
   ]);
 
-  // Beat 1: Fly the active sleeve face (front or back) from the stage jacket rect to its closed half.
+  // Beat 1: Fly the active sleeve face (front or back) from the stage jacket rect to its closed panel.
   useLayoutEffect(() => {
     if (!open || phaseRef.current !== "closed") return;
 
@@ -454,7 +667,7 @@ export function GatefoldInterior({
     }
 
     const spreadRect = spreadEl.getBoundingClientRect();
-    const startTf = computeFlightTransform(originRect, spreadRect, face);
+    const startTf = computeFlightTransform(originRect, spreadRect, face, effectivePanelCount);
     if (!startTf) {
       commitPhase("open");
       return;
@@ -485,11 +698,7 @@ export function GatefoldInterior({
         restoreStageCover();
         commitPhase("open");
       } else if (readyRef.current) {
-        if (activeFaceRef.current === "back") {
-          if (rightRef.current) rightRef.current.style.transform = "rotateY(-180deg)";
-        } else if (leftRef.current) {
-          leftRef.current.style.transform = "rotateY(180deg)";
-        }
+        primePreOpenPose();
         commitPhase("opening");
       } else {
         commitPhase("waiting-ready");
@@ -507,7 +716,16 @@ export function GatefoldInterior({
     anim.onfinish = finishFlight;
     clearTimer();
     timerRef.current = window.setTimeout(finishFlight, FLY_IN_SAFETY_MS);
-  }, [activeCoverFor, clearTimer, commitPhase, coverRef, open, restoreStageCover]);
+  }, [
+    activeCoverFor,
+    clearTimer,
+    commitPhase,
+    coverRef,
+    effectivePanelCount,
+    open,
+    primePreOpenPose,
+    restoreStageCover,
+  ]);
 
   // Advance out of waiting-ready or recover cleanly if artwork fails mid-flight.
   useEffect(() => {
@@ -522,36 +740,121 @@ export function GatefoldInterior({
       return;
     }
     if (phase === "waiting-ready" && status === "ready") {
-      if (activeFaceRef.current === "back") {
-        if (rightRef.current) rightRef.current.style.transform = "rotateY(-180deg)";
-      } else if (leftRef.current) {
-        leftRef.current.style.transform = "rotateY(180deg)";
-      }
+      primePreOpenPose();
       commitPhase("opening");
     }
-  }, [clearAllAnims, clearFrontStyles, clearTimer, commitPhase, open, phase, restoreStageCover, status]);
+  }, [
+    clearAllAnims,
+    clearFrontStyles,
+    clearTimer,
+    commitPhase,
+    open,
+    phase,
+    primePreOpenPose,
+    restoreStageCover,
+    status,
+  ]);
 
-  // Beat 2: Swing the closed sleeve open around its spine once interior artwork is ready.
+  // Beat 2: Swing the closed sleeve open around its spine(s) once interior artwork is ready.
   useLayoutEffect(() => {
     if (!open || phase !== "opening") return;
 
     const isBack = activeFaceRef.current === "back";
     const frontEl = frontRef.current;
-    const swingEl = isBack ? rightRef.current : leftRef.current;
+    const outerPanelEl = isBack ? rightRef.current : leftRef.current;
     const coverHingeOrigin = isBack ? "right center" : "left center";
     const coverOpenDeg = isBack ? 180 : -180;
-    const panelFoldedDeg = isBack ? -180 : 180;
+    const outerPanelFoldedDeg = isBack ? -180 : 180;
 
     if (!frontEl || !canAnimateElement(frontEl) || prefersReducedMotion()) {
-      clearLeftStyles();
-      clearRightStyles();
+      clearAllPanelStyles();
       commitPhase("open");
       return;
     }
 
-    clearLeftStyles();
-    clearRightStyles();
+    clearAllPanelStyles();
     frontEl.style.transformOrigin = coverHingeOrigin;
+
+    if (isTrifold) {
+      const flapEl = flapBackRef.current;
+      const innerPanelEl = isBack ? leftRef.current : rightRef.current;
+      const flapHingeOrigin = isBack ? "left center" : "right center";
+      const flapOpenDeg = isBack ? -180 : 180;
+      const innerPanelFoldedDeg = isBack ? 180 : -180;
+
+      if (flapEl) flapEl.style.transformOrigin = flapHingeOrigin;
+
+      const token = ++runTokenRef.current;
+      const finishOpen = () => {
+        if (runTokenRef.current !== token) return;
+        clearTimer();
+        const prevFront = hingeFrontAnimRef.current;
+        const prevOuter = hingePanelAnimRef.current;
+        const prevFlap = hingeFlapAnimRef.current;
+        const prevInner = hingeInnerPanelAnimRef.current;
+        hingeFrontAnimRef.current = null;
+        hingePanelAnimRef.current = null;
+        hingeFlapAnimRef.current = null;
+        hingeInnerPanelAnimRef.current = null;
+        frontEl.style.transform = `rotateY(${coverOpenDeg}deg)`;
+        if (flapEl) flapEl.style.transform = `rotateY(${flapOpenDeg}deg)`;
+        if (outerPanelEl) outerPanelEl.style.transform = "rotateY(0deg)";
+        if (innerPanelEl) innerPanelEl.style.transform = "rotateY(0deg)";
+        cancelTrackedAnimations(frontEl, { trackedOnly: [prevFront] });
+        cancelTrackedAnimations(flapEl, { trackedOnly: [prevFlap] });
+        cancelTrackedAnimations(outerPanelEl, { trackedOnly: [prevOuter] });
+        cancelTrackedAnimations(innerPanelEl, { trackedOnly: [prevInner] });
+        commitPhase("open");
+      };
+
+      const frontAnim = frontEl.animate(
+        [{ transform: "rotateY(0deg)" }, { transform: `rotateY(${coverOpenDeg}deg)` }],
+        { duration: TRIFOLD_OUTER_OPEN_MS, easing: EASE_OPEN, fill: "forwards" },
+      );
+      hingeFrontAnimRef.current = frontAnim;
+
+      if (outerPanelEl && canAnimateElement(outerPanelEl)) {
+        hingePanelAnimRef.current = outerPanelEl.animate(
+          [{ transform: `rotateY(${outerPanelFoldedDeg}deg)` }, { transform: "rotateY(0deg)" }],
+          { duration: TRIFOLD_OUTER_OPEN_MS, easing: EASE_OPEN, fill: "forwards" },
+        );
+      }
+
+      let lastAnim: Animation = frontAnim;
+      if (flapEl && canAnimateElement(flapEl)) {
+        const flapAnim = flapEl.animate(
+          [{ transform: "rotateY(0deg)" }, { transform: `rotateY(${flapOpenDeg}deg)` }],
+          {
+            duration: TRIFOLD_INNER_OPEN_MS,
+            delay: TRIFOLD_INNER_DELAY_MS,
+            easing: EASE_OPEN,
+            fill: "both",
+          },
+        );
+        hingeFlapAnimRef.current = flapAnim;
+        lastAnim = flapAnim;
+      }
+
+      if (innerPanelEl && canAnimateElement(innerPanelEl)) {
+        const innerAnim = innerPanelEl.animate(
+          [{ transform: `rotateY(${innerPanelFoldedDeg}deg)` }, { transform: "rotateY(0deg)" }],
+          {
+            duration: TRIFOLD_INNER_OPEN_MS,
+            delay: TRIFOLD_INNER_DELAY_MS,
+            easing: EASE_OPEN,
+            fill: "both",
+          },
+        );
+        hingeInnerPanelAnimRef.current = innerAnim;
+        if (lastAnim === frontAnim) lastAnim = innerAnim;
+      }
+
+      lastAnim.onfinish = finishOpen;
+      clearTimer();
+      timerRef.current = window.setTimeout(finishOpen, TRIFOLD_OPEN_SAFETY_MS);
+      return;
+    }
+
     const token = ++runTokenRef.current;
     const finishOpen = () => {
       if (runTokenRef.current !== token) return;
@@ -561,9 +864,9 @@ export function GatefoldInterior({
       hingeFrontAnimRef.current = null;
       hingePanelAnimRef.current = null;
       frontEl.style.transform = `rotateY(${coverOpenDeg}deg)`;
-      if (swingEl) swingEl.style.transform = "rotateY(0deg)";
+      if (outerPanelEl) outerPanelEl.style.transform = "rotateY(0deg)";
       cancelTrackedAnimations(frontEl, { trackedOnly: [prevFront] });
-      cancelTrackedAnimations(swingEl, { trackedOnly: [prevPanel] });
+      cancelTrackedAnimations(outerPanelEl, { trackedOnly: [prevPanel] });
       commitPhase("open");
     };
 
@@ -574,18 +877,18 @@ export function GatefoldInterior({
     hingeFrontAnimRef.current = frontAnim;
     frontAnim.onfinish = finishOpen;
 
-    if (swingEl && canAnimateElement(swingEl)) {
-      hingePanelAnimRef.current = swingEl.animate(
-        [{ transform: `rotateY(${panelFoldedDeg}deg)` }, { transform: "rotateY(0deg)" }],
+    if (outerPanelEl && canAnimateElement(outerPanelEl)) {
+      hingePanelAnimRef.current = outerPanelEl.animate(
+        [{ transform: `rotateY(${outerPanelFoldedDeg}deg)` }, { transform: "rotateY(0deg)" }],
         { duration: OPEN_HINGE_MS, easing: EASE_OPEN, fill: "forwards" },
       );
     }
 
     clearTimer();
     timerRef.current = window.setTimeout(finishOpen, OPEN_HINGE_SAFETY_MS);
-  }, [clearLeftStyles, clearRightStyles, clearTimer, commitPhase, open, phase]);
+  }, [clearAllPanelStyles, clearTimer, commitPhase, isTrifold, open, phase]);
 
-  // Start on the fold, then let the browser handle touch and keyboard panning.
+  // Start on the center/fold, then let the browser handle touch and keyboard panning.
   useLayoutEffect(() => {
     const el = viewport.current;
     if (!zoomed || !el) return;
@@ -618,7 +921,7 @@ export function GatefoldInterior({
     phaseRef.current = "closed";
 
     setActiveFace(nextFace);
-    setLoaded({ left: false, right: false });
+    setLoaded({ left: false, center: false, right: false });
     setFailed(false);
     setZoomed(false);
     setPhase("closed");
@@ -626,19 +929,24 @@ export function GatefoldInterior({
     dialog.current?.showModal();
   };
 
+  const foldNoun = isTrifold ? "trifold" : "gatefold";
+  const foldTitle = isTrifold ? "Trifold" : "Gatefold";
+  const zoomFactorLabel = isTrifold ? "3×" : "2×";
+
   return (
     <>
       <StageControlButton
         icon={BookOpen}
-        label="Gatefold"
-        aria-label="Open gatefold"
+        label={foldTitle}
+        aria-label={`Open ${foldNoun}`}
         aria-haspopup="dialog"
         onClick={handleOpen}
       />
       <dialog
         ref={dialog}
         data-phase={phase}
-        aria-label={`${title} gatefold interior`}
+        data-panels={effectivePanelCount}
+        aria-label={`${title} ${foldNoun} interior`}
         className="gatefold-viewer m-auto cursor-default overflow-visible border-0 bg-transparent p-0 text-ink"
         onCancel={(event) => {
           event.preventDefault();
@@ -651,8 +959,7 @@ export function GatefoldInterior({
           clearTimer();
           clearAllAnims();
           clearFrontStyles();
-          clearLeftStyles();
-          clearRightStyles();
+          clearAllPanelStyles();
           restoreStageCover();
           activeFaceRef.current = "front";
           phaseRef.current = "closed";
@@ -672,7 +979,7 @@ export function GatefoldInterior({
           {status === "ready" && (
             <button
               type="button"
-              aria-label={zoomed ? "Fit gatefold" : "Zoom in (2×)"}
+              aria-label={zoomed ? `Fit ${foldNoun}` : `Zoom in (${zoomFactorLabel})`}
               onClick={() => setZoomed(!zoomed)}
               className={viewerButtonClass}
             >
@@ -681,12 +988,12 @@ export function GatefoldInterior({
               ) : (
                 <ZoomIn aria-hidden="true" className="h-4 w-4" />
               )}
-              {zoomed ? "Fit" : "2×"}
+              {zoomed ? "Fit" : zoomFactorLabel}
             </button>
           )}
           <button
             type="button"
-            aria-label="Close gatefold"
+            aria-label={`Close ${foldNoun}`}
             onClick={requestClose}
             className={viewerButtonClass}
           >
@@ -698,7 +1005,7 @@ export function GatefoldInterior({
           <div
             ref={viewport}
             role="region"
-            aria-label={zoomed ? "Enlarged gatefold, scroll to pan" : "Gatefold"}
+            aria-label={zoomed ? `Enlarged ${foldNoun}, scroll to pan` : foldTitle}
             tabIndex={zoomed ? 0 : undefined}
             data-zoomed={zoomed}
             className="gatefold-viewport"
@@ -729,41 +1036,93 @@ export function GatefoldInterior({
               data-state={status}
               data-phase={phase}
               data-face={activeFace}
-              data-paired={Boolean(rightInterior)}
+              data-panels={effectivePanelCount}
+              data-paired={isPaired}
             >
               {(status === "error" || (status === "loading" && phase !== "flying-in" && phase !== "flying-out")) && (
                 <p
                   role="status"
                   className={
                     phase === "waiting-ready"
-                      ? activeFace === "back"
-                        ? "absolute inset-y-0 left-1/2 right-0 grid place-items-center text-sm"
-                        : "absolute inset-y-0 left-0 right-1/2 grid place-items-center text-sm"
+                      ? isTrifold
+                        ? activeFace === "back"
+                          ? "absolute inset-y-0 left-2/3 right-0 grid place-items-center text-sm"
+                          : "absolute inset-y-0 left-0 right-2/3 grid place-items-center text-sm"
+                        : activeFace === "back"
+                          ? "absolute inset-y-0 left-1/2 right-0 grid place-items-center text-sm"
+                          : "absolute inset-y-0 left-0 right-1/2 grid place-items-center text-sm"
                       : "absolute inset-0 grid place-items-center text-sm"
                   }
                 >
-                  {status === "error" ? "Gatefold artwork is unavailable." : "Opening gatefold..."}
+                  {status === "error"
+                    ? `${foldTitle} artwork is unavailable.`
+                    : `Opening ${foldNoun}...`}
                 </p>
               )}
-              <img
-                ref={rightRef}
-                src={rightInterior || interior}
-                alt={rightInterior ? `${title} (right panel)` : `${title} (gatefold interior)`}
-                referrerPolicy="no-referrer"
-                onLoad={() => setLoaded((cur) => ({ ...cur, right: true }))}
-                onError={() => setFailed(true)}
-                className="gatefold-right"
-              />
-              {(rightInterior || status === "ready") && (
-                <img
-                  ref={leftRef}
-                  src={interior}
-                  alt={rightInterior ? `${title} (left panel)` : ""}
-                  referrerPolicy="no-referrer"
-                  onLoad={() => setLoaded((cur) => ({ ...cur, left: true }))}
-                  onError={() => setFailed(true)}
-                  className="gatefold-left"
-                />
+              {isTrifold ? (
+                <>
+                  <img
+                    ref={centerRef}
+                    src={effectiveCenter || interior}
+                    alt={isPaired ? `${title} (center panel)` : `${title} (trifold interior)`}
+                    referrerPolicy="no-referrer"
+                    onLoad={() => setLoaded((cur) => ({ ...cur, center: true }))}
+                    onError={() => setFailed(true)}
+                    className="gatefold-center"
+                  />
+                  {(isPaired || status === "ready") && (
+                    <img
+                      ref={rightRef}
+                      src={effectiveRight || interior}
+                      alt={isPaired ? `${title} (right panel)` : ""}
+                      referrerPolicy="no-referrer"
+                      onLoad={() => setLoaded((cur) => ({ ...cur, right: true }))}
+                      onError={() => setFailed(true)}
+                      className="gatefold-right"
+                    />
+                  )}
+                  {(isPaired || status === "ready") && (
+                    <img
+                      ref={leftRef}
+                      src={interior}
+                      alt={isPaired ? `${title} (left panel)` : ""}
+                      referrerPolicy="no-referrer"
+                      onLoad={() => setLoaded((cur) => ({ ...cur, left: true }))}
+                      onError={() => setFailed(true)}
+                      className="gatefold-left"
+                    />
+                  )}
+                  {open && activeCover && status !== "error" && (
+                    <div
+                      ref={flapBackRef}
+                      aria-hidden="true"
+                      className="gatefold-flap-back"
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <img
+                    ref={rightRef}
+                    src={effectiveRight || interior}
+                    alt={effectiveRight ? `${title} (right panel)` : `${title} (gatefold interior)`}
+                    referrerPolicy="no-referrer"
+                    onLoad={() => setLoaded((cur) => ({ ...cur, right: true }))}
+                    onError={() => setFailed(true)}
+                    className="gatefold-right"
+                  />
+                  {(effectiveRight || status === "ready") && (
+                    <img
+                      ref={leftRef}
+                      src={interior}
+                      alt={effectiveRight ? `${title} (left panel)` : ""}
+                      referrerPolicy="no-referrer"
+                      onLoad={() => setLoaded((cur) => ({ ...cur, left: true }))}
+                      onError={() => setFailed(true)}
+                      className="gatefold-left"
+                    />
+                  )}
+                </>
               )}
               {open && activeCover && status !== "error" && (
                 <img
