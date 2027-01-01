@@ -3331,7 +3331,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   title={title}
                   interior={gatefoldSrc}
                   rightInterior={gatefoldRightSrc}
-                  cover={coverSrc}
+                  cover={stageCoverSrc}
+                  coverRef={heroCoverRef}
                 />
               )}
               {canZoomCover && (

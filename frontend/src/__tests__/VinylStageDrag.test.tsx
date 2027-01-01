@@ -1993,6 +1993,263 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.getByRole("button", { name: "Zoom in (2×)" })).toBeInTheDocument();
   });
 
+  it("floats cover into gatefold, swings open when ready, hides stage cover during flight, and restores on close", () => {
+    const left = "https://i.discogs.com/demo/left.jpg";
+    const right = "https://i.discogs.com/demo/right.jpg";
+    const cover = "https://i.discogs.com/demo/cover.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(40, 150, 1200, 600);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      if (this.classList.contains("sleeve-stage")) {
+        return makeRect(100, 120, 452, 246);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    render(
+      <Harness coverSrc={cover} gatefoldSrc={left} gatefoldRightSrc={right} />,
+    );
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open gatefold" });
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      if (!dialog.hasAttribute("open")) return;
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const spread = dialog.querySelector<HTMLElement>(".gatefold-spread")!;
+    expect(dialog).toHaveAttribute("data-phase", "flying-in");
+    expect(spread).toHaveAttribute("data-phase", "flying-in");
+    expect(heroCover.style.visibility).toBe("hidden");
+
+    const frontImg = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    expect(frontImg).not.toBeNull();
+    expect(frontImg.getAttribute("src")).toContain("cover.jpg");
+
+    // Load interior images while flying in so Beat 2 starts immediately upon arrival.
+    fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+    fireEvent.load(screen.getByAltText("Test 3LP (left panel)"));
+    expect(spread).toHaveAttribute("data-state", "ready");
+
+    const flyInAnim = animRecords.find((r) => r.el === frontImg && !r.cancelled)!;
+    expect(flyInAnim).toBeDefined();
+    expect(flyInAnim.options.duration).toBe(340);
+
+    act(() => {
+      flyInAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "opening");
+    expect(spread).toHaveAttribute("data-phase", "opening");
+
+    const openFrontAnim = animRecords.filter((r) => r.el === frontImg && !r.cancelled).pop()!;
+    expect(openFrontAnim.options.duration).toBe(680);
+    expect(openFrontAnim.keyframes[0].transform).toBe("rotateY(0deg)");
+    expect(openFrontAnim.keyframes[1].transform).toBe("rotateY(-180deg)");
+
+    const leftImg = dialog.querySelector<HTMLImageElement>(".gatefold-left")!;
+    const openLeftAnim = animRecords.filter((r) => r.el === leftImg && !r.cancelled).pop()!;
+    expect(openLeftAnim.keyframes[0].transform).toBe("rotateY(180deg)");
+    expect(openLeftAnim.keyframes[1].transform).toBe("rotateY(0deg)");
+
+    act(() => {
+      openFrontAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "open");
+    expect(heroCover.style.visibility).toBe("hidden");
+
+    // Close button triggers folding -> flying-out -> closed and restores stage cover.
+    fireEvent.click(screen.getByRole("button", { name: "Close gatefold" }));
+    expect(dialog).toHaveAttribute("data-phase", "folding");
+    expect(dialog.hasAttribute("open")).toBe(true);
+
+    const foldAnim = animRecords.filter((r) => r.el === frontImg && !r.cancelled).pop()!;
+    expect(foldAnim.options.duration).toBe(280);
+    act(() => {
+      foldAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "flying-out");
+
+    const flyOutAnim = animRecords.filter((r) => r.el === frontImg && !r.cancelled).pop()!;
+    expect(flyOutAnim.options.duration).toBe(240);
+    act(() => {
+      flyOutAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(dialog).toHaveAttribute("data-phase", "closed");
+    expect(heroCover.style.visibility).toBe("");
+  });
+
+  it("waits in waiting-ready if flight finishes before interior images load, then opens on load", () => {
+    const left = "https://i.discogs.com/demo/left-slow.jpg";
+    const right = "https://i.discogs.com/demo/right-slow.jpg";
+    const cover = "https://i.discogs.com/demo/cover-slow.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(40, 150, 1200, 600);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    render(<Harness coverSrc={cover} gatefoldSrc={left} gatefoldRightSrc={right} />);
+    const button = screen.getByRole("button", { name: "Open gatefold" });
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const spread = dialog.querySelector<HTMLElement>(".gatefold-spread")!;
+    const frontImg = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    const flyInAnim = animRecords.find((r) => r.el === frontImg && !r.cancelled)!;
+
+    act(() => {
+      flyInAnim.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "waiting-ready");
+    expect(spread).toHaveAttribute("data-state", "loading");
+    expect(screen.getByRole("status")).toHaveTextContent("Opening gatefold...");
+
+    fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+    expect(dialog).toHaveAttribute("data-phase", "waiting-ready");
+
+    fireEvent.load(screen.getByAltText("Test 3LP (left panel)"));
+    expect(spread).toHaveAttribute("data-state", "ready");
+    expect(dialog).toHaveAttribute("data-phase", "opening");
+  });
+
+  it("plays reverse fold/float on Escape cancel event and closes instantly under prefers-reduced-motion", () => {
+    const left = "https://i.discogs.com/demo/left-esc.jpg";
+    const right = "https://i.discogs.com/demo/right-esc.jpg";
+    const cover = "https://i.discogs.com/demo/cover-esc.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(40, 150, 1200, 600);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    const { unmount } = render(
+      <Harness coverSrc={cover} gatefoldSrc={left} gatefoldRightSrc={right} />,
+    );
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open gatefold" });
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => {
+      if (!dialog.hasAttribute("open")) return;
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(button);
+    const frontImg = dialog.querySelector<HTMLImageElement>(".gatefold-front")!;
+    fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+    fireEvent.load(screen.getByAltText("Test 3LP (left panel)"));
+    act(() => {
+      animRecords.find((r) => r.el === frontImg && !r.cancelled)!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    act(() => {
+      animRecords.filter((r) => r.el === frontImg && !r.cancelled).pop()!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "open");
+
+    // Escape key dispatches a cancelable "cancel" event on <dialog>.
+    const cancelEvent = new Event("cancel", { cancelable: true });
+    act(() => {
+      dialog.dispatchEvent(cancelEvent);
+    });
+    expect(cancelEvent.defaultPrevented).toBe(true);
+    expect(dialog).toHaveAttribute("data-phase", "folding");
+
+    act(() => {
+      animRecords.filter((r) => r.el === frontImg && !r.cancelled).pop()!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog).toHaveAttribute("data-phase", "flying-out");
+    act(() => {
+      animRecords.filter((r) => r.el === frontImg && !r.cancelled).pop()!.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(heroCover.style.visibility).toBe("");
+    unmount();
+
+    // Under prefers-reduced-motion, open and close are immediate with no WAAPI flight.
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    const animCountBefore = animRecords.length;
+    render(<Harness coverSrc={cover} gatefoldSrc={left} gatefoldRightSrc={right} />);
+    const reducedHero = screen.getByTestId("release-hero-cover");
+    const reducedBtn = screen.getByRole("button", { name: "Open gatefold" });
+    const reducedDialog = reducedBtn.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    reducedDialog.showModal = () => reducedDialog.setAttribute("open", "");
+    reducedDialog.close = () => {
+      if (!reducedDialog.hasAttribute("open")) return;
+      reducedDialog.removeAttribute("open");
+      reducedDialog.dispatchEvent(new Event("close"));
+    };
+
+    fireEvent.click(reducedBtn);
+    expect(reducedDialog).toHaveAttribute("data-phase", "open");
+    expect(reducedHero.style.visibility).toBe("");
+    expect(animRecords.length).toBe(animCountBefore);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close gatefold" }));
+    expect(reducedDialog.hasAttribute("open")).toBe(false);
+    expect(reducedDialog).toHaveAttribute("data-phase", "closed");
+  });
+
+  it("restores stage cover visibility if unmounted mid-flight", () => {
+    const left = "https://i.discogs.com/demo/left-unmount.jpg";
+    const cover = "https://i.discogs.com/demo/cover-unmount.jpg";
+
+    rectSpy.mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("gatefold-spread")) {
+        return makeRect(40, 150, 1200, 600);
+      }
+      if (this.classList.contains("hero-cover")) {
+        return makeRect(100, 120, 232, 232);
+      }
+      return makeRect(0, 0, 0, 0);
+    });
+
+    const { unmount } = render(<Harness coverSrc={cover} gatefoldSrc={left} />);
+    const heroCover = screen.getByTestId("release-hero-cover");
+    const button = screen.getByRole("button", { name: "Open gatefold" });
+    const dialog = button.parentElement!.querySelector("dialog")! as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => dialog.removeAttribute("open");
+
+    fireEvent.click(button);
+    expect(heroCover.style.visibility).toBe("hidden");
+    unmount();
+    expect(heroCover.style.visibility).toBe("");
+  });
+
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {
     const boxSet = parseVinylPressing([
       { name: "Box Set", qty: "1", text: "", descriptions: ["Deluxe Edition"] },

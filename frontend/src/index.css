@@ -1210,6 +1210,36 @@
   background: var(--bg-deep);
   opacity: 0.94;
 }
+.gatefold-header {
+  transition: opacity 120ms ease-out;
+}
+.gatefold-viewer[data-phase="folding"] .gatefold-header,
+.gatefold-viewer[data-phase="flying-out"] .gatefold-header {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gatefold-viewer[open]::backdrop {
+    animation: gatefoldBackdropIn 280ms ease-out both;
+  }
+  .gatefold-viewer[data-phase="flying-out"]::backdrop {
+    animation: gatefoldBackdropOut 240ms ease-in forwards;
+  }
+  .gatefold-viewer[open]:not([data-phase="folding"]):not([data-phase="flying-out"]) .gatefold-header {
+    animation: gatefoldHeaderIn 200ms ease-out 120ms both;
+  }
+}
+@keyframes gatefoldBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 0.94; }
+}
+@keyframes gatefoldBackdropOut {
+  from { opacity: 0.94; }
+  to { opacity: 0; }
+}
+@keyframes gatefoldHeaderIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 /* Only scroll when zoomed, so the swinging front cover is never clipped. */
 .gatefold-viewport[data-zoomed="true"] {
   max-height: calc(100dvh - 6rem);
@@ -1236,7 +1266,8 @@
   object-fit: contain;
   backface-visibility: hidden;
 }
-.gatefold-spread:not([data-state="ready"]) img {
+.gatefold-spread:not([data-state="ready"]) :is(.gatefold-left, .gatefold-right),
+.gatefold-spread:not([data-phase="opening"]):not([data-phase="open"]):not([data-phase="folding"]) :is(.gatefold-left, .gatefold-right) {
   visibility: hidden;
 }
 .gatefold-right {
@@ -1249,7 +1280,7 @@
   width: 50%;
   clip-path: none;
   object-position: right center;
-  transform-origin: right;
+  transform-origin: right center;
 }
 .gatefold-spread[data-paired="true"] .gatefold-right {
   left: 50%;
@@ -1260,22 +1291,25 @@
 .gatefold-spread .gatefold-front {
   left: 50%;
   width: 50%;
-  transform-origin: left;
+  object-fit: cover;
+  transform-origin: left center;
   transform: rotateY(-180deg);
+  visibility: visible;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .gatefold-spread[data-state="ready"] .gatefold-left {
-    animation: open-gatefold 720ms ease-in-out both;
-  }
-  .gatefold-front {
-    animation: open-gatefold 720ms ease-in-out both;
-    --gatefold-start: 0deg;
-    --gatefold-end: -180deg;
-  }
+.gatefold-spread[data-phase="flying-in"] .gatefold-front,
+.gatefold-spread[data-phase="waiting-ready"] .gatefold-front,
+.gatefold-spread[data-phase="flying-out"] .gatefold-front {
+  transform-origin: top left;
+  transform: translate3d(0px, 0px, 0) scale(1, 1);
 }
-@keyframes open-gatefold {
-  from { transform: rotateY(var(--gatefold-start, 180deg)); }
-  to { transform: rotateY(var(--gatefold-end, 0deg)); }
+.gatefold-spread[data-phase="opening"] .gatefold-front,
+.gatefold-spread[data-phase="folding"] .gatefold-front {
+  transform-origin: left center;
+  transform: rotateY(0deg);
+}
+.gatefold-spread[data-phase="open"] .gatefold-front {
+  transform-origin: left center;
+  transform: rotateY(-180deg);
 }
 
 .sleeve-stage.pkg-1lp .hero-cover {
