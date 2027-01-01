@@ -46,21 +46,129 @@ type AiReviewSubFilter =
   | "empty"
   | "all";
 
+type AttentionSubFilter = "all" | "partial_labels" | "no_labels" | "previews" | "covers";
+type AiAttentionIssueKind = "empty" | "no_labels" | "partial";
+type AttentionPillTone = "rose" | "amber";
+
+interface AttentionIssuePill {
+  label: string;
+  tone: AttentionPillTone;
+  title?: string;
+}
+
 interface UnifiedAttentionRow {
   releaseId: number;
   title: string;
   artists: string[];
   coverImage: string | null;
   coverFlagged: boolean;
-  coverChip: string | null;
+  coverPill: AttentionIssuePill | null;
   aiNeedsAttention: boolean;
-  aiChip: string | null;
-  aiHidden: boolean;
+  aiIssueKind: AiAttentionIssueKind | null;
+  aiPill: AttentionIssuePill | null;
+  aiItem: MediaArtAIReviewItem | null;
   previewIncomplete: boolean;
-  previewMatched: number;
-  previewTotal: number;
-  previewChip: string | null;
+  previewPill: AttentionIssuePill | null;
   defaultTab: PressingStudioTab;
+}
+
+const ATTENTION_PILL_CLASSES: Record<AttentionPillTone, string> = {
+  rose: "border-[#d98276]/40 bg-[#d98276]/10 text-[#f0b4ab]",
+  amber: "border-[#d6a054]/45 bg-[#d6a054]/10 text-[#e6c38d]",
+};
+
+function isAiMediaScanned(ai: MediaArtAIReviewItem): boolean {
+  return (
+    !ai.scanned_targets ||
+    ai.scanned_targets.length === 0 ||
+    ai.scanned_targets.includes("media")
+  );
+}
+
+function classifyAiAttention(ai: MediaArtAIReviewItem | undefined): AiAttentionIssueKind | null {
+  if (!ai || ai.hidden || !isAiMediaScanned(ai)) return null;
+  const needs =
+    ai.category === "empty" ||
+    ai.category === "back_cover_only" ||
+    (ai.expected_sides > 0 && ai.matched_sides < ai.expected_sides);
+  if (!needs) return null;
+  if (ai.category === "empty") return "empty";
+  if (ai.matched_sides === 0) return "no_labels";
+  return "partial";
+}
+
+function coverAttentionPill(item: ReleaseSummary): AttentionIssuePill | null {
+  const audit = item.cover_audit;
+  if (!audit || audit.status !== "flagged") return null;
+  if (audit.issues.includes("no_cover")) {
+    return { label: "Missing front cover", tone: "rose" };
+  }
+  if (audit.issues.includes("non_square")) {
+    return {
+      label:
+        audit.discogs_width && audit.discogs_height
+          ? `Non-square cover (${audit.discogs_width}×${audit.discogs_height})`
+          : "Non-square cover",
+      tone: "amber",
+    };
+  }
+  if (audit.issues.includes("low_res")) {
+    return {
+      label: audit.discogs_width ? `Low-res cover (${audit.discogs_width}px)` : "Low-res cover",
+      tone: "amber",
+    };
+  }
+  return { label: "Flagged front cover", tone: "amber" };
+}
+
+function aiAttentionPill(
+  ai: MediaArtAIReviewItem,
+  kind: AiAttentionIssueKind,
+): AttentionIssuePill {
+  if (kind === "empty") {
+    return {
+      label: "No Discogs photos found",
+      tone: "rose",
+      title: `Scanned with ${ai.model_short_label} (0/${ai.expected_sides} sides)`,
+    };
+  }
+  if (kind === "no_labels") {
+    return {
+      label: "No disc labels found (sleeve only)",
+      tone: "amber",
+      title: `Scanned with ${ai.model_short_label} (0/${ai.expected_sides} sides)`,
+    };
+  }
+  const expected = ai.expected_sides;
+  const missing = Math.max(0, expected - ai.matched_sides);
+  return {
+    label: `Missing ${missing} of ${expected} label photo${expected === 1 ? "" : "s"}`,
+    tone: "amber",
+    title: `${ai.matched_sides}/${expected} matched · ${ai.model_short_label}`,
+  };
+}
+
+function previewAttentionPill(prev: PreviewReleaseOverview): AttentionIssuePill {
+  if (prev.status === "unchecked") {
+    return { label: "Track previews not scanned", tone: "amber" };
+  }
+  if (prev.track_count > 0 && prev.matched_tracks === 0) {
+    return { label: `No track previews (0/${prev.track_count})`, tone: "rose" };
+  }
+  if (prev.track_count > 0 && prev.matched_tracks < prev.track_count) {
+    const missing = prev.track_count - prev.matched_tracks;
+    return {
+      label: `Missing ${missing} of ${prev.track_count} previews (${prev.matched_tracks}/${prev.track_count})`,
+      tone: "amber",
+    };
+  }
+  return { label: "No track previews", tone: "rose" };
+}
+
+function attentionCtaLabel(tab: PressingStudioTab): string {
+  if (tab === "sleeve") return "Fix Cover →";
+  if (tab === "ai") return "Review Labels →";
+  return "Fix Previews →";
 }
 
 function previewBadgeClass(matched: number, total: number): string {
@@ -111,6 +219,7 @@ export function MediaAiQueuePanel({
 }: MediaAiQueuePanelProps) {
   const [section, setSection] = useState<StudioQueueSection>(initialSection);
   const [searchQuery, setSearchQuery] = useState("");
+  const [attentionFilter, setAttentionFilter] = useState<AttentionSubFilter>("all");
   const [aiReviewFilter, setAiReviewFilter] = useState<AiReviewSubFilter>("found_art");
   const [visibleLimit, setVisibleLimit] = useState(QUEUE_PAGE_SIZE);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -179,7 +288,7 @@ export function MediaAiQueuePanel({
 
   useEffect(() => {
     setVisibleLimit(QUEUE_PAGE_SIZE);
-  }, [section, aiReviewFilter, searchQuery]);
+  }, [section, attentionFilter, aiReviewFilter, searchQuery]);
 
   const fetchMediaArtStatus = useCallback(async () => {
     const fn = api.getMediaArtStatus;
@@ -358,12 +467,7 @@ export function MediaAiQueuePanel({
     for (const it of flaggedCoverItems) ids.add(it.release_id);
     for (const r of pendingPreviewReleases) ids.add(r.release_id);
     for (const r of aiItems) {
-      const needs =
-        !r.hidden &&
-        (r.category === "empty" ||
-          r.category === "back_cover_only" ||
-          (r.expected_sides > 0 && r.matched_sides < r.expected_sides));
-      if (needs) ids.add(r.release_id);
+      if (classifyAiAttention(r) !== null) ids.add(r.release_id);
     }
 
     const rows: UnifiedAttentionRow[] = [];
@@ -378,13 +482,8 @@ export function MediaAiQueuePanel({
             prev.status === "partial" ||
             prev.status === "unchecked"),
       );
-      const aiNeedsAttention = Boolean(
-        ai &&
-          !ai.hidden &&
-          (ai.category === "empty" ||
-            ai.category === "back_cover_only" ||
-            (ai.expected_sides > 0 && ai.matched_sides < ai.expected_sides)),
-      );
+      const aiIssueKind = classifyAiAttention(ai);
+      const aiNeedsAttention = aiIssueKind !== null;
       const defaultTab: PressingStudioTab = coverFlagged
         ? "sleeve"
         : aiNeedsAttention
@@ -397,19 +496,32 @@ export function MediaAiQueuePanel({
         artists: item?.artists ?? ai?.artists ?? prev?.artists ?? [],
         coverImage: item?.cover_image ?? item?.thumb ?? ai?.cover_image ?? null,
         coverFlagged,
-        coverChip: item ? coverIssueChip(item) : null,
+        coverPill: coverFlagged && item ? coverAttentionPill(item) : null,
         aiNeedsAttention,
-        aiChip: ai ? `AI ${ai.matched_sides}/${ai.expected_sides} · ${ai.model_short_label}` : null,
-        aiHidden: Boolean(ai?.hidden),
+        aiIssueKind,
+        aiPill: aiNeedsAttention && ai && aiIssueKind ? aiAttentionPill(ai, aiIssueKind) : null,
+        aiItem: ai ?? null,
         previewIncomplete,
-        previewMatched: prev?.matched_tracks ?? 0,
-        previewTotal: prev?.track_count ?? 0,
-        previewChip: prev ? `Previews: ${prev.matched_tracks}/${prev.track_count}` : null,
+        previewPill: previewIncomplete && prev ? previewAttentionPill(prev) : null,
         defaultTab,
       });
     }
     return rows;
   }, [flaggedCoverItems, pendingPreviewReleases, aiItems, itemById, aiById, previewById]);
+
+  const attentionCounts = useMemo(() => {
+    let partialLabels = 0;
+    let noLabels = 0;
+    let previews = 0;
+    let covers = 0;
+    for (const r of attentionRows) {
+      if (r.aiIssueKind === "partial") partialLabels += 1;
+      if (r.aiIssueKind === "empty" || r.aiIssueKind === "no_labels") noLabels += 1;
+      if (r.previewIncomplete) previews += 1;
+      if (r.coverFlagged) covers += 1;
+    }
+    return { partialLabels, noLabels, previews, covers };
+  }, [attentionRows]);
 
   const queryNorm = searchQuery.trim().toLowerCase();
 
@@ -425,8 +537,21 @@ export function MediaAiQueuePanel({
   );
 
   const filteredAttentionRows = useMemo(
-    () => attentionRows.filter((r) => matchesQuery(r.title, r.artists)),
-    [attentionRows, matchesQuery],
+    () =>
+      attentionRows.filter((r) => {
+        if (attentionFilter === "partial_labels" && r.aiIssueKind !== "partial") return false;
+        if (
+          attentionFilter === "no_labels" &&
+          r.aiIssueKind !== "empty" &&
+          r.aiIssueKind !== "no_labels"
+        ) {
+          return false;
+        }
+        if (attentionFilter === "previews" && !r.previewIncomplete) return false;
+        if (attentionFilter === "covers" && !r.coverFlagged) return false;
+        return matchesQuery(r.title, r.artists);
+      }),
+    [attentionRows, attentionFilter, matchesQuery],
   );
 
   const filteredAiItems = useMemo(
@@ -707,6 +832,64 @@ export function MediaAiQueuePanel({
         </label>
       </div>
 
+      {/* Needs Attention reason sub-filter */}
+      {section === "attention" && (
+        <div className="space-y-1.5">
+          <div
+            role="group"
+            aria-label="Needs Attention reason filter"
+            className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center"
+          >
+            {(
+              [
+                { key: "all" as const, label: "All", count: attentionRows.length },
+                {
+                  key: "partial_labels" as const,
+                  label: "Partial Labels",
+                  count: attentionCounts.partialLabels,
+                },
+                {
+                  key: "no_labels" as const,
+                  label: "No Labels Found",
+                  count: attentionCounts.noLabels,
+                },
+                {
+                  key: "previews" as const,
+                  label: "Missing Previews",
+                  count: attentionCounts.previews,
+                },
+                {
+                  key: "covers" as const,
+                  label: "Flagged Covers",
+                  count: attentionCounts.covers,
+                },
+              ] as const
+            ).map((sub) => {
+              const active = attentionFilter === sub.key;
+              return (
+                <button
+                  key={sub.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setAttentionFilter(sub.key)}
+                  className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition tabular-nums ${
+                    active
+                      ? "border-[#d6a054]/60 bg-[#d6a054]/15 text-[#e6c38d]"
+                      : "border-ink/[0.14] bg-[#15120f] text-[#a39686] hover:border-ink/30 hover:text-[#f2ece1]"
+                  }`}
+                >
+                  {sub.label} ({sub.count})
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-[#a39686]">
+            Flags releases with low-res/missing front covers, incomplete AI disc/label scans, or
+            missing track previews.
+          </p>
+        </div>
+      )}
+
       {/* AI Photos sub-filter */}
       {section === "photos" && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -778,80 +961,107 @@ export function MediaAiQueuePanel({
             <p className="py-10 text-center text-xs text-[#a39686]">
               {queryNorm
                 ? `No releases match "${searchQuery.trim()}".`
-                : "All clear — no covers, AI photos, or track previews need attention."}
+                : attentionFilter !== "all"
+                  ? "No releases in this filter."
+                  : "All clear — no covers, AI photos, or track previews need attention."}
             </p>
           ) : (
             <div className="divide-y divide-ink/[0.08]">
-              {visibleAttentionRows.map((row) => (
-                <div
-                  key={row.releaseId}
-                  data-testid={`media-queue-row-${row.releaseId}`}
-                  data-release-card={row.releaseId}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${row.title} for bulk AI scan`}
-                      checked={selectedIdSet.has(row.releaseId)}
-                      onChange={() => toggleSelected(row.releaseId)}
-                      className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
-                    />
-                    <ReleaseCoverThumb
-                      src={withCoverWidth(row.coverImage, 160)}
-                      title={row.title}
-                      className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
-                      <p className="truncate text-[11px] text-[#a39686]">
-                        {row.artists.join(", ") || "Unknown artist"}
-                      </p>
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {row.coverChip && (
-                          <span className="rounded-[2px] border border-[#d6a054]/40 bg-[#d6a054]/10 px-1.5 py-0.5 font-mono text-[9.5px] text-[#e6c38d]">
-                            {row.coverChip}
-                          </span>
-                        )}
-                        {row.aiChip && (
-                          <span className="whitespace-nowrap rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1]/80 tabular-nums">
-                            {row.aiChip}
-                          </span>
-                        )}
-                        {row.aiHidden && (
-                          <span className="rounded-[2px] border border-[#d6a054]/35 bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#e6c38d]">
-                            Drawn
-                          </span>
-                        )}
-                        {row.previewChip && (
-                          <span
-                            className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${previewBadgeClass(row.previewMatched, row.previewTotal)}`}
-                          >
-                            {row.previewChip}
-                          </span>
-                        )}
+              {visibleAttentionRows.map((row) => {
+                const canUseDrawn = Boolean(
+                  row.aiItem &&
+                    (row.aiIssueKind === "empty" || row.aiIssueKind === "no_labels"),
+                );
+                return (
+                  <div
+                    key={row.releaseId}
+                    data-testid={`media-queue-row-${row.releaseId}`}
+                    data-release-card={row.releaseId}
+                    className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${row.title} for bulk AI scan`}
+                        checked={selectedIdSet.has(row.releaseId)}
+                        onChange={() => toggleSelected(row.releaseId)}
+                        className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+                      />
+                      <ReleaseCoverThumb
+                        src={withCoverWidth(row.coverImage, 160)}
+                        title={row.title}
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
+                        <p className="truncate text-[11px] text-[#a39686]">
+                          {row.artists.join(", ") || "Unknown artist"}
+                        </p>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          {row.coverPill && (
+                            <span
+                              title={row.coverPill.title}
+                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${ATTENTION_PILL_CLASSES[row.coverPill.tone]}`}
+                            >
+                              {row.coverPill.label}
+                            </span>
+                          )}
+                          {row.aiPill && (
+                            <span
+                              title={row.aiPill.title}
+                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${ATTENTION_PILL_CLASSES[row.aiPill.tone]}`}
+                            >
+                              {row.aiPill.label}
+                            </span>
+                          )}
+                          {row.previewPill && (
+                            <span
+                              title={row.previewPill.title}
+                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${ATTENTION_PILL_CLASSES[row.previewPill.tone]}`}
+                            >
+                              {row.previewPill.label}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {onOpenRecordStudio && (
-                    <button
-                      type="button"
-                      onClick={(e) =>
-                        openStudioFromRow(
-                          row.releaseId,
-                          row.defaultTab,
-                          attentionQueueIds,
-                          e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                        )
-                      }
-                      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
-                    >
-                      Open in Studio →
-                    </button>
-                  )}
-                </div>
-              ))}
+                    {(canUseDrawn || onOpenRecordStudio) && (
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                        {canUseDrawn && row.aiItem && (
+                          <button
+                            type="button"
+                            aria-label={`Use drawn art for ${row.title}`}
+                            title="Switch disc art to procedural drawn vinyl and clear this label warning"
+                            disabled={togglingHiddenReleaseId === row.releaseId}
+                            onClick={() => row.aiItem && void handleToggleHidden(row.aiItem)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] bg-[#15120f] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.04em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/50 hover:text-[#e6c38d] disabled:opacity-40"
+                          >
+                            <EyeOff className="h-3 w-3" />
+                            Use Drawn
+                          </button>
+                        )}
+                        {onOpenRecordStudio && (
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              openStudioFromRow(
+                                row.releaseId,
+                                row.defaultTab,
+                                attentionQueueIds,
+                                e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                              )
+                            }
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                          >
+                            {attentionCtaLabel(row.defaultTab)}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {filteredAttentionRows.length > visibleAttentionRows.length && (
                 <div className="py-3 text-center">
                   <button

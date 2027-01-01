@@ -1368,7 +1368,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
 
     const row = await screen.findByTestId("media-queue-row-901");
-    await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+    await user.click(within(row).getByRole("button", { name: "Fix Cover →" }));
     const confirmDialog = await screen.findByRole("dialog");
     expect(confirmDialog).toHaveTextContent("Discard unsaved settings?");
     expect(onOpenRecordStudio).not.toHaveBeenCalled();
@@ -1379,7 +1379,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
 
     // Confirm discards and calls onOpenRecordStudio
-    await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+    await user.click(within(row).getByRole("button", { name: "Fix Cover →" }));
     const confirmAgain = await screen.findByRole("dialog");
     await user.click(within(confirmAgain).getByRole("button", { name: "Discard & Open Studio" }));
     expect(onOpenRecordStudio).toHaveBeenCalledWith(901, "sleeve", [901]);

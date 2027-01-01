@@ -760,7 +760,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(within(drawer).queryByTestId("studio-queue-stepper")).not.toBeInTheDocument();
   });
 
-  it("shows consistent amber partial preview badge on Needs Attention and matching empty-search copy on all 4 tabs", async () => {
+  it("shows consistent plain-English preview issue badges on Needs Attention and matching empty-search copy on all 4 tabs", async () => {
     mockAppApis();
     window.history.replaceState({}, "", "/#/settings/media");
     const user = userEvent.setup();
@@ -768,11 +768,14 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
 
     const panel = await screen.findByTestId("media-ai-queue-panel");
     const row1002 = await within(panel).findByTestId("media-queue-row-1002");
-    expect(within(row1002).getByText("Previews: 1/2")).toHaveClass("border-[#d6a054]/45");
-    expect(within(row1002).getByText("Previews: 1/2")).toHaveClass("bg-[#d6a054]/10");
+    const partialPreviewPill = within(row1002).getByText("Missing 1 of 2 previews (1/2)");
+    expect(partialPreviewPill).toHaveClass("border-[#d6a054]/45");
+    expect(partialPreviewPill).toHaveClass("bg-[#d6a054]/10");
 
     const row1003 = within(panel).getByTestId("media-queue-row-1003");
-    expect(within(row1003).getByText("Previews: 0/2")).toHaveClass("border-[#d98276]/40");
+    expect(within(row1003).getByText("No track previews (0/2)")).toHaveClass(
+      "border-[#d98276]/40",
+    );
 
     const search = within(panel).getByLabelText("Filter queue");
     await user.type(search, "zzz-no-match");
@@ -855,7 +858,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     };
 
     // Tab 1: Needs Attention
-    await assertRowAndOpen("media-queue-row-1001", 1001, "sleeve");
+    await assertRowAndOpen("media-queue-row-1001", 1001, "sleeve", "Fix Cover →");
 
     // Tab 2: AI Photos + Lightbox Open & Open AI Scan buttons
     await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
@@ -945,7 +948,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(firstCoverImg).toHaveAttribute("decoding", "async");
 
     // Opening Studio from a paginated row still receives the full 62-item queueIds array
-    await user.click(within(initialRows[0]).getByRole("button", { name: "Open in Studio →" }));
+    await user.click(within(initialRows[0]).getByRole("button", { name: "Fix Cover →" }));
     expect(onOpenRecordStudio).toHaveBeenCalledWith(
       2000,
       "sleeve",
@@ -1186,5 +1189,334 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
       "src",
       "https://example.invalid/1002_in1.jpg",
     );
+  });
+
+  it("shows plain-English Needs Attention pills with zero healthy clutter, supports reason sub-filters, 1-click Use Drawn, and selective-scan awareness", async () => {
+    const relPartial = makeRelease(3001, "Midnight Vinyl", false);
+    const relSleeveOnly = makeRelease(3002, "Amber Sleeve", false);
+    const relEmpty = makeRelease(3003, "Ghost Pressing", false);
+    const relPreviewOnly = makeRelease(3004, "Silent Groove", false);
+    const relCoverFlagged = makeRelease(3005, "Tiny Cover", true);
+    const relSleeveScanOnly = makeRelease(3006, "Gatefold Scan Only", false);
+
+    let reviewItems: MediaArtAIReviewResponse["items"] = [
+      {
+        release_id: 3001,
+        title: "Midnight Vinyl",
+        artists: ["Artist 3001"],
+        cover_image: "https://example.invalid/3001.jpg",
+        model_used: "google/gemini-3.5-flash-lite",
+        model_short_label: "3.5 Flash-Lite",
+        updated_at: "2026-12-29T20:00:00+00:00",
+        hidden: false,
+        category: "found_art",
+        expected_sides: 2,
+        matched_sides: 1,
+        back_cover_found: true,
+        preview_urls: ["/api/covers/3001/media-art/side_1.jpg"],
+        back_cover_url: "/api/covers/3001/back.jpg",
+        scanned_targets: ["media", "back_cover"],
+      },
+      {
+        release_id: 3002,
+        title: "Amber Sleeve",
+        artists: ["Artist 3002"],
+        cover_image: "https://example.invalid/3002.jpg",
+        model_used: "google/gemini-3.5-flash-lite",
+        model_short_label: "3.5 Flash-Lite",
+        updated_at: "2026-12-29T19:00:00+00:00",
+        hidden: false,
+        category: "back_cover_only",
+        expected_sides: 2,
+        matched_sides: 0,
+        back_cover_found: true,
+        preview_urls: [],
+        back_cover_url: "/api/covers/3002/back.jpg",
+        scanned_targets: ["media", "back_cover"],
+      },
+      {
+        release_id: 3003,
+        title: "Ghost Pressing",
+        artists: ["Artist 3003"],
+        cover_image: "https://example.invalid/3003.jpg",
+        model_used: "google/gemini-3.5-flash-lite",
+        model_short_label: "3.5 Flash-Lite",
+        updated_at: "2026-12-29T18:00:00+00:00",
+        hidden: false,
+        category: "empty",
+        expected_sides: 2,
+        matched_sides: 0,
+        back_cover_found: false,
+        preview_urls: [],
+        back_cover_url: null,
+        scanned_targets: ["media"],
+      },
+      {
+        release_id: 3005,
+        title: "Tiny Cover",
+        artists: ["Artist 3005"],
+        cover_image: "https://example.invalid/3005.jpg",
+        model_used: "google/gemini-3.5-flash-lite",
+        model_short_label: "3.5 Flash-Lite",
+        updated_at: "2026-12-29T17:00:00+00:00",
+        hidden: false,
+        category: "found_art",
+        expected_sides: 2,
+        matched_sides: 2,
+        back_cover_found: true,
+        preview_urls: [
+          "/api/covers/3005/media-art/side_1.jpg",
+          "/api/covers/3005/media-art/side_2.jpg",
+        ],
+        back_cover_url: "/api/covers/3005/back.jpg",
+        scanned_targets: ["media", "back_cover"],
+      },
+      {
+        // Intentionally scanned sleeve targets only (no "media") — must NOT be flagged for missing labels
+        release_id: 3006,
+        title: "Gatefold Scan Only",
+        artists: ["Artist 3006"],
+        cover_image: "https://example.invalid/3006.jpg",
+        model_used: "google/gemini-3.5-flash-lite",
+        model_short_label: "3.5 Flash-Lite",
+        updated_at: "2026-12-29T16:00:00+00:00",
+        hidden: false,
+        category: "back_cover_only",
+        expected_sides: 2,
+        matched_sides: 0,
+        back_cover_found: true,
+        preview_urls: [],
+        back_cover_url: "/api/covers/3006/back.jpg",
+        scanned_targets: ["back_cover", "gatefold"],
+      },
+    ];
+
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_MEDIA_STATUS);
+    vi.spyOn(api, "getMediaArtAiReview").mockImplementation(async () => ({
+      total_ai_scanned: reviewItems.length,
+      found_art_count: 2,
+      back_cover_only_count: 2,
+      empty_count: 1,
+      hidden_count: reviewItems.filter((it) => it.hidden).length,
+      items: reviewItems,
+    }));
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      total_releases: 6,
+      matched_releases: 4,
+      partial_releases: 1,
+      unmatched_releases: 1,
+      unchecked_releases: 0,
+      releases: [
+        {
+          release_id: 3001,
+          title: "Midnight Vinyl",
+          artists: ["Artist 3001"],
+          track_count: 10,
+          matched_tracks: 10,
+          status: "matched",
+          itunes_collection_id: 101,
+          itunes_collection_name: "Midnight Vinyl",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 3002,
+          title: "Amber Sleeve",
+          artists: ["Artist 3002"],
+          track_count: 8,
+          matched_tracks: 8,
+          status: "matched",
+          itunes_collection_id: 102,
+          itunes_collection_name: "Amber Sleeve",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 3003,
+          title: "Ghost Pressing",
+          artists: ["Artist 3003"],
+          track_count: 2,
+          matched_tracks: 0,
+          status: "unmatched",
+          itunes_collection_id: null,
+          itunes_collection_name: null,
+          storefront: null,
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 3004,
+          title: "Silent Groove",
+          artists: ["Artist 3004"],
+          track_count: 2,
+          matched_tracks: 1,
+          status: "partial",
+          itunes_collection_id: 104,
+          itunes_collection_name: "Silent Groove",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 3005,
+          title: "Tiny Cover",
+          artists: ["Artist 3005"],
+          track_count: 4,
+          matched_tracks: 4,
+          status: "matched",
+          itunes_collection_id: 105,
+          itunes_collection_name: "Tiny Cover",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 3006,
+          title: "Gatefold Scan Only",
+          artists: ["Artist 3006"],
+          track_count: 6,
+          matched_tracks: 6,
+          status: "matched",
+          itunes_collection_id: 106,
+          itunes_collection_name: "Gatefold Scan Only",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    });
+    const hideSpy = vi.spyOn(api, "setMediaArtHidden").mockImplementation(async (id, hidden) => {
+      reviewItems = reviewItems.map((it) => (it.release_id === id ? { ...it, hidden } : it));
+      return { release_id: id, media_art: null, media_art_hidden: hidden };
+    });
+
+    const onOpenRecordStudio = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <MediaAiQueuePanel
+        items={[
+          relPartial,
+          relSleeveOnly,
+          relEmpty,
+          relPreviewOnly,
+          relCoverFlagged,
+          relSleeveScanOnly,
+        ]}
+        discogsConfigured
+        onOpenRecordStudio={onOpenRecordStudio}
+      />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+
+    // 3006 (sleeve-only selective scan without "media") must NOT appear in Needs Attention
+    expect(await within(panel).findByTestId("media-queue-row-3001")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("media-queue-row-3006")).not.toBeInTheDocument();
+
+    // 1-line explanation is visible in Needs Attention
+    expect(
+      within(panel).getByText(
+        "Flags releases with low-res/missing front covers, incomplete AI disc/label scans, or missing track previews.",
+      ),
+    ).toBeInTheDocument();
+
+    // Row 3001: partial labels pill only; healthy 10/10 previews must NOT render
+    const row3001 = within(panel).getByTestId("media-queue-row-3001");
+    expect(within(row3001).getByText("Missing 1 of 2 label photos")).toHaveClass(
+      "border-[#d6a054]/45",
+    );
+    expect(within(row3001).queryByText(/Previews:/i)).not.toBeInTheDocument();
+    expect(within(row3001).queryByRole("button", { name: /Use drawn/i })).not.toBeInTheDocument();
+    expect(within(row3001).getByRole("button", { name: "Review Labels →" })).toBeInTheDocument();
+
+    // Row 3002: sleeve-only pill + Use Drawn button + Review Labels CTA; healthy previews hidden
+    const row3002 = within(panel).getByTestId("media-queue-row-3002");
+    expect(within(row3002).getByText("No disc labels found (sleeve only)")).toHaveClass(
+      "border-[#d6a054]/45",
+    );
+    expect(within(row3002).queryByText(/Previews:/i)).not.toBeInTheDocument();
+    expect(
+      within(row3002).getByRole("button", { name: "Use drawn art for Amber Sleeve" }),
+    ).toBeInTheDocument();
+
+    // Row 3003: empty AI rose pill + unmatched previews rose pill + Use Drawn
+    const row3003 = within(panel).getByTestId("media-queue-row-3003");
+    expect(within(row3003).getByText("No Discogs photos found")).toHaveClass("border-[#d98276]/40");
+    expect(within(row3003).getByText("No track previews (0/2)")).toHaveClass("border-[#d98276]/40");
+
+    // Row 3004: partial previews pill + Fix Previews CTA
+    const row3004 = within(panel).getByTestId("media-queue-row-3004");
+    expect(within(row3004).getByText("Missing 1 of 2 previews (1/2)")).toHaveClass(
+      "border-[#d6a054]/45",
+    );
+    expect(within(row3004).getByRole("button", { name: "Fix Previews →" })).toBeInTheDocument();
+
+    // Row 3005: low-res cover pill only (healthy AI 2/2 and 4/4 previews hidden) + Fix Cover CTA
+    const row3005 = within(panel).getByTestId("media-queue-row-3005");
+    expect(within(row3005).getByText("Low-res cover (480px)")).toHaveClass("border-[#d6a054]/45");
+    expect(within(row3005).queryByText(/AI 2\/2/i)).not.toBeInTheDocument();
+    expect(within(row3005).queryByText(/Previews:/i)).not.toBeInTheDocument();
+    expect(within(row3005).getByRole("button", { name: "Fix Cover →" })).toBeInTheDocument();
+
+    // Reason sub-filters filter rows accurately and scope queueIds
+    const subFilterGroup = within(panel).getByRole("group", {
+      name: "Needs Attention reason filter",
+    });
+    expect(within(subFilterGroup).getByRole("button", { name: "All (5)" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(within(subFilterGroup).getByRole("button", { name: "Partial Labels (1)" }));
+    expect(within(panel).getAllByTestId(/^media-queue-row-/)).toHaveLength(1);
+    expect(within(panel).getByTestId("media-queue-row-3001")).toBeInTheDocument();
+    await user.click(
+      within(within(panel).getByTestId("media-queue-row-3001")).getByRole("button", {
+        name: "Review Labels →",
+      }),
+    );
+    expect(onOpenRecordStudio).toHaveBeenLastCalledWith(3001, "ai", [3001]);
+
+    await user.click(within(subFilterGroup).getByRole("button", { name: "No Labels Found (2)" }));
+    expect(within(panel).getAllByTestId(/^media-queue-row-/)).toHaveLength(2);
+    expect(within(panel).getByTestId("media-queue-row-3002")).toBeInTheDocument();
+    expect(within(panel).getByTestId("media-queue-row-3003")).toBeInTheDocument();
+
+    await user.click(within(subFilterGroup).getByRole("button", { name: "Missing Previews (2)" }));
+    expect(within(panel).getAllByTestId(/^media-queue-row-/)).toHaveLength(2);
+    expect(within(panel).getByTestId("media-queue-row-3003")).toBeInTheDocument();
+    expect(within(panel).getByTestId("media-queue-row-3004")).toBeInTheDocument();
+
+    await user.click(within(subFilterGroup).getByRole("button", { name: "Flagged Covers (1)" }));
+    expect(within(panel).getAllByTestId(/^media-queue-row-/)).toHaveLength(1);
+    expect(within(panel).getByTestId("media-queue-row-3005")).toBeInTheDocument();
+
+    await user.click(within(subFilterGroup).getByRole("button", { name: "All (5)" }));
+    expect(within(panel).getAllByTestId(/^media-queue-row-/)).toHaveLength(5);
+
+    // 1-click Use Drawn hides 3002 and immediately removes it from Needs Attention
+    await user.click(
+      within(within(panel).getByTestId("media-queue-row-3002")).getByRole("button", {
+        name: "Use drawn art for Amber Sleeve",
+      }),
+    );
+    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(3002, true));
+    await waitFor(() =>
+      expect(within(panel).queryByTestId("media-queue-row-3002")).not.toBeInTheDocument(),
+    );
+    expect(within(subFilterGroup).getByRole("button", { name: "All (4)" })).toBeInTheDocument();
+    expect(
+      within(subFilterGroup).getByRole("button", { name: "No Labels Found (1)" }),
+    ).toBeInTheDocument();
   });
 });
