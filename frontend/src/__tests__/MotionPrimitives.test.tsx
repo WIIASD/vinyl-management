@@ -1006,7 +1006,10 @@ describe("MotionPrimitives", () => {
 
       const backdrop = screen.getByTestId("kb-backdrop");
       const panel = screen.getByTestId("kb-panel");
+      expect(backdrop.className).toContain("fixed inset-0");
       expect(backdrop.className).toContain("items-center");
+      expect(backdrop.style.paddingTop).toBe("");
+      expect(backdrop.style.paddingBottom).toBe("");
       expect(backdrop.style.height).toBe("");
       expect(backdrop.style.top).toBe("");
       expect(backdrop.style.bottom).toBe("");
@@ -1019,7 +1022,11 @@ describe("MotionPrimitives", () => {
         emit("resize");
       });
       expect(backdrop.className).toContain("items-center");
+      expect(backdrop.style.paddingTop).toBe("");
+      expect(backdrop.style.paddingBottom).toBe("");
+      expect(backdrop.style.top).toBe("");
       expect(backdrop.style.height).toBe("");
+      expect(backdrop.style.bottom).toBe("");
 
       // Keyboard open (>= 120px shrink)
       act(() => {
@@ -1027,12 +1034,15 @@ describe("MotionPrimitives", () => {
         mockVv.offsetTop = 12;
         emit("resize");
       });
+      expect(backdrop.className).toContain("fixed inset-0");
       expect(backdrop.className).toContain("items-start");
       expect(backdrop.className).toContain("overflow-y-auto");
       expect(backdrop.className).not.toContain("items-center");
-      expect(backdrop.style.top).toBe("12px");
-      expect(backdrop.style.height).toBe("340px");
-      expect(backdrop.style.bottom).toBe("auto");
+      expect(backdrop.style.paddingTop).toBe("28px");
+      expect(backdrop.style.paddingBottom).toBe("432px");
+      expect(backdrop.style.top).toBe("");
+      expect(backdrop.style.height).toBe("");
+      expect(backdrop.style.bottom).toBe("");
       expect(panel.style.maxHeight).toBe("308px");
 
       // Keyboard closed (restored to full height)
@@ -1043,6 +1053,8 @@ describe("MotionPrimitives", () => {
       });
       expect(backdrop.className).toContain("items-center");
       expect(backdrop.className).not.toContain("items-start");
+      expect(backdrop.style.paddingTop).toBe("");
+      expect(backdrop.style.paddingBottom).toBe("");
       expect(backdrop.style.top).toBe("");
       expect(backdrop.style.height).toBe("");
       expect(backdrop.style.bottom).toBe("");

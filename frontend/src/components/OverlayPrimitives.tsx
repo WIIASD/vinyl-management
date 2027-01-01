@@ -211,9 +211,11 @@ export function OverlayModal({
 
   const backdropStyle: CSSProperties | undefined = keyboardRect
     ? {
-        top: `${keyboardRect.top}px`,
-        height: `${keyboardRect.height}px`,
-        bottom: "auto",
+        paddingTop: `${Math.max(16, keyboardRect.top + 16)}px`,
+        paddingBottom: `${Math.max(
+          16,
+          window.innerHeight - keyboardRect.top - keyboardRect.height + 16,
+        )}px`,
       }
     : undefined;
   const panelStyle: CSSProperties | undefined = keyboardRect
