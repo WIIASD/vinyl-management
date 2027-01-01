@@ -62,6 +62,7 @@ ALL_CATEGORIES = (
     "cassette_shell",
     "outer_back_cover",
     "gatefold_spread",
+    "trifold_spread",
     "gatefold_panel",
     "inner_sleeve",
     "insert_or_booklet",
@@ -298,7 +299,9 @@ def _parse_url_aspect(url: str) -> float | None:
 
 
 def _aspect_label(ar: float) -> str:
-    if ar >= 2.0:
+    if ar >= 2.55:
+        return f"{ar:.2f} panoramic (3-panel)"
+    if ar >= 1.60:
         return f"{ar:.2f} very wide"
     if ar > 1.18:
         return f"{ar:.2f} wide"
@@ -408,7 +411,10 @@ def build_contact_sheets(
 
 
 _SIDE_PREFIX_RE = re.compile(r"^([A-Za-z]{1,2})\d+$")
-GATEFOLD_SPREAD_ASPECT = (1.45, 2.60)
+_TRIFOLD_TAG_RE = re.compile(r"\btri[- ]?fold\b", re.IGNORECASE)
+GATEFOLD_SPREAD_ASPECT = (1.50, 2.55)
+TRIFOLD_SPREAD_ASPECT = (2.55, 3.85)
+TRIFOLD_AUTO_UPGRADE_MIN_ASPECT = 2.65
 GATEFOLD_PANEL_ASPECT = (0.85, 1.18)
 INNER_SLEEVE_ASPECT = (0.88, 1.14)
 
@@ -557,11 +563,15 @@ def build_media_art_prompt(
         "tracklist, credits, or barcode across the full outer jacket (NOT zoomed barcode crops, "
         "spines, obi strips, promo cards, download cards, or plain front/inner art).\n"
         '- `"gatefold_spread"`: wide open horizontal spread across the interior fold of a '
-        "gatefold jacket (two joined panels side-by-side with a center crease/spine, aspect "
-        "~1.45–2.6). Do NOT tag a single square panel, a cassette shell, or a wide CD tray card "
-        "as `gatefold_spread`.\n"
-        '- `"gatefold_panel"`: single roughly-square left OR right interior panel of an open '
-        "gatefold jacket photographed separately (aspect ~0.85–1.18).\n"
+        "2-panel gatefold jacket (two joined panels side-by-side with a center crease/spine, "
+        "aspect ~1.50–2.54). Do NOT tag a 3-panel panoramic spread (>=2.55), a single square "
+        "panel, a cassette shell, or a wide CD tray card as `gatefold_spread`.\n"
+        '- `"trifold_spread"`: panoramic open horizontal spread across all 3 interior panels '
+        "of a trifold jacket (three joined panels side-by-side with two vertical creases, "
+        "aspect ~2.55–3.85). Do NOT tag narrow spines, obi strips (>3.85), or 2-panel spreads "
+        "(<2.55) as `trifold_spread`.\n"
+        '- `"gatefold_panel"`: single roughly-square left, center, OR right interior panel of '
+        "an open gatefold or trifold jacket photographed separately (aspect ~0.85–1.18).\n"
         '- `"inner_sleeve"`: printed paper inner sleeve that holds a vinyl record (front or '
         "back face, roughly square aspect ~0.88–1.14), often showing lyrics, credits, artwork, "
         'or tracklist — **even if it has "SIDE A" / "SIDE B" / "DISC 1" printed on it!** '
@@ -580,7 +590,8 @@ def build_media_art_prompt(
         "(`round_vinyl_disc`, `round_label_closeup`, `picture_disc`, `optical_disc`, "
         "`cassette_shell`). Map each disc's `front` (first side: A, C, E, ...) and `back` "
         "(second side: B, D, F, ...) to an integer tile number or literal `null`. Never assign "
-        "a `gatefold_spread`, `gatefold_panel`, `inner_sleeve`, `insert_or_booklet`, "
+        "a `gatefold_spread`, `trifold_spread`, `gatefold_panel`, `inner_sleeve`, "
+        "`insert_or_booklet`, "
         "`sticker_or_obi`, `outer_back_cover`, or `other` tile to a disc side.\n"
         "- **Duplicate-side rule:** Never assign both a `round_vinyl_disc` and a "
         "`round_label_closeup` of the **same side** (e.g., both Side A) as `front` and `back` "
@@ -589,11 +600,15 @@ def build_media_art_prompt(
         "or literal `null` if none exists. Do NOT assume tile #1 is the back cover; return "
         "`null` unless a tile clearly shows tracklist, credits, or barcode across a full outer "
         "jacket.\n"
-        '- `gatefold`: `{"spread": <int|null>, "left": <int|null>, "right": <int|null>}`. '
-        'Use `spread` ONLY for a wide `"gatefold_spread"` photo (1.45–2.6) and leave `left`/'
-        '`right` as `null`. Otherwise, use `left`/`right` for separate square `"gatefold_panel"` '
-        "tiles (0.85–1.18) and leave `spread` as `null`. Leave all three `null` if the release "
-        "has no gatefold interior photo.\n"
+        '- `gatefold`: `{"spread": <int|null>, "left": <int|null>, "center": <int|null>, '
+        '"right": <int|null>}`. '
+        'Use `spread` ONLY for a wide `"gatefold_spread"` (1.50–2.54) or panoramic '
+        '`"trifold_spread"` (2.55–3.85) photo and leave `left`/`center`/`right` as `null`. '
+        "Otherwise, use `left`+`right` (with `center: null`) for a 2-panel gatefold or "
+        "`left`+`center`+`right` for a 3-panel trifold made of separate square "
+        '`"gatefold_panel"` tiles (0.85–1.18), and leave `spread` as `null`. Never assign a '
+        "lone single panel or an incomplete set without `right`; leave all four `null` if the "
+        "release has no complete gatefold or trifold interior photo.\n"
         '- `inner_sleeves` (vinyl only; return `[]` for CD/cassette): '
         '`[{"disc": 1, "front": <int|null>, "back": <int|null>}, ...]` using ONLY square '
         '`"inner_sleeve"` tiles (0.88–1.14). Do NOT use `"insert_or_booklet"` or '
@@ -613,7 +628,7 @@ def build_media_art_prompt(
         '      {"disc": 1, "front": 4, "back": null}\n'
         "    ],\n"
         '    "back_cover": 1,\n'
-        '    "gatefold": {"spread": 2, "left": null, "right": null},\n'
+        '    "gatefold": {"spread": 2, "left": null, "center": null, "right": null},\n'
         '    "inner_sleeves": [\n'
         '      {"disc": 1, "front": 3, "back": null}\n'
         "    ]\n"
@@ -643,6 +658,7 @@ def validate_llm_assignments(
     kind: str,
     discs: Sequence[dict[str, Any]],
     tiles_meta: Sequence[dict[str, Any]],
+    format_descriptions: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Enforce Step-1 category, uniqueness, aspect-ratio, and format-override guards."""
     num_tiles = len(tiles_meta)
@@ -814,7 +830,18 @@ def validate_llm_assignments(
                 used[bc_val] = "back_cover"
                 out_bc = bc_val
 
-    out_gatefold: dict[str, int | None] = {"spread": None, "left": None, "right": None}
+    is_trifold_likely = kind == "vinyl" and (
+        len(discs) >= 3
+        or any(_TRIFOLD_TAG_RE.search(str(d.get("desc") or "")) for d in discs)
+        or any(_TRIFOLD_TAG_RE.search(str(f or "")) for f in (format_descriptions or ()))
+    )
+    out_gatefold: dict[str, int | None] = {
+        "spread": None,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     raw_gf = assign.get("gatefold")
     if isinstance(raw_gf, dict):
         spread_val = _normalize_tile_slot(raw_gf.get("spread"))
@@ -834,7 +861,48 @@ def validate_llm_assignments(
             else:
                 gf_cat = tile_cats.get(spread_val)
                 ar = float(tmap[spread_val]["aspect"])
-                if gf_cat != "gatefold_spread":
+                if gf_cat == "trifold_spread":
+                    if TRIFOLD_SPREAD_ASPECT[0] <= ar <= TRIFOLD_SPREAD_ASPECT[1]:
+                        used[spread_val] = "gatefold.spread"
+                        out_gatefold["spread"] = spread_val
+                        out_gatefold["panels"] = 3
+                    else:
+                        dropped.append(
+                            {
+                                "where": "gatefold.spread",
+                                "tile": spread_val,
+                                "reason": f"aspect_gate(trifold_spread,ar={ar:.2f})",
+                            }
+                        )
+                elif gf_cat == "gatefold_spread":
+                    if GATEFOLD_SPREAD_ASPECT[0] <= ar < GATEFOLD_SPREAD_ASPECT[1]:
+                        used[spread_val] = "gatefold.spread"
+                        out_gatefold["spread"] = spread_val
+                        out_gatefold["panels"] = 2
+                    elif (
+                        is_trifold_likely
+                        and TRIFOLD_AUTO_UPGRADE_MIN_ASPECT <= ar <= TRIFOLD_SPREAD_ASPECT[1]
+                    ):
+                        overridden.append(
+                            {
+                                "where": "gatefold.spread",
+                                "tile": spread_val,
+                                "from": "gatefold_spread",
+                                "to": "trifold_spread",
+                            }
+                        )
+                        used[spread_val] = "gatefold.spread"
+                        out_gatefold["spread"] = spread_val
+                        out_gatefold["panels"] = 3
+                    else:
+                        dropped.append(
+                            {
+                                "where": "gatefold.spread",
+                                "tile": spread_val,
+                                "reason": f"aspect_gate(gatefold_spread,ar={ar:.2f})",
+                            }
+                        )
+                else:
                     dropped.append(
                         {
                             "where": "gatefold.spread",
@@ -842,19 +910,8 @@ def validate_llm_assignments(
                             "reason": f"incompatible_category:{gf_cat}",
                         }
                     )
-                elif not (GATEFOLD_SPREAD_ASPECT[0] <= ar <= GATEFOLD_SPREAD_ASPECT[1]):
-                    dropped.append(
-                        {
-                            "where": "gatefold.spread",
-                            "tile": spread_val,
-                            "reason": f"aspect_gate(gatefold_spread,ar={ar:.2f})",
-                        }
-                    )
-                else:
-                    used[spread_val] = "gatefold.spread"
-                    out_gatefold["spread"] = spread_val
 
-        for panel in ("left", "right"):
+        for panel in ("left", "center", "right"):
             pval = _normalize_tile_slot(raw_gf.get(panel))
             if pval is None:
                 continue
@@ -904,17 +961,34 @@ def validate_llm_assignments(
             used[pval] = f"gatefold.{panel}"
             out_gatefold[panel] = pval
 
-        if out_gatefold["left"] is None and out_gatefold["right"] is not None:
-            orphan_right = out_gatefold["right"]
-            out_gatefold["right"] = None
-            used.pop(orphan_right, None)
-            dropped.append(
-                {
-                    "where": "gatefold.right",
-                    "tile": orphan_right,
-                    "reason": "right_without_left",
-                }
-            )
+        if out_gatefold["spread"] is None:
+            left_t = out_gatefold["left"]
+            center_t = out_gatefold["center"]
+            right_t = out_gatefold["right"]
+            if left_t is not None and center_t is not None and right_t is not None:
+                out_gatefold["panels"] = 3
+            elif left_t is not None and center_t is None and right_t is not None:
+                out_gatefold["panels"] = 2
+            elif left_t is not None or center_t is not None or right_t is not None:
+                # Reject incomplete/orphaned panel sets so lone square panels are never saved.
+                orphan_reason = (
+                    "right_without_left"
+                    if (left_t is None and center_t is None and right_t is not None)
+                    else "incomplete_gatefold_panels"
+                )
+                for panel in ("left", "center", "right"):
+                    orphan_tile = out_gatefold[panel]
+                    if orphan_tile is not None:
+                        out_gatefold[panel] = None
+                        used.pop(orphan_tile, None)
+                        dropped.append(
+                            {
+                                "where": f"gatefold.{panel}",
+                                "tile": orphan_tile,
+                                "reason": orphan_reason,
+                            }
+                        )
+                out_gatefold["panels"] = 2
 
     out_inner_sleeves: list[dict[str, Any]] = []
     raw_sleeves = assign.get("inner_sleeves")

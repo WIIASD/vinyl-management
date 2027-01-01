@@ -566,7 +566,9 @@ class MediaArtAIScanResponse(BaseModel):
     back_cover_image: str | None = None
     back_cover_automatic: bool = False
     gatefold_image: str | None = None
+    gatefold_center_image: str | None = None
     gatefold_right_image: str | None = None
+    gatefold_panels: Literal[2, 3] = 2
     gatefold_automatic: bool = False
     model_used: str
     matched_sides: int = 0
@@ -595,7 +597,9 @@ class MediaArtAIReviewItem(BaseModel):
     back_cover_url: str | None = None
     gatefold_found: bool = False
     gatefold_url: str | None = None
+    gatefold_center_url: str | None = None
     gatefold_right_url: str | None = None
+    gatefold_panels: Literal[2, 3] = 2
     inner_sleeves_found: int = 0
     inner_sleeve_urls: list[str] = Field(default_factory=list)
     scanned_targets: list[MediaAiTarget] = Field(default_factory=list)
@@ -651,16 +655,45 @@ class SleevePhotoInput(BaseModel):
 
 
 class GatefoldInput(SleevePhotoInput):
-    """image_url is the full spread unless a separate right panel is supplied."""
+    """image_url is the full spread unless separate interior panels are supplied."""
 
+    center_image_url: str | None = Field(default=None, max_length=2048)
     right_image_url: str | None = Field(default=None, max_length=2048)
+    panel_count: Literal[2, 3] | None = None
 
     @model_validator(mode="after")
     def _validate_panels(self) -> GatefoldInput:
+        if self.center_image_url is not None:
+            self._validate_image(self.center_image_url)
         if self.right_image_url is not None:
             self._validate_image(self.right_image_url)
-            if not self.image_url or self.image_url == self.right_image_url:
-                raise ValueError("Choose distinct left and right gatefold photos")
+
+        if self.image_url is None:
+            if self.center_image_url is not None or self.right_image_url is not None:
+                raise ValueError("Choose a left panel photo before adding center or right panels")
+            self.panel_count = 2
+            return self
+
+        if self.center_image_url is not None and self.right_image_url is None:
+            raise ValueError("Choose left, center, and right photos for a 3-panel trifold")
+
+        inferred: Literal[2, 3] = 3 if self.center_image_url is not None else 2
+        resolved: Literal[2, 3] = inferred if self.panel_count is None else self.panel_count
+
+        if resolved == 2 and self.center_image_url is not None:
+            raise ValueError("A 2-panel gatefold cannot include a center panel photo")
+        if resolved == 3 and self.right_image_url is not None and self.center_image_url is None:
+            raise ValueError("Choose a center panel photo for a 3-panel trifold")
+
+        urls = [
+            u
+            for u in (self.image_url, self.center_image_url, self.right_image_url)
+            if u is not None
+        ]
+        if len(urls) != len(set(urls)):
+            raise ValueError("Choose distinct photos for each gatefold panel")
+
+        self.panel_count = resolved
         return self
 
 
@@ -677,7 +710,9 @@ class BackCoverResponse(BaseModel):
 class GatefoldResponse(BaseModel):
     release_id: int
     gatefold_image: str | None = None
+    gatefold_center_image: str | None = None
     gatefold_right_image: str | None = None
+    gatefold_panels: Literal[2, 3] = 2
     gatefold_automatic: bool = False
     inner_sleeves: list[InnerSleeve]
 
@@ -696,7 +731,9 @@ class ReleaseDetail(ReleaseSummary):
     external_listen_url: str | None = None
     external_listen_label: str | None = None
     gatefold_image: str | None = None
+    gatefold_center_image: str | None = None
     gatefold_right_image: str | None = None
+    gatefold_panels: Literal[2, 3] = 2
     gatefold_automatic: bool = False
     plex_url: str | None = None
     plex_app_url: str | None = None

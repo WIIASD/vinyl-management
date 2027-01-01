@@ -658,7 +658,7 @@ def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
         back_pick,
         media_row,
     )
-    gatefold, gatefold_right, gatefold_automatic = effective_gatefold(
+    eff_gf = effective_gatefold(
         gf_pick,
         media_row,
     )
@@ -677,16 +677,17 @@ def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
     )
     return ReleaseDetail(
         **summary.model_dump(),
-        gatefold_image=gatefold,
-        gatefold_right_image=gatefold_right,
-        gatefold_automatic=gatefold_automatic,
+        gatefold_image=eff_gf.image,
+        gatefold_center_image=eff_gf.center_image,
+        gatefold_right_image=eff_gf.right_image,
+        gatefold_panels=eff_gf.panel_count,
+        gatefold_automatic=eff_gf.automatic,
         inner_sleeves=effective_inner_sleeves(
             vinyl_sleeve_count(rel, pressing_override),
             inner_picks,
             media_row,
             jacket_back=back_cover,
-            gatefold=gatefold,
-            gatefold_right=gatefold_right,
+            gatefold_urls=eff_gf.urls(),
         ),
         tracklist=attach_previews_to_tracklist(
             _with_plex_streams(store, release_id, rel.get("tracklist") or []), track_previews

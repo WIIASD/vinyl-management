@@ -21,11 +21,11 @@ import os
 import re
 import threading
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from PIL import Image, ImageFilter, UnidentifiedImageError
@@ -68,7 +68,7 @@ logger = logging.getLogger(__name__)
 
 MEDIA_ART_KEYS = ("labels", "discs", "shells")
 MEDIA_AI_TARGETS: tuple[str, ...] = ("media", "back_cover", "gatefold", "inner_sleeves")
-_GATEFOLD_TAG_RE = re.compile(r"\b(?:gatefold|trifold|fold[- ]?out|box\s*set)\b", re.I)
+_GATEFOLD_TAG_RE = re.compile(r"\b(?:gatefold|tri[- ]?fold|fold[- ]?out|box\s*set)\b", re.I)
 # Names carry the last characters of the gallery's source key, so a rescan never overwrites
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
@@ -126,6 +126,22 @@ class FoundDisc:
 
 
 @dataclass(frozen=True)
+class EffectiveGatefold:
+    """Resolved gatefold or trifold interior photos and provenance."""
+
+    image: str | None = None
+    center_image: str | None = None
+    right_image: str | None = None
+    panel_count: Literal[2, 3] = 2
+    automatic: bool = False
+
+    def urls(self) -> frozenset[str]:
+        return frozenset(
+            u for u in (self.image, self.center_image, self.right_image) if u
+        )
+
+
+@dataclass(frozen=True)
 class _LLMDetectionResult:
     art: dict[str, list[str]]
     back_cover: str | None
@@ -133,7 +149,9 @@ class _LLMDetectionResult:
     back_cover_found: bool
     sources: dict[str, dict[str, Any]]
     gatefold: str | None = None
+    gatefold_center: str | None = None
     gatefold_right: str | None = None
+    gatefold_panels: Literal[2, 3] = 2
     gatefold_found: bool = False
     inner_sleeves: list[str] = field(default_factory=list)
 
@@ -1439,13 +1457,14 @@ class MediaArtService:
             prompt_tracklist = (
                 (details or {}).get("tracklist") or release.get("tracklist") or []
             )
+            prompt_format_descriptions = extract_format_descriptions(prompt_formats)
             prompt = build_media_art_prompt(
                 title=str(release.get("title") or f"Release {release_id}"),
                 artists=[str(a) for a in (release.get("artists") or []) if a],
                 discs=discs,
                 tiles_meta=tiles_meta,
                 num_sheets=len(sheets_jpeg),
-                format_descriptions=extract_format_descriptions(prompt_formats),
+                format_descriptions=prompt_format_descriptions,
                 notes=prompt_notes if isinstance(prompt_notes, str) else None,
                 tracklist=prompt_tracklist if isinstance(prompt_tracklist, list) else None,
             )
@@ -1469,6 +1488,7 @@ class MediaArtService:
                 kind=kind,
                 discs=discs,
                 tiles_meta=tiles_meta,
+                format_descriptions=prompt_format_descriptions,
             )
             tag = hashlib.sha256(
                 f"{gallery_hash}:{model}:{time.time_ns()}".encode("utf-8")
@@ -1614,30 +1634,46 @@ class MediaArtService:
                     back_cover_found = False
 
             gatefold: str | None = None
+            gatefold_center: str | None = None
             gatefold_right: str | None = None
+            gatefold_panels: Literal[2, 3] = 2
             gatefold_found = False
             if "gatefold" in targets and kind == "vinyl":
                 gf = validated.get("gatefold") or {}
                 gf_spread = gf.get("spread")
                 gf_left = gf.get("left")
+                gf_center = gf.get("center")
                 gf_right = gf.get("right")
+                gf_panels: Literal[2, 3] = 3 if gf.get("panels") == 3 else 2
                 if gf_spread is not None:
                     cand_spread = photos_valid[int(gf_spread) - 1].url
                     if cand_spread not in excluded_urls:
                         gatefold = cand_spread
+                        gatefold_panels = gf_panels
                         gatefold_found = True
-                elif gf_left is not None:
+                elif gf_left is not None and gf_right is not None:
                     cand_left = photos_valid[int(gf_left) - 1].url
-                    cand_right = (
-                        photos_valid[int(gf_right) - 1].url if gf_right is not None else None
+                    cand_right = photos_valid[int(gf_right) - 1].url
+                    cand_center = (
+                        photos_valid[int(gf_center) - 1].url
+                        if gf_center is not None
+                        else None
                     )
-                    if cand_left not in excluded_urls:
+                    if cand_center is not None:
+                        if (
+                            cand_left not in excluded_urls
+                            and cand_center not in excluded_urls
+                            and cand_right not in excluded_urls
+                        ):
+                            gatefold = cand_left
+                            gatefold_center = cand_center
+                            gatefold_right = cand_right
+                            gatefold_panels = 3
+                            gatefold_found = True
+                    elif cand_left not in excluded_urls and cand_right not in excluded_urls:
                         gatefold = cand_left
-                        gatefold_right = (
-                            cand_right
-                            if cand_right and cand_right not in excluded_urls
-                            else None
-                        )
+                        gatefold_right = cand_right
+                        gatefold_panels = 2
                         gatefold_found = True
 
             llm_inner_sleeves: list[str] = []
@@ -1661,7 +1697,9 @@ class MediaArtService:
                 back_cover_found=back_cover_found,
                 sources=sources,
                 gatefold=gatefold,
+                gatefold_center=gatefold_center,
                 gatefold_right=gatefold_right,
+                gatefold_panels=gatefold_panels,
                 gatefold_found=gatefold_found,
                 inner_sleeves=llm_inner_sleeves,
             )
@@ -1689,7 +1727,11 @@ class MediaArtService:
             previous = row["art"] if row else empty_media_art()
             previous_back = row["back_cover"] if row else None
             previous_gatefold = row.get("gatefold") if row else None
+            previous_gatefold_center = row.get("gatefold_center") if row else None
             previous_gatefold_right = row.get("gatefold_right") if row else None
+            previous_gatefold_panels = (
+                3 if row and row.get("gatefold_panels") == 3 else 2
+            )
             previous_sources = dict(row.get("sources") or {}) if row else {}
             previous_manual = bool(row.get("manual")) if row else False
             previous_names = frozenset(n for names in previous.values() for n in names if n)
@@ -1716,7 +1758,9 @@ class MediaArtService:
                         art=previous,
                         back_cover=previous_back,
                         gatefold=previous_gatefold,
+                        gatefold_center=previous_gatefold_center,
                         gatefold_right=previous_gatefold_right,
+                        gatefold_panels=previous_gatefold_panels,
                         inner_sleeves=sleeves,
                         sources=previous_sources,
                         target_scans=row.get("target_scans"),
@@ -1725,7 +1769,9 @@ class MediaArtService:
                     return sleeves != row["inner_sleeves"]
             final_key = source_key
             gatefold: str | None = None
+            gatefold_center: str | None = None
             gatefold_right: str | None = None
+            gatefold_panels: Literal[2, 3] = 2
             llm_sleeves: list[str] = []
             used_llm = False
             llm_model_used: str | None = None
@@ -1764,7 +1810,9 @@ class MediaArtService:
                         back_cover = llm_res.back_cover
                         sources = llm_res.sources
                         gatefold = llm_res.gatefold
+                        gatefold_center = llm_res.gatefold_center
                         gatefold_right = llm_res.gatefold_right
+                        gatefold_panels = llm_res.gatefold_panels
                         llm_sleeves = llm_res.inner_sleeves
                         final_key = _llm_source_key(target_model, gallery_hash)
                         used_llm = True
@@ -1850,7 +1898,9 @@ class MediaArtService:
                 art=art,
                 back_cover=back_cover,
                 gatefold=gatefold,
+                gatefold_center=gatefold_center,
                 gatefold_right=gatefold_right,
+                gatefold_panels=gatefold_panels,
                 inner_sleeves=sleeves,
                 sources=sources,
                 target_scans=merged_scans,
@@ -1862,7 +1912,9 @@ class MediaArtService:
                 or any(n for v in art.values() for n in v)
                 or back_cover != previous_back
                 or gatefold != previous_gatefold
+                or gatefold_center != previous_gatefold_center
                 or gatefold_right != previous_gatefold_right
+                or gatefold_panels != previous_gatefold_panels
                 or sleeves != (row["inner_sleeves"] if row else [])
             )
 
@@ -1896,7 +1948,11 @@ class MediaArtService:
             previous_manual = bool(row.get("manual")) if row else False
             previous_back = row["back_cover"] if row else None
             previous_gatefold = row.get("gatefold") if row else None
+            previous_gatefold_center = row.get("gatefold_center") if row else None
             previous_gatefold_right = row.get("gatefold_right") if row else None
+            previous_gatefold_panels = (
+                3 if row and row.get("gatefold_panels") == 3 else 2
+            )
             previous_sleeves = list(row.get("inner_sleeves") or []) if row else []
             previous_scans = effective_target_scans(row)
             previous_names = frozenset(n for names in previous_art.values() for n in names if n)
@@ -1914,13 +1970,9 @@ class MediaArtService:
                 if eff_bc:
                     excluded.add(eff_bc)
             if "gatefold" not in active_set:
-                eff_gf, eff_gfr, _ = effective_gatefold(
-                    self.store.get_gatefold_interior(release_id), row
+                excluded.update(
+                    effective_gatefold(self.store.get_gatefold_interior(release_id), row).urls()
                 )
-                if eff_gf:
-                    excluded.add(eff_gf)
-                if eff_gfr:
-                    excluded.add(eff_gfr)
             if "inner_sleeves" not in active_set:
                 for sl in release_inner_sleeves(self.store, release):
                     if sl.front:
@@ -1980,10 +2032,14 @@ class MediaArtService:
                 if overwrite_manual:
                     self.store.clear_gatefold_override(release_id)
                 final_gatefold = llm_res.gatefold
+                final_gatefold_center = llm_res.gatefold_center
                 final_gatefold_right = llm_res.gatefold_right
+                final_gatefold_panels = llm_res.gatefold_panels
             else:
                 final_gatefold = previous_gatefold
+                final_gatefold_center = previous_gatefold_center
                 final_gatefold_right = previous_gatefold_right
+                final_gatefold_panels = previous_gatefold_panels
 
             if "inner_sleeves" in active_set:
                 if overwrite_manual:
@@ -2047,7 +2103,9 @@ class MediaArtService:
                 art=final_art,
                 back_cover=final_back,
                 gatefold=final_gatefold,
+                gatefold_center=final_gatefold_center,
                 gatefold_right=final_gatefold_right,
+                gatefold_panels=final_gatefold_panels,
                 inner_sleeves=final_sleeves,
                 sources=final_sources,
                 target_scans=merged_scans,
@@ -2066,7 +2124,7 @@ class MediaArtService:
         inner_picks = self.store.list_inner_sleeve_picks(release_id).get(release_id, {})
         pressing_override = self.store.get_pressing_override(release_id)
         effective_bc, bc_auto = effective_back_cover(back_pick, updated_row)
-        effective_gf, effective_gf_right, gf_auto = effective_gatefold(gf_pick, updated_row)
+        eff_gf = effective_gatefold(gf_pick, updated_row)
         target_statuses = describe_release_ai_targets(
             release,
             updated_row,
@@ -2082,9 +2140,11 @@ class MediaArtService:
             "media_art_hidden": hidden,
             "back_cover_image": effective_bc,
             "back_cover_automatic": bc_auto,
-            "gatefold_image": effective_gf,
-            "gatefold_right_image": effective_gf_right,
-            "gatefold_automatic": gf_auto,
+            "gatefold_image": eff_gf.image,
+            "gatefold_center_image": eff_gf.center_image,
+            "gatefold_right_image": eff_gf.right_image,
+            "gatefold_panels": eff_gf.panel_count,
+            "gatefold_automatic": eff_gf.automatic,
             "model_used": target_model,
             "matched_sides": llm_res.matched_sides,
             "back_cover_found": llm_res.back_cover_found if "back_cover" in active_set else False,
@@ -2368,7 +2428,9 @@ class MediaArtService:
             art=art,
             back_cover=row.get("back_cover"),
             gatefold=row.get("gatefold"),
+            gatefold_center=row.get("gatefold_center"),
             gatefold_right=row.get("gatefold_right"),
+            gatefold_panels=row.get("gatefold_panels", 2),
             inner_sleeves=row.get("inner_sleeves"),
             sources={k: v for k, v in sources.items() if k in keep},
             target_scans=row.get("target_scans"),
@@ -2428,7 +2490,9 @@ class MediaArtService:
             art=art,
             back_cover=previous_back,
             gatefold=(row or {}).get("gatefold"),
+            gatefold_center=(row or {}).get("gatefold_center"),
             gatefold_right=(row or {}).get("gatefold_right"),
+            gatefold_panels=(row or {}).get("gatefold_panels", 2),
             inner_sleeves=(row or {}).get("inner_sleeves"),
             sources=sources,
             target_scans=(row or {}).get("target_scans"),
@@ -2516,7 +2580,9 @@ class MediaArtService:
                 art=art,
                 back_cover=final_back,
                 gatefold=(row or {}).get("gatefold"),
+                gatefold_center=(row or {}).get("gatefold_center"),
                 gatefold_right=(row or {}).get("gatefold_right"),
+                gatefold_panels=(row or {}).get("gatefold_panels", 2),
                 inner_sleeves=final_sleeves,
                 sources=sources,
                 target_scans=merged_scans,
@@ -2572,7 +2638,9 @@ class MediaArtService:
                 art=row["art"],
                 back_cover=back_cover,
                 gatefold=row.get("gatefold"),
+                gatefold_center=row.get("gatefold_center"),
                 gatefold_right=row.get("gatefold_right"),
+                gatefold_panels=row.get("gatefold_panels", 2),
                 inner_sleeves=row["inner_sleeves"],
                 sources=row["sources"],
                 target_scans=row.get("target_scans"),
@@ -2839,7 +2907,9 @@ class MediaArtService:
                 art=art,
                 back_cover=previous_back,
                 gatefold=(row or {}).get("gatefold"),
+                gatefold_center=(row or {}).get("gatefold_center"),
                 gatefold_right=(row or {}).get("gatefold_right"),
+                gatefold_panels=(row or {}).get("gatefold_panels", 2),
                 inner_sleeves=(row or {}).get("inner_sleeves"),
                 sources=sources,
                 target_scans=(row or {}).get("target_scans"),
@@ -3234,7 +3304,9 @@ class MediaArtService:
             back_cover_url = raw_back if isinstance(raw_back, str) and raw_back else None
             back_cover_found = bool(back_cover_url)
             gatefold_url = row.get("gatefold")
+            gatefold_center_url = row.get("gatefold_center")
             gatefold_right_url = row.get("gatefold_right")
+            gatefold_panels = 3 if gatefold_url and row.get("gatefold_panels") == 3 else 2
             gatefold_found = bool(gatefold_url)
             inner_sleeve_urls = [
                 u for u in (row.get("inner_sleeves") or []) if isinstance(u, str) and u
@@ -3290,7 +3362,9 @@ class MediaArtService:
                     "back_cover_url": back_cover_url,
                     "gatefold_found": gatefold_found,
                     "gatefold_url": gatefold_url,
+                    "gatefold_center_url": gatefold_center_url,
                     "gatefold_right_url": gatefold_right_url,
+                    "gatefold_panels": gatefold_panels,
                     "inner_sleeves_found": inner_found,
                     "inner_sleeve_urls": inner_sleeve_urls,
                     "scanned_targets": scanned_targets,
@@ -3655,17 +3729,24 @@ def effective_inner_sleeves(
     media_row: dict[str, Any] | None,
     *,
     jacket_back: str | None,
-    gatefold: str | None,
-    gatefold_right: str | None,
+    gatefold: str | None = None,
+    gatefold_center: str | None = None,
+    gatefold_right: str | None = None,
+    gatefold_urls: Iterable[str] | None = None,
 ) -> list[InnerSleeve]:
     """One entry per LP, including empty slots so later discs never shift up."""
     found = (media_row or {}).get("inner_sleeves") or []
     # An owner may identify a jacket photo after the scan. Only suppress automatic
     # matches: an explicit inner-sleeve pick always wins.
-    found = [
-        None if (not url or url in (jacket_back, gatefold, gatefold_right)) else url
-        for url in found
-    ]
+    excluded: set[str] = set()
+    if jacket_back:
+        excluded.add(jacket_back)
+    if gatefold_urls is not None:
+        excluded.update(u for u in gatefold_urls if u)
+    for u in (gatefold, gatefold_center, gatefold_right):
+        if u:
+            excluded.add(u)
+    found = [None if (not url or url in excluded) else url for url in found]
     sleeves = []
     for disc in range(1, count + 1):
         offset = 2 * (disc - 1)
@@ -3685,16 +3766,13 @@ def release_inner_sleeves(store: VinylStore, release: dict[str, Any]) -> list[In
     rid = int(release["release_id"])
     media_row = store.get_media_art(rid) if media_art_enabled(store) else None
     back_cover, _ = effective_back_cover(store.get_back_cover(rid), media_row)
-    gatefold, gatefold_right, _ = effective_gatefold(
-        store.get_gatefold_interior(rid), media_row
-    )
+    eff_gf = effective_gatefold(store.get_gatefold_interior(rid), media_row)
     return effective_inner_sleeves(
         vinyl_sleeve_count(release, store.get_pressing_override(rid)),
         store.list_inner_sleeve_picks(rid).get(rid, {}),
         media_row,
         jacket_back=back_cover,
-        gatefold=gatefold,
-        gatefold_right=gatefold_right,
+        gatefold_urls=eff_gf.urls(),
     )
 
 
@@ -3886,7 +3964,7 @@ def describe_release_ai_targets(
     row: dict[str, Any] | None,
     *,
     back_pick: str | None,
-    gatefold_pick: tuple[str, str | None] | None,
+    gatefold_pick: tuple[str, str | None, str | None, int] | tuple[str, str | None] | None,
     inner_picks: dict[tuple[int, str], str],
     pressing_override: dict[str, Any] | None,
     media_dir: Path | None = None,
@@ -3994,7 +4072,7 @@ def describe_release_ai_targets(
 
     gf_scan = scans.get("gatefold")
     gf_src, gf_model, gf_short, gf_ts = _scan_source_and_model(gf_scan)
-    eff_gf, eff_gfr, _gf_auto = effective_gatefold(gatefold_pick, row)
+    eff_gf = effective_gatefold(gatefold_pick, row)
     if gatefold_pick is not None and not gatefold_pick[0]:
         gf_status = "removed"
         gf_src, gf_model, gf_short = "manual", None, None
@@ -4002,7 +4080,7 @@ def describe_release_ai_targets(
     elif gatefold_pick is not None and gatefold_pick[0]:
         gf_status = "manual"
         gf_src, gf_model, gf_short = "manual", None, None
-        gf_matched = 1 if eff_gf else 0
+        gf_matched = 1 if eff_gf.image else 0
     elif row and row.get("gatefold"):
         gf_status = "complete"
         gf_matched = 1
@@ -4031,8 +4109,7 @@ def describe_release_ai_targets(
         inner_picks,
         row,
         jacket_back=eff_bc,
-        gatefold=eff_gf,
-        gatefold_right=eff_gfr,
+        gatefold_urls=eff_gf.urls(),
     )
     sl_matched = sum(1 for s in eff_sleeves for u in (s.front, s.back) if u)
     sl_expected = 2 * sleeve_count
@@ -4066,24 +4143,76 @@ def describe_release_ai_targets(
 
 
 def effective_gatefold(
-    chosen: tuple[str, str | None] | None, media_art_row: dict[str, Any] | None
-) -> tuple[str | None, str | None, bool]:
-    """The gatefold photo(s) to show, and whether they were found automatically.
+    chosen: tuple[str, str | None, str | None, int] | tuple[str, str | None] | None,
+    media_art_row: dict[str, Any] | None,
+) -> EffectiveGatefold:
+    """The gatefold/trifold photo(s) to show, panel count, and whether found automatically.
 
     The owner's pick always wins; an empty left URL ("") means they removed the gatefold.
     """
     if chosen is not None:
-        left, right = chosen
+        if len(chosen) == 2:
+            left, right = chosen
+            center: str | None = None
+            raw_panels = 2
+        else:
+            left, center, right, raw_panels = chosen
         clean_left = discogs_image_url(left)
+        clean_center = discogs_image_url(center) if center is not None else None
         clean_right = discogs_image_url(right) if right is not None else None
-        if not clean_left or (right is not None and not clean_right):
-            return None, None, False
-        return clean_left, clean_right, False
+        if not clean_left:
+            return EffectiveGatefold()
+        if (center is not None and not clean_center) or (right is not None and not clean_right):
+            return EffectiveGatefold()
+        if clean_center is not None and clean_right is None:
+            return EffectiveGatefold()
+        urls = [u for u in (clean_left, clean_center, clean_right) if u is not None]
+        if len(urls) != len(set(urls)):
+            return EffectiveGatefold()
+        panels: Literal[2, 3] = (
+            3
+            if (clean_center is not None or (raw_panels == 3 and clean_right is None))
+            else 2
+        )
+        return EffectiveGatefold(
+            image=clean_left,
+            center_image=clean_center,
+            right_image=clean_right,
+            panel_count=panels,
+            automatic=False,
+        )
     if not media_art_row:
-        return None, None, False
-    found_left = discogs_image_url(media_art_row.get("gatefold"))
+        return EffectiveGatefold()
+    raw_left = media_art_row.get("gatefold")
+    raw_center = media_art_row.get("gatefold_center")
     raw_right = media_art_row.get("gatefold_right")
+    raw_panels = media_art_row.get("gatefold_panels", 2)
+    found_left = discogs_image_url(raw_left)
+    found_center = discogs_image_url(raw_center) if raw_center is not None else None
     found_right = discogs_image_url(raw_right) if raw_right is not None else None
-    if not found_left or (raw_right is not None and not found_right):
-        return None, None, False
-    return found_left, found_right, True
+    if not found_left:
+        return EffectiveGatefold()
+    if (raw_center is not None and not found_center) or (
+        raw_right is not None and not found_right
+    ):
+        return EffectiveGatefold()
+    if found_center is not None and found_right is None:
+        return EffectiveGatefold()
+    urls = [u for u in (found_left, found_center, found_right) if u is not None]
+    if len(urls) != len(set(urls)):
+        return EffectiveGatefold()
+    panels = (
+        3
+        if (
+            found_center is not None
+            or (raw_panels == 3 and not isinstance(raw_panels, bool) and found_right is None)
+        )
+        else 2
+    )
+    return EffectiveGatefold(
+        image=found_left,
+        center_image=found_center,
+        right_image=found_right,
+        panel_count=panels,
+        automatic=True,
+    )

@@ -653,9 +653,7 @@ def build_showcase_payload(
         purchase_date = raw_pdate or None
 
         media_row = media_rows.get(rid)
-        gatefold, gatefold_right, _ = effective_gatefold(
-            gatefold_interiors.get(rid), media_row
-        )
+        eff_gf = effective_gatefold(gatefold_interiors.get(rid), media_row)
         back_cover, _ = effective_back_cover(back_covers.get(rid), media_row)
         media_art = media_art_urls(rid, media_row, "./covers/media/", media_dir=media_dir)
         for names in (media_art_files(rid, media_row, media_dir=media_dir) or {}).values():
@@ -682,8 +680,10 @@ def build_showcase_payload(
                 "cover_thumb_1200": cover_thumb_1200,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,
-                "gatefold_image": gatefold,
-                "gatefold_right_image": gatefold_right,
+                "gatefold_image": eff_gf.image,
+                "gatefold_center_image": eff_gf.center_image,
+                "gatefold_right_image": eff_gf.right_image,
+                "gatefold_panels": eff_gf.panel_count,
                 "inner_sleeves": [
                     {"front": sleeve.front, "back": sleeve.back}
                     for sleeve in effective_inner_sleeves(
@@ -691,8 +691,7 @@ def build_showcase_payload(
                         sleeve_picks.get(rid, {}),
                         media_row,
                         jacket_back=back_cover,
-                        gatefold=gatefold,
-                        gatefold_right=gatefold_right,
+                        gatefold_urls=eff_gf.urls(),
                     )
                 ],
                 "cover_palette": cover_palette,
@@ -764,7 +763,9 @@ _DETAIL_ONLY_ITEM_KEYS: frozenset[str] = frozenset(
         "inner_sleeves",
         "back_cover_image",
         "gatefold_image",
+        "gatefold_center_image",
         "gatefold_right_image",
+        "gatefold_panels",
         "media_art",
         "external_listen_url",
         "external_listen_label",

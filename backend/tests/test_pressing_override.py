@@ -180,7 +180,7 @@ def test_gatefold_is_independent_of_back_cover_and_exported_safely(tmp_path: Pat
     assert payload["items"][0]["gatefold_image"] is None
 
     assert client.put(path, json={"image_url": None}).json()["gatefold_image"] is None
-    assert store.get_gatefold_interior(9001) == ("", None)
+    assert store.get_gatefold_interior(9001) == ("", None, None, 2)
     assert store.get_back_cover(9001) == back
 
 
@@ -199,7 +199,9 @@ def test_gatefold_pair_round_trip_and_replacement(tmp_path: Path):
     assert client.put(path, json=pair).json() == {
         "release_id": 9001,
         "gatefold_image": left,
+        "gatefold_center_image": None,
         "gatefold_right_image": right,
+        "gatefold_panels": 2,
         "gatefold_automatic": False,
         "inner_sleeves": [
             {"front": None, "back": None, "front_override": False, "back_override": False}
@@ -238,7 +240,7 @@ def test_gatefold_migration_preserves_existing_spread(tmp_path: Path):
         conn.execute("INSERT INTO gatefold_interiors VALUES (9001, ?, '2026-01-01')", (image,))
     store.init_db()
     store.init_db()
-    assert store.get_gatefold_interior(9001) == (image, None)
+    assert store.get_gatefold_interior(9001) == (image, None, None, 2)
 
 
 def test_both_gatefold_panels_exclude_automatic_but_not_chosen_sleeves(tmp_path: Path):

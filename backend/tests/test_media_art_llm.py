@@ -13,6 +13,7 @@ from app.db import VinylStore
 from app.main import create_app
 from app.services.media_art import (
     DETECTOR_VERSION,
+    EffectiveGatefold,
     MediaArtService,
     effective_gatefold,
     effective_inner_sleeves,
@@ -195,10 +196,10 @@ def test_prompt_metadata_helpers_and_new_categories():
 def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
     discs = [{"disc": 1, "medium": "vinyl", "sides": ["A", "B"], "is_picture_disc": False}]
     tiles_meta = [
-        {"tile": 1, "aspect": 1.45},  # spread lower bound ok
-        {"tile": 2, "aspect": 2.60},  # spread upper bound ok
-        {"tile": 3, "aspect": 1.44},  # spread too narrow
-        {"tile": 4, "aspect": 2.61},  # spread too wide
+        {"tile": 1, "aspect": 1.50},  # spread lower bound ok
+        {"tile": 2, "aspect": 2.54},  # spread upper bound ok (< 2.55)
+        {"tile": 3, "aspect": 1.49},  # spread too narrow
+        {"tile": 4, "aspect": 2.55},  # spread too wide for 2-panel gatefold_spread
         {"tile": 5, "aspect": 0.85},  # panel lower bound ok
         {"tile": 6, "aspect": 1.18},  # panel upper bound ok
         {"tile": 7, "aspect": 0.84},  # panel too narrow
@@ -231,10 +232,16 @@ def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res_spread["gatefold"] == {"spread": 1, "left": None, "right": None}
+    assert res_spread["gatefold"] == {
+        "spread": 1,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     assert any(d["reason"] == "mutually_exclusive_with_spread" for d in res_spread["dropped"])
 
-    # Upper spread bound 2.60 passes
+    # Upper spread bound 2.54 passes
     res_upper = validate_llm_assignments(
         {
             "tiles": tiles,
@@ -244,9 +251,15 @@ def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res_upper["gatefold"] == {"spread": 2, "left": None, "right": None}
+    assert res_upper["gatefold"] == {
+        "spread": 2,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
 
-    # Invalid spread (1.44) falls away cleanly so valid split panels (0.85, 1.18) succeed
+    # Invalid spread (1.49) falls away cleanly so valid split panels (0.85, 1.18) succeed
     res_split = validate_llm_assignments(
         {
             "tiles": tiles,
@@ -256,7 +269,13 @@ def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res_split["gatefold"] == {"spread": None, "left": 5, "right": 6}
+    assert res_split["gatefold"] == {
+        "spread": None,
+        "left": 5,
+        "center": None,
+        "right": 6,
+        "panels": 2,
+    }
     assert any("aspect_gate(gatefold_spread" in d["reason"] for d in res_split["dropped"])
 
     # Out-of-bounds spread & panels and wrong category are dropped cleanly
@@ -269,7 +288,13 @@ def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res_bad["gatefold"] == {"spread": None, "left": None, "right": None}
+    assert res_bad["gatefold"] == {
+        "spread": None,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     assert len(res_bad["dropped"]) == 3
 
     # Orphan right panel without left is dropped cleanly
@@ -282,10 +307,16 @@ def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res_orphan["gatefold"] == {"spread": None, "left": None, "right": None}
+    assert res_orphan["gatefold"] == {
+        "spread": None,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     assert any(d["reason"] == "right_without_left" for d in res_orphan["dropped"])
 
-    # Same tile for left and right keeps left only
+    # Same tile for left and right drops duplicate right AND rejects the remaining orphaned left
     res_dup_panel = validate_llm_assignments(
         {
             "tiles": tiles,
@@ -295,8 +326,15 @@ def test_validate_llm_assignments_gatefold_spread_vs_split_and_bounds():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res_dup_panel["gatefold"] == {"spread": None, "left": 5, "right": None}
+    assert res_dup_panel["gatefold"] == {
+        "spread": None,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     assert any(d["reason"] == "duplicate_of_gatefold.left" for d in res_dup_panel["dropped"])
+    assert any(d["reason"] == "incomplete_gatefold_panels" for d in res_dup_panel["dropped"])
 
 
 def test_validate_llm_assignments_inner_sleeves_and_disjointness():
@@ -372,7 +410,13 @@ def test_validate_llm_assignments_inner_sleeves_and_disjointness():
         discs=discs,
         tiles_meta=tiles_meta,
     )
-    assert res2["gatefold"] == {"spread": None, "left": None, "right": None}
+    assert res2["gatefold"] == {
+        "spread": None,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     assert res2["inner_sleeves"] == []
     r2 = [d["reason"] for d in res2["dropped"]]
     assert "duplicate_of_back_cover" in r2
@@ -395,33 +439,47 @@ def test_validate_llm_assignments_inner_sleeves_and_disjointness():
         tiles_meta=[{"tile": 1, "aspect": 1.0}],
     )
     assert opt_res["inner_sleeves"] == []
-    assert opt_res["gatefold"] == {"spread": None, "left": None, "right": None}
+    assert opt_res["gatefold"] == {
+        "spread": None,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
     assert any(d["reason"] == "vinyl_only" for d in opt_res["dropped"])
 
 
 def test_effective_gatefold_and_inner_sleeve_empty_normalization():
     left = "https://i.discogs.com/demo/left.jpg"
+    center = "https://i.discogs.com/demo/center.jpg"
     right = "https://i.discogs.com/demo/right.jpg"
     spread = "https://i.discogs.com/demo/spread.jpg"
     ai_row = {"gatefold": spread, "gatefold_right": None, "inner_sleeves": ["", right]}
 
-    assert effective_gatefold(None, None) == (None, None, False)
-    assert effective_gatefold(None, ai_row) == (spread, None, True)
-    assert effective_gatefold(None, {"gatefold": left, "gatefold_right": right}) == (
-        left,
-        right,
-        True,
-    )
-    assert effective_gatefold(None, {"gatefold": "https://evil.example/x.jpg"}) == (
-        None,
-        None,
-        False,
+    assert effective_gatefold(None, None) == EffectiveGatefold()
+    assert effective_gatefold(None, ai_row) == EffectiveGatefold(
+        image=spread, center_image=None, right_image=None, panel_count=2, automatic=True
     )
     assert effective_gatefold(
+        None, {"gatefold": left, "gatefold_right": right}
+    ) == EffectiveGatefold(
+        image=left, center_image=None, right_image=right, panel_count=2, automatic=True
+    )
+    assert effective_gatefold(
+        None, {"gatefold": left, "gatefold_center": center, "gatefold_right": right}
+    ) == EffectiveGatefold(
+        image=left, center_image=center, right_image=right, panel_count=3, automatic=True
+    )
+    assert effective_gatefold(
+        None, {"gatefold": "https://evil.example/x.jpg"}
+    ) == EffectiveGatefold()
+    assert effective_gatefold(
         None, {"gatefold": left, "gatefold_right": "https://evil.example/x.jpg"}
-    ) == (None, None, False)
-    assert effective_gatefold((left, right), ai_row) == (left, right, False)
-    assert effective_gatefold(("", None), ai_row) == (None, None, False)
+    ) == EffectiveGatefold()
+    assert effective_gatefold((left, None, right, 2), ai_row) == EffectiveGatefold(
+        image=left, center_image=None, right_image=right, panel_count=2, automatic=False
+    )
+    assert effective_gatefold(("", None, None, 2), ai_row) == EffectiveGatefold()
 
     sleeves = effective_inner_sleeves(
         1, {}, ai_row, jacket_back=None, gatefold=spread, gatefold_right=None
@@ -579,7 +637,7 @@ async def test_ai_scan_persists_gatefold_and_inner_sleeves_with_manual_wins_and_
     assert cleared.json()["gatefold_image"] is None
     assert cleared.json()["gatefold_right_image"] is None
     assert cleared.json()["gatefold_automatic"] is False
-    assert store.get_gatefold_interior(9001) == ("", None)
+    assert store.get_gatefold_interior(9001) == ("", None, None, 2)
     assert client.get("/api/collection/9001").json()["gatefold_image"] is None
     payload_sup, _ = build_showcase_payload(store, covers_dir=tmp_path / "covers")
     assert payload_sup["items"][0]["gatefold_image"] is None

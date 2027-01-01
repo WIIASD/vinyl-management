@@ -182,7 +182,9 @@ async def ai_scan_release_media_art(
         back_cover_image=result["back_cover_image"],
         back_cover_automatic=result["back_cover_automatic"],
         gatefold_image=result["gatefold_image"],
+        gatefold_center_image=result["gatefold_center_image"],
         gatefold_right_image=result["gatefold_right_image"],
+        gatefold_panels=result["gatefold_panels"],
         gatefold_automatic=result["gatefold_automatic"],
         model_used=result["model_used"],
         matched_sides=result["matched_sides"],
@@ -244,17 +246,23 @@ async def set_gatefold_interior(
     release = store.get_release_by_id(release_id)
     if not release:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
-    store.set_gatefold_interior(release_id, payload.image_url, payload.right_image_url)
+    store.set_gatefold_interior(
+        release_id,
+        payload.image_url,
+        payload.right_image_url,
+        center_image_url=payload.center_image_url,
+        panel_count=payload.panel_count,
+    )
     request.app.state.showcase_exporter.schedule_export()
     media_row = store.get_media_art(release_id) if media_art_enabled(store) else None
-    gatefold, gatefold_right, gatefold_automatic = effective_gatefold(
-        store.get_gatefold_interior(release_id), media_row
-    )
+    eff_gf = effective_gatefold(store.get_gatefold_interior(release_id), media_row)
     return GatefoldResponse(
         release_id=release_id,
-        gatefold_image=gatefold,
-        gatefold_right_image=gatefold_right,
-        gatefold_automatic=gatefold_automatic,
+        gatefold_image=eff_gf.image,
+        gatefold_center_image=eff_gf.center_image,
+        gatefold_right_image=eff_gf.right_image,
+        gatefold_panels=eff_gf.panel_count,
+        gatefold_automatic=eff_gf.automatic,
         inner_sleeves=release_inner_sleeves(store, release),
     )
 

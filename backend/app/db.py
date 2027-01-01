@@ -304,7 +304,9 @@ CREATE TABLE IF NOT EXISTS back_covers (
 CREATE TABLE IF NOT EXISTS gatefold_interiors (
     release_id INTEGER PRIMARY KEY,
     image_url TEXT NOT NULL,
+    center_image_url TEXT,
     right_image_url TEXT,
+    panel_count INTEGER NOT NULL DEFAULT 2,
     updated_at TEXT NOT NULL
 );
 
@@ -938,6 +940,13 @@ class VinylStore:
             }
             if "right_image_url" not in gatefold_cols:
                 conn.execute("ALTER TABLE gatefold_interiors ADD COLUMN right_image_url TEXT")
+            if "center_image_url" not in gatefold_cols:
+                conn.execute("ALTER TABLE gatefold_interiors ADD COLUMN center_image_url TEXT")
+            if "panel_count" not in gatefold_cols:
+                conn.execute(
+                    "ALTER TABLE gatefold_interiors "
+                    "ADD COLUMN panel_count INTEGER NOT NULL DEFAULT 2"
+                )
             # Idempotent migration for pre-existing purchases tables
             p_cols = {
                 str(r["name"]) for r in conn.execute("PRAGMA table_info(purchases)").fetchall()
@@ -2782,38 +2791,82 @@ class VinylStore:
         with self.connect() as conn:
             conn.execute("DELETE FROM back_covers WHERE release_id = ?", (release_id,))
 
-    def list_gatefold_interiors(self) -> dict[int, tuple[str, str | None]]:
+    def list_gatefold_interiors(self) -> dict[int, tuple[str, str | None, str | None, int]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT release_id, image_url, right_image_url FROM gatefold_interiors"
+                "SELECT release_id, image_url, center_image_url, right_image_url, panel_count "
+                "FROM gatefold_interiors"
             ).fetchall()
-        return {int(r["release_id"]): (r["image_url"], r["right_image_url"]) for r in rows}
+        out: dict[int, tuple[str, str | None, str | None, int]] = {}
+        for r in rows:
+            img = r["image_url"]
+            center = r["center_image_url"]
+            right = r["right_image_url"]
+            panels = (
+                3
+                if img and (r["panel_count"] == 3 or (center and right))
+                else 2
+            )
+            out[int(r["release_id"])] = (img, center, right, panels)
+        return out
 
-    def get_gatefold_interior(self, release_id: int) -> tuple[str, str | None] | None:
+    def get_gatefold_interior(
+        self, release_id: int
+    ) -> tuple[str, str | None, str | None, int] | None:
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT image_url, right_image_url FROM gatefold_interiors WHERE release_id = ?",
+                "SELECT image_url, center_image_url, right_image_url, panel_count "
+                "FROM gatefold_interiors WHERE release_id = ?",
                 (release_id,),
             ).fetchone()
-        return (row["image_url"], row["right_image_url"]) if row else None
+        if not row:
+            return None
+        img = row["image_url"]
+        center = row["center_image_url"]
+        right = row["right_image_url"]
+        panels = 3 if img and (row["panel_count"] == 3 or (center and right)) else 2
+        return (img, center, right, panels)
 
     def set_gatefold_interior(
-        self, release_id: int, image_url: str | None, right_image_url: str | None = None
+        self,
+        release_id: int,
+        image_url: str | None,
+        right_image_url: str | None = None,
+        *,
+        center_image_url: str | None = None,
+        panel_count: int | None = None,
     ) -> None:
-        """Remembers the gatefold interior; None or '' suppresses automatic detection."""
+        """Remembers the gatefold/trifold interior; None or '' suppresses automatic detection."""
         clean_url = image_url or ""
-        clean_right = right_image_url if clean_url else None
+        if not clean_url:
+            clean_center: str | None = None
+            clean_right: str | None = None
+            clean_panels = 2
+        else:
+            clean_right = right_image_url or None
+            clean_center = center_image_url if (center_image_url and clean_right) else None
+            if clean_center is not None:
+                clean_panels = 3
+            elif panel_count == 3 and clean_right is None:
+                clean_panels = 3
+            else:
+                clean_panels = 2
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO gatefold_interiors (release_id, image_url, right_image_url, updated_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO gatefold_interiors (
+                    release_id, image_url, center_image_url, right_image_url,
+                    panel_count, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(release_id) DO UPDATE SET
                     image_url = excluded.image_url,
+                    center_image_url = excluded.center_image_url,
                     right_image_url = excluded.right_image_url,
+                    panel_count = excluded.panel_count,
                     updated_at = excluded.updated_at
                 """,
-                (release_id, clean_url, clean_right, utc_now_iso()),
+                (release_id, clean_url, clean_center, clean_right, clean_panels, utc_now_iso()),
             )
 
     def clear_gatefold_override(self, release_id: int) -> None:
@@ -3056,12 +3109,37 @@ class VinylStore:
             art[key] = [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
         back_cover = raw.get("back_cover")
         gatefold = raw.get("gatefold")
+        gatefold_center = raw.get("gatefold_center")
         gatefold_right = raw.get("gatefold_right")
         clean_gatefold = gatefold if isinstance(gatefold, str) and gatefold else None
         clean_gatefold_right = (
             gatefold_right
             if clean_gatefold and isinstance(gatefold_right, str) and gatefold_right
             else None
+        )
+        clean_gatefold_center = (
+            gatefold_center
+            if (
+                clean_gatefold
+                and clean_gatefold_right
+                and isinstance(gatefold_center, str)
+                and gatefold_center
+            )
+            else None
+        )
+        raw_panels = raw.get("gatefold_panels")
+        clean_gatefold_panels = (
+            3
+            if clean_gatefold
+            and (
+                clean_gatefold_center is not None
+                or (
+                    raw_panels == 3
+                    and not isinstance(raw_panels, bool)
+                    and clean_gatefold_right is None
+                )
+            )
+            else 2
         )
         inner_sleeves = raw.get("inner_sleeves")
         raw_sources = raw.get("sources")
@@ -3082,7 +3160,9 @@ class VinylStore:
             "art": art,
             "back_cover": back_cover if isinstance(back_cover, str) and back_cover else None,
             "gatefold": clean_gatefold,
+            "gatefold_center": clean_gatefold_center,
             "gatefold_right": clean_gatefold_right,
+            "gatefold_panels": clean_gatefold_panels,
             "inner_sleeves": inner_sleeves if isinstance(inner_sleeves, list) else [],
             "sources": sources,
             "target_scans": target_scans,
@@ -3111,7 +3191,9 @@ class VinylStore:
         art: dict[str, list[str]],
         back_cover: str | None = None,
         gatefold: str | None = None,
+        gatefold_center: str | None = None,
         gatefold_right: str | None = None,
+        gatefold_panels: int = 2,
         inner_sleeves: list[str] | None = None,
         sources: dict[str, dict[str, Any]] | None = None,
         target_scans: dict[str, dict[str, Any]] | None = None,
@@ -3124,6 +3206,11 @@ class VinylStore:
             stored["gatefold"] = gatefold
             if gatefold_right:
                 stored["gatefold_right"] = gatefold_right
+                if gatefold_center:
+                    stored["gatefold_center"] = gatefold_center
+                    stored["gatefold_panels"] = 3
+            elif gatefold_panels == 3:
+                stored["gatefold_panels"] = 3
         if inner_sleeves:
             stored["inner_sleeves"] = inner_sleeves
         if sources:
