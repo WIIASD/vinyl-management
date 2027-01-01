@@ -1245,8 +1245,8 @@ describe("sandbox Release Studio", () => {
       ),
     );
 
-    // Track Previews shows local summary with zero preview API calls
-    await user.click(within(tablist).getByRole("tab", { name: "Track Previews" }));
+    // Previews shows local summary with zero preview API calls
+    await user.click(within(tablist).getByRole("tab", { name: "Previews" }));
     const previewSummary = await within(drawer).findByTestId("sandbox-previews-summary");
     expect(previewSummary).toHaveTextContent("0 / 6 tracks carry playable preview URLs");
 
@@ -1365,11 +1365,11 @@ describe("sandbox Release Studio", () => {
     const cassDrawer = await screen.findByTestId("pressing-studio-drawer");
     const cassTablist = within(cassDrawer).getByRole("tablist", { name: "Release Studio sections" });
     expect(within(cassTablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
-    expect(within(cassTablist).getByRole("tab", { name: "Cassette Art" })).toHaveAttribute(
+    expect(within(cassTablist).getByRole("tab", { name: "Cassette" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(within(cassTablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(cassTablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
     await user.type(
       within(cassDrawer).getByLabelText("Local artwork URL for Shell A"),
       "https://img.example/shell-a.png",
@@ -1415,9 +1415,9 @@ describe("sandbox Release Studio", () => {
       "aria-selected",
       "true",
     );
-    expect(within(digTablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(digTablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
     expect(within(digDrawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
-    await user.click(within(digTablist).getByRole("tab", { name: "Track Previews" }));
+    await user.click(within(digTablist).getByRole("tab", { name: "Previews" }));
     expect(within(digDrawer).getByTestId("sandbox-previews-summary")).toBeInTheDocument();
 
     expect(fetchSpy).not.toHaveBeenCalled();

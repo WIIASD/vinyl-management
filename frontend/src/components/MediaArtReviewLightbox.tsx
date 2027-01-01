@@ -4,8 +4,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  Loader2,
-  RefreshCw,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -17,10 +16,7 @@ interface MediaArtReviewLightboxProps {
   item: MediaArtAIReviewItem;
   initialIndex: number;
   onClose: () => void;
-  onOpenRelease?: (releaseId: number) => void;
-  onRescan?: (releaseId: number) => void;
-  rescanning?: boolean;
-  canRescan?: boolean;
+  onOpenRelease?: (releaseId: number, tab?: "discs" | "ai") => void;
   onToggleHidden?: (item: MediaArtAIReviewItem) => void;
   togglingHidden?: boolean;
 }
@@ -28,7 +24,7 @@ interface MediaArtReviewLightboxProps {
 interface ReviewSlide {
   url: string;
   label: string;
-  kind: "disc" | "back";
+  kind: "disc" | "back" | "gatefold" | "inner";
 }
 
 function clampIndex(index: number, length: number): number {
@@ -41,9 +37,6 @@ export function MediaArtReviewLightbox({
   initialIndex,
   onClose,
   onOpenRelease,
-  onRescan,
-  rescanning = false,
-  canRescan = false,
   onToggleHidden,
   togglingHidden = false,
 }: MediaArtReviewLightboxProps) {
@@ -60,8 +53,42 @@ export function MediaArtReviewLightbox({
         kind: "back",
       });
     }
+    if (item.gatefold_url) {
+      if (item.gatefold_right_url) {
+        list.push({
+          url: item.gatefold_url,
+          label: "Gatefold (Left)",
+          kind: "gatefold",
+        });
+        list.push({
+          url: item.gatefold_right_url,
+          label: "Gatefold (Right)",
+          kind: "gatefold",
+        });
+      } else {
+        list.push({
+          url: item.gatefold_url,
+          label: "Gatefold",
+          kind: "gatefold",
+        });
+      }
+    }
+    for (const [idx, url] of (item.inner_sleeve_urls ?? []).entries()) {
+      if (!url) continue;
+      list.push({
+        url,
+        label: `Inner Sleeve ${idx + 1}`,
+        kind: "inner",
+      });
+    }
     return list;
-  }, [item.preview_urls, item.back_cover_url]);
+  }, [
+    item.preview_urls,
+    item.back_cover_url,
+    item.gatefold_url,
+    item.gatefold_right_url,
+    item.inner_sleeve_urls,
+  ]);
 
   const [activeIndex, setActiveIndex] = useState(() => clampIndex(initialIndex, slides.length));
   const [cropShape, setCropShape] = useState<"circle" | "square">("circle");
@@ -96,9 +123,9 @@ export function MediaArtReviewLightbox({
   const safeIndex = clampIndex(activeIndex, slides.length);
   const activeSlide = slides[safeIndex] ?? null;
   const counterText = activeSlide
-    ? activeSlide.kind === "back"
-      ? `Back Cover · ${safeIndex + 1} of ${slides.length}`
-      : `${activeSlide.label} of ${slides.length}`
+    ? activeSlide.kind === "disc"
+      ? `${activeSlide.label} of ${slides.length}`
+      : `${activeSlide.label} · ${safeIndex + 1} of ${slides.length}`
     : "No previews";
   const showToggleHidden = Boolean(onToggleHidden && (item.matched_sides > 0 || item.hidden));
 
@@ -178,7 +205,7 @@ export function MediaArtReviewLightbox({
               {onOpenRelease ? (
                 <button
                   type="button"
-                  onClick={() => onOpenRelease(item.release_id)}
+                  onClick={() => onOpenRelease(item.release_id, "discs")}
                   className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
                 >
                   <ExternalLink className="h-3 w-3" />
@@ -212,10 +239,10 @@ export function MediaArtReviewLightbox({
           )}
 
           {activeSlide ? (
-            activeSlide.kind === "back" ? (
+            activeSlide.kind !== "disc" ? (
               <img
                 src={activeSlide.url}
-                alt={`${item.title} Back Cover`}
+                alt={`${item.title} ${activeSlide.label}`}
                 data-testid="ai-review-lightbox-image"
                 data-crop-shape="square"
                 className="max-h-[min(64vh,460px)] max-w-full rounded-[2px] border border-ink/20 bg-[#080604] object-contain shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
@@ -264,7 +291,7 @@ export function MediaArtReviewLightbox({
                     aria-current={isActive ? "true" : undefined}
                     title={slide.label}
                     className={`relative h-11 w-11 shrink-0 overflow-hidden border bg-canvas-deep transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] sm:h-12 sm:w-12 ${
-                      slide.kind === "back" ? "rounded-[2px]" : "rounded-full"
+                      slide.kind !== "disc" ? "rounded-[2px]" : "rounded-full"
                     } ${
                       isActive
                         ? "border-accent ring-1 ring-accent"
@@ -316,24 +343,24 @@ export function MediaArtReviewLightbox({
               </div>
             ) : (
               <span className="font-mono text-[10px] uppercase tracking-[0.04em] text-dim">
-                Full Back Cover
+                {activeSlide?.kind === "gatefold"
+                  ? activeSlide.label
+                  : activeSlide?.kind === "inner"
+                    ? activeSlide.label
+                    : "Full Back Cover"}
               </span>
             )}
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {onRescan && (
+              {onOpenRelease && (
                 <button
                   type="button"
-                  disabled={rescanning || !canRescan}
-                  onClick={() => onRescan(item.release_id)}
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-40"
+                  data-testid="ai-review-lightbox-open-ai-btn"
+                  onClick={() => onOpenRelease(item.release_id, "ai")}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
                 >
-                  {rescanning ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                  Re-scan
+                  <Sparkles className="h-3 w-3" />
+                  Open AI Scan →
                 </button>
               )}
               {showToggleHidden && onToggleHidden && (

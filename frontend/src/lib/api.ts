@@ -23,6 +23,9 @@ import type {
   LlmTestResponse,
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
+  MediaArtAIAssistPreviewResponse,
+  MediaArtAIAssistRequest,
+  MediaArtAIScanRequest,
   MediaArtAIScanResponse,
   MediaArtCategory,
   MediaArtAutofitAllResponse,
@@ -249,23 +252,50 @@ export const api = {
     ),
   getMediaArtAiReview: () =>
     request<MediaArtAIReviewResponse>("/api/covers/media-art/ai-review"),
-  startMediaArtAiAssist: (payload: { scope?: "missing" | "all"; model?: string } = {}) =>
+  previewMediaArtAiAssist: (payload: MediaArtAIAssistRequest = {}) =>
+    request<MediaArtAIAssistPreviewResponse>("/api/covers/media-art/ai-assist/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: payload.scope ?? "missing",
+        ...(payload.model ? { model: payload.model } : {}),
+        ...(payload.targets ? { targets: payload.targets } : {}),
+        ...(payload.preserve_manual !== undefined
+          ? { preserve_manual: payload.preserve_manual }
+          : {}),
+        ...(payload.only_gatefold_tagged !== undefined
+          ? { only_gatefold_tagged: payload.only_gatefold_tagged }
+          : {}),
+        ...(payload.release_ids ? { release_ids: payload.release_ids } : {}),
+      }),
+    }),
+  startMediaArtAiAssist: (payload: MediaArtAIAssistRequest = {}) =>
     request<MediaArtStatusResponse>("/api/covers/media-art/ai-assist", {
       method: "POST",
       body: JSON.stringify({
         scope: payload.scope ?? "missing",
         ...(payload.model ? { model: payload.model } : {}),
+        ...(payload.targets ? { targets: payload.targets } : {}),
+        ...(payload.preserve_manual !== undefined
+          ? { preserve_manual: payload.preserve_manual }
+          : {}),
+        ...(payload.only_gatefold_tagged !== undefined
+          ? { only_gatefold_tagged: payload.only_gatefold_tagged }
+          : {}),
+        ...(payload.release_ids ? { release_ids: payload.release_ids } : {}),
       }),
     }),
   cancelMediaArtAiAssist: () =>
     request<MediaArtStatusResponse>("/api/covers/media-art/ai-assist/cancel", {
       method: "POST",
     }),
-  aiScanReleaseMediaArt: (releaseId: number, model?: string) =>
-    request<MediaArtAIScanResponse>(`/api/covers/${releaseId}/media-art/ai-scan`, {
+  aiScanReleaseMediaArt: (releaseId: number, payload?: string | MediaArtAIScanRequest) => {
+    const body: MediaArtAIScanRequest =
+      typeof payload === "string" ? { model: payload } : (payload ?? {});
+    return request<MediaArtAIScanResponse>(`/api/covers/${releaseId}/media-art/ai-scan`, {
       method: "POST",
-      body: JSON.stringify(model ? { model } : {}),
-    }),
+      body: JSON.stringify(body),
+    });
+  },
   getMediaArtSlots: (releaseId: number) =>
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/slots`),
   assignMediaArtSlot: (

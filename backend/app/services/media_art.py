@@ -21,7 +21,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -52,6 +52,7 @@ from app.services.media_art_llm import (
     crop_llm_media_image_with_meta,
     describe_release_discs,
     encode_autofit_jpeg,
+    estimate_media_art_ai_cost_usd,
     extract_format_descriptions,
     format_media_art_model_short_label,
     parse_circle_autofit_box,
@@ -66,6 +67,8 @@ from app.services.tracklist_text import shows_tracklist, tracklist_titles
 logger = logging.getLogger(__name__)
 
 MEDIA_ART_KEYS = ("labels", "discs", "shells")
+MEDIA_AI_TARGETS: tuple[str, ...] = ("media", "back_cover", "gatefold", "inner_sleeves")
+_GATEFOLD_TAG_RE = re.compile(r"\b(?:gatefold|trifold|fold[- ]?out|box\s*set)\b", re.I)
 # Names carry the last characters of the gallery's source key, so a rescan never overwrites
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
@@ -986,6 +989,9 @@ class MediaArtService:
         self._ai_model_used: str | None = None
         self._ai_last_error: str | None = None
         self._ai_message = ""
+        self._ai_targets: list[str] = []
+        self._ai_scope: str | None = None
+        self._ai_found_counts: dict[str, int] = {}
 
     def file_path(self, release_id: int, filename: str) -> Path | None:
         match = MEDIA_ART_FILENAME_RE.match(filename)
@@ -1369,6 +1375,8 @@ class MediaArtService:
         model: str,
         previous_back: str | None,
         details: dict[str, Any] | None = None,
+        targets: frozenset[str] = frozenset(MEDIA_AI_TARGETS),
+        excluded_urls: frozenset[str] = frozenset(),
     ) -> _LLMDetectionResult:
         if self.llm_client is None or not self.llm_client.is_configured:
             raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
@@ -1379,7 +1387,7 @@ class MediaArtService:
         if not photos or not discs:
             return _LLMDetectionResult(
                 art=empty_media_art(),
-                back_cover=preserved_back,
+                back_cover=preserved_back if "back_cover" not in targets else None,
                 matched_sides=0,
                 back_cover_found=False,
                 sources={},
@@ -1414,7 +1422,7 @@ class MediaArtService:
             if not photos_valid:
                 return _LLMDetectionResult(
                     art=empty_media_art(),
-                    back_cover=preserved_back,
+                    back_cover=preserved_back if "back_cover" not in targets else None,
                     matched_sides=0,
                     back_cover_found=False,
                     sources={},
@@ -1468,32 +1476,81 @@ class MediaArtService:
             disc_by_num = {int(d["disc"]): d for d in discs}
             full_cache: dict[int, bytes | None] = {}
             sources: dict[str, dict[str, Any]] = {}
+            art = empty_media_art()
+            matched_sides = 0
 
             async def _fetch_tile(tile_num: int) -> bytes | None:
                 if tile_num not in full_cache:
                     full_cache[tile_num] = await self._fetch(client, photos_valid[tile_num - 1].url)
                 return full_cache[tile_num]
 
-            matched_sides = 0
-            if kind == "vinyl":
-                labels = [""] * (2 * len(discs))
-                discs_out = [""] * (2 * len(discs))
-                for entry in validated["discs"]:
-                    disc_num = int(entry["disc"])
-                    disc_meta = disc_by_num[disc_num]
-                    for side_offset, side_key in ((0, "front"), (1, "back")):
-                        sel = entry.get(side_key)
+            if "media" in targets:
+                if kind == "vinyl":
+                    labels = [""] * (2 * len(discs))
+                    discs_out = [""] * (2 * len(discs))
+                    for entry in validated["discs"]:
+                        disc_num = int(entry["disc"])
+                        disc_meta = disc_by_num[disc_num]
+                        for side_offset, side_key in ((0, "front"), (1, "back")):
+                            sel = entry.get(side_key)
+                            if not sel:
+                                continue
+                            tile_num = int(sel["tile"])
+                            photo_url = photos_valid[tile_num - 1].url
+                            if photo_url in excluded_urls:
+                                continue
+                            raw = await _fetch_tile(tile_num)
+                            if not raw:
+                                continue
+                            cat = str(sel["kind"])
+                            try:
+                                cropped, circle_meta = await asyncio.to_thread(
+                                    crop_llm_media_image_with_meta, raw, cat
+                                )
+                            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                                logger.info(
+                                    "Skipping unreadable full Discogs photo %s: %s",
+                                    photo_url,
+                                    exc,
+                                )
+                                continue
+                            slot = (disc_num - 1) * 2 + side_offset
+                            if cat in ("round_vinyl_disc", "round_label_closeup"):
+                                fname = self._save(release_id, "label", slot, cropped, tag)
+                                labels[slot] = fname
+                                sources[fname] = _circle_source_entry(photo_url, circle_meta, cat)
+                                matched_sides += 1
+                            elif cat == "picture_disc":
+                                face_name = self._save(release_id, "face", slot, cropped, tag)
+                                discs_out[slot] = face_name
+                                if not disc_meta.get("is_picture_disc"):
+                                    labels[slot] = face_name
+                                sources[face_name] = _circle_source_entry(
+                                    photo_url, circle_meta, cat
+                                )
+                                matched_sides += 1
+                    if not any(labels):
+                        labels = []
+                    if not any(discs_out):
+                        discs_out = []
+                    art = {"labels": labels, "discs": discs_out, "shells": []}
+                elif kind == "optical":
+                    discs_out = [""] * len(discs)
+                    for entry in validated["discs"]:
+                        disc_num = int(entry["disc"])
+                        sel = entry.get("front") or entry.get("back")
                         if not sel:
                             continue
                         tile_num = int(sel["tile"])
+                        photo_url = photos_valid[tile_num - 1].url
+                        if photo_url in excluded_urls:
+                            continue
                         raw = await _fetch_tile(tile_num)
                         if not raw:
                             continue
-                        cat = str(sel["kind"])
-                        photo_url = photos_valid[tile_num - 1].url
                         try:
                             cropped, circle_meta = await asyncio.to_thread(
-                                crop_llm_media_image_with_meta, raw, cat
+                                crop_llm_media_image_with_meta, raw, "optical_disc"
                             )
                         except (OSError, ValueError, Image.DecompressionBombError) as exc:
                             logger.info(
@@ -1502,119 +1559,98 @@ class MediaArtService:
                                 exc,
                             )
                             continue
-                        slot = (disc_num - 1) * 2 + side_offset
-                        if cat in ("round_vinyl_disc", "round_label_closeup"):
-                            fname = self._save(release_id, "label", slot, cropped, tag)
-                            labels[slot] = fname
-                            sources[fname] = _circle_source_entry(photo_url, circle_meta, cat)
-                            matched_sides += 1
-                        elif cat == "picture_disc":
-                            face_name = self._save(release_id, "face", slot, cropped, tag)
-                            discs_out[slot] = face_name
-                            if not disc_meta.get("is_picture_disc"):
-                                labels[slot] = face_name
-                            sources[face_name] = _circle_source_entry(
-                                photo_url, circle_meta, cat
-                            )
-                            matched_sides += 1
-                if not any(labels):
-                    labels = []
-                if not any(discs_out):
-                    discs_out = []
-                art = {"labels": labels, "discs": discs_out, "shells": []}
-            elif kind == "optical":
-                discs_out = [""] * len(discs)
-                for entry in validated["discs"]:
-                    disc_num = int(entry["disc"])
-                    sel = entry.get("front") or entry.get("back")
-                    if not sel:
-                        continue
-                    tile_num = int(sel["tile"])
-                    raw = await _fetch_tile(tile_num)
-                    if not raw:
-                        continue
-                    photo_url = photos_valid[tile_num - 1].url
-                    try:
-                        cropped, circle_meta = await asyncio.to_thread(
-                            crop_llm_media_image_with_meta, raw, "optical_disc"
-                        )
-                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                        logger.info(
-                            "Skipping unreadable full Discogs photo %s: %s",
-                            photo_url,
-                            exc,
-                        )
-                        continue
-                    fname = self._save(release_id, "face", disc_num - 1, cropped, tag)
-                    discs_out[disc_num - 1] = fname
-                    sources[fname] = _circle_source_entry(photo_url, circle_meta, "optical_disc")
-                    matched_sides += 1
-                if not any(discs_out):
-                    discs_out = []
-                art = {"labels": [], "discs": discs_out, "shells": []}
-            else:
-                shells: list[str] = []
-                for entry in validated["discs"]:
-                    for side_key in ("front", "back"):
-                        sel = entry.get(side_key)
-                        if not sel:
-                            continue
-                        tile_num = int(sel["tile"])
-                        raw = await _fetch_tile(tile_num)
-                        if not raw:
-                            continue
-                        photo_url = photos_valid[tile_num - 1].url
-                        try:
-                            cropped, circle_meta = await asyncio.to_thread(
-                                crop_llm_media_image_with_meta, raw, "cassette_shell"
-                            )
-                        except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                            logger.info(
-                                "Skipping unreadable full Discogs photo %s: %s",
-                                photo_url,
-                                exc,
-                            )
-                            continue
-                        fname = self._save(release_id, "shell", len(shells), cropped, tag)
-                        shells.append(fname)
+                        fname = self._save(release_id, "face", disc_num - 1, cropped, tag)
+                        discs_out[disc_num - 1] = fname
                         sources[fname] = _circle_source_entry(
-                            photo_url, circle_meta, "cassette_shell"
+                            photo_url, circle_meta, "optical_disc"
                         )
                         matched_sides += 1
-                art = {"labels": [], "discs": [], "shells": shells}
+                    if not any(discs_out):
+                        discs_out = []
+                    art = {"labels": [], "discs": discs_out, "shells": []}
+                else:
+                    shells: list[str] = []
+                    for entry in validated["discs"]:
+                        for side_key in ("front", "back"):
+                            sel = entry.get(side_key)
+                            if not sel:
+                                continue
+                            tile_num = int(sel["tile"])
+                            photo_url = photos_valid[tile_num - 1].url
+                            if photo_url in excluded_urls:
+                                continue
+                            raw = await _fetch_tile(tile_num)
+                            if not raw:
+                                continue
+                            try:
+                                cropped, circle_meta = await asyncio.to_thread(
+                                    crop_llm_media_image_with_meta, raw, "cassette_shell"
+                                )
+                            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                                logger.info(
+                                    "Skipping unreadable full Discogs photo %s: %s",
+                                    photo_url,
+                                    exc,
+                                )
+                                continue
+                            fname = self._save(release_id, "shell", len(shells), cropped, tag)
+                            shells.append(fname)
+                            sources[fname] = _circle_source_entry(
+                                photo_url, circle_meta, "cassette_shell"
+                            )
+                            matched_sides += 1
+                    art = {"labels": [], "discs": [], "shells": shells}
 
-            bc_tile = validated["back_cover"]
-            back_cover_found = bc_tile is not None
-            back_cover = photos_valid[bc_tile - 1].url if bc_tile is not None else preserved_back
+            back_cover: str | None = preserved_back
+            back_cover_found = False
+            if "back_cover" in targets:
+                bc_tile = validated["back_cover"]
+                candidate_bc = photos_valid[bc_tile - 1].url if bc_tile is not None else None
+                if candidate_bc and candidate_bc not in excluded_urls:
+                    back_cover = candidate_bc
+                    back_cover_found = True
+                else:
+                    back_cover = None
+                    back_cover_found = False
 
-            gf = validated.get("gatefold") or {}
-            gf_spread = gf.get("spread")
-            gf_left = gf.get("left")
-            gf_right = gf.get("right")
             gatefold: str | None = None
             gatefold_right: str | None = None
             gatefold_found = False
-            if gf_spread is not None:
-                gatefold = photos_valid[int(gf_spread) - 1].url
-                gatefold_found = True
-            elif gf_left is not None:
-                gatefold = photos_valid[int(gf_left) - 1].url
-                gatefold_right = (
-                    photos_valid[int(gf_right) - 1].url if gf_right is not None else None
-                )
-                gatefold_found = True
+            if "gatefold" in targets and kind == "vinyl":
+                gf = validated.get("gatefold") or {}
+                gf_spread = gf.get("spread")
+                gf_left = gf.get("left")
+                gf_right = gf.get("right")
+                if gf_spread is not None:
+                    cand_spread = photos_valid[int(gf_spread) - 1].url
+                    if cand_spread not in excluded_urls:
+                        gatefold = cand_spread
+                        gatefold_found = True
+                elif gf_left is not None:
+                    cand_left = photos_valid[int(gf_left) - 1].url
+                    cand_right = (
+                        photos_valid[int(gf_right) - 1].url if gf_right is not None else None
+                    )
+                    if cand_left not in excluded_urls:
+                        gatefold = cand_left
+                        gatefold_right = (
+                            cand_right
+                            if cand_right and cand_right not in excluded_urls
+                            else None
+                        )
+                        gatefold_found = True
 
             llm_inner_sleeves: list[str] = []
-            if kind == "vinyl":
+            if "inner_sleeves" in targets and kind == "vinyl":
                 flat_sleeves = [""] * (2 * len(discs))
                 for srow in validated.get("inner_sleeves") or []:
                     dnum = int(srow["disc"])
                     for off, face_key in ((0, "front"), (1, "back")):
                         tnum = srow.get(face_key)
                         if tnum is not None:
-                            flat_sleeves[(dnum - 1) * 2 + off] = photos_valid[
-                                int(tnum) - 1
-                            ].url
+                            cand_sleeve = photos_valid[int(tnum) - 1].url
+                            if cand_sleeve not in excluded_urls:
+                                flat_sleeves[(dnum - 1) * 2 + off] = cand_sleeve
                 if any(flat_sleeves):
                     llm_inner_sleeves = flat_sleeves
 
@@ -1683,6 +1719,7 @@ class MediaArtService:
                         gatefold_right=previous_gatefold_right,
                         inner_sleeves=sleeves,
                         sources=previous_sources,
+                        target_scans=row.get("target_scans"),
                         manual=False,
                     )
                     return sleeves != row["inner_sleeves"]
@@ -1690,6 +1727,9 @@ class MediaArtService:
             gatefold: str | None = None
             gatefold_right: str | None = None
             llm_sleeves: list[str] = []
+            used_llm = False
+            llm_model_used: str | None = None
+            llm_res_for_scans: _LLMDetectionResult | None = None
             try:
                 art, back_cover, sources = await self._detect_with_sources(
                     release_id,
@@ -1727,6 +1767,9 @@ class MediaArtService:
                         gatefold_right = llm_res.gatefold_right
                         llm_sleeves = llm_res.inner_sleeves
                         final_key = _llm_source_key(target_model, gallery_hash)
+                        used_llm = True
+                        llm_model_used = target_model
+                        llm_res_for_scans = llm_res
                     except (LLMError, LLMNotConfiguredError, ValueError) as exc:
                         logger.warning(
                             "AI media art fallback failed for release %s (%s); keeping CV result",
@@ -1741,6 +1784,66 @@ class MediaArtService:
                 if any(llm_sleeves)
                 else _inner_sleeve_photos(release, details, photos, art, sources, back_cover)
             )
+            now_iso = datetime.now(timezone.utc).isoformat()
+            merged_scans = dict(row.get("target_scans") or {}) if row else {}
+            if used_llm and llm_res_for_scans is not None and llm_model_used is not None:
+                merged_scans["media"] = _make_target_scan(
+                    method="llm",
+                    version=LLM_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=llm_res_for_scans.matched_sides > 0,
+                    model=llm_model_used,
+                    scanned_at=now_iso,
+                )
+                merged_scans["back_cover"] = _make_target_scan(
+                    method="llm",
+                    version=LLM_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=llm_res_for_scans.back_cover_found,
+                    model=llm_model_used,
+                    scanned_at=now_iso,
+                )
+                if kind == "vinyl":
+                    merged_scans["gatefold"] = _make_target_scan(
+                        method="llm",
+                        version=LLM_VERSION,
+                        gallery_hash=gallery_hash,
+                        found=llm_res_for_scans.gatefold_found,
+                        model=llm_model_used,
+                        scanned_at=now_iso,
+                    )
+                    merged_scans["inner_sleeves"] = _make_target_scan(
+                        method="llm",
+                        version=LLM_VERSION,
+                        gallery_hash=gallery_hash,
+                        found=any(sleeves),
+                        model=llm_model_used,
+                        scanned_at=now_iso,
+                    )
+            else:
+                merged_scans["media"] = _make_target_scan(
+                    method="cv",
+                    version=DETECTOR_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=any(n for v in art.values() for n in v),
+                    scanned_at=now_iso,
+                )
+                if back_cover:
+                    merged_scans["back_cover"] = _make_target_scan(
+                        method="cv",
+                        version=DETECTOR_VERSION,
+                        gallery_hash=gallery_hash,
+                        found=True,
+                        scanned_at=now_iso,
+                    )
+                if kind == "vinyl" and any(sleeves):
+                    merged_scans["inner_sleeves"] = _make_target_scan(
+                        method="cv",
+                        version=DETECTOR_VERSION,
+                        gallery_hash=gallery_hash,
+                        found=True,
+                        scanned_at=now_iso,
+                    )
             self.store.upsert_media_art(
                 release_id,
                 source_key=final_key,
@@ -1750,6 +1853,7 @@ class MediaArtService:
                 gatefold_right=gatefold_right,
                 inner_sleeves=sleeves,
                 sources=sources,
+                target_scans=merged_scans,
                 manual=False,
             )
             self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v if n))
@@ -1763,70 +1867,214 @@ class MediaArtService:
             )
 
     async def ai_scan_release(
-        self, release: dict[str, Any], *, model: str | None = None
+        self,
+        release: dict[str, Any],
+        *,
+        model: str | None = None,
+        targets: Sequence[str] | None = None,
+        overwrite_manual: bool = False,
     ) -> dict[str, Any]:
-        """Run an explicit Vision LLM photo scan for one release, preserving cache on failure."""
+        """Run a selective Vision LLM photo scan for one release, preserving untouched targets."""
         if not self.llm_configured:
             raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         release_id = int(release["release_id"])
         kind = release_media_kind(release.get("formats"))
         if kind is None:
             raise ValueError("Release has no supported physical media formats")
+        active_targets = normalize_ai_targets(targets, kind=kind)
+        if not active_targets:
+            raise ValueError("Selected media types do not apply to this release format")
+        active_set = frozenset(active_targets)
         target_model = self._resolve_model(model)
         async with self._lock:
             details = await self.discogs_client.get_release(release_id)
             photos = _release_photos(details)
             gallery_hash = _gallery_hash(kind, photos)
-            source_key = _llm_source_key(target_model, gallery_hash)
             row = self.store.get_media_art(release_id)
-            previous = row["art"] if row else empty_media_art()
+            previous_art = row["art"] if row else empty_media_art()
+            previous_sources = dict(row.get("sources") or {}) if row else {}
+            previous_manual = bool(row.get("manual")) if row else False
             previous_back = row["back_cover"] if row else None
-            previous_names = frozenset(n for names in previous.values() for n in names if n)
-            try:
-                llm_res = await self._detect_with_llm_with_sources(
-                    release,
-                    kind,
-                    photos,
+            previous_gatefold = row.get("gatefold") if row else None
+            previous_gatefold_right = row.get("gatefold_right") if row else None
+            previous_sleeves = list(row.get("inner_sleeves") or []) if row else []
+            previous_scans = effective_target_scans(row)
+            previous_names = frozenset(n for names in previous_art.values() for n in names if n)
+
+            # Lock URLs owned by untouched targets so a partial scan never double-assigns them.
+            excluded: set[str] = set()
+            if "media" not in active_set:
+                for fname, meta in previous_sources.items():
+                    if fname in previous_names and self.file_path(release_id, fname) is not None:
+                        u = discogs_image_url(meta.get("url"))
+                        if u:
+                            excluded.add(u)
+            if "back_cover" not in active_set:
+                eff_bc, _ = effective_back_cover(self.store.get_back_cover(release_id), row)
+                if eff_bc:
+                    excluded.add(eff_bc)
+            if "gatefold" not in active_set:
+                eff_gf, eff_gfr, _ = effective_gatefold(
+                    self.store.get_gatefold_interior(release_id), row
+                )
+                if eff_gf:
+                    excluded.add(eff_gf)
+                if eff_gfr:
+                    excluded.add(eff_gfr)
+            if "inner_sleeves" not in active_set:
+                for sl in release_inner_sleeves(self.store, release):
+                    if sl.front:
+                        excluded.add(sl.front)
+                    if sl.back:
+                        excluded.add(sl.back)
+
+            if not photos:
+                llm_res = _LLMDetectionResult(
+                    art=empty_media_art(),
+                    back_cover=None,
+                    matched_sides=0,
+                    back_cover_found=False,
+                    sources={},
+                )
+            else:
+                try:
+                    llm_res = await self._detect_with_llm_with_sources(
+                        release,
+                        kind,
+                        photos,
+                        gallery_hash=gallery_hash,
+                        model=target_model,
+                        previous_back=previous_back,
+                        details=details,
+                        targets=active_set,
+                        excluded_urls=frozenset(excluded),
+                    )
+                except BaseException:
+                    if "media" in active_set:
+                        self._remove_files(release_id, keep=previous_names)
+                    raise
+
+            if "media" in active_set:
+                final_art = llm_res.art
+                final_sources = llm_res.sources
+                final_manual = False
+                final_source_key = _llm_source_key(target_model, gallery_hash)
+            else:
+                final_art = previous_art
+                final_sources = previous_sources
+                final_manual = previous_manual
+                final_source_key = (
+                    str(row["source_key"])
+                    if row and row.get("source_key")
+                    else _llm_source_key(target_model, gallery_hash)
+                )
+
+            if "back_cover" in active_set:
+                if overwrite_manual:
+                    self.store.clear_back_cover_override(release_id)
+                final_back = llm_res.back_cover if llm_res.back_cover_found else None
+            else:
+                final_back = previous_back
+
+            if "gatefold" in active_set:
+                if overwrite_manual:
+                    self.store.clear_gatefold_override(release_id)
+                final_gatefold = llm_res.gatefold
+                final_gatefold_right = llm_res.gatefold_right
+            else:
+                final_gatefold = previous_gatefold
+                final_gatefold_right = previous_gatefold_right
+
+            if "inner_sleeves" in active_set:
+                if overwrite_manual:
+                    self.store.clear_inner_sleeve_overrides(release_id)
+                if any(llm_res.inner_sleeves):
+                    final_sleeves = llm_res.inner_sleeves
+                elif any(n for v in final_art.values() for n in v) and photos:
+                    heuristic = _inner_sleeve_photos(
+                        release, details, photos, final_art, final_sources, final_back
+                    )
+                    final_sleeves = [u if u not in excluded else "" for u in heuristic]
+                    if not any(final_sleeves):
+                        final_sleeves = []
+                else:
+                    final_sleeves = []
+            else:
+                final_sleeves = previous_sleeves
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            merged_scans = dict(previous_scans)
+            if "media" in active_set:
+                merged_scans["media"] = _make_target_scan(
+                    method="llm",
+                    version=LLM_VERSION,
                     gallery_hash=gallery_hash,
+                    found=llm_res.matched_sides > 0,
                     model=target_model,
-                    previous_back=previous_back,
-                    details=details,
+                    scanned_at=now_iso,
                 )
-            except BaseException:
-                self._remove_files(release_id, keep=previous_names)
-                raise
-            inner_sleeves = (
-                llm_res.inner_sleeves
-                if any(llm_res.inner_sleeves)
-                else _inner_sleeve_photos(
-                    release, details, photos, llm_res.art, llm_res.sources, llm_res.back_cover
+            if "back_cover" in active_set:
+                merged_scans["back_cover"] = _make_target_scan(
+                    method="llm",
+                    version=LLM_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=llm_res.back_cover_found,
+                    model=target_model,
+                    scanned_at=now_iso,
                 )
-            )
+            if "gatefold" in active_set:
+                merged_scans["gatefold"] = _make_target_scan(
+                    method="llm",
+                    version=LLM_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=llm_res.gatefold_found,
+                    model=target_model,
+                    scanned_at=now_iso,
+                )
+            if "inner_sleeves" in active_set:
+                merged_scans["inner_sleeves"] = _make_target_scan(
+                    method="llm",
+                    version=LLM_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=any(final_sleeves),
+                    model=target_model,
+                    scanned_at=now_iso,
+                )
+
             self.store.upsert_media_art(
                 release_id,
-                source_key=source_key,
-                art=llm_res.art,
-                back_cover=llm_res.back_cover,
-                gatefold=llm_res.gatefold,
-                gatefold_right=llm_res.gatefold_right,
-                inner_sleeves=inner_sleeves,
-                sources=llm_res.sources,
-                manual=False,
+                source_key=final_source_key,
+                art=final_art,
+                back_cover=final_back,
+                gatefold=final_gatefold,
+                gatefold_right=final_gatefold_right,
+                inner_sleeves=final_sleeves,
+                sources=final_sources,
+                target_scans=merged_scans,
+                manual=final_manual,
             )
-            self.store.set_media_art_hidden(release_id, False)
-            self._remove_files(
-                release_id, keep=frozenset(n for v in llm_res.art.values() for n in v if n)
-            )
+            if "media" in active_set:
+                self.store.set_media_art_hidden(release_id, False)
+                self._remove_files(
+                    release_id, keep=frozenset(n for v in final_art.values() for n in v if n)
+                )
         self._notify()
         updated_row = self.store.get_media_art(release_id)
         urls, hidden = release_media_art_state(self.store, release_id, media_dir=self.media_dir)
-        effective_bc, bc_auto = effective_back_cover(
-            self.store.get_back_cover(release_id),
+        back_pick = self.store.get_back_cover(release_id)
+        gf_pick = self.store.get_gatefold_interior(release_id)
+        inner_picks = self.store.list_inner_sleeve_picks(release_id).get(release_id, {})
+        pressing_override = self.store.get_pressing_override(release_id)
+        effective_bc, bc_auto = effective_back_cover(back_pick, updated_row)
+        effective_gf, effective_gf_right, gf_auto = effective_gatefold(gf_pick, updated_row)
+        target_statuses = describe_release_ai_targets(
+            release,
             updated_row,
-        )
-        effective_gf, effective_gf_right, gf_auto = effective_gatefold(
-            self.store.get_gatefold_interior(release_id),
-            updated_row,
+            back_pick=back_pick,
+            gatefold_pick=gf_pick,
+            inner_picks=inner_picks,
+            pressing_override=pressing_override,
+            media_dir=self.media_dir,
         )
         return {
             "release_id": release_id,
@@ -1839,9 +2087,14 @@ class MediaArtService:
             "gatefold_automatic": gf_auto,
             "model_used": target_model,
             "matched_sides": llm_res.matched_sides,
-            "back_cover_found": llm_res.back_cover_found,
-            "gatefold_found": llm_res.gatefold_found,
-            "inner_sleeves_found": sum(1 for u in inner_sleeves if u),
+            "back_cover_found": llm_res.back_cover_found if "back_cover" in active_set else False,
+            "gatefold_found": llm_res.gatefold_found if "gatefold" in active_set else False,
+            "inner_sleeves_found": (
+                sum(1 for u in final_sleeves if u) if "inner_sleeves" in active_set else 0
+            ),
+            "scanned_targets": list(active_targets),
+            "gallery_photo_count": len(photos),
+            "media_art_targets": target_statuses,
         }
 
     def _slot_definitions(
@@ -2118,6 +2371,7 @@ class MediaArtService:
             gatefold_right=row.get("gatefold_right"),
             inner_sleeves=row.get("inner_sleeves"),
             sources={k: v for k, v in sources.items() if k in keep},
+            target_scans=row.get("target_scans"),
             manual=True,
         )
         if not preserve:
@@ -2177,6 +2431,7 @@ class MediaArtService:
             gatefold_right=(row or {}).get("gatefold_right"),
             inner_sleeves=(row or {}).get("inner_sleeves"),
             sources=sources,
+            target_scans=(row or {}).get("target_scans"),
             manual=True,
         )
         self._remove_files(release_id, keep=keep)
@@ -2225,15 +2480,46 @@ class MediaArtService:
                     else None
                 )
             )
+            final_sleeves = _inner_sleeve_photos(
+                release, details, photos, art, sources, final_back
+            )
+            merged_scans = dict(effective_target_scans(row))
+            now_iso = datetime.now(timezone.utc).isoformat()
+            merged_scans["media"] = _make_target_scan(
+                method="cv",
+                version=DETECTOR_VERSION,
+                gallery_hash=gallery_hash,
+                found=any(n for v in art.values() for n in v),
+                scanned_at=now_iso,
+            )
+            if final_back:
+                merged_scans["back_cover"] = _make_target_scan(
+                    method="cv",
+                    version=DETECTOR_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=True,
+                    scanned_at=now_iso,
+                )
+            elif "back_cover" in merged_scans and merged_scans["back_cover"].get("method") == "cv":
+                merged_scans.pop("back_cover", None)
+            if kind == "vinyl" and any(final_sleeves):
+                merged_scans["inner_sleeves"] = _make_target_scan(
+                    method="cv",
+                    version=DETECTOR_VERSION,
+                    gallery_hash=gallery_hash,
+                    found=True,
+                    scanned_at=now_iso,
+                )
             self.store.upsert_media_art(
                 release_id,
                 source_key=source_key,
                 art=art,
                 back_cover=final_back,
-                inner_sleeves=_inner_sleeve_photos(
-                    release, details, photos, art, sources, final_back
-                ),
+                gatefold=(row or {}).get("gatefold"),
+                gatefold_right=(row or {}).get("gatefold_right"),
+                inner_sleeves=final_sleeves,
                 sources=sources,
+                target_scans=merged_scans,
                 manual=False,
             )
             self._remove_files(
@@ -2289,6 +2575,7 @@ class MediaArtService:
                 gatefold_right=row.get("gatefold_right"),
                 inner_sleeves=row["inner_sleeves"],
                 sources=row["sources"],
+                target_scans=row.get("target_scans"),
                 manual=row["manual"],
             )
         return True
@@ -2555,6 +2842,7 @@ class MediaArtService:
                 gatefold_right=(row or {}).get("gatefold_right"),
                 inner_sleeves=(row or {}).get("inner_sleeves"),
                 sources=sources,
+                target_scans=(row or {}).get("target_scans"),
                 manual=True,
             )
             self._remove_files(release_id, keep=keep)
@@ -2712,43 +3000,203 @@ class MediaArtService:
         return out
 
     def _select_ai_targets(self, scope: str, model: str) -> list[dict[str, Any]]:
+        planned = self._plan_ai_assist(
+            targets=None,
+            scope=scope,
+            model=model,
+            preserve_manual=False,
+            only_gatefold_tagged=False,
+            release_ids=None,
+        )
+        return [rel for rel, _eff in planned["items"]]
+
+    def _plan_ai_assist(
+        self,
+        *,
+        targets: Sequence[str] | None,
+        scope: str,
+        model: str,
+        preserve_manual: bool,
+        only_gatefold_tagged: bool,
+        release_ids: Sequence[int] | None,
+    ) -> dict[str, Any]:
+        norm_targets = normalize_ai_targets(targets)
+        norm_scope: str = "all" if scope in ("all", "rescan") else "missing"
+        target_set = set(norm_targets)
+        restrict_ids = (
+            {int(rid) for rid in release_ids} if release_ids is not None else None
+        )
+
         cached = self.store.list_media_art()
-        targets: list[dict[str, Any]] = []
-        for rel in self._physical_releases():
+        back_picks = self.store.list_back_covers()
+        gf_picks = self.store.list_gatefold_interiors()
+        all_inner_picks = self.store.list_inner_sleeve_picks()
+        pressing_overrides = self.store.list_pressing_overrides()
+        physical = self._physical_releases()
+
+        coverage: dict[str, dict[str, int]] = {
+            t: {
+                "eligible": 0,
+                "found": 0,
+                "missing": 0,
+                "manual": 0,
+                "checked_empty": 0,
+            }
+            for t in MEDIA_AI_TARGETS
+        }
+        per_target_matching: dict[str, int] = {t: 0 for t in norm_targets}
+        items: list[tuple[dict[str, Any], list[str]]] = []
+        skipped_manual = 0
+        skipped_already_scanned = 0
+        skipped_not_applicable = 0
+        skipped_hidden_media = 0
+
+        for rel in physical:
             rid = int(rel["release_id"])
             row = cached.get(rid)
-            if row and row.get("hidden"):
-                continue
-            if scope == "all":
-                targets.append(rel)
-                continue
-            if not is_media_art_incomplete(
-                rel, row["art"] if row else None, media_dir=self.media_dir
-            ):
-                continue
-            if row:
-                ver, llm_model, _gh = parse_source_key(row["source_key"])
-                if ver == LLM_VERSION and llm_model == model:
+            statuses = describe_release_ai_targets(
+                rel,
+                row,
+                back_pick=back_picks.get(rid),
+                gatefold_pick=gf_picks.get(rid),
+                inner_picks=all_inner_picks.get(rid, {}),
+                pressing_override=pressing_overrides.get(rid),
+                media_dir=self.media_dir,
+            )
+            scans = effective_target_scans(row)
+
+            for t in MEDIA_AI_TARGETS:
+                st = statuses[t]
+                if not st["applicable"]:
                     continue
-            targets.append(rel)
-        return targets
+                cov = coverage[t]
+                cov["eligible"] += 1
+                if st["status"] in ("manual", "removed"):
+                    cov["manual"] += 1
+                    if st["matched_count"] > 0:
+                        cov["found"] += 1
+                elif st["status"] == "complete":
+                    cov["found"] += 1
+                elif st["status"] == "partial":
+                    cov["found"] += 1
+                    cov["missing"] += 1
+                elif st["status"] == "checked_empty":
+                    cov["checked_empty"] += 1
+                else:
+                    cov["missing"] += 1
+
+            if restrict_ids is not None and rid not in restrict_ids:
+                continue
+
+            eff_targets: list[str] = []
+            rel_skipped_manual = False
+            rel_skipped_already = False
+            rel_skipped_na = False
+            rel_skipped_hidden = False
+
+            for t in norm_targets:
+                if t not in target_set:
+                    continue
+                st = statuses[t]
+                if not st["applicable"]:
+                    rel_skipped_na = True
+                    continue
+                if t == "gatefold" and only_gatefold_tagged and not is_gatefold_candidate(rel):
+                    rel_skipped_na = True
+                    continue
+                if t == "media" and row and row.get("hidden"):
+                    rel_skipped_hidden = True
+                    continue
+                if preserve_manual and st["status"] in ("manual", "removed"):
+                    rel_skipped_manual = True
+                    continue
+                if norm_scope == "missing":
+                    if st["status"] == "complete":
+                        rel_skipped_already = True
+                        continue
+                    tscan = scans.get(t)
+                    if (
+                        tscan
+                        and tscan.get("method") == "llm"
+                        and str(tscan.get("version") or "") == LLM_VERSION
+                        and str(tscan.get("model") or "") == model
+                    ):
+                        rel_skipped_already = True
+                        continue
+                eff_targets.append(t)
+                per_target_matching[t] += 1
+
+            if eff_targets:
+                items.append((rel, eff_targets))
+            else:
+                if rel_skipped_manual:
+                    skipped_manual += 1
+                elif rel_skipped_hidden:
+                    skipped_hidden_media += 1
+                elif rel_skipped_already:
+                    skipped_already_scanned += 1
+                elif rel_skipped_na:
+                    skipped_not_applicable += 1
+
+        return {
+            "model": model,
+            "model_short_label": format_media_art_model_short_label(model),
+            "estimated_cost_usd": estimate_media_art_ai_cost_usd(model, len(items)),
+            "targets": list(norm_targets),
+            "scope": norm_scope,
+            "matching_count": len(items),
+            "skipped_manual": skipped_manual,
+            "skipped_already_scanned": skipped_already_scanned,
+            "skipped_not_applicable": skipped_not_applicable,
+            "skipped_hidden_media": skipped_hidden_media,
+            "per_target_matching": per_target_matching,
+            "coverage": coverage,
+            "items": items,
+        }
+
+    def preview_ai_assist(
+        self,
+        *,
+        targets: Sequence[str] | None = None,
+        scope: str = "missing",
+        model: str | None = None,
+        preserve_manual: bool = True,
+        only_gatefold_tagged: bool = False,
+        release_ids: Sequence[int] | None = None,
+    ) -> dict[str, Any]:
+        target_model = self._resolve_model(model)
+        planned = self._plan_ai_assist(
+            targets=targets,
+            scope=scope,
+            model=target_model,
+            preserve_manual=preserve_manual,
+            only_gatefold_tagged=only_gatefold_tagged,
+            release_ids=release_ids,
+        )
+        return {k: v for k, v in planned.items() if k != "items"}
 
     def list_ai_review(self) -> dict[str, Any]:
-        """Return every AI-scanned release with deduplicated preview URLs, even when hidden."""
+        """Return every AI-scanned release with preview URLs across all 4 gallery targets."""
         cached = self.store.list_media_art()
         cover_overrides = self.store.list_cover_overrides()
+        back_picks = self.store.list_back_covers()
+        gf_picks = self.store.list_gatefold_interiors()
+        all_inner_picks = self.store.list_inner_sleeve_picks()
+        pressing_overrides = self.store.list_pressing_overrides()
         items: list[dict[str, Any]] = []
         found_art_count = 0
         back_cover_only_count = 0
         empty_count = 0
         hidden_count = 0
+        gatefold_count = 0
+        inner_sleeves_count = 0
 
         for rel in self._physical_releases():
             rid = int(rel["release_id"])
             row = cached.get(rid)
             if not row:
                 continue
-            _ver, llm_model, _gh = parse_source_key(row["source_key"])
+            llm_model = release_ai_model(row)
             if llm_model is None:
                 continue
             kind = release_media_kind(rel.get("formats"))
@@ -2785,19 +3233,44 @@ class MediaArtService:
             raw_back = row.get("back_cover")
             back_cover_url = raw_back if isinstance(raw_back, str) and raw_back else None
             back_cover_found = bool(back_cover_url)
+            gatefold_url = row.get("gatefold")
+            gatefold_right_url = row.get("gatefold_right")
+            gatefold_found = bool(gatefold_url)
+            inner_sleeve_urls = [
+                u for u in (row.get("inner_sleeves") or []) if isinstance(u, str) and u
+            ]
+            inner_found = len(inner_sleeve_urls)
             hidden = bool(row.get("hidden"))
             if hidden:
                 hidden_count += 1
+            if gatefold_found:
+                gatefold_count += 1
+            if inner_found > 0:
+                inner_sleeves_count += 1
 
             if matched_sides > 0:
                 category = "found_art"
                 found_art_count += 1
-            elif back_cover_found:
+            elif back_cover_found or gatefold_found or inner_found > 0:
                 category = "back_cover_only"
                 back_cover_only_count += 1
             else:
                 category = "empty"
                 empty_count += 1
+
+            scans = effective_target_scans(row)
+            scanned_targets = [
+                t for t in MEDIA_AI_TARGETS if scans.get(t, {}).get("method") == "llm"
+            ]
+            targets_map = describe_release_ai_targets(
+                rel,
+                row,
+                back_pick=back_picks.get(rid),
+                gatefold_pick=gf_picks.get(rid),
+                inner_picks=all_inner_picks.get(rid, {}),
+                pressing_override=pressing_overrides.get(rid),
+                media_dir=self.media_dir,
+            )
 
             items.append(
                 {
@@ -2815,6 +3288,13 @@ class MediaArtService:
                     "back_cover_found": back_cover_found,
                     "preview_urls": preview_urls,
                     "back_cover_url": back_cover_url,
+                    "gatefold_found": gatefold_found,
+                    "gatefold_url": gatefold_url,
+                    "gatefold_right_url": gatefold_right_url,
+                    "inner_sleeves_found": inner_found,
+                    "inner_sleeve_urls": inner_sleeve_urls,
+                    "scanned_targets": scanned_targets,
+                    "targets": targets_map,
                 }
             )
 
@@ -2826,6 +3306,8 @@ class MediaArtService:
             "back_cover_only_count": back_cover_only_count,
             "empty_count": empty_count,
             "hidden_count": hidden_count,
+            "gatefold_count": gatefold_count,
+            "inner_sleeves_count": inner_sleeves_count,
             "items": items,
         }
 
@@ -2833,21 +3315,61 @@ class MediaArtService:
         active_model = self._resolve_model(model)
         settings = self.store.get_settings()
         cached = self.store.list_media_art()
+        back_picks = self.store.list_back_covers()
+        gf_picks = self.store.list_gatefold_interiors()
+        all_inner_picks = self.store.list_inner_sleeve_picks()
+        pressing_overrides = self.store.list_pressing_overrides()
         physical = self._physical_releases()
         with_art = 0
         ai_scanned = 0
         missing_or_incomplete = 0
+        target_coverage: dict[str, dict[str, int]] = {
+            t: {
+                "eligible": 0,
+                "found": 0,
+                "missing": 0,
+                "manual": 0,
+                "checked_empty": 0,
+            }
+            for t in MEDIA_AI_TARGETS
+        }
         for rel in physical:
             rid = int(rel["release_id"])
             row = cached.get(rid)
             if media_art_files(rid, row, media_dir=self.media_dir) is not None:
                 with_art += 1
-            if row:
-                ver, llm_model, _gh = parse_source_key(row["source_key"])
-                if llm_model is not None:
-                    ai_scanned += 1
-                if row.get("hidden"):
+            if row and release_ai_model(row) is not None:
+                ai_scanned += 1
+            statuses = describe_release_ai_targets(
+                rel,
+                row,
+                back_pick=back_picks.get(rid),
+                gatefold_pick=gf_picks.get(rid),
+                inner_picks=all_inner_picks.get(rid, {}),
+                pressing_override=pressing_overrides.get(rid),
+                media_dir=self.media_dir,
+            )
+            for t in MEDIA_AI_TARGETS:
+                st = statuses[t]
+                if not st["applicable"]:
                     continue
+                cov = target_coverage[t]
+                cov["eligible"] += 1
+                if st["status"] in ("manual", "removed"):
+                    cov["manual"] += 1
+                    if st["matched_count"] > 0:
+                        cov["found"] += 1
+                elif st["status"] == "complete":
+                    cov["found"] += 1
+                elif st["status"] == "partial":
+                    cov["found"] += 1
+                    cov["missing"] += 1
+                elif st["status"] == "checked_empty":
+                    cov["checked_empty"] += 1
+                else:
+                    cov["missing"] += 1
+            if row and row.get("hidden"):
+                continue
             if is_media_art_incomplete(rel, row["art"] if row else None, media_dir=self.media_dir):
                 if row:
                     ver, llm_model, _gh = parse_source_key(row["source_key"])
@@ -2877,12 +3399,28 @@ class MediaArtService:
             "ai_model_used": self._ai_model_used,
             "ai_last_error": self._ai_last_error,
             "ai_message": self._ai_message,
+            "ai_targets": list(self._ai_targets),
+            "ai_scope": self._ai_scope,
+            "ai_found_counts": dict(self._ai_found_counts),
+            "target_coverage": target_coverage,
         }
 
-    async def _run_ai_assist(self, targets: list[dict[str, Any]], model: str) -> None:
+    async def _run_ai_assist(
+        self,
+        targets: list[tuple[dict[str, Any], list[str]]],
+        model: str,
+        *,
+        overwrite_manual: bool = False,
+    ) -> None:
         pending_notify = 0
+        target_label_map = {
+            "media": "labels",
+            "back_cover": "back covers",
+            "gatefold": "gatefolds",
+            "inner_sleeves": "inner sleeves",
+        }
         try:
-            for rel in targets:
+            for rel, eff_targets in targets:
                 if self._ai_cancel.is_set():
                     self._ai_message = (
                         f"Cancelled after {self._ai_current}/{self._ai_total} "
@@ -2893,7 +3431,28 @@ class MediaArtService:
                 self._ai_current_title = title
                 self._ai_current += 1
                 try:
-                    await self.ai_scan_release(rel, model=model)
+                    res = await self.ai_scan_release(
+                        rel,
+                        model=model,
+                        targets=eff_targets,
+                        overwrite_manual=overwrite_manual,
+                    )
+                    if res.get("matched_sides", 0) > 0:
+                        self._ai_found_counts["media"] = (
+                            self._ai_found_counts.get("media", 0) + 1
+                        )
+                    if res.get("back_cover_found"):
+                        self._ai_found_counts["back_cover"] = (
+                            self._ai_found_counts.get("back_cover", 0) + 1
+                        )
+                    if res.get("gatefold_found"):
+                        self._ai_found_counts["gatefold"] = (
+                            self._ai_found_counts.get("gatefold", 0) + 1
+                        )
+                    if res.get("inner_sleeves_found", 0) > 0:
+                        self._ai_found_counts["inner_sleeves"] = (
+                            self._ai_found_counts.get("inner_sleeves", 0) + 1
+                        )
                     self._ai_updated += 1
                     pending_notify += 1
                 except asyncio.CancelledError:
@@ -2917,9 +3476,16 @@ class MediaArtService:
                 if self._ai_current < self._ai_total and not self._ai_cancel.is_set():
                     await self._sleep(self._release_pause)
             else:
+                hits = [
+                    f"{self._ai_found_counts[t]} {target_label_map[t]}"
+                    for t in self._ai_targets
+                    if self._ai_found_counts.get(t, 0) > 0
+                ]
+                hits_str = f"found {', '.join(hits)}" if hits else "no new matches"
+                scope_names = ", ".join(target_label_map.get(t, t) for t in self._ai_targets)
                 self._ai_message = (
-                    f"Finished {self._ai_total} releases with {model}: "
-                    f"{self._ai_updated} updated, {self._ai_skipped} skipped"
+                    f"Finished {self._ai_total} releases ({scope_names}): "
+                    f"{hits_str} ({self._ai_skipped} skipped)"
                 )
             if pending_notify:
                 self._notify()
@@ -2934,27 +3500,52 @@ class MediaArtService:
         finally:
             self._ai_current_title = None
 
-    def start_ai_assist(self, *, scope: str = "missing", model: str | None = None) -> bool:
+    def start_ai_assist(
+        self,
+        *,
+        scope: str = "missing",
+        model: str | None = None,
+        targets: Sequence[str] | None = None,
+        preserve_manual: bool = True,
+        only_gatefold_tagged: bool = False,
+        release_ids: Sequence[int] | None = None,
+    ) -> bool:
         if not self.llm_configured:
             raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
         target_model = self._resolve_model(model)
+        norm_targets = normalize_ai_targets(targets)
         if self.ai_running:
             return False
-        targets = self._select_ai_targets(scope, target_model)
+        planned = self._plan_ai_assist(
+            targets=norm_targets,
+            scope=scope,
+            model=target_model,
+            preserve_manual=preserve_manual,
+            only_gatefold_tagged=only_gatefold_tagged,
+            release_ids=release_ids,
+        )
+        items = planned["items"]
         self._ai_cancel = asyncio.Event()
         self._ai_current = 0
-        self._ai_total = len(targets)
+        self._ai_total = len(items)
         self._ai_updated = 0
         self._ai_skipped = 0
         self._ai_current_title = None
         self._ai_model_used = target_model
         self._ai_last_error = None
-        if not targets:
+        self._ai_targets = list(norm_targets)
+        self._ai_scope = planned["scope"]
+        self._ai_found_counts = {t: 0 for t in norm_targets}
+        if not items:
             self._ai_message = "No matching releases need an AI photo scan."
             return True
-        self._ai_message = f"Scanning {len(targets)} releases with {target_model}..."
+        self._ai_message = f"Scanning {len(items)} releases with {target_model}..."
         loop = asyncio.get_running_loop()
-        self._ai_task = loop.create_task(self._run_ai_assist(targets, target_model))
+        self._ai_task = loop.create_task(
+            self._run_ai_assist(
+                items, target_model, overwrite_manual=not preserve_manual
+            )
+        )
         return True
 
     def cancel_ai_assist(self) -> None:
@@ -3118,6 +3709,360 @@ def effective_back_cover(
         return discogs_image_url(chosen), False
     found = discogs_image_url(media_art_row.get("back_cover")) if media_art_row else None
     return found, found is not None
+
+
+def normalize_ai_targets(
+    targets: Sequence[str] | None, *, kind: str | None = None
+) -> tuple[str, ...]:
+    """Validate and deduplicate requested AI scan targets in canonical order."""
+    if targets is None:
+        raw = (
+            MEDIA_AI_TARGETS
+            if kind in (None, "vinyl")
+            else ("media", "back_cover")
+        )
+    else:
+        if len(targets) == 0:
+            raise ValueError("Select at least one media type to scan")
+        valid_set = set(MEDIA_AI_TARGETS)
+        unknown = [t for t in targets if t not in valid_set]
+        if unknown:
+            raise ValueError(f"Unsupported AI scan target(s): {', '.join(unknown)}")
+        requested = set(targets)
+        raw = tuple(t for t in MEDIA_AI_TARGETS if t in requested)
+    if kind is not None and kind != "vinyl":
+        return tuple(t for t in raw if t in ("media", "back_cover"))
+    return raw
+
+
+def is_gatefold_candidate(release: dict[str, Any]) -> bool:
+    """True when a vinyl release is tagged Gatefold/Trifold/Foldout/Box Set or is multi-LP."""
+    if release_media_kind(release.get("formats")) != "vinyl":
+        return False
+    for fmt in release.get("formats") or []:
+        if not isinstance(fmt, dict):
+            continue
+        text = str(fmt.get("text") or "")
+        if _GATEFOLD_TAG_RE.search(text):
+            return True
+        for desc in fmt.get("descriptions") or []:
+            if _GATEFOLD_TAG_RE.search(str(desc or "")):
+                return True
+    return len(describe_release_discs(release.get("formats"), "vinyl")) >= 2
+
+
+def _make_target_scan(
+    *,
+    method: str,
+    version: str,
+    gallery_hash: str,
+    found: bool,
+    model: str | None = None,
+    scanned_at: str | None = None,
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "method": method,
+        "version": version,
+        "gallery_hash": gallery_hash,
+        "found": bool(found),
+        "scanned_at": scanned_at or datetime.now(timezone.utc).isoformat(),
+    }
+    if model:
+        entry["model"] = model
+    return entry
+
+
+def effective_target_scans(row: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Combine explicit target_scans with legacy source_key inference."""
+    if not row:
+        return {}
+    out: dict[str, dict[str, Any]] = {
+        k: dict(v)
+        for k, v in (row.get("target_scans") or {}).items()
+        if isinstance(k, str) and isinstance(v, dict)
+    }
+    if out:
+        return out
+    ver, llm_model, gh = parse_source_key(str(row.get("source_key") or ""))
+    updated_at = str(row.get("updated_at") or "") or None
+    if ver:
+        if "media" not in out:
+            has_media_files = any(
+                isinstance(n, str) and bool(n)
+                for names in (row.get("art") or {}).values()
+                for n in (names or [])
+            )
+            out["media"] = _make_target_scan(
+                method="llm" if llm_model else "cv",
+                version=ver,
+                gallery_hash=gh or "",
+                found=has_media_files,
+                model=llm_model,
+                scanned_at=updated_at,
+            )
+        if "back_cover" not in out:
+            has_back = bool(row.get("back_cover"))
+            if llm_model:
+                out["back_cover"] = _make_target_scan(
+                    method="llm",
+                    version=ver,
+                    gallery_hash=gh or "",
+                    found=has_back,
+                    model=llm_model,
+                    scanned_at=updated_at,
+                )
+            elif has_back:
+                out["back_cover"] = _make_target_scan(
+                    method="cv",
+                    version=ver,
+                    gallery_hash=gh or "",
+                    found=True,
+                    scanned_at=updated_at,
+                )
+        if llm_model and ver == LLM_VERSION:
+            if "gatefold" not in out:
+                out["gatefold"] = _make_target_scan(
+                    method="llm",
+                    version=ver,
+                    gallery_hash=gh or "",
+                    found=bool(row.get("gatefold")),
+                    model=llm_model,
+                    scanned_at=updated_at,
+                )
+            if "inner_sleeves" not in out:
+                out["inner_sleeves"] = _make_target_scan(
+                    method="llm",
+                    version=ver,
+                    gallery_hash=gh or "",
+                    found=any(
+                        isinstance(u, str) and bool(u)
+                        for u in (row.get("inner_sleeves") or [])
+                    ),
+                    model=llm_model,
+                    scanned_at=updated_at,
+                )
+    return out
+
+
+def release_ai_model(row: dict[str, Any] | None) -> str | None:
+    """Return the most recent AI model ID across target_scans or legacy source_key."""
+    if not row:
+        return None
+    best_model: str | None = None
+    best_ts = ""
+    for meta in (row.get("target_scans") or {}).values():
+        if not isinstance(meta, dict) or meta.get("method") != "llm":
+            continue
+        model = str(meta.get("model") or "").strip()
+        if not model:
+            continue
+        ts = str(meta.get("scanned_at") or "")
+        if best_model is None or ts >= best_ts:
+            best_model = model
+            best_ts = ts
+    if best_model:
+        return best_model
+    return parse_source_key(str(row.get("source_key") or ""))[1]
+
+
+def _scan_source_and_model(
+    scan: dict[str, Any] | None,
+) -> tuple[str, str | None, str | None, str | None]:
+    if not scan:
+        return ("none", None, None, None)
+    method = str(scan.get("method") or "")
+    scanned_at = str(scan.get("scanned_at") or "") or None
+    if method == "llm":
+        model = str(scan.get("model") or "").strip() or None
+        short = format_media_art_model_short_label(model) if model else None
+        return ("ai", model, short, scanned_at)
+    if method == "cv":
+        return ("cv", None, None, scanned_at)
+    return ("none", None, None, scanned_at)
+
+
+def describe_release_ai_targets(
+    release: dict[str, Any],
+    row: dict[str, Any] | None,
+    *,
+    back_pick: str | None,
+    gatefold_pick: tuple[str, str | None] | None,
+    inner_picks: dict[tuple[int, str], str],
+    pressing_override: dict[str, Any] | None,
+    media_dir: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Compute per-target status, provenance, and counts for all 4 AI gallery targets."""
+    rid = int(release["release_id"])
+    kind = release_media_kind(release.get("formats"))
+    scans = effective_target_scans(row)
+    out: dict[str, dict[str, Any]] = {}
+
+    if kind is None:
+        for t in MEDIA_AI_TARGETS:
+            out[t] = {
+                "applicable": False,
+                "status": "not_applicable",
+                "source": "none",
+                "model": None,
+                "model_short_label": None,
+                "matched_count": 0,
+                "expected_count": 0,
+                "scanned_at": None,
+            }
+        return out
+
+    discs = describe_release_discs(release.get("formats"), kind)
+    expected_sides = 2 * len(discs) if kind == "vinyl" else len(discs)
+    art = (row or {}).get("art") or {}
+    seen_files: set[str] = set()
+    for key in MEDIA_ART_KEYS:
+        for name in art.get(key) or []:
+            if name not in seen_files and _file_present(rid, name, media_dir):
+                seen_files.add(name)
+    matched_sides = len(seen_files)
+    m_src, m_model, m_short, m_ts = _scan_source_and_model(scans.get("media"))
+    if row and row.get("manual"):
+        m_status = "manual"
+        m_src = "manual"
+        m_model = None
+        m_short = None
+    elif expected_sides > 0 and not is_media_art_incomplete(
+        release, row["art"] if row else None, media_dir=media_dir
+    ):
+        m_status = "complete"
+    elif matched_sides > 0:
+        m_status = "partial"
+    elif scans.get("media", {}).get("method") == "llm" and not scans["media"].get("found"):
+        m_status = "checked_empty"
+    else:
+        m_status = "missing"
+    out["media"] = {
+        "applicable": True,
+        "status": m_status,
+        "source": m_src,
+        "model": m_model,
+        "model_short_label": m_short,
+        "matched_count": matched_sides,
+        "expected_count": expected_sides,
+        "scanned_at": m_ts,
+    }
+
+    bc_scan = scans.get("back_cover")
+    bc_src, bc_model, bc_short, bc_ts = _scan_source_and_model(bc_scan)
+    eff_bc, _bc_auto = effective_back_cover(back_pick, row)
+    if back_pick == "":
+        bc_status = "removed"
+        bc_src, bc_model, bc_short = "manual", None, None
+        bc_matched = 0
+    elif back_pick:
+        bc_status = "manual"
+        bc_src, bc_model, bc_short = "manual", None, None
+        bc_matched = 1 if eff_bc else 0
+    elif row and row.get("back_cover"):
+        bc_status = "complete"
+        bc_matched = 1
+    elif bc_scan and bc_scan.get("method") == "llm" and not bc_scan.get("found"):
+        bc_status = "checked_empty"
+        bc_matched = 0
+    else:
+        bc_status = "missing"
+        bc_matched = 0
+    out["back_cover"] = {
+        "applicable": True,
+        "status": bc_status,
+        "source": bc_src,
+        "model": bc_model,
+        "model_short_label": bc_short,
+        "matched_count": bc_matched,
+        "expected_count": 1,
+        "scanned_at": bc_ts,
+    }
+
+    if kind != "vinyl":
+        for t in ("gatefold", "inner_sleeves"):
+            out[t] = {
+                "applicable": False,
+                "status": "not_applicable",
+                "source": "none",
+                "model": None,
+                "model_short_label": None,
+                "matched_count": 0,
+                "expected_count": 0,
+                "scanned_at": None,
+            }
+        return out
+
+    gf_scan = scans.get("gatefold")
+    gf_src, gf_model, gf_short, gf_ts = _scan_source_and_model(gf_scan)
+    eff_gf, eff_gfr, _gf_auto = effective_gatefold(gatefold_pick, row)
+    if gatefold_pick is not None and not gatefold_pick[0]:
+        gf_status = "removed"
+        gf_src, gf_model, gf_short = "manual", None, None
+        gf_matched = 0
+    elif gatefold_pick is not None and gatefold_pick[0]:
+        gf_status = "manual"
+        gf_src, gf_model, gf_short = "manual", None, None
+        gf_matched = 1 if eff_gf else 0
+    elif row and row.get("gatefold"):
+        gf_status = "complete"
+        gf_matched = 1
+    elif gf_scan and gf_scan.get("method") == "llm" and not gf_scan.get("found"):
+        gf_status = "checked_empty"
+        gf_matched = 0
+    else:
+        gf_status = "missing"
+        gf_matched = 0
+    out["gatefold"] = {
+        "applicable": True,
+        "status": gf_status,
+        "source": gf_src,
+        "model": gf_model,
+        "model_short_label": gf_short,
+        "matched_count": gf_matched,
+        "expected_count": 1,
+        "scanned_at": gf_ts,
+    }
+
+    sl_scan = scans.get("inner_sleeves")
+    sl_src, sl_model, sl_short, sl_ts = _scan_source_and_model(sl_scan)
+    sleeve_count = vinyl_sleeve_count(release, pressing_override)
+    eff_sleeves = effective_inner_sleeves(
+        sleeve_count,
+        inner_picks,
+        row,
+        jacket_back=eff_bc,
+        gatefold=eff_gf,
+        gatefold_right=eff_gfr,
+    )
+    sl_matched = sum(1 for s in eff_sleeves for u in (s.front, s.back) if u)
+    sl_expected = 2 * sleeve_count
+    has_manual_pick = any(
+        (s.front and s.front_override) or (s.back and s.back_override)
+        for s in eff_sleeves
+    )
+    if inner_picks and has_manual_pick:
+        sl_status = "manual"
+        sl_src, sl_model, sl_short = "manual", None, None
+    elif inner_picks and sl_matched == 0 and all(v == "" for v in inner_picks.values()):
+        sl_status = "removed"
+        sl_src, sl_model, sl_short = "manual", None, None
+    elif sl_matched > 0:
+        sl_status = "complete"
+    elif sl_scan and sl_scan.get("method") == "llm" and not sl_scan.get("found"):
+        sl_status = "checked_empty"
+    else:
+        sl_status = "missing"
+    out["inner_sleeves"] = {
+        "applicable": True,
+        "status": sl_status,
+        "source": sl_src,
+        "model": sl_model,
+        "model_short_label": sl_short,
+        "matched_count": sl_matched,
+        "expected_count": sl_expected,
+        "scanned_at": sl_ts,
+    }
+    return out
 
 
 def effective_gatefold(

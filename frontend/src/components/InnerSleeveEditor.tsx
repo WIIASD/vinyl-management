@@ -1,7 +1,7 @@
-import { ImagePlus } from "lucide-react";
+import { ImagePlus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
-import type { InnerSleeve } from "../types";
+import type { InnerSleeve, MediaAiTarget } from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
@@ -12,9 +12,18 @@ interface Props {
   onChange: (sleeves: InnerSleeve[]) => void;
   sandbox: boolean;
   onUploadFile?: (file: File) => Promise<string>;
+  onOpenAiScan?: (targets: MediaAiTarget[]) => void;
 }
 
-export function InnerSleeveEditor({ releaseId, count, sleeves, onChange, sandbox, onUploadFile }: Props) {
+export function InnerSleeveEditor({
+  releaseId,
+  count,
+  sleeves,
+  onChange,
+  sandbox,
+  onUploadFile,
+  onOpenAiScan,
+}: Props) {
   const [disc, setDisc] = useState(1);
   const [face, setFace] = useState<"front" | "back">("front");
   const [busy, setBusy] = useState(false);
@@ -52,17 +61,30 @@ export function InnerSleeveEditor({ releaseId, count, sleeves, onChange, sandbox
 
   return (
     <div role="tabpanel" aria-label="Inner sleeves" className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-ink">Printed inner sleeve</h3>
-        <select
-          aria-label="Inner sleeve disc"
-          value={disc}
-          disabled={busy}
-          onChange={(e) => setDisc(Number(e.target.value))}
-          className="rounded-[2px] border border-ink/20 bg-canvas-deep px-3 py-1.5 text-xs text-ink"
-        >
-          {Array.from({ length: count }, (_, i) => <option key={i} value={i + 1}>LP {i + 1}</option>)}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {!sandbox && onOpenAiScan && (
+            <button
+              type="button"
+              data-testid="sleeve-inner-find-ai-btn"
+              onClick={() => onOpenAiScan(["inner_sleeves"])}
+              className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
+            >
+              <Sparkles className="h-3 w-3" />
+              Find with AI →
+            </button>
+          )}
+          <select
+            aria-label="Inner sleeve disc"
+            value={disc}
+            disabled={busy}
+            onChange={(e) => setDisc(Number(e.target.value))}
+            className="rounded-[2px] border border-ink/20 bg-canvas-deep px-3 py-1.5 text-xs text-ink"
+          >
+            {Array.from({ length: count }, (_, i) => <option key={i} value={i + 1}>LP {i + 1}</option>)}
+          </select>
+        </div>
       </div>
       <p className="text-[11px] text-muted">
         Select a face, then choose the artwork on the paper sleeve that holds this record.

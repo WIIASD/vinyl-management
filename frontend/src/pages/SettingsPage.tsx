@@ -227,7 +227,7 @@ export function SettingsPage({
     };
   }, []);
 
-  const selectedMediaArtModel = form?.media_art_ai_model ?? "";
+  const selectedMediaArtModel = savedForm?.media_art_ai_model ?? "";
   const effectiveGlobalModel =
     llmStatus?.effective_default_model ||
     mediaArtStatus?.effective_default_model ||
@@ -315,9 +315,7 @@ export function SettingsPage({
       (form.archive_title ?? "") !== (savedForm.archive_title ?? "") ||
       Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl);
     const media =
-      (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true) ||
-      (form.media_art_ai_fallback ?? false) !== (savedForm.media_art_ai_fallback ?? false) ||
-      (form.media_art_ai_model ?? "") !== (savedForm.media_art_ai_model ?? "");
+      (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true);
     const sync =
       form.scheduler_enabled !== savedForm.scheduler_enabled ||
       form.daily_sync_hour !== savedForm.daily_sync_hour ||
@@ -1785,96 +1783,51 @@ export function SettingsPage({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
-                  <div className="space-y-3">
-                    <div>
-                      <label className="flex items-center gap-2.5 text-xs text-ink/90">
-                        <input
-                          type="checkbox"
-                          checked={form.media_art_enabled ?? true}
-                          onChange={(e) =>
-                            setForm({ ...form, media_art_enabled: e.target.checked })
-                          }
-                          className="accent-[#d6a054]"
-                        />
-                        Use label, disc, tape-shell &amp; back-cover photos from Discogs
-                      </label>
-                      <p className="mt-1 pl-6 text-[11px] leading-relaxed text-muted">
-                        Off reverts to drawn art on the detail stage and static showcase.
-                      </p>
-                    </div>
-
-                    {mediaArtStatus?.llm_configured && (
-                      <div>
-                        <label className="flex items-center gap-2.5 text-xs text-ink/90">
-                          <input
-                            type="checkbox"
-                            checked={form.media_art_ai_fallback ?? false}
-                            onChange={(e) =>
-                              setForm({ ...form, media_art_ai_fallback: e.target.checked })
-                            }
-                            className="accent-[#d6a054]"
-                          />
-                          Auto-run AI fallback when keyless scan is incomplete
-                        </label>
-                        <p className="mt-1 pl-6 text-[11px] leading-relaxed text-muted">
-                          Retries incomplete galleries with{" "}
-                          <span className="text-ink/90">
-                            {mediaArtStatus.available_models.find(
-                              (m) => m.id === effectiveSelectedMediaArtModel,
-                            )?.label ??
-                              (effectiveSelectedMediaArtModel || "global AI default")}
-                          </span>
-                          .
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    {mediaArtStatus?.llm_configured ? (
-                      <div>
-                        <label
-                          htmlFor="settings-media-art-ai-model"
-                          className="block font-mono text-[10px] uppercase tracking-[0.06em] text-dim"
-                        >
-                          Discogs Photo Vision model
-                        </label>
-                        <select
-                          id="settings-media-art-ai-model"
-                          aria-label="Discogs Photo Vision model"
-                          value={selectedMediaArtModel}
-                          onChange={(e) =>
-                            setForm({ ...form, media_art_ai_model: e.target.value })
-                          }
-                          className="mt-1.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none"
-                        >
-                          <option value="">
-                            Use global AI default ({effectiveGlobalModel || "server default"})
-                          </option>
-                          {mediaArtStatus.available_models.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.hint ? `${opt.label} — ${opt.hint}` : opt.label}
-                            </option>
-                          ))}
-                          {selectedMediaArtModel &&
-                            !mediaArtStatus.available_models.some(
-                              (m) => m.id === selectedMediaArtModel,
-                            ) && (
-                              <option value={selectedMediaArtModel}>
-                                {selectedMediaArtModel} (custom)
-                              </option>
-                            )}
-                        </select>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] leading-relaxed text-muted">
-                        Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
-                        or <code className="font-mono text-[10.5px] text-ink/90">LLM_ENV_FILE</code>{" "}
-                        to unlock optional vision-assisted disc, label, and back-cover detection.
-                      </p>
-                    )}
+                    <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                      <input
+                        type="checkbox"
+                        checked={form.media_art_enabled ?? true}
+                        onChange={(e) =>
+                          setForm({ ...form, media_art_enabled: e.target.checked })
+                        }
+                        className="accent-[#d6a054]"
+                      />
+                      Use label, disc, tape-shell, back-cover, gatefold &amp; inner-sleeve photos from Discogs
+                    </label>
+                    <p className="mt-1 pl-6 text-[11px] leading-relaxed text-muted">
+                      Off reverts to drawn art on the detail stage and static showcase.
+                    </p>
                   </div>
+
+                  {mediaArtStatus?.llm_configured ? (
+                    <p
+                      data-testid="media-ai-config-summary"
+                      className="shrink-0 rounded-[2px] border border-ink/[0.12] bg-surface/45 px-2.5 py-1.5 font-mono text-[10px] text-muted"
+                    >
+                      Vision:{" "}
+                      <span className="text-ink/90">
+                        {mediaArtStatus.available_models.find(
+                          (m) => m.id === effectiveSelectedMediaArtModel,
+                        )?.short_label ??
+                          (effectiveSelectedMediaArtModel || "default")}
+                      </span>
+                      {" · "}
+                      Auto-fallback:{" "}
+                      <span className="text-ink/90">
+                        {llmStatus?.media_art_ai_fallback ?? mediaArtStatus.ai_fallback_enabled
+                          ? "On"
+                          : "Off"}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="max-w-sm text-[11px] leading-relaxed text-muted">
+                      Set <code className="font-mono text-[10.5px] text-ink/90">LLM_API_KEY</code>{" "}
+                      or <code className="font-mono text-[10.5px] text-ink/90">LLM_ENV_FILE</code>{" "}
+                      in Integrations to unlock Vision AI scanning.
+                    </p>
+                  )}
                 </div>
               </section>
             </form>

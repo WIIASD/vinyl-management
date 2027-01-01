@@ -363,33 +363,21 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     expect(screen.queryByTestId("crop-preview-spindle")).not.toBeInTheDocument();
   });
 
-  it("runs free CV re-detect from header button and updates live state", async () => {
+  it("omits centralized header CV re-detect and AI Auto-Crop All buttons from MediaArtSlotsManager", async () => {
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, manual: true });
-    const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
-      ...BASE_SLOTS,
-      slots: [
-        ...BASE_SLOTS.slots,
-        { ...BASE_SLOTS.slots[0], slot: 5, label: "Unused 1", unused: true },
-      ],
-      manual: false,
-    });
-    const onUpdated = vi.fn();
-    const onToast = vi.fn();
 
     render(
       <MediaArtSlotsManager
         releaseId={700}
-        refreshKey="rescan"
-        onUpdated={onUpdated}
-        onToast={onToast}
+        refreshKey="no-header-scans"
+        llmConfigured
+        onUpdated={vi.fn()}
       />,
     );
 
-    await userEvent.click(await screen.findByTestId("media-art-rescan-cv"));
-    await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(700));
-    expect(onUpdated).toHaveBeenCalledTimes(1);
-    expect(onToast).toHaveBeenCalledWith("CV re-detect found 4 sides");
-    expect(screen.queryByTestId("media-art-manual-badge")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("media-art-slots-manager")).toBeInTheDocument();
+    expect(screen.queryByTestId("media-art-rescan-cv")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("media-art-autofit-all")).not.toBeInTheDocument();
   });
 
   it("hides AI Auto-Fit when llmConfigured is false", async () => {
@@ -549,42 +537,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     );
   });
 
-  it("runs AI Auto-Crop All from MediaArtSlotsManager header and updates toast & live state", async () => {
-    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
-    const autofitAllSpy = vi.spyOn(api, "aiAutofitAllMediaArt").mockResolvedValue({
-      ...BASE_SLOTS,
-      manual: true,
-      recalibrated: 3,
-      skipped: 1,
-      model_used: "google/gemini-3.5-flash-lite",
-      model_short_label: "3.5 Flash-Lite",
-    });
-    const onUpdated = vi.fn();
-    const onToast = vi.fn();
-
-    render(
-      <MediaArtSlotsManager
-        releaseId={700}
-        refreshKey="autofit-all"
-        llmConfigured
-        aiModel="google/gemini-3.5-flash-lite"
-        onUpdated={onUpdated}
-        onToast={onToast}
-      />,
-    );
-
-    await userEvent.click(await screen.findByTestId("media-art-autofit-all"));
-    await waitFor(() =>
-      expect(autofitAllSpy).toHaveBeenCalledWith(700, {
-        model: "google/gemini-3.5-flash-lite",
-      }),
-    );
-    expect(onUpdated).toHaveBeenCalledTimes(1);
-    expect(onToast).toHaveBeenCalledWith("AI auto-cropped 3 sides (1 skipped)");
-    expect(await screen.findByTestId("media-art-manual-badge")).toBeInTheDocument();
-  });
-
-  it("renders record-level AI Auto-Crop button on ReleaseDetailPage beside AI Scan Photos", async () => {
+  it("runs Keyless CV and AI Auto-Crop All inside Release Studio AI Scan tab", async () => {
     const detail: ReleaseDetail = {
       instance_id: 1,
       release_id: 700,
@@ -669,6 +622,14 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       model_used: "google/gemini-3.5-flash-lite",
       model_short_label: "3.5 Flash-Lite",
     });
+    const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      slots: [
+        ...BASE_SLOTS.slots,
+        { ...BASE_SLOTS.slots[0], slot: 5, label: "Unused 1", unused: true },
+      ],
+      manual: false,
+    });
     const onChanged = vi.fn();
 
     render(
@@ -690,7 +651,10 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     await waitFor(() => expect(studioBtn).toBeEnabled());
     await userEvent.click(studioBtn);
 
-    const btn = await screen.findByTestId("studio-ai-autocrop-button");
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await userEvent.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
+
+    const btn = await within(drawer).findByTestId("studio-ai-autocrop-button");
     expect(btn).toHaveTextContent("AI Auto-Crop All");
     await userEvent.click(btn);
     await waitFor(() =>
@@ -702,6 +666,11 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       await screen.findByText(/AI auto-cropped 4 sides \(3\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(within(drawer).getByTestId("studio-rescan-cv-button"));
+    await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(700));
+    expect(await screen.findByText(/Keyless CV found 4 sides/i)).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(2);
   });
 
   it("exits StudioFloatingPanel immediately when OverlayHostProvider transitions true to false (including 3-level nesting)", async () => {

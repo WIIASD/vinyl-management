@@ -514,7 +514,7 @@ describe("SettingsPage navigation and sticky save bar", () => {
     expect(screen.getAllByRole("row")).toHaveLength(11);
   });
 
-  it("shows concise LLM note when unconfigured and full AI Defaults + queue panel when configured in Media & AI", async () => {
+  it("shows concise LLM note when unconfigured and slim AI summary + Bulk AI Scan workbench when configured in Media & AI", async () => {
     stubAuxApis();
     vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
       total_ai_scanned: 0,
@@ -536,10 +536,10 @@ describe("SettingsPage navigation and sticky save bar", () => {
     );
     const panel = await screen.findByTestId("settings-media-defaults-section");
     expect(panel).toHaveTextContent(/LLM_API_KEY/i);
-    expect(screen.queryByRole("button", { name: /AI Scan Missing Photos/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("bulk-ai-scan-start-btn")).not.toBeInTheDocument();
     unmount();
 
-    const aiStatusSpy = vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
       enabled: true,
       llm_configured: true,
       ai_fallback_enabled: false,
@@ -574,6 +574,20 @@ describe("SettingsPage navigation and sticky save bar", () => {
       ai_last_error: null,
       ai_message: "",
     });
+    vi.spyOn(api, "previewMediaArtAiAssist").mockResolvedValue({
+      model: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      estimated_cost_usd: 0.0064,
+      targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+      scope: "missing",
+      matching_count: 4,
+      skipped_manual: 0,
+      skipped_already_scanned: 0,
+      skipped_not_applicable: 0,
+      skipped_hidden_media: 0,
+      per_target_matching: { media: 4, back_cover: 4, gatefold: 4, inner_sleeves: 4 },
+      coverage: {},
+    });
 
     render(
       <SettingsPage
@@ -587,18 +601,21 @@ describe("SettingsPage navigation and sticky save bar", () => {
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("Discogs Photo Vision model");
-    expect(modelSelect).toHaveValue("");
-    const fallbackBox = screen.getByRole("checkbox", {
-      name: /Auto-run AI fallback when keyless scan is incomplete/i,
-    });
-    expect(fallbackBox).not.toBeChecked();
-
-    await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
-    await waitFor(() => expect(aiStatusSpy).toHaveBeenCalledWith("google/gemini-2.5-flash-lite"));
-    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("Media & AI");
+    // Duplicated model dropdown / fallback toggle moved out to Integrations; read-only summary shown here.
+    expect(await screen.findByTestId("media-ai-config-summary")).toHaveTextContent(
+      /Vision:\s*2\.5 Flash-Lite/i,
+    );
+    expect(screen.queryByLabelText("Discogs Photo Vision model")).not.toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: /AI Scan Missing Photos \(4\)/i }),
+      await screen.findByRole("button", { name: /Start AI Scan \(4\)/i }),
     ).toBeInTheDocument();
+
+    // Toggling media_art_enabled still marks Media & AI dirty
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: /Use label, disc, tape-shell, back-cover, gatefold & inner-sleeve photos/i,
+      }),
+    );
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("Media & AI");
   });
 });

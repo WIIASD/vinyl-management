@@ -472,11 +472,31 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
 
   it("keeps top nav clean (no header Studio button) and runs inline bulk scans and triage in Settings → Media & AI", async () => {
     mockAppApis();
+    const previewSpy = vi.spyOn(api, "previewMediaArtAiAssist").mockImplementation(async (p) => ({
+      model: p?.model || "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      estimated_cost_usd: p?.release_ids?.length ? 0.0016 : 0.0032,
+      targets: p?.targets || ["media", "back_cover", "gatefold", "inner_sleeves"],
+      scope: p?.scope === "all" || p?.scope === "rescan" ? "all" : "missing",
+      matching_count: p?.release_ids?.length ? p.release_ids.length : p?.scope === "all" ? 3 : 2,
+      skipped_manual: 1,
+      skipped_already_scanned: 0,
+      skipped_not_applicable: 0,
+      skipped_hidden_media: 0,
+      per_target_matching: { media: 2, back_cover: 2, gatefold: 1, inner_sleeves: 1 },
+      coverage: {
+        media: { eligible: 3, found: 1, missing: 2, manual: 0, checked_empty: 0 },
+        back_cover: { eligible: 3, found: 2, missing: 1, manual: 0, checked_empty: 0 },
+        gatefold: { eligible: 3, found: 0, missing: 3, manual: 0, checked_empty: 0 },
+        inner_sleeves: { eligible: 3, found: 0, missing: 3, manual: 0, checked_empty: 0 },
+      },
+    }));
     const aiScanSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
       ...READY_MEDIA_STATUS,
       ai_running: true,
       ai_current: 0,
       ai_total: 2,
+      ai_targets: ["back_cover", "gatefold"],
       ai_current_title: "Harbor Geometry",
     });
     const cancelAiSpy = vi.spyOn(api, "cancelMediaArtAiAssist").mockResolvedValue({
@@ -524,35 +544,57 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(within(panel).getByTestId("media-queue-row-1002")).toBeInTheDocument();
     expect(within(panel).getByTestId("media-queue-row-1003")).toBeInTheDocument();
 
-    // Bulk scans work
-    await user.click(within(panel).getByRole("button", { name: /AI Scan Missing Photos \(2\)/i }));
+    // Preset narrows targets to Back & Gatefold, shows live preflight, and runs without destructive confirm
+    await user.click(within(panel).getByRole("button", { name: "Back & Gatefold" }));
+    await waitFor(() =>
+      expect(previewSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          targets: ["back_cover", "gatefold"],
+          scope: "missing",
+          preserve_manual: true,
+        }),
+      ),
+    );
+    await user.click(await within(panel).findByRole("button", { name: /Start AI Scan \(2\)/i }));
     await waitFor(() =>
       expect(aiScanSpy).toHaveBeenCalledWith({
+        targets: ["back_cover", "gatefold"],
         scope: "missing",
         model: "google/gemini-3.5-flash-lite",
+        preserve_manual: true,
+        only_gatefold_tagged: false,
       }),
     );
     await user.click(await within(panel).findByRole("button", { name: "Cancel" }));
     expect(cancelAiSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(within(panel).getByRole("button", { name: /AI Re-scan All Photos/i }));
+    // Re-scan Existing prompts confirmation dialog before firing
+    await user.click(within(panel).getByRole("button", { name: "Re-scan Existing" }));
+    await waitFor(() =>
+      expect(within(panel).getByRole("button", { name: /Start AI Scan \(3\)/i })).toBeEnabled(),
+    );
+    await user.click(within(panel).getByRole("button", { name: /Start AI Scan \(3\)/i }));
     const rescanDialog = await screen.findByRole("dialog");
-    expect(rescanDialog).toHaveTextContent("AI Re-scan All Photos?");
-    expect(rescanDialog).toHaveTextContent("Gemini 3.5 Flash-Lite");
-    expect(rescanDialog).toHaveTextContent("3 releases");
+    expect(rescanDialog).toHaveTextContent("Re-scan Existing Media?");
+    expect(rescanDialog).toHaveTextContent("Back Cover, Gatefold");
     expect(aiScanSpy).toHaveBeenCalledTimes(1);
 
     await user.click(within(rescanDialog).getByRole("button", { name: "Cancel" }));
     expect(aiScanSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(within(panel).getByRole("button", { name: /AI Re-scan All Photos/i }));
+    await user.click(within(panel).getByRole("button", { name: /Start AI Scan \(3\)/i }));
     await user.click(
-      within(await screen.findByRole("dialog")).getByRole("button", { name: "Re-scan All" }),
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Re-scan Selected Types",
+      }),
     );
     await waitFor(() => expect(aiScanSpy).toHaveBeenCalledTimes(2));
     expect(aiScanSpy).toHaveBeenLastCalledWith({
+      targets: ["back_cover", "gatefold"],
       scope: "all",
       model: "google/gemini-3.5-flash-lite",
+      preserve_manual: true,
+      only_gatefold_tagged: false,
     });
     await user.click(within(panel).getByRole("button", { name: /Scan Missing Track Previews \(2\)/i }));
     await waitFor(() => expect(previewBackfillSpy).toHaveBeenCalledWith(false));
@@ -566,15 +608,18 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     );
     expect(screen.getByTestId("media-ai-queue-panel")).toBeInTheDocument();
 
-    // AI Photos filter: thumbnails, lightbox Escape, Use Drawn, Discogs link
+    // AI Photos filter: thumbnails, lightbox Escape, Use Drawn, Discogs link, no blind Re-scan button
     await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
     const row1001 = await within(panel).findByTestId("ai-review-item-1001");
     expect(within(row1001).getByRole("link", { name: "Discogs" })).toHaveAttribute(
       "href",
       "https://www.discogs.com/release/1001",
     );
+    expect(within(row1001).queryByRole("button", { name: "Re-scan" })).not.toBeInTheDocument();
     await user.click(within(row1001).getByRole("button", { name: "Preview Nocturne Echoes side 1" }));
-    expect(await screen.findByTestId("ai-review-lightbox")).toBeInTheDocument();
+    const lightbox = await screen.findByTestId("ai-review-lightbox");
+    expect(within(lightbox).queryByRole("button", { name: "Re-scan" })).not.toBeInTheDocument();
+    expect(within(lightbox).getByTestId("ai-review-lightbox-open-ai-btn")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() =>
       expect(screen.queryByTestId("ai-review-lightbox")).not.toBeInTheDocument(),
@@ -585,7 +630,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     await waitFor(() => expect(hideSpy).toHaveBeenCalledWith(1001, true));
 
     // Sub-filters
-    await user.click(within(panel).getByRole("button", { name: /Back Cover Only \(1\)/i }));
+    await user.click(within(panel).getByRole("button", { name: /Sleeve Only \(1\)/i }));
     expect(within(panel).getByTestId("ai-review-item-1002")).toBeInTheDocument();
     await user.click(within(panel).getByRole("button", { name: /Empty \(1\)/i }));
     expect(within(panel).getByTestId("ai-review-item-1003")).toBeInTheDocument();
@@ -608,9 +653,9 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     const previewRow = await within(panel).findByTestId("media-preview-row-1002");
     await user.click(within(previewRow).getByRole("button", { name: "Open in Studio →" }));
 
-    // PressingStudioDrawer opens on Track Previews tab with queue [1002, 1003]
+    // PressingStudioDrawer opens on Previews tab with queue [1002, 1003]
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    expect(within(drawer).getByRole("tab", { name: "Track Previews" })).toHaveAttribute(
+    expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -697,7 +742,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(within(row1001).getByText("Previews: 1/2")).toHaveClass("border-[#d6a054]/45");
 
     // Seed studioQueueIds by opening from queue, then navigate via top-nav to Collection and open a release directly
-    await user.click(within(row1001).getByRole("button", { name: "Open in Studio →" }));
+    await user.click(within(row1001).getByRole("button", { name: /AI Scan →/i }));
     expect(await screen.findByTestId("studio-queue-stepper")).toBeInTheDocument();
 
     const nav = screen.getByRole("navigation", { name: "Primary" });
@@ -782,14 +827,19 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     );
 
     const panel = await screen.findByTestId("media-ai-queue-panel");
-    const assertRowAndOpen = async (testId: string, releaseId: number, expectedTab: string) => {
+    const assertRowAndOpen = async (
+      testId: string,
+      releaseId: number,
+      expectedTab: string,
+      buttonName: string | RegExp = "Open in Studio →",
+    ) => {
       onPrepareTransition.mockClear();
       onOpenRecordStudio.mockClear();
       const row = await within(panel).findByTestId(testId);
       expect(row).toHaveAttribute("data-release-card", String(releaseId));
       expect(row.querySelector("[data-transition-cover]")).not.toBeNull();
       expect(row.querySelector("[data-transition-cover-media]")).not.toBeNull();
-      await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+      await user.click(within(row).getByRole("button", { name: buttonName }));
       expect(onPrepareTransition).toHaveBeenCalledTimes(1);
       expect(onPrepareTransition).toHaveBeenCalledWith(
         expect.objectContaining({ releaseId }),
@@ -807,9 +857,9 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     // Tab 1: Needs Attention
     await assertRowAndOpen("media-queue-row-1001", 1001, "sleeve");
 
-    // Tab 2: AI Photos + Lightbox Open button
+    // Tab 2: AI Photos + Lightbox Open & Open AI Scan buttons
     await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
-    await assertRowAndOpen("ai-review-item-1001", 1001, "discs");
+    await assertRowAndOpen("ai-review-item-1001", 1001, "ai", /AI Scan →/i);
     onPrepareTransition.mockClear();
     onOpenRecordStudio.mockClear();
     const aiRow = within(panel).getByTestId("ai-review-item-1001");
@@ -818,6 +868,14 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     await user.click(within(lightbox).getByRole("button", { name: "Open" }));
     expect(onPrepareTransition).toHaveBeenCalledWith(expect.objectContaining({ releaseId: 1001 }));
     expect(onOpenRecordStudio).toHaveBeenCalledWith(1001, "discs", [1001]);
+
+    // Lightbox Open AI Scan → opens Studio directly on AI Scan tab
+    onPrepareTransition.mockClear();
+    onOpenRecordStudio.mockClear();
+    await user.click(within(aiRow).getByRole("button", { name: "Preview Nocturne Echoes side 1" }));
+    const lightbox2 = await screen.findByTestId("ai-review-lightbox");
+    await user.click(within(lightbox2).getByTestId("ai-review-lightbox-open-ai-btn"));
+    expect(onOpenRecordStudio).toHaveBeenCalledWith(1001, "ai", [1001]);
 
     // Tab 3: Covers
     const filterGroup = within(panel).getByRole("group", { name: "Media and AI queue filter" });
@@ -932,6 +990,22 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
       });
     vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue(AI_REVIEW);
     vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
+    const previewSpy = vi
+      .spyOn(api, "previewMediaArtAiAssist")
+      .mockImplementation(async (p) => ({
+        model: p?.model || "google/gemini-3.5-flash-lite",
+        model_short_label: p?.model === "openai/gpt-5-mini" ? "GPT-5 Mini" : "3.5 Flash-Lite",
+        estimated_cost_usd: 0.0048,
+        targets: p?.targets || ["media", "back_cover", "gatefold", "inner_sleeves"],
+        scope: "missing",
+        matching_count: p?.model === "openai/gpt-5-mini" ? 1 : 3,
+        skipped_manual: 0,
+        skipped_already_scanned: 0,
+        skipped_not_applicable: 0,
+        skipped_hidden_media: 0,
+        per_target_matching: {},
+        coverage: {},
+      }));
 
     const { rerender, unmount } = render(
       <MediaAiQueuePanel
@@ -942,7 +1016,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: /AI Scan Missing Photos \(3\)/i }),
+      await screen.findByRole("button", { name: /Start AI Scan \(3\)/i }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
 
@@ -955,8 +1029,13 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     );
 
     await waitFor(() => expect(statusSpy).toHaveBeenLastCalledWith("openai/gpt-5-mini"));
+    await waitFor(() =>
+      expect(previewSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ model: "openai/gpt-5-mini" }),
+      ),
+    );
     expect(
-      await screen.findByRole("button", { name: /AI Scan Missing Photos \(1\)/i }),
+      await screen.findByRole("button", { name: /Start AI Scan \(1\)/i }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("GPT-5 Mini");
     unmount();
@@ -980,5 +1059,132 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     });
     await user.click(linkBtn);
     expect(onOpenIntegrations).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports multi-row selection for targeted bulk scanning and opens Gatefold and Inner Sleeve lightbox slides", async () => {
+    const richReview = {
+      ...AI_REVIEW,
+      gatefold_count: 1,
+      inner_sleeves_count: 1,
+      items: [
+        {
+          release_id: 1002,
+          title: "Harbor Geometry",
+          artists: ["Artist 1002"],
+          year: 2024,
+          cover_image: "https://example.invalid/1002.jpg",
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          category: "found_art" as const,
+          matched_sides: 2,
+          preview_urls: ["/api/covers/1002/media-art/side_a.jpg"],
+          back_cover_found: true,
+          back_cover_url: "https://example.invalid/1002_back.jpg",
+          gatefold_found: true,
+          gatefold_url: "https://example.invalid/1002_gf.jpg",
+          gatefold_right_url: null,
+          inner_sleeves_found: 2,
+          inner_sleeve_urls: [
+            "https://example.invalid/1002_in1.jpg",
+            "https://example.invalid/1002_in2.jpg",
+          ],
+          hidden: false,
+          expected_sides: 2,
+          updated_at: "2026-10-01T00:00:00Z",
+          scanned_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    };
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_MEDIA_STATUS);
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue(richReview);
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
+    const previewSpy = vi.spyOn(api, "previewMediaArtAiAssist").mockImplementation(async (p) => ({
+      model: p?.model || "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      estimated_cost_usd: 0.0016,
+      targets: p?.targets || ["back_cover", "gatefold"],
+      scope: "missing",
+      matching_count: p?.release_ids?.length ?? 2,
+      skipped_manual: 0,
+      skipped_already_scanned: 0,
+      skipped_not_applicable: 0,
+      skipped_hidden_media: 0,
+      per_target_matching: {},
+      coverage: {},
+    }));
+    const startSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      ai_running: true,
+      ai_current: 0,
+      ai_total: 1,
+    });
+    const onOpenRecordStudio = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <MediaAiQueuePanel
+        items={[REL_1, REL_2, REL_3]}
+        discogsConfigured
+        onOpenRecordStudio={onOpenRecordStudio}
+      />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    const row1002 = await within(panel).findByTestId("media-queue-row-1002");
+
+    // Select a single row for targeted bulk AI scanning
+    await user.click(
+      within(row1002).getByRole("checkbox", {
+        name: "Select Harbor Geometry for bulk AI scan",
+      }),
+    );
+    expect(await within(panel).findByTestId("bulk-selected-releases-banner")).toHaveTextContent(
+      "Targeting 1 selected release",
+    );
+    await waitFor(() =>
+      expect(previewSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ release_ids: [1002] }),
+      ),
+    );
+    await user.click(await within(panel).findByRole("button", { name: /Start AI Scan \(1\)/i }));
+    await waitFor(() =>
+      expect(startSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ release_ids: [1002] }),
+      ),
+    );
+
+    // Clear selection and switch to AI Photos to preview Gatefold & Inner Sleeve chips in Lightbox
+    await user.click(within(panel).getByRole("button", { name: /^AI Photos/i }));
+    const aiRow = await within(panel).findByTestId("ai-review-item-1002");
+    await user.click(
+      within(aiRow).getByRole("button", { name: "Preview Harbor Geometry gatefold" }),
+    );
+    let lightbox = await screen.findByTestId("ai-review-lightbox");
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Gatefold",
+    );
+    expect(within(lightbox).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
+      "src",
+      "https://example.invalid/1002_gf.jpg",
+    );
+    await user.click(within(lightbox).getByTestId("ai-review-lightbox-open-ai-btn"));
+    expect(onOpenRecordStudio).toHaveBeenCalledWith(
+      1002,
+      "ai",
+      expect.arrayContaining([1002]),
+    );
+
+    // Re-open via Inner (2) chip
+    await user.click(
+      within(aiRow).getByRole("button", { name: "Preview Harbor Geometry inner sleeves" }),
+    );
+    lightbox = await screen.findByTestId("ai-review-lightbox");
+    expect(within(lightbox).getByTestId("ai-review-lightbox-counter")).toHaveTextContent(
+      "Inner Sleeve 1",
+    );
+    expect(within(lightbox).getByTestId("ai-review-lightbox-image")).toHaveAttribute(
+      "src",
+      "https://example.invalid/1002_in1.jpg",
+    );
   });
 });

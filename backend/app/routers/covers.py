@@ -20,6 +20,7 @@ from app.models import (
     GatefoldResponse,
     InnerSleeve,
     InnerSleeveInput,
+    MediaArtAIAssistPreviewResponse,
     MediaArtAIAssistRequest,
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
@@ -82,6 +83,29 @@ async def get_media_art_ai_review(request: Request) -> MediaArtAIReviewResponse:
     return MediaArtAIReviewResponse(**request.app.state.media_art_service.list_ai_review())
 
 
+@router.post(
+    "/media-art/ai-assist/preview",
+    response_model=MediaArtAIAssistPreviewResponse,
+)
+async def preview_media_art_ai_assist(
+    payload: MediaArtAIAssistRequest,
+    request: Request,
+) -> MediaArtAIAssistPreviewResponse:
+    service = request.app.state.media_art_service
+    try:
+        preview = service.preview_ai_assist(
+            targets=payload.targets,
+            scope=payload.scope,
+            model=payload.model,
+            preserve_manual=payload.preserve_manual,
+            only_gatefold_tagged=payload.only_gatefold_tagged,
+            release_ids=payload.release_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MediaArtAIAssistPreviewResponse(**preview)
+
+
 @router.post("/media-art/ai-assist", response_model=MediaArtStatusResponse, status_code=202)
 async def start_media_art_ai_assist(
     payload: MediaArtAIAssistRequest,
@@ -96,7 +120,14 @@ async def start_media_art_ai_assist(
     if not request.app.state.discogs_client.is_configured:
         raise HTTPException(status_code=503, detail="Discogs is not configured")
     try:
-        started = service.start_ai_assist(scope=payload.scope, model=payload.model)
+        started = service.start_ai_assist(
+            scope=payload.scope,
+            model=payload.model,
+            targets=payload.targets,
+            preserve_manual=payload.preserve_manual,
+            only_gatefold_tagged=payload.only_gatefold_tagged,
+            release_ids=payload.release_ids,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LLMNotConfiguredError as exc:
@@ -131,7 +162,12 @@ async def ai_scan_release_media_art(
     if not request.app.state.discogs_client.is_configured:
         raise HTTPException(status_code=503, detail="Discogs is not configured")
     try:
-        result = await service.ai_scan_release(rel, model=payload.model)
+        result = await service.ai_scan_release(
+            rel,
+            model=payload.model,
+            targets=payload.targets,
+            overwrite_manual=payload.overwrite_manual,
+        )
     except LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -153,6 +189,9 @@ async def ai_scan_release_media_art(
         back_cover_found=result["back_cover_found"],
         gatefold_found=result["gatefold_found"],
         inner_sleeves_found=result["inner_sleeves_found"],
+        scanned_targets=result["scanned_targets"],
+        gallery_photo_count=result["gallery_photo_count"],
+        media_art_targets=result["media_art_targets"],
     )
 
 

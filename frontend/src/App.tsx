@@ -151,7 +151,7 @@ function parseStudioTabParam(rawQuery: string | undefined): PressingStudioTab | 
   if (!rawQuery) return null;
   const params = new URLSearchParams(rawQuery);
   const val = params.get("studio")?.toLowerCase();
-  if (val === "sleeve" || val === "discs" || val === "previews") {
+  if (val === "sleeve" || val === "discs" || val === "ai" || val === "previews") {
     return val;
   }
   if (val === "audio") {

@@ -495,6 +495,36 @@ class MediaArtAIModelOption(BaseModel):
     hint: str
 
 
+MediaAiTarget = Literal["media", "back_cover", "gatefold", "inner_sleeves"]
+
+
+class MediaArtTargetStatus(BaseModel):
+    applicable: bool = True
+    status: Literal[
+        "not_applicable",
+        "manual",
+        "removed",
+        "complete",
+        "partial",
+        "checked_empty",
+        "missing",
+    ]
+    source: Literal["manual", "ai", "cv", "none"] = "none"
+    model: str | None = None
+    model_short_label: str | None = None
+    matched_count: int = 0
+    expected_count: int = 0
+    scanned_at: str | None = None
+
+
+class MediaArtTargetCoverage(BaseModel):
+    eligible: int = 0
+    found: int = 0
+    missing: int = 0
+    manual: int = 0
+    checked_empty: int = 0
+
+
 class MediaArtStatusResponse(BaseModel):
     enabled: bool
     llm_configured: bool
@@ -516,10 +546,16 @@ class MediaArtStatusResponse(BaseModel):
     ai_model_used: str | None = None
     ai_last_error: str | None = None
     ai_message: str = ""
+    ai_targets: list[MediaAiTarget] = Field(default_factory=list)
+    ai_scope: str | None = None
+    ai_found_counts: dict[MediaAiTarget, int] = Field(default_factory=dict)
+    target_coverage: dict[MediaAiTarget, MediaArtTargetCoverage] = Field(default_factory=dict)
 
 
 class MediaArtAIScanRequest(BaseModel):
     model: str | None = Field(default=None, max_length=200)
+    targets: list[MediaAiTarget] | None = None
+    overwrite_manual: bool = False
 
 
 class MediaArtAIScanResponse(BaseModel):
@@ -537,6 +573,9 @@ class MediaArtAIScanResponse(BaseModel):
     back_cover_found: bool = False
     gatefold_found: bool = False
     inner_sleeves_found: int = 0
+    scanned_targets: list[MediaAiTarget] = Field(default_factory=list)
+    gallery_photo_count: int = 0
+    media_art_targets: dict[MediaAiTarget, MediaArtTargetStatus] | None = None
 
 
 class MediaArtAIReviewItem(BaseModel):
@@ -554,6 +593,13 @@ class MediaArtAIReviewItem(BaseModel):
     back_cover_found: bool = False
     preview_urls: list[str] = Field(default_factory=list)
     back_cover_url: str | None = None
+    gatefold_found: bool = False
+    gatefold_url: str | None = None
+    gatefold_right_url: str | None = None
+    inner_sleeves_found: int = 0
+    inner_sleeve_urls: list[str] = Field(default_factory=list)
+    scanned_targets: list[MediaAiTarget] = Field(default_factory=list)
+    targets: dict[MediaAiTarget, MediaArtTargetStatus] = Field(default_factory=dict)
 
 
 class MediaArtAIReviewResponse(BaseModel):
@@ -562,12 +608,33 @@ class MediaArtAIReviewResponse(BaseModel):
     back_cover_only_count: int = 0
     empty_count: int = 0
     hidden_count: int = 0
+    gatefold_count: int = 0
+    inner_sleeves_count: int = 0
     items: list[MediaArtAIReviewItem] = Field(default_factory=list)
 
 
 class MediaArtAIAssistRequest(BaseModel):
-    scope: Literal["missing", "all"] = "missing"
+    scope: Literal["missing", "all", "rescan"] = "missing"
     model: str | None = Field(default=None, max_length=200)
+    targets: list[MediaAiTarget] | None = None
+    preserve_manual: bool = True
+    only_gatefold_tagged: bool = False
+    release_ids: list[int] | None = Field(default=None, max_length=5000)
+
+
+class MediaArtAIAssistPreviewResponse(BaseModel):
+    model: str
+    model_short_label: str
+    estimated_cost_usd: float | None = None
+    targets: list[MediaAiTarget]
+    scope: Literal["missing", "all"]
+    matching_count: int = 0
+    skipped_manual: int = 0
+    skipped_already_scanned: int = 0
+    skipped_not_applicable: int = 0
+    skipped_hidden_media: int = 0
+    per_target_matching: dict[MediaAiTarget, int] = Field(default_factory=dict)
+    coverage: dict[MediaAiTarget, MediaArtTargetCoverage] = Field(default_factory=dict)
 
 
 class SleevePhotoInput(BaseModel):
@@ -637,6 +704,7 @@ class ReleaseDetail(ReleaseSummary):
     media_art: MediaArtInfo | None = None
     media_art_hidden: bool = False
     media_art_ai_model: str | None = None
+    media_art_targets: dict[MediaAiTarget, MediaArtTargetStatus] | None = None
     back_cover_image: str | None = None
     # Found by the barcode on a Discogs photo rather than picked by the owner.
     back_cover_automatic: bool = False

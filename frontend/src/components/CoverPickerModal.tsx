@@ -1,7 +1,14 @@
 import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import type { CoverCandidate, CoverCandidatesResponse, InnerSleeve, ReleaseSummary } from "../types";
+import type {
+  CoverCandidate,
+  CoverCandidatesResponse,
+  InnerSleeve,
+  MediaAiTarget,
+  MediaArtTargetStatus,
+  ReleaseSummary,
+} from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
@@ -26,10 +33,13 @@ export interface CoverPickerBodyProps extends GatefoldProps {
   /** With this, the picker also selects the Discogs photo shown when the cover is flipped over. */
   onBackCoverChange?: (url: string | null) => void;
   backCoverImage?: string | null;
-  /** The back cover was found by its barcode rather than picked. */
+  /** The back cover was found automatically rather than picked. */
   backCoverAutomatic?: boolean;
   /** Tighter spacing and 2-column grid for inline drawer rendering. */
   embedded?: boolean;
+  initialSubTab?: "front" | "back" | "gatefold" | "inner";
+  mediaArtTargets?: Partial<Record<MediaAiTarget, MediaArtTargetStatus>> | null;
+  onOpenAiScan?: (targets: MediaAiTarget[]) => void;
 }
 
 interface CoverPickerModalProps extends GatefoldProps {
@@ -209,9 +219,14 @@ export function CoverPickerBody({
   backCoverImage = null,
   backCoverAutomatic = false,
   embedded = false,
+  initialSubTab = "front",
+  mediaArtTargets = null,
+  onOpenAiScan,
 }: CoverPickerBodyProps) {
   const showSleeveSubTabs = Boolean(embedded && (onBackCoverChange || onGatefoldChange));
-  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold" | "inner">("front");
+  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold" | "inner">(
+    initialSubTab,
+  );
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
   const [query, setQuery] = useState("");
   const [customUrl, setCustomUrl] = useState("");
@@ -238,13 +253,13 @@ export function CoverPickerBody({
   }, []);
 
   useEffect(() => {
-    setSleeveTab("front");
+    setSleeveTab(initialSubTab);
     setData(null);
     setQuery("");
     setCustomUrl("");
     setError(null);
     void loadCandidates(release.release_id);
-  }, [release.release_id, loadCandidates]);
+  }, [release.release_id, initialSubTab, loadCandidates]);
 
   useEffect(() => {
     if (
@@ -513,6 +528,11 @@ export function CoverPickerBody({
     </>
   );
 
+  const backCoverSource = mediaArtTargets?.back_cover?.source;
+  const backCoverIsAi =
+    backCoverAutomatic && (backCoverSource === "ai" || (!backCoverSource && Boolean(gatefoldAiModel)));
+  const backCoverModelShort = mediaArtTargets?.back_cover?.model_short_label ?? null;
+
   const backCoverSection = onBackCoverChange && (
     <div
       data-testid="back-cover-picker"
@@ -525,21 +545,36 @@ export function CoverPickerBody({
           <RotateCw className="h-3.5 w-3.5 text-accent" />
           Back Cover
         </span>
-        {backCoverImage && (
-          <button
-            type="button"
-            disabled={applying !== null}
-            onClick={() => saveSleevePhoto("back", null)}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-          >
-            <X className="h-3 w-3" />
-            {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenAiScan && (
+            <button
+              type="button"
+              data-testid="sleeve-back-find-ai-btn"
+              onClick={() => onOpenAiScan(["back_cover"])}
+              className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
+            >
+              <Sparkles className="h-3 w-3" />
+              Find with AI →
+            </button>
+          )}
+          {backCoverImage && (
+            <button
+              type="button"
+              disabled={applying !== null}
+              onClick={() => saveSleevePhoto("back", null)}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+            >
+              <X className="h-3 w-3" />
+              {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
+            </button>
+          )}
+        </div>
       </div>
       <p className="text-[11px] text-dim">
         {backCoverImage && backCoverAutomatic
-          ? "Matched by barcode. Pick another photo to change\u00a0it."
+          ? backCoverIsAi
+            ? `Matched by AI${backCoverModelShort ? ` (${backCoverModelShort})` : ""} — pick another photo to change\u00a0it.`
+            : "Matched automatically (Barcode/CV). Pick another photo to change\u00a0it."
           : backCoverImage && showSleeveSubTabs
             ? "Custom back cover selected. Pick another photo to change\u00a0it."
             : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
@@ -555,8 +590,15 @@ export function CoverPickerBody({
                 className="h-20 w-20 shrink-0 rounded-[1.5px] bg-canvas object-contain ring-1 ring-ink/10"
               />
               <div className="min-w-0 space-y-1">
-                <span className="inline-flex items-center rounded-[2px] border border-ink/[0.14] bg-canvas px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90">
-                  {backCoverAutomatic ? "Auto-matched (Barcode)" : "Custom back cover"}
+                <span
+                  data-testid="back-cover-provenance-badge"
+                  className="inline-flex items-center rounded-[2px] border border-ink/[0.14] bg-canvas px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90"
+                >
+                  {backCoverAutomatic
+                    ? backCoverIsAi
+                      ? "Auto-matched (AI)"
+                      : "Auto-matched (Barcode/CV)"
+                    : "Custom back cover"}
                 </span>
                 <p className="text-[11px] text-muted">
                   Shown when you flip the cover over on stage.
@@ -629,17 +671,30 @@ export function CoverPickerBody({
             </span>
           )}
         </div>
-        {gatefoldImage && (
-          <button
-            type="button"
-            disabled={applying !== null}
-            onClick={() => saveSleevePhoto("gatefold", null)}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
-          >
-            <X className="h-3 w-3" />
-            {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenAiScan && (
+            <button
+              type="button"
+              data-testid="sleeve-gatefold-find-ai-btn"
+              onClick={() => onOpenAiScan(["gatefold"])}
+              className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
+            >
+              <Sparkles className="h-3 w-3" />
+              Find with AI →
+            </button>
+          )}
+          {gatefoldImage && (
+            <button
+              type="button"
+              disabled={applying !== null}
+              onClick={() => saveSleevePhoto("gatefold", null)}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+            >
+              <X className="h-3 w-3" />
+              {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
+            </button>
+          )}
+        </div>
       </div>
       {gatefoldImage && gatefoldAutomatic ? (
         <p data-testid="gatefold-provenance" className="text-[11px] text-dim">

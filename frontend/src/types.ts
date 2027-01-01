@@ -163,6 +163,38 @@ export interface MediaArtAIModelOption {
   hint: string;
 }
 
+export type MediaAiTarget = "media" | "back_cover" | "gatefold" | "inner_sleeves";
+
+export type MediaArtTargetState =
+  | "not_applicable"
+  | "manual"
+  | "removed"
+  | "complete"
+  | "partial"
+  | "checked_empty"
+  | "missing";
+
+export type MediaArtTargetSource = "manual" | "ai" | "cv" | "none";
+
+export interface MediaArtTargetStatus {
+  applicable: boolean;
+  status: MediaArtTargetState;
+  source: MediaArtTargetSource;
+  model?: string | null;
+  model_short_label?: string | null;
+  matched_count: number;
+  expected_count: number;
+  scanned_at?: string | null;
+}
+
+export interface MediaArtTargetCoverage {
+  eligible: number;
+  found: number;
+  missing: number;
+  manual: number;
+  checked_empty: number;
+}
+
 export interface MediaArtStatusResponse {
   enabled: boolean;
   llm_configured: boolean;
@@ -184,6 +216,40 @@ export interface MediaArtStatusResponse {
   ai_model_used: string | null;
   ai_last_error: string | null;
   ai_message: string;
+  ai_targets?: MediaAiTarget[];
+  ai_scope?: string | null;
+  ai_found_counts?: Partial<Record<MediaAiTarget, number>>;
+  target_coverage?: Partial<Record<MediaAiTarget, MediaArtTargetCoverage>>;
+}
+
+export interface MediaArtAIScanRequest {
+  model?: string;
+  targets?: MediaAiTarget[];
+  overwrite_manual?: boolean;
+}
+
+export interface MediaArtAIAssistRequest {
+  scope?: "missing" | "all" | "rescan";
+  model?: string;
+  targets?: MediaAiTarget[];
+  preserve_manual?: boolean;
+  only_gatefold_tagged?: boolean;
+  release_ids?: number[];
+}
+
+export interface MediaArtAIAssistPreviewResponse {
+  model: string;
+  model_short_label: string;
+  estimated_cost_usd: number | null;
+  targets: MediaAiTarget[];
+  scope: "missing" | "all";
+  matching_count: number;
+  skipped_manual: number;
+  skipped_already_scanned: number;
+  skipped_not_applicable: number;
+  skipped_hidden_media: number;
+  per_target_matching: Partial<Record<MediaAiTarget, number>>;
+  coverage: Partial<Record<MediaAiTarget, MediaArtTargetCoverage>>;
 }
 
 export interface MediaArtAIScanResponse {
@@ -201,6 +267,9 @@ export interface MediaArtAIScanResponse {
   back_cover_found: boolean;
   gatefold_found?: boolean;
   inner_sleeves_found?: number;
+  scanned_targets?: MediaAiTarget[];
+  gallery_photo_count?: number;
+  media_art_targets?: Partial<Record<MediaAiTarget, MediaArtTargetStatus>> | null;
 }
 
 export type MediaArtAIReviewCategory = "found_art" | "back_cover_only" | "empty";
@@ -220,6 +289,13 @@ export interface MediaArtAIReviewItem {
   back_cover_found: boolean;
   preview_urls: string[];
   back_cover_url: string | null;
+  gatefold_found?: boolean;
+  gatefold_url?: string | null;
+  gatefold_right_url?: string | null;
+  inner_sleeves_found?: number;
+  inner_sleeve_urls?: string[];
+  scanned_targets?: MediaAiTarget[];
+  targets?: Partial<Record<MediaAiTarget, MediaArtTargetStatus>>;
 }
 
 export interface MediaArtAIReviewResponse {
@@ -228,6 +304,8 @@ export interface MediaArtAIReviewResponse {
   back_cover_only_count: number;
   empty_count: number;
   hidden_count: number;
+  gatefold_count?: number;
+  inner_sleeves_count?: number;
   items: MediaArtAIReviewItem[];
 }
 
@@ -521,6 +599,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   media_art?: MediaArt | null;
   media_art_hidden?: boolean;
   media_art_ai_model?: string | null;
+  media_art_targets?: Partial<Record<MediaAiTarget, MediaArtTargetStatus>> | null;
   /** The Discogs photo of the back cover, shown when the cover is flipped. */
   back_cover_image?: string | null;
   /** The back cover was found by the barcode on the photo rather than picked by the owner. */

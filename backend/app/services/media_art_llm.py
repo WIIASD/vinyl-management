@@ -21,6 +21,22 @@ from app.services.media import is_vinyl_format, other_medium
 MEDIA_ART_AI_DEFAULT_MODEL = "google/gemini-3.5-flash-lite"
 MEDIA_ART_AI_BUDGET_MODEL = "google/gemini-2.5-flash-lite"
 
+MEDIA_ART_AI_MODEL_COST_USD: dict[str, float] = {
+    MEDIA_ART_AI_DEFAULT_MODEL: 0.0016,
+    MEDIA_ART_AI_BUDGET_MODEL: 0.00025,
+}
+
+
+def estimate_media_art_ai_cost_usd(model_id: str, count: int) -> float | None:
+    """Return estimated Vision LLM cost in USD for `count` releases, or None if unknown."""
+    if count <= 0:
+        return 0.0
+    per_release = MEDIA_ART_AI_MODEL_COST_USD.get((model_id or "").strip())
+    if per_release is None:
+        return None
+    return round(per_release * count, 4)
+
+
 MEDIA_ART_AI_MODEL_PRESETS: tuple[dict[str, str], ...] = (
     {
         "id": MEDIA_ART_AI_DEFAULT_MODEL,

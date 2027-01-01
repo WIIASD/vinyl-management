@@ -4,8 +4,6 @@ import {
   Crop,
   Disc3,
   Loader2,
-  RefreshCw,
-  Sparkles,
   Trash2,
   ZoomIn,
 } from "lucide-react";
@@ -170,8 +168,6 @@ function ArtworkSlots({
   const [data, setData] = useState<MediaArtSlotsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [rescanning, setRescanning] = useState(false);
-  const [autoCropping, setAutoCropping] = useState(false);
   const [target, setTarget] = useState<number | null>(null);
   const [sourceTab, setSourceTab] = useState<SourceTab>("detected");
   const [pendingChange, setPendingChange] = useState<PendingSlotChange>(null);
@@ -232,7 +228,7 @@ function ArtworkSlots({
   }
 
   const choices = displaySlot ? getChoicesForSlot(data.slots, displaySlot) : [];
-  const busy = loading || saving || rescanning || autoCropping;
+  const busy = loading || saving;
   const zoom = (url: string, label: string) => setPreview({ url, label });
 
   const selectSlot = (slot: MediaArtSlotInfo) => {
@@ -285,58 +281,6 @@ function ArtworkSlots({
       void assign(null);
     } else {
       void assign(pendingChange.image);
-    }
-  };
-
-  const handleAutoCropAll = async () => {
-    if (busy) return;
-    setAutoCropping(true);
-    setLocalError(null);
-    onError?.(null);
-    try {
-      const res = await api.aiAutofitAllMediaArt(
-        releaseId,
-        aiModel ? { model: aiModel } : {},
-      );
-      setData(res);
-      onUpdated(res);
-      if (res.recalibrated === 0 && res.skipped === 0) {
-        onToast?.("No label photos to auto-crop");
-      } else if (res.skipped > 0) {
-        onToast?.(
-          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.skipped} skipped)`,
-        );
-      } else {
-        onToast?.(
-          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.model_short_label})`,
-        );
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "AI Auto-Crop failed";
-      setLocalError(msg);
-      onError?.(msg);
-    } finally {
-      setAutoCropping(false);
-    }
-  };
-
-  const handleRescan = async () => {
-    if (busy) return;
-    setRescanning(true);
-    setLocalError(null);
-    onError?.(null);
-    try {
-      const res = await api.rescanMediaArt(releaseId);
-      setData(res);
-      onUpdated(res);
-      const count = res.slots.filter((s) => !s.unused && s.url).length;
-      onToast?.(`CV re-detect found ${count} ${count === 1 ? "side" : "sides"}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "CV re-detect failed";
-      setLocalError(msg);
-      onError?.(msg);
-    } finally {
-      setRescanning(false);
     }
   };
 
@@ -421,32 +365,6 @@ function ArtworkSlots({
             </span>
           )}
         </div>
-        {!embedded && (
-          <div className="flex flex-wrap items-center gap-2">
-            {llmConfigured && (
-              <button
-                type="button"
-                data-testid="media-art-autofit-all"
-                disabled={busy}
-                onClick={() => void handleAutoCropAll()}
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/55 px-2.5 py-1 text-xs text-accent disabled:opacity-45"
-              >
-                {autoCropping ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles size={12} />}
-                {autoCropping ? "Auto-Cropping…" : "AI Auto-Crop All"}
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="media-art-rescan-cv"
-              disabled={busy}
-              onClick={() => void handleRescan()}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/20 px-2.5 py-1 text-xs text-ink disabled:opacity-45"
-            >
-              <RefreshCw className={`h-3 w-3 ${rescanning ? "animate-spin" : ""}`} />
-              {rescanning ? "Re-detecting…" : "Re-detect (CV)"}
-            </button>
-          </div>
-        )}
       </div>
 
       <div className={grid}>

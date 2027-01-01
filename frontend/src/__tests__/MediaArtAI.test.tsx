@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -87,9 +87,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ReleaseDetailPage AI photo scan split control", () => {
-  it("runs per-release AI Scan with selected model and updates detail state", async () => {
-    vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
+describe("ReleaseDetailPage centralized AI Scan tab", () => {
+  it("runs selective per-release AI Scan with checked targets + model and updates detail state", async () => {
+    vi.spyOn(api, "getRelease").mockResolvedValue({
+      ...BASE_DETAIL,
+      media_art_targets: {
+        media: {
+          applicable: true,
+          status: "manual",
+          source: "manual",
+          matched_count: 4,
+          expected_count: 4,
+        },
+        back_cover: {
+          applicable: true,
+          status: "missing",
+          source: "none",
+          matched_count: 0,
+          expected_count: 1,
+        },
+        gatefold: {
+          applicable: true,
+          status: "missing",
+          source: "none",
+          matched_count: 0,
+          expected_count: 1,
+        },
+        inner_sleeves: {
+          applicable: true,
+          status: "complete",
+          source: "ai",
+          model: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          matched_count: 2,
+          expected_count: 4,
+        },
+      },
+    });
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
     const scanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
@@ -102,9 +136,50 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       media_art_hidden: false,
       back_cover_image: "https://i.discogs.com/back.jpg",
       back_cover_automatic: true,
+      gatefold_image: "https://i.discogs.com/gf.jpg",
+      gatefold_automatic: true,
       model_used: "google/gemini-2.5-flash-lite",
-      matched_sides: 1,
+      matched_sides: 0,
       back_cover_found: true,
+      gatefold_found: true,
+      scanned_targets: ["back_cover", "gatefold"],
+      gallery_photo_count: 6,
+      media_art_targets: {
+        media: {
+          applicable: true,
+          status: "manual",
+          source: "manual",
+          matched_count: 4,
+          expected_count: 4,
+        },
+        back_cover: {
+          applicable: true,
+          status: "complete",
+          source: "ai",
+          model: "google/gemini-2.5-flash-lite",
+          model_short_label: "2.5 Flash-Lite",
+          matched_count: 1,
+          expected_count: 1,
+        },
+        gatefold: {
+          applicable: true,
+          status: "complete",
+          source: "ai",
+          model: "google/gemini-2.5-flash-lite",
+          model_short_label: "2.5 Flash-Lite",
+          matched_count: 1,
+          expected_count: 1,
+        },
+        inner_sleeves: {
+          applicable: true,
+          status: "complete",
+          source: "ai",
+          model: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          matched_count: 2,
+          expected_count: 4,
+        },
+      },
     });
     const onChanged = vi.fn();
 
@@ -127,27 +202,133 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     await waitFor(() => expect(studioBtn).toBeEnabled());
     await userEvent.click(studioBtn);
 
+    // Switch to centralized AI Scan tab
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await userEvent.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
+
+    // Smart defaults check ONLY missing targets (back_cover + gatefold), protecting manual labels
+    expect(screen.getByLabelText("Disc Labels")).not.toBeChecked();
+    expect(screen.getByLabelText("Back Cover")).toBeChecked();
+    expect(screen.getByLabelText("Gatefold Interior")).toBeChecked();
+    expect(screen.getByLabelText("Inner Sleeves")).not.toBeChecked();
+    expect(screen.getByTestId("studio-ai-scan-summary")).toHaveTextContent(
+      /Will scan: Back Cover, Gatefold · Untouched: Disc Labels \(manual\), Inner Sleeves/i,
+    );
+    expect(screen.queryByTestId("studio-ai-manual-warning")).not.toBeInTheDocument();
+
     const modelSelect = await screen.findByLabelText("AI scan model");
-    expect(modelSelect).toHaveValue("google/gemini-3.5-flash-lite");
+    expect(modelSelect).toHaveValue("");
     await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
 
     await userEvent.click(screen.getByTestId("studio-ai-scan-button"));
     await waitFor(() =>
-      expect(scanSpy).toHaveBeenCalledWith(500, "google/gemini-2.5-flash-lite"),
+      expect(scanSpy).toHaveBeenCalledWith(500, {
+        targets: ["back_cover", "gatefold"],
+        model: "google/gemini-2.5-flash-lite",
+        overwrite_manual: false,
+      }),
     );
     expect(
-      await screen.findByText(/AI scan found 1 side \+ back cover \(2\.5 Flash-Lite\)/i),
+      await screen.findByText(/AI scan found back cover \+ gatefold \(2\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
-      "Labels & back cover via AI · 2.5 Flash-Lite",
+      "Back cover & gatefold via AI · 2.5 Flash-Lite",
     );
     expect(await screen.findByTestId("studio-media-art-provenance")).toHaveTextContent(
-      "AI Photos · 2.5 Flash-Lite",
+      "Last AI · 2.5 Flash-Lite",
+    );
+    expect(await screen.findByTestId("studio-ai-scan-result")).toHaveTextContent(
+      /Gatefold: Found/i,
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
-  it("shows AI badge only when AI art is active and hides it when hidden or CV-only", async () => {
+  it("warns and sets overwrite_manual when a manually set target is checked", async () => {
+    vi.spyOn(api, "getRelease").mockResolvedValue({
+      ...BASE_DETAIL,
+      media_art_targets: {
+        media: {
+          applicable: true,
+          status: "manual",
+          source: "manual",
+          matched_count: 4,
+          expected_count: 4,
+        },
+        back_cover: {
+          applicable: true,
+          status: "removed",
+          source: "manual",
+          matched_count: 0,
+          expected_count: 1,
+        },
+        gatefold: {
+          applicable: true,
+          status: "complete",
+          source: "ai",
+          matched_count: 1,
+          expected_count: 1,
+        },
+        inner_sleeves: {
+          applicable: true,
+          status: "complete",
+          source: "ai",
+          matched_count: 2,
+          expected_count: 4,
+        },
+      },
+    });
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    const scanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+      release_id: 500,
+      media_art: null,
+      media_art_hidden: false,
+      back_cover_image: "https://i.discogs.com/back.jpg",
+      back_cover_automatic: true,
+      model_used: "google/gemini-3.5-flash-lite",
+      matched_sides: 0,
+      back_cover_found: true,
+      scanned_targets: ["back_cover"],
+      gallery_photo_count: 3,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    await user.click(screen.getByRole("tab", { name: "AI Scan" }));
+
+    // Initially none checked because all are complete/manual/removed
+    expect(screen.getByTestId("studio-ai-scan-button")).toBeDisabled();
+    await user.click(screen.getByLabelText("Back Cover"));
+    expect(await screen.findByTestId("studio-ai-manual-warning")).toHaveTextContent(/Back Cover/i);
+
+    await user.click(screen.getByTestId("studio-ai-scan-button"));
+    await waitFor(() =>
+      expect(scanSpy).toHaveBeenCalledWith(500, {
+        targets: ["back_cover"],
+        model: "google/gemini-3.5-flash-lite",
+        overwrite_manual: true,
+      }),
+    );
+  });
+
+  it("shows AI badge accurately including Drawn Art with an AI-matched back cover", async () => {
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
     vi.spyOn(api, "getRelease").mockResolvedValue({
@@ -183,13 +364,20 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     );
     unmount();
 
+    // Drawn Art with an active AI back cover still shows Back cover via AI
     vi.spyOn(api, "getRelease").mockResolvedValue({
       ...BASE_DETAIL,
       media_art: { labels: [], discs: [], shells: [] },
-      media_art_hidden: false,
+      media_art_hidden: true,
       media_art_ai_model: "google/gemini-3.5-flash-lite",
       back_cover_automatic: true,
       back_cover_image: "https://i.discogs.com/back.jpg",
+      media_art_targets: {
+        media: { applicable: true, status: "checked_empty", source: "ai", matched_count: 0, expected_count: 4 },
+        back_cover: { applicable: true, status: "complete", source: "ai", model: "google/gemini-3.5-flash-lite", model_short_label: "3.5 Flash-Lite", matched_count: 1, expected_count: 1 },
+        gatefold: { applicable: true, status: "missing", source: "none", matched_count: 0, expected_count: 1 },
+        inner_sleeves: { applicable: true, status: "missing", source: "none", matched_count: 0, expected_count: 4 },
+      },
     });
     const { unmount: unmountBackOnly } = render(
       <ReleaseDetailPage
@@ -207,10 +395,6 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     );
     const backBadge = await screen.findByTestId("stage-media-art-ai-badge");
     expect(backBadge).toHaveTextContent("Back cover via AI · 3.5 Flash-Lite");
-    expect(backBadge).toHaveAttribute(
-      "title",
-      "Back cover matched from Discogs photos by google/gemini-3.5-flash-lite — adjust in Release Studio",
-    );
     expect(backBadge.className).not.toMatch(/\bborder\b|\bbg-/);
     unmountBackOnly();
 
@@ -239,7 +423,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
   });
 
-  it("hides AI Scan control when LLM is unconfigured or release is digital-only", async () => {
+  it("hides AI Scan button when LLM is unconfigured and omits AI Scan tab for digital-only releases", async () => {
     vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({ ...READY_STATUS, llm_configured: false });
@@ -260,7 +444,9 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     );
     expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
+    await userEvent.click(screen.getByRole("tab", { name: "AI Scan" }));
     expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
     unmount();
 
     vi.spyOn(api, "getRelease").mockResolvedValue({
@@ -284,7 +470,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     );
     expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
-    expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
   });
 
   it("propagates AI-detected gatefold and inner sleeves onto the live stage and clears provenance on remove", async () => {
@@ -310,6 +496,8 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       back_cover_found: false,
       gatefold_found: true,
       inner_sleeves_found: 1,
+      scanned_targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+      gallery_photo_count: 5,
     });
     const setGatefoldSpy = vi.spyOn(api, "setGatefold").mockResolvedValue({
       release_id: 500,
@@ -339,6 +527,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     expect(screen.queryByRole("button", { name: /Open Gatefold/i })).not.toBeInTheDocument();
 
     await user.click(studioBtn);
+    await user.click(screen.getByRole("tab", { name: "AI Scan" }));
     await user.click(await screen.findByTestId("studio-ai-scan-button"));
 
     expect(

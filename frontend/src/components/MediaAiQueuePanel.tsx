@@ -4,8 +4,6 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  Music2,
-  RefreshCw,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -14,7 +12,7 @@ import { api } from "../lib/api";
 import { withCoverWidth, withMediaArtWidth } from "../lib/coverUrl";
 import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import type {
-  MediaArtAIReviewCategory,
+  MediaAiTarget,
   MediaArtAIReviewItem,
   MediaArtAIReviewResponse,
   MediaArtStatusResponse,
@@ -23,11 +21,11 @@ import type {
   ReleaseSummary,
   ReleaseTransitionOrigin,
 } from "../types";
-import { ConfirmDialog } from "./ConfirmDialog";
-import { ReleaseCoverThumb } from "./ReleaseCoverTrigger";
+import { BulkAiScanWorkbench } from "./BulkAiScanWorkbench";
 import { CoverAuditModal } from "./CoverAuditModal";
 import { MediaArtReviewLightbox } from "./MediaArtReviewLightbox";
 import type { PressingStudioTab, StudioQueueSection } from "./PressingStudioDrawer";
+import { ReleaseCoverThumb } from "./ReleaseCoverTrigger";
 
 export interface MediaAiQueuePanelProps {
   initialSection?: StudioQueueSection;
@@ -39,6 +37,14 @@ export interface MediaAiQueuePanelProps {
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onChanged?: () => void;
 }
+
+type AiReviewSubFilter =
+  | "found_art"
+  | "has_gatefold"
+  | "has_inner"
+  | "back_cover_only"
+  | "empty"
+  | "all";
 
 interface UnifiedAttentionRow {
   releaseId: number;
@@ -105,10 +111,9 @@ export function MediaAiQueuePanel({
 }: MediaAiQueuePanelProps) {
   const [section, setSection] = useState<StudioQueueSection>(initialSection);
   const [searchQuery, setSearchQuery] = useState("");
-  const [aiReviewFilter, setAiReviewFilter] = useState<MediaArtAIReviewCategory | "all">(
-    "found_art",
-  );
+  const [aiReviewFilter, setAiReviewFilter] = useState<AiReviewSubFilter>("found_art");
   const [visibleLimit, setVisibleLimit] = useState(QUEUE_PAGE_SIZE);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
   const [aiReview, setAiReview] = useState<MediaArtAIReviewResponse | null>(null);
@@ -116,14 +121,13 @@ export function MediaAiQueuePanel({
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
 
   const [startingAiScan, setStartingAiScan] = useState(false);
-  const [confirmRescanAllOpen, setConfirmRescanAllOpen] = useState(false);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
-  const [rescanningReleaseId, setRescanningReleaseId] = useState<number | null>(null);
   const [togglingHiddenReleaseId, setTogglingHiddenReleaseId] = useState<number | null>(null);
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<{ releaseId: number; index: number } | null>(
     null,
   );
+  const [previewRefreshSeq, setPreviewRefreshSeq] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -242,6 +246,7 @@ export function MediaAiQueuePanel({
             window.clearInterval(timer);
             showNotice(res.ai_message || "AI photo scan finished");
             void fetchAiReview();
+            setPreviewRefreshSeq((n) => n + 1);
             onChanged?.();
           }
         })
@@ -383,7 +388,7 @@ export function MediaAiQueuePanel({
       const defaultTab: PressingStudioTab = coverFlagged
         ? "sleeve"
         : aiNeedsAttention
-          ? "discs"
+          ? "ai"
           : "previews";
 
       rows.push({
@@ -427,7 +432,16 @@ export function MediaAiQueuePanel({
   const filteredAiItems = useMemo(
     () =>
       aiItems.filter((r) => {
-        if (aiReviewFilter !== "all" && r.category !== aiReviewFilter) return false;
+        if (aiReviewFilter === "has_gatefold" && !r.gatefold_found) return false;
+        if (aiReviewFilter === "has_inner" && (r.inner_sleeves_found ?? 0) <= 0) return false;
+        if (
+          aiReviewFilter !== "all" &&
+          aiReviewFilter !== "has_gatefold" &&
+          aiReviewFilter !== "has_inner" &&
+          r.category !== aiReviewFilter
+        ) {
+          return false;
+        }
         return matchesQuery(r.title, r.artists);
       }),
     [aiItems, aiReviewFilter, matchesQuery],
@@ -490,17 +504,28 @@ export function MediaAiQueuePanel({
     [aiById, lightboxState],
   );
 
-  const handleStartAiScan = async (scope: "missing" | "all") => {
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const toggleSelected = (releaseId: number) => {
+    setSelectedIds((cur) =>
+      cur.includes(releaseId) ? cur.filter((id) => id !== releaseId) : [...cur, releaseId],
+    );
+  };
+
+  const handleStartBulkScan = async (payload: {
+    targets: MediaAiTarget[];
+    scope: "missing" | "all";
+    model: string;
+    preserve_manual: boolean;
+    only_gatefold_tagged: boolean;
+    release_ids?: number[];
+  }) => {
     setStartingAiScan(true);
     setError(null);
     try {
-      const next = await api.startMediaArtAiAssist({
-        scope,
-        model: activeModel,
-      });
+      const next = await api.startMediaArtAiAssist(payload);
       setMediaArtStatus(next);
       if (next.ai_running) {
-        showNotice(`AI photo scan started (${next.ai_total})`);
+        showNotice(`AI scan started (${next.ai_total})`);
       } else if (next.ai_message) {
         showNotice(next.ai_message);
       }
@@ -540,25 +565,6 @@ export function MediaAiQueuePanel({
     }
   };
 
-  const handleRescanRelease = async (releaseId: number) => {
-    if (rescanningReleaseId !== null) return;
-    setRescanningReleaseId(releaseId);
-    setError(null);
-    try {
-      const res = await api.aiScanReleaseMediaArt(releaseId, activeModel);
-      const sideText = res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`;
-      const bcText = res.back_cover_found ? " + back cover" : "";
-      showNotice(`Re-scanned: found ${sideText}${bcText}`);
-      await fetchAiReview();
-      void fetchMediaArtStatus();
-      onChanged?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to re-scan release");
-    } finally {
-      setRescanningReleaseId(null);
-    }
-  };
-
   const handleToggleHidden = async (item: MediaArtAIReviewItem) => {
     if (togglingHiddenReleaseId !== null) return;
     setTogglingHiddenReleaseId(item.release_id);
@@ -569,6 +575,7 @@ export function MediaAiQueuePanel({
       showNotice(nextHidden ? "Switched to drawn art" : "Showing Discogs photos");
       await fetchAiReview();
       void fetchMediaArtStatus();
+      setPreviewRefreshSeq((n) => n + 1);
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update photo display");
@@ -578,13 +585,15 @@ export function MediaAiQueuePanel({
   };
 
   const llmConfigured = Boolean(mediaArtStatus?.llm_configured);
-  const mediaArtEnabled = mediaArtStatus ? mediaArtStatus.enabled : true;
-  const missingArtCount = mediaArtStatus?.missing_or_incomplete ?? 0;
   const activeModelShort = formatModelShort(activeModel, modelById);
-  const activeModelLabel = modelById.get(activeModel)?.label || activeModelShort;
   const handleRefreshFromCoverAudit = useCallback(() => onChanged?.(), [onChanged]);
   const handleCloseCoverAudit = useCallback(() => setCoverAuditOpen(false), []);
-  const totalReleasesCount = mediaArtStatus?.total_releases ?? items.length;
+
+  const gatefoldCount =
+    aiReview?.gatefold_count ?? aiItems.filter((it) => Boolean(it.gatefold_found)).length;
+  const innerCount =
+    aiReview?.inner_sleeves_count ??
+    aiItems.filter((it) => (it.inner_sleeves_found ?? 0) > 0).length;
 
   const filterPills: Array<{ id: StudioQueueSection; label: string; count: number }> = [
     { id: "attention", label: "Needs Attention", count: attentionRows.length },
@@ -603,11 +612,11 @@ export function MediaAiQueuePanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-            Bulk Scans &amp; Triage Queue
+            Bulk AI Scan &amp; Triage Queue
           </h2>
           <p className="mt-0.5 text-xs text-muted">
-            Scan missing photos, covers, or track previews, then jump straight into any record&apos;s
-            Release Studio.
+            Choose exact media types to scan across your library (or check specific rows below),
+            then review or fine-tune in Release Studio.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -632,172 +641,24 @@ export function MediaAiQueuePanel({
         </div>
       </div>
 
-      {/* Compact Bulk Scan Bar */}
-      <div
-        data-testid="media-bulk-scan-bar"
-        className="space-y-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
-      >
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          {/* Discogs Photos / AI */}
-          {llmConfigured && mediaArtEnabled ? (
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-              <button
-                type="button"
-                disabled={
-                  startingAiScan ||
-                  Boolean(mediaArtStatus?.ai_running) ||
-                  !discogsConfigured ||
-                  missingArtCount === 0
-                }
-                onClick={() => void handleStartAiScan("missing")}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2 py-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
-              >
-                {startingAiScan || mediaArtStatus?.ai_running ? (
-                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3 w-3 shrink-0" />
-                )}
-                <span className="sm:hidden">AI Scan ({missingArtCount})</span>
-                <span className="hidden sm:inline">AI Scan Missing Photos ({missingArtCount})</span>
-              </button>
-              <button
-                type="button"
-                title="Re-scan every release's Discogs gallery with Vision AI"
-                disabled={
-                  startingAiScan ||
-                  Boolean(mediaArtStatus?.ai_running) ||
-                  !discogsConfigured ||
-                  (mediaArtStatus?.total_releases ?? 0) === 0
-                }
-                onClick={() => setConfirmRescanAllOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
-              >
-                <RefreshCw className="h-3 w-3 shrink-0" />
-                <span className="sm:hidden">AI Re-scan Photos</span>
-                <span className="hidden sm:inline">AI Re-scan All Photos</span>
-              </button>
-              {mediaArtStatus?.ai_running && (
-                <button
-                  type="button"
-                  onClick={() => void handleCancelAiScan()}
-                  className="col-span-2 inline-flex items-center justify-center gap-1 rounded-[2px] border border-[#d98276]/45 px-2.5 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.05em] text-[#d98276] transition hover:bg-[#d98276]/10 sm:col-span-1"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-          ) : (
-            <span className="font-mono text-[10.5px] text-[#a39686]">
-              {mediaArtEnabled ? (
-                <>
-                  AI not configured —{" "}
-                  {onOpenIntegrations ? (
-                    <button
-                      type="button"
-                      onClick={onOpenIntegrations}
-                      className="text-[#d6a054] underline-offset-2 transition hover:underline"
-                    >
-                      Configure in Settings → Integrations
-                    </button>
-                  ) : (
-                    <span>configure in Settings → Integrations</span>
-                  )}
-                </>
-              ) : (
-                "Discogs photos disabled above"
-              )}
-            </span>
-          )}
-
-          {/* Track Previews & Bulk Cover Audit */}
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-            <button
-              type="button"
-              disabled={startingPreviewScan || Boolean(previewStatus?.progress.running)}
-              onClick={() => void handleScanPreviews()}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#f2ece1]/90 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d] disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
-            >
-              <Music2 className="h-3 w-3 shrink-0 text-[#d6a054]" />
-              <span className="sm:hidden">
-                {previewStatus?.progress.running
-                  ? "Scanning…"
-                  : `Track Previews (${pendingPreviewCount})`}
-              </span>
-              <span className="hidden sm:inline">
-                {previewStatus?.progress.running
-                  ? "Scanning Track Previews…"
-                  : `Scan Missing Track Previews (${pendingPreviewCount})`}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCoverAuditOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 sm:px-2.5 sm:text-[10.5px] sm:tracking-[0.05em]"
-            >
-              Bulk Cover Audit
-            </button>
-          </div>
-        </div>
-
-        {/* Live progress bars */}
-        {mediaArtStatus?.ai_running && (
-          <div>
-            <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] text-[#f2ece1]">
-              <span className="truncate">
-                AI Photos: {mediaArtStatus.ai_current_title || "Scanning releases…"}
-              </span>
-              <span className="shrink-0 text-[#d6a054] tabular-nums">
-                {mediaArtStatus.ai_current}/{mediaArtStatus.ai_total}
-              </span>
-            </div>
-            <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
-              <div
-                className="h-full bg-[#d6a054] transition-all duration-300"
-                style={{
-                  width: `${
-                    mediaArtStatus.ai_total > 0
-                      ? Math.round((mediaArtStatus.ai_current / mediaArtStatus.ai_total) * 100)
-                      : 0
-                  }%`,
-                }}
-              />
-            </div>
-          </div>
-        )}
-
-        {previewStatus?.progress.running && (
-          <div>
-            <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] text-[#f2ece1]">
-              <span className="truncate">
-                Track Previews: {previewStatus.progress.current_title || "Scanning iTunes…"}
-              </span>
-              <span className="shrink-0 text-[#d6a054] tabular-nums">
-                {previewStatus.progress.processed}/{previewStatus.progress.total}
-              </span>
-            </div>
-            <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
-              <div
-                className="h-full bg-[#d6a054] transition-all duration-300"
-                style={{
-                  width: `${
-                    previewStatus.progress.total > 0
-                      ? Math.round(
-                          (previewStatus.progress.processed / previewStatus.progress.total) * 100,
-                        )
-                      : 0
-                  }%`,
-                }}
-              />
-            </div>
-          </div>
-        )}
-
-        {(error || mediaArtStatus?.ai_last_error || previewStatus?.progress.last_error) && (
-          <p className="text-[11px] text-[#d98276]">
-            {error || mediaArtStatus?.ai_last_error || previewStatus?.progress.last_error}
-          </p>
-        )}
-      </div>
+      <BulkAiScanWorkbench
+        mediaArtStatus={mediaArtStatus}
+        previewStatus={previewStatus}
+        discogsConfigured={discogsConfigured}
+        defaultAiModel={defaultAiModel}
+        selectedReleaseIds={selectedIds}
+        onClearSelectedReleases={() => setSelectedIds([])}
+        onStartScan={handleStartBulkScan}
+        onCancelScan={handleCancelAiScan}
+        startingAiScan={startingAiScan}
+        startingPreviewScan={startingPreviewScan}
+        pendingPreviewCount={pendingPreviewCount}
+        onScanPreviews={handleScanPreviews}
+        onOpenCoverAudit={() => setCoverAuditOpen(true)}
+        onOpenIntegrations={onOpenIntegrations}
+        refreshSeq={previewRefreshSeq}
+        error={error}
+      />
 
       {/* Filter pills + search */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
@@ -854,12 +715,22 @@ export function MediaAiQueuePanel({
               [
                 {
                   key: "found_art" as const,
-                  label: "Found Art",
+                  label: "Found Labels",
                   count: aiReview?.found_art_count ?? 0,
                 },
                 {
+                  key: "has_gatefold" as const,
+                  label: "Has Gatefold",
+                  count: gatefoldCount,
+                },
+                {
+                  key: "has_inner" as const,
+                  label: "Has Inner",
+                  count: innerCount,
+                },
+                {
                   key: "back_cover_only" as const,
-                  label: "Back Cover Only",
+                  label: "Sleeve Only",
                   count: aiReview?.back_cover_only_count ?? 0,
                 },
                 {
@@ -912,67 +783,74 @@ export function MediaAiQueuePanel({
           ) : (
             <div className="divide-y divide-ink/[0.08]">
               {visibleAttentionRows.map((row) => (
-                  <div
-                    key={row.releaseId}
-                    data-testid={`media-queue-row-${row.releaseId}`}
-                    data-release-card={row.releaseId}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <ReleaseCoverThumb
-                        src={withCoverWidth(row.coverImage, 160)}
-                        title={row.title}
-                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
-                        <p className="truncate text-[11px] text-[#a39686]">
-                          {row.artists.join(", ") || "Unknown artist"}
-                        </p>
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                          {row.coverChip && (
-                            <span className="rounded-[2px] border border-[#d6a054]/40 bg-[#d6a054]/10 px-1.5 py-0.5 font-mono text-[9.5px] text-[#e6c38d]">
-                              {row.coverChip}
-                            </span>
-                          )}
-                          {row.aiChip && (
-                            <span className="whitespace-nowrap rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1]/80 tabular-nums">
-                              {row.aiChip}
-                            </span>
-                          )}
-                          {row.aiHidden && (
-                            <span className="rounded-[2px] border border-[#d6a054]/35 bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#e6c38d]">
-                              Drawn
-                            </span>
-                          )}
-                          {row.previewChip && (
-                            <span
-                              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${previewBadgeClass(row.previewMatched, row.previewTotal)}`}
-                            >
-                              {row.previewChip}
-                            </span>
-                          )}
-                        </div>
+                <div
+                  key={row.releaseId}
+                  data-testid={`media-queue-row-${row.releaseId}`}
+                  data-release-card={row.releaseId}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${row.title} for bulk AI scan`}
+                      checked={selectedIdSet.has(row.releaseId)}
+                      onChange={() => toggleSelected(row.releaseId)}
+                      className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+                    />
+                    <ReleaseCoverThumb
+                      src={withCoverWidth(row.coverImage, 160)}
+                      title={row.title}
+                      className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
+                      <p className="truncate text-[11px] text-[#a39686]">
+                        {row.artists.join(", ") || "Unknown artist"}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {row.coverChip && (
+                          <span className="rounded-[2px] border border-[#d6a054]/40 bg-[#d6a054]/10 px-1.5 py-0.5 font-mono text-[9.5px] text-[#e6c38d]">
+                            {row.coverChip}
+                          </span>
+                        )}
+                        {row.aiChip && (
+                          <span className="whitespace-nowrap rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1]/80 tabular-nums">
+                            {row.aiChip}
+                          </span>
+                        )}
+                        {row.aiHidden && (
+                          <span className="rounded-[2px] border border-[#d6a054]/35 bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#e6c38d]">
+                            Drawn
+                          </span>
+                        )}
+                        {row.previewChip && (
+                          <span
+                            className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums ${previewBadgeClass(row.previewMatched, row.previewTotal)}`}
+                          >
+                            {row.previewChip}
+                          </span>
+                        )}
                       </div>
                     </div>
-
-                    {onOpenRecordStudio && (
-                      <button
-                        type="button"
-                        onClick={(e) =>
-                          openStudioFromRow(
-                            row.releaseId,
-                            row.defaultTab,
-                            attentionQueueIds,
-                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                          )
-                        }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
-                      >
-                        Open in Studio →
-                      </button>
-                    )}
                   </div>
+
+                  {onOpenRecordStudio && (
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        openStudioFromRow(
+                          row.releaseId,
+                          row.defaultTab,
+                          attentionQueueIds,
+                          e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                    >
+                      Open in Studio →
+                    </button>
+                  )}
+                </div>
               ))}
               {filteredAttentionRows.length > visibleAttentionRows.length && (
                 <div className="py-3 text-center">
@@ -982,7 +860,8 @@ export function MediaAiQueuePanel({
                     onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
                     className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
                   >
-                    Show more ({filteredAttentionRows.length - visibleAttentionRows.length} remaining)
+                    Show more ({filteredAttentionRows.length - visibleAttentionRows.length}{" "}
+                    remaining)
                   </button>
                 </div>
               )}
@@ -1006,13 +885,18 @@ export function MediaAiQueuePanel({
               {visibleAiItems.map((item) => {
                 const complete =
                   item.expected_sides > 0 && item.matched_sides >= item.expected_sides;
-                const rescanning = rescanningReleaseId === item.release_id;
                 const toggling = togglingHiddenReleaseId === item.release_id;
                 const shownPreviews = item.preview_urls.slice(0, 8);
                 const extraCount = item.preview_urls.length - shownPreviews.length;
                 const prevMeta = previewById.get(item.release_id);
                 const collectionItem = itemById.get(item.release_id);
                 const coverChip = collectionItem ? coverIssueChip(collectionItem) : null;
+
+                const backSlideIdx = item.preview_urls.length;
+                const gatefoldSlideIdx = backSlideIdx + (item.back_cover_url ? 1 : 0);
+                const innerSlideIdx =
+                  gatefoldSlideIdx +
+                  (item.gatefold_url ? (item.gatefold_right_url ? 2 : 1) : 0);
 
                 return (
                   <div
@@ -1022,6 +906,13 @@ export function MediaAiQueuePanel({
                     className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${item.title} for bulk AI scan`}
+                        checked={selectedIdSet.has(item.release_id)}
+                        onChange={() => toggleSelected(item.release_id)}
+                        className="mt-2.5 h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+                      />
                       <ReleaseCoverThumb
                         src={withCoverWidth(item.cover_image, 160)}
                         title={item.title}
@@ -1063,7 +954,7 @@ export function MediaAiQueuePanel({
                                 onClick={() =>
                                   setLightboxState({
                                     releaseId: item.release_id,
-                                    index: item.preview_urls.length,
+                                    index: backSlideIdx,
                                   })
                                 }
                                 className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
@@ -1073,6 +964,48 @@ export function MediaAiQueuePanel({
                             ) : (
                               <span className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80">
                                 Back
+                              </span>
+                            ))}
+                          {item.gatefold_found &&
+                            (item.gatefold_url ? (
+                              <button
+                                type="button"
+                                aria-label={`Preview ${item.title} gatefold`}
+                                title="Click to enlarge gatefold interior"
+                                onClick={() =>
+                                  setLightboxState({
+                                    releaseId: item.release_id,
+                                    index: gatefoldSlideIdx,
+                                  })
+                                }
+                                className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80 transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                              >
+                                Gatefold
+                              </button>
+                            ) : (
+                              <span className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80">
+                                Gatefold
+                              </span>
+                            ))}
+                          {(item.inner_sleeves_found ?? 0) > 0 &&
+                            ((item.inner_sleeve_urls?.length ?? 0) > 0 ? (
+                              <button
+                                type="button"
+                                aria-label={`Preview ${item.title} inner sleeves`}
+                                title="Click to enlarge inner sleeves"
+                                onClick={() =>
+                                  setLightboxState({
+                                    releaseId: item.release_id,
+                                    index: innerSlideIdx,
+                                  })
+                                }
+                                className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80 tabular-nums transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                              >
+                                Inner ({item.inner_sleeves_found})
+                              </button>
+                            ) : (
+                              <span className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#f2ece1]/80 tabular-nums">
+                                Inner ({item.inner_sleeves_found})
                               </span>
                             ))}
                           {item.hidden && (
@@ -1140,19 +1073,6 @@ export function MediaAiQueuePanel({
                         <ExternalLink className="h-3 w-3" />
                         Discogs
                       </a>
-                      <button
-                        type="button"
-                        disabled={rescanning || !discogsConfigured || !llmConfigured}
-                        onClick={() => void handleRescanRelease(item.release_id)}
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/50 hover:text-[#e6c38d] disabled:opacity-40"
-                      >
-                        {rescanning ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <RefreshCw className="h-3 w-3" />
-                        )}
-                        Re-scan
-                      </button>
                       {(item.matched_sides > 0 || item.hidden) && (
                         <button
                           type="button"
@@ -1174,14 +1094,15 @@ export function MediaAiQueuePanel({
                           onClick={(e) =>
                             openStudioFromRow(
                               item.release_id,
-                              "discs",
+                              "ai",
                               aiQueueIds,
                               e.currentTarget.closest<HTMLElement>("[data-release-card]"),
                             )
                           }
                           className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
                         >
-                          Open in Studio →
+                          <Sparkles className="h-3 w-3" />
+                          AI Scan →
                         </button>
                       )}
                     </div>
@@ -1224,6 +1145,13 @@ export function MediaAiQueuePanel({
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${item.title} for bulk AI scan`}
+                        checked={selectedIdSet.has(item.release_id)}
+                        onChange={() => toggleSelected(item.release_id)}
+                        className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+                      />
                       <ReleaseCoverThumb
                         src={withCoverWidth(item.cover_image || item.thumb, 160)}
                         title={item.title}
@@ -1317,6 +1245,13 @@ export function MediaAiQueuePanel({
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${rel.title} for bulk AI scan`}
+                        checked={selectedIdSet.has(rel.release_id)}
+                        onChange={() => toggleSelected(rel.release_id)}
+                        className="h-3.5 w-3.5 shrink-0 accent-[#d6a054]"
+                      />
                       <ReleaseCoverThumb
                         src={withCoverWidth(item?.cover_image ?? item?.thumb ?? null, 160)}
                         title={rel.title}
@@ -1381,7 +1316,8 @@ export function MediaAiQueuePanel({
                     onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
                     className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
                   >
-                    Show more ({filteredPreviewReleases.length - visiblePreviewReleases.length} remaining)
+                    Show more ({filteredPreviewReleases.length - visiblePreviewReleases.length}{" "}
+                    remaining)
                   </button>
                 </div>
               )}
@@ -1395,21 +1331,6 @@ export function MediaAiQueuePanel({
         onRefresh={handleRefreshFromCoverAudit}
         onClose={handleCloseCoverAudit}
       />
-      <ConfirmDialog
-        open={confirmRescanAllOpen}
-        title="AI Re-scan All Photos?"
-        description={`This will re-run Vision AI (${activeModelLabel}) across all ${totalReleasesCount} release${totalReleasesCount === 1 ? "" : "s"} in your collection, replacing previously scanned Discogs gallery picks.`}
-        confirmLabel="Re-scan All"
-        danger
-        busy={startingAiScan}
-        onConfirm={async () => {
-          await handleStartAiScan("all");
-          setConfirmRescanAllOpen(false);
-        }}
-        onCancel={() => {
-          if (!startingAiScan) setConfirmRescanAllOpen(false);
-        }}
-      />
       {lightboxState && lightboxItem && (
         <MediaArtReviewLightbox
           item={lightboxItem}
@@ -1417,19 +1338,16 @@ export function MediaAiQueuePanel({
           onClose={() => setLightboxState(null)}
           onOpenRelease={
             onOpenRecordStudio
-              ? (releaseId) => {
+              ? (releaseId, tab = "discs") => {
                   const rowEl =
                     panelRef.current?.querySelector<HTMLElement>(
                       `[data-release-card="${releaseId}"]`,
                     ) ?? null;
                   setLightboxState(null);
-                  openStudioFromRow(releaseId, "discs", aiQueueIds, rowEl);
+                  openStudioFromRow(releaseId, tab, aiQueueIds, rowEl);
                 }
               : undefined
           }
-          onRescan={(releaseId) => void handleRescanRelease(releaseId)}
-          rescanning={rescanningReleaseId === lightboxItem.release_id}
-          canRescan={Boolean(discogsConfigured && llmConfigured)}
           onToggleHidden={(it) => void handleToggleHidden(it)}
           togglingHidden={togglingHiddenReleaseId === lightboxItem.release_id}
         />

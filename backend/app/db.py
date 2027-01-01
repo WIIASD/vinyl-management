@@ -2763,6 +2763,11 @@ class VinylStore:
                 (release_id, image_url or "", utc_now_iso()),
             )
 
+    def clear_back_cover_override(self, release_id: int) -> None:
+        """Removes any manual pick or suppression row for the release's back cover."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM back_covers WHERE release_id = ?", (release_id,))
+
     def list_gatefold_interiors(self) -> dict[int, tuple[str, str | None]]:
         with self.connect() as conn:
             rows = conn.execute(
@@ -2796,6 +2801,11 @@ class VinylStore:
                 """,
                 (release_id, clean_url, clean_right, utc_now_iso()),
             )
+
+    def clear_gatefold_override(self, release_id: int) -> None:
+        """Removes any manual pick or suppression row for the release's gatefold interior."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM gatefold_interiors WHERE release_id = ?", (release_id,))
 
     def list_inner_sleeve_picks(
         self, release_id: int | None = None
@@ -2831,6 +2841,11 @@ class VinylStore:
                     """,
                     (release_id, disc, face, image_url),
                 )
+
+    def clear_inner_sleeve_overrides(self, release_id: int) -> None:
+        """Removes all manual picks and suppression rows for a release's inner sleeves."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM inner_sleeve_picks WHERE release_id = ?", (release_id,))
 
     # ── Numbered Release Editions ────────────────────────────────────────────
     @staticmethod
@@ -3041,6 +3056,12 @@ class VinylStore:
             for fname, meta in raw_sources.items():
                 if isinstance(fname, str) and isinstance(meta, dict):
                     sources[fname] = meta
+        raw_target_scans = raw.get("target_scans")
+        target_scans: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_target_scans, dict):
+            for target_key, meta in raw_target_scans.items():
+                if isinstance(target_key, str) and isinstance(meta, dict):
+                    target_scans[target_key] = meta
         return {
             "release_id": int(row["release_id"]),
             "source_key": str(row["source_key"]),
@@ -3050,6 +3071,7 @@ class VinylStore:
             "gatefold_right": clean_gatefold_right,
             "inner_sleeves": inner_sleeves if isinstance(inner_sleeves, list) else [],
             "sources": sources,
+            "target_scans": target_scans,
             "manual": bool(raw.get("manual", False)),
             "updated_at": str(row["updated_at"]),
             "hidden": bool(row["hidden"]),
@@ -3078,6 +3100,7 @@ class VinylStore:
         gatefold_right: str | None = None,
         inner_sleeves: list[str] | None = None,
         sources: dict[str, dict[str, Any]] | None = None,
+        target_scans: dict[str, dict[str, Any]] | None = None,
         manual: bool = False,
     ) -> None:
         stored: dict[str, Any] = dict(art)
@@ -3091,6 +3114,8 @@ class VinylStore:
             stored["inner_sleeves"] = inner_sleeves
         if sources:
             stored["sources"] = sources
+        if target_scans:
+            stored["target_scans"] = target_scans
         if manual:
             stored["manual"] = True
         with self.connect() as conn:

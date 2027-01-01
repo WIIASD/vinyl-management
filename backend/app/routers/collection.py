@@ -44,12 +44,14 @@ from app.services.llm_client import (
 )
 from app.services.media import shelf_releases
 from app.services.media_art import (
+    describe_release_ai_targets,
     effective_back_cover,
     effective_gatefold,
     effective_inner_sleeves,
     media_art_enabled,
-    parse_source_key,
+    release_ai_model,
     release_media_art_state,
+    release_media_kind,
     vinyl_sleeve_count,
 )
 from app.services.note_parser import extract_edition_hint
@@ -646,17 +648,32 @@ def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
     media_art, media_art_hidden = release_media_art_state(
         store, release_id, media_dir=request.app.state.media_art_service.media_dir
     )
-    media_row = store.get_media_art(release_id) if media_art_enabled(store) else None
-    media_art_ai_model = (
-        parse_source_key(media_row["source_key"])[1] if media_row else None
-    )
+    media_enabled = media_art_enabled(store)
+    media_row = store.get_media_art(release_id) if media_enabled else None
+    media_art_ai_model = release_ai_model(media_row) if media_row else None
+    back_pick = store.get_back_cover(release_id)
+    gf_pick = store.get_gatefold_interior(release_id)
+    inner_picks = store.list_inner_sleeve_picks(release_id).get(release_id, {})
     back_cover, back_cover_automatic = effective_back_cover(
-        store.get_back_cover(release_id),
+        back_pick,
         media_row,
     )
     gatefold, gatefold_right, gatefold_automatic = effective_gatefold(
-        store.get_gatefold_interior(release_id),
+        gf_pick,
         media_row,
+    )
+    media_art_targets = (
+        describe_release_ai_targets(
+            rel,
+            media_row,
+            back_pick=back_pick,
+            gatefold_pick=gf_pick,
+            inner_picks=inner_picks,
+            pressing_override=pressing_override,
+            media_dir=request.app.state.media_art_service.media_dir,
+        )
+        if media_enabled and release_media_kind(rel.get("formats")) is not None
+        else None
     )
     return ReleaseDetail(
         **summary.model_dump(),
@@ -665,7 +682,7 @@ def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
         gatefold_automatic=gatefold_automatic,
         inner_sleeves=effective_inner_sleeves(
             vinyl_sleeve_count(rel, pressing_override),
-            store.list_inner_sleeve_picks(release_id).get(release_id, {}),
+            inner_picks,
             media_row,
             jacket_back=back_cover,
             gatefold=gatefold,
@@ -689,6 +706,7 @@ def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
         media_art=MediaArtInfo(**media_art) if media_art else None,
         media_art_hidden=media_art_hidden,
         media_art_ai_model=media_art_ai_model,
+        media_art_targets=media_art_targets,
         back_cover_image=back_cover,
         back_cover_automatic=back_cover_automatic,
     )

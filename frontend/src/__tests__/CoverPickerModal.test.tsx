@@ -533,7 +533,7 @@ describe("CoverPickerModal", () => {
     const backSection = screen.getByTestId("back-cover-picker");
     expect(backSection).toBeInTheDocument();
     expect(within(backSection).getByAltText("Current back cover")).toHaveClass("h-20", "w-20");
-    expect(within(backSection).getByText("Auto-matched (Barcode)")).toBeInTheDocument();
+    expect(within(backSection).getByText("Auto-matched (Barcode/CV)")).toBeInTheDocument();
     expect(within(backSection).getByRole("button", { name: /Remove Back Cover/i })).toBeInTheDocument();
     expect(screen.queryByText("Find Front Cover Online")).not.toBeInTheDocument();
 

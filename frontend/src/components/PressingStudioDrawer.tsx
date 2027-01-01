@@ -11,7 +11,6 @@ import {
   Link2,
   Loader2,
   Music2,
-  RefreshCw,
   RotateCcw,
   RotateCw,
   Sparkles,
@@ -26,6 +25,7 @@ import { useDialogFocus } from "../lib/useDialogFocus";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
 import type {
   InnerSleeve,
+  MediaAiTarget,
   MediaArt,
   MediaArtCategory,
   MediaArtSlotsResponse,
@@ -41,15 +41,16 @@ import { CoverPickerBody } from "./CoverPickerModal";
 import { InnerSleeveEditor } from "./InnerSleeveEditor";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
 import { PressingOverrideEditor } from "./PressingOverrideEditor";
+import { ReleaseAiScanPanel } from "./ReleaseAiScanPanel";
 import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
 
-export type PressingStudioTab = "sleeve" | "discs" | "previews";
+export type PressingStudioTab = "sleeve" | "discs" | "ai" | "previews";
 export type StudioQueueSection = "attention" | "photos" | "covers" | "previews";
 
 export function normalizePressingStudioTab(
   raw: PressingStudioTab | "audio" | null | undefined,
 ): PressingStudioTab {
-  if (raw === "sleeve" || raw === "discs" || raw === "previews") return raw;
+  if (raw === "sleeve" || raw === "discs" || raw === "ai" || raw === "previews") return raw;
   if (raw === "audio") return "previews";
   return "discs";
 }
@@ -63,19 +64,14 @@ export interface PressingStudioDrawerProps {
   coverSrc: string | null;
   pressing: VinylPressingSpec;
   mediaArtStatus: MediaArtStatusResponse | null;
-  selectedAiModel: string;
-  onSelectAiModel: (modelId: string) => void;
   discogsConfigured: boolean;
   savingMediaArt: boolean;
-  scanningMediaArt: boolean;
-  autoCroppingMediaArt: boolean;
-  rescanningMediaArt: boolean;
   onToggleMediaArt: () => void;
-  onAiScanMediaArt: () => void;
-  onAiAutoCropMediaArt: () => void;
-  onRescanMediaArt: () => void;
   slotsRefreshKey: string;
   onMediaArtUpdated: (res: MediaArtSlotsResponse) => void;
+  onDetailPatched?: (patch: Partial<ReleaseDetail>) => void;
+  onSlotsRefresh?: () => void;
+  onChanged?: () => void;
   draftPressing: PressingOverrideRecord | null;
   onDraftPressingChange: (draft: PressingOverrideRecord | null) => void;
   onSaveDraftPressing?: () => Promise<boolean>;
@@ -89,6 +85,7 @@ export interface PressingStudioDrawerProps {
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
   onOpenMediaAiQueue?: (section?: StudioQueueSection) => void;
+  onOpenIntegrations?: () => void;
   error?: string | null;
   onToast: (msg: string) => void;
   onError: (msg: string | null) => void;
@@ -120,15 +117,6 @@ function formatShortModelLabel(
   if (hit) return hit;
   const parts = modelId.split("/");
   return (parts[parts.length - 1] || modelId).slice(0, 24);
-}
-
-function formatModelOptionLabel(opt: { label: string; short_label: string }): string {
-  const label = opt.label.trim();
-  const short = opt.short_label.trim();
-  if (!short || label.toLowerCase().includes(short.toLowerCase())) {
-    return label;
-  }
-  return `${label} (${short})`;
 }
 
 const MAX_LOCAL_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -955,19 +943,14 @@ export function PressingStudioDrawer({
   coverSrc,
   pressing,
   mediaArtStatus,
-  selectedAiModel,
-  onSelectAiModel,
   discogsConfigured,
   savingMediaArt,
-  scanningMediaArt,
-  autoCroppingMediaArt,
-  rescanningMediaArt,
   onToggleMediaArt,
-  onAiScanMediaArt,
-  onAiAutoCropMediaArt,
-  onRescanMediaArt,
   slotsRefreshKey,
   onMediaArtUpdated,
+  onDetailPatched,
+  onSlotsRefresh,
+  onChanged,
   draftPressing,
   onDraftPressingChange,
   onSaveDraftPressing,
@@ -981,6 +964,7 @@ export function PressingStudioDrawer({
   queueReleaseIds,
   onSelectQueueRelease,
   onOpenMediaAiQueue,
+  onOpenIntegrations,
   error = null,
   onToast,
   onError,
@@ -997,6 +981,11 @@ export function PressingStudioDrawer({
     normalizePressingStudioTab(initialTab),
   );
   const [discSubTab, setDiscSubTab] = useState<"labels" | "finish">("labels");
+  const [pendingAiTargets, setPendingAiTargets] = useState<MediaAiTarget[] | null>(null);
+  const [pendingSleeveSubTab, setPendingSleeveSubTab] = useState<
+    "front" | "back" | "gatefold" | "inner"
+  >("front");
+  const [sleeveTabSeq, setSleeveTabSeq] = useState(0);
   const [sheetExpanded, setSheetExpanded] = useState(true);
   const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
@@ -1016,6 +1005,8 @@ export function PressingStudioDrawer({
   useEffect(() => {
     setPendingNav(null);
     setDiscSubTab("labels");
+    setPendingAiTargets(null);
+    setPendingSleeveSubTab("front");
   }, [release.release_id]);
 
   useEffect(() => {
@@ -1068,6 +1059,7 @@ export function PressingStudioDrawer({
   const supportsMediaPhotos = pressing.hasDisc || isCassette;
   const supportsPressing = isVinyl || Boolean(detail?.pressing_override);
   const hasMediaTab = supportsMediaPhotos || supportsPressing;
+  const hasAiTab = !sandboxMode && supportsMediaPhotos;
   const showDiscSubTabs = Boolean(supportsMediaPhotos && supportsPressing);
   const effectiveDiscSubTab: "labels" | "finish" = showDiscSubTabs
     ? discSubTab
@@ -1075,21 +1067,37 @@ export function PressingStudioDrawer({
       ? "labels"
       : "finish";
   const resolvedTab: PressingStudioTab =
-    activeTab === "discs" && !hasMediaTab ? "sleeve" : activeTab;
+    activeTab === "discs" && !hasMediaTab
+      ? "sleeve"
+      : activeTab === "ai" && !hasAiTab
+        ? "sleeve"
+        : activeTab;
   const sleeveTabLabel = isVinyl ? "Sleeve" : "Cover";
   const mediaTabLabel = isVinyl
-    ? "Discs & Labels"
+    ? "Discs"
     : isOptical
       ? "Disc Art"
       : isCassette
-        ? "Cassette Art"
+        ? "Cassette"
         : "Pressing";
+  const formatKind: "vinyl" | "optical" | "cassette" = isVinyl
+    ? "vinyl"
+    : isOptical
+      ? "optical"
+      : "cassette";
+  const isPictureDisc =
+    isVinyl && pressing.discs.some((d) => d.finish === "picture");
+
+  const openAiScanWithTargets = (targets: MediaAiTarget[]) => {
+    setPendingAiTargets(targets);
+    setActiveTab("ai");
+  };
 
   useEffect(() => {
-    if (detail && activeTab === "discs" && !hasMediaTab) {
+    if (detail && ((activeTab === "discs" && !hasMediaTab) || (activeTab === "ai" && !hasAiTab))) {
       setActiveTab("sleeve");
     }
-  }, [detail, activeTab, hasMediaTab]);
+  }, [detail, activeTab, hasMediaTab, hasAiTab]);
 
   if (!mounted) return null;
 
@@ -1105,35 +1113,21 @@ export function PressingStudioDrawer({
       }}
       sandbox={sandboxMode}
       onUploadFile={onSandboxUploadFile}
+      onOpenAiScan={hasAiTab ? openAiScanWithTargets : undefined}
     />
   );
   const hasMediaArtState = Boolean(
     detail && supportsMediaPhotos && (detail.media_art || detail.media_art_hidden),
   );
   const llmReady = Boolean(mediaArtStatus?.llm_configured);
-  const canAiScan = Boolean(
-    detail && discogsConfigured && llmReady && mediaArtStatus?.enabled && supportsMediaPhotos,
-  );
-  const canAutoCropAll = Boolean(
-    detail && llmReady && pressing.hasDisc && detail.media_art && !detail.media_art_hidden,
-  );
-  const canRescanCv = Boolean(detail && discogsConfigured && supportsMediaPhotos);
-  const showModelSelect = Boolean(detail && llmReady && discogsConfigured && supportsMediaPhotos);
-  const anyMediaBusy =
-    savingMediaArt || scanningMediaArt || autoCroppingMediaArt || rescanningMediaArt;
-  const activeAiBadge =
-    detail?.media_art_ai_model &&
-    !detail.media_art_hidden &&
-    (detail.media_art || detail.back_cover_automatic || detail.gatefold_automatic)
-      ? formatShortModelLabel(detail.media_art_ai_model, mediaArtStatus?.available_models)
-      : null;
+  const anyMediaBusy = savingMediaArt;
 
   const queueIndex =
     queueReleaseIds && queueReleaseIds.length > 1 ? queueReleaseIds.indexOf(release.release_id) : -1;
   const showQueueStepper = Boolean(onSelectQueueRelease && queueReleaseIds && queueIndex >= 0);
 
   const tabBtnClass = (tab: PressingStudioTab) =>
-    `inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1.5 py-2.5 font-mono text-[9.5px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] sm:gap-1.5 sm:px-2 sm:text-[10px] sm:tracking-[0.08em] ${
+    `inline-flex flex-1 min-w-0 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1 py-2.5 font-mono text-[9.5px] uppercase tracking-[0.04em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] sm:gap-1.5 sm:px-2 sm:text-[10px] sm:tracking-[0.07em] ${
       resolvedTab === tab
         ? "border-[#d6a054] text-[#f2ece1]"
         : "border-transparent text-[#a39686] hover:text-[#f2ece1]"
@@ -1161,7 +1155,7 @@ export function PressingStudioDrawer({
     const section: StudioQueueSection =
       resolvedTab === "sleeve"
         ? "covers"
-        : resolvedTab === "discs"
+        : resolvedTab === "discs" || resolvedTab === "ai"
           ? "photos"
           : "previews";
     if (draftPressing) {
@@ -1215,8 +1209,6 @@ export function PressingStudioDrawer({
   const drawerChromeClass = sheetExpanded
     ? "rounded-none border-t-0"
     : "rounded-t-[4px] border-t border-ink/[0.22]";
-
-  const pairAiButtons = canAiScan && canAutoCropAll;
 
   // Specialized responsive mobile-sheet / desktop-drawer choreography (dynamic scrim
   // geometry, body dataset coordination, and draft-guard Escape handling) stays local
@@ -1511,6 +1503,18 @@ export function PressingStudioDrawer({
               <span>{mediaTabLabel}</span>
             </button>
           )}
+          {hasAiTab && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resolvedTab === "ai"}
+              onClick={() => setActiveTab("ai")}
+              className={tabBtnClass("ai")}
+            >
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span>AI Scan</span>
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -1519,7 +1523,7 @@ export function PressingStudioDrawer({
             className={tabBtnClass("previews")}
           >
             <Music2 className="h-3 w-3 shrink-0" />
-            <span>Track Previews</span>
+            <span>Previews</span>
           </button>
         </div>
 
@@ -1561,7 +1565,11 @@ export function PressingStudioDrawer({
                 />
               ) : (
                 <CoverPickerBody
+                  key={`${detail?.release_id ?? release.release_id}:sleeve:${sleeveTabSeq}`}
                   embedded
+                  initialSubTab={pendingSleeveSubTab}
+                  mediaArtTargets={detail?.media_art_targets ?? null}
+                  onOpenAiScan={hasAiTab ? openAiScanWithTargets : undefined}
                   innerSleeveEditor={innerSleeveEditor}
                   onInnerSleevesRefresh={onInnerSleevesChange}
                   release={detail ?? release}
@@ -1736,142 +1744,23 @@ export function PressingStudioDrawer({
                     </div>
                   )}
 
-                  {/* Section 2: Discogs Photo Detection (only for synced releases when photos are active) */}
-                  {!sandboxMode &&
-                    !detail?.media_art_hidden &&
-                    (showModelSelect || canAiScan || canAutoCropAll || canRescanCv || supportsMediaPhotos) && (
-                      <div
-                        data-testid="studio-media-action-bar"
-                        className="space-y-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
+                  {/* Subtle pointer to centralized AI Scan tab */}
+                  {hasAiTab && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-ink/[0.1] bg-[#15120f]/70 px-3 py-2 text-[11px] text-[#a39686]">
+                      <span>
+                        Need to scan Discogs gallery photos or tighten crops?
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="discs-open-ai-scan-link"
+                        onClick={() => openAiScanWithTargets(["media"])}
+                        className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.05em] text-[#d6a054] transition hover:text-[#e6c38d]"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-                            Discogs Photo Detection
-                          </h3>
-                          {activeAiBadge && (
-                            <span
-                              data-testid="studio-media-art-provenance"
-                              className="inline-flex items-center gap-1 font-mono text-[10px] text-[#e6c38d]"
-                            >
-                              <Sparkles className="h-3 w-3 shrink-0" />
-                              <span>AI Photos · {activeAiBadge}</span>
-                            </span>
-                          )}
-                        </div>
-
-                        {showModelSelect && mediaArtStatus && (
-                          <label className="block space-y-1">
-                            <span className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
-                              <span>Vision AI model (this session)</span>
-                              <span className="normal-case tracking-normal text-[#796d5e]">
-                                {selectedAiModel ? "Temporary override" : "Inherits Settings"}
-                              </span>
-                            </span>
-                            <select
-                              aria-label="AI scan model"
-                              disabled={anyMediaBusy}
-                              value={selectedAiModel}
-                              onChange={(e) => onSelectAiModel(e.target.value)}
-                              className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45"
-                            >
-                              <option value="" className="bg-[#171310] text-[#f2ece1]">
-                                Inherit default (
-                                {formatShortModelLabel(
-                                  mediaArtStatus.ai_model,
-                                  mediaArtStatus.available_models,
-                                )}
-                                )
-                              </option>
-                              {mediaArtStatus.available_models.map((opt) => (
-                                <option key={opt.id} value={opt.id} className="bg-[#171310] text-[#f2ece1]">
-                                  {formatModelOptionLabel(opt)}
-                                </option>
-                              ))}
-                              {selectedAiModel &&
-                                !mediaArtStatus.available_models.some(
-                                  (m) => m.id === selectedAiModel,
-                                ) && (
-                                  <option
-                                    value={selectedAiModel}
-                                    className="bg-[#171310] text-[#f2ece1]"
-                                  >
-                                    {selectedAiModel} (custom)
-                                  </option>
-                                )}
-                            </select>
-                          </label>
-                        )}
-
-                        {(canAiScan || canAutoCropAll || canRescanCv) && (
-                          <div
-                            className={
-                              pairAiButtons
-                                ? "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
-                                : "flex flex-wrap items-center gap-2"
-                            }
-                          >
-                            {canAiScan && (
-                              <button
-                                type="button"
-                                data-testid="studio-ai-scan-button"
-                                disabled={anyMediaBusy}
-                                onClick={onAiScanMediaArt}
-                                className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
-                              >
-                                {scanningMediaArt ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <Sparkles className="h-3 w-3" />
-                                )}
-                                {scanningMediaArt ? "Scanning…" : "AI Scan"}
-                              </button>
-                            )}
-                            {canAutoCropAll && (
-                              <button
-                                type="button"
-                                data-testid="studio-ai-autocrop-button"
-                                disabled={anyMediaBusy}
-                                onClick={onAiAutoCropMediaArt}
-                                className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-[#d6a054]/55 bg-[#1b150f] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
-                              >
-                                {autoCroppingMediaArt ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <Sparkles className="h-3 w-3" />
-                                )}
-                                {autoCroppingMediaArt ? "Cropping…" : "AI Auto-Crop All"}
-                              </button>
-                            )}
-                            {canRescanCv && (
-                              <button
-                                type="button"
-                                data-testid="studio-rescan-cv-button"
-                                disabled={anyMediaBusy}
-                                onClick={onRescanMediaArt}
-                                className={`${
-                                  pairAiButtons ? "col-span-2 w-full sm:col-span-1 sm:w-auto" : "w-full sm:w-auto"
-                                } inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45`}
-                              >
-                                <RefreshCw
-                                  className={`h-3 w-3 ${rescanningMediaArt ? "animate-spin" : ""}`}
-                                />
-                                {rescanningMediaArt ? "Re-detecting…" : "Re-detect (CV)"}
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {!canAiScan && !canAutoCropAll && !canRescanCv && (
-                          <p className="text-[11px] text-[#a39686]">
-                            {isCassette
-                              ? "Configure Discogs credentials to scan gallery photos for cassette shells."
-                              : isOptical
-                                ? "Configure Discogs credentials to scan gallery photos for disc artwork."
-                                : "Configure Discogs credentials to scan gallery photos for labels and discs."}
-                          </p>
-                        )}
-                      </div>
-                    )}
+                        <Sparkles className="h-3 w-3" />
+                        Open AI Scan →
+                      </button>
+                    </div>
+                  )}
 
                   {!detail ? (
                     <p className="py-6 text-center font-serif text-sm italic text-[#a39686]">
@@ -1896,12 +1785,12 @@ export function PressingStudioDrawer({
                         releaseId={detail.release_id}
                         refreshKey={slotsRefreshKey}
                         llmConfigured={llmReady}
-                        aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
+                        aiModel={mediaArtStatus?.ai_model || null}
                         aiModelLabel={
-                          selectedAiModel || mediaArtStatus?.ai_model
+                          mediaArtStatus?.ai_model
                             ? formatShortModelLabel(
-                                selectedAiModel || mediaArtStatus?.ai_model || "",
-                                mediaArtStatus?.available_models,
+                                mediaArtStatus.ai_model,
+                                mediaArtStatus.available_models,
                               )
                             : null
                         }
@@ -1948,6 +1837,37 @@ export function PressingStudioDrawer({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {resolvedTab === "ai" && hasAiTab && (
+            <div role="tabpanel" aria-label="AI Scan">
+              <ReleaseAiScanPanel
+                releaseId={detail?.release_id ?? release.release_id}
+                detail={detail}
+                formatKind={formatKind}
+                isPictureDisc={isPictureDisc}
+                mediaArtStatus={mediaArtStatus}
+                discogsConfigured={discogsConfigured}
+                preselectedTargets={pendingAiTargets}
+                onPreselectedConsumed={() => setPendingAiTargets(null)}
+                onOpenIntegrations={onOpenIntegrations}
+                onJumpToResult={(target) => {
+                  if (target === "discs") {
+                    setDiscSubTab("labels");
+                    setActiveTab("discs");
+                    return;
+                  }
+                  setPendingSleeveSubTab(target);
+                  setSleeveTabSeq((n) => n + 1);
+                  setActiveTab("sleeve");
+                }}
+                onDetailPatched={(patch) => onDetailPatched?.(patch)}
+                onSlotsRefresh={() => onSlotsRefresh?.()}
+                onChanged={() => onChanged?.()}
+                onToast={onToast}
+                onError={onError}
+              />
             </div>
           )}
 

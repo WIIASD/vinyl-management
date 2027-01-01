@@ -1,13 +1,19 @@
 // @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
 import { readFileSync } from "node:fs";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import bulkAiScanWorkbenchSource from "../components/BulkAiScanWorkbench.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import mediaAiQueuePanelSource from "../components/MediaAiQueuePanel.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import mediaAiTargetChecklistSource from "../components/MediaAiTargetChecklist.tsx?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import mediaArtCircleCropModalSource from "../components/MediaArtCircleCropModal.tsx?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import pressingOverrideEditorSource from "../components/PressingOverrideEditor.tsx?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import pressingStudioDrawerSource from "../components/PressingStudioDrawer.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import releaseAiScanPanelSource from "../components/ReleaseAiScanPanel.tsx?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import releasePreviewEditorSource from "../components/ReleasePreviewEditor.tsx?raw";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -415,8 +421,9 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
     const reopened = await screen.findByTestId("pressing-studio-drawer");
 
-    // Unified CV re-detect action works
+    // Unified CV re-detect action lives inside the centralized AI Scan tab
     expect(await within(reopened).findByTestId("media-art-slots-manager")).toBeInTheDocument();
+    await user.click(within(reopened).getByRole("tab", { name: "AI Scan" }));
     await user.click(within(reopened).getByTestId("studio-rescan-cv-button"));
     await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(901));
 
@@ -424,8 +431,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(within(reopened).getByRole("tab", { name: "Sleeve" }));
     expect(await within(reopened).findByLabelText("Upload cover image")).toBeInTheDocument();
 
-    // Switch to Track Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
-    await user.click(within(reopened).getByRole("tab", { name: "Track Previews" }));
+    // Switch to Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
+    await user.click(within(reopened).getByRole("tab", { name: "Previews" }));
     expect(await within(reopened).findByTestId("release-preview-editor")).toBeInTheDocument();
     expect(
       within(reopened).queryByRole("button", { name: /Open Track Previews in Media & AI/i }),
@@ -645,11 +652,38 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     render(<App />);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    expect(within(drawer).getByRole("tab", { name: "Track Previews" })).toHaveAttribute(
+    expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
+
+    // Deep link ?studio=ai opens the dedicated AI Scan tab
+    window.history.replaceState({}, "", "/#/release/901?studio=ai");
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await waitFor(() =>
+      expect(within(drawer).getByRole("tab", { name: "AI Scan" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    expect(await within(drawer).findByTestId("release-ai-scan-panel")).toBeInTheDocument();
+
+    // "Find with AI →" from Sleeve -> Gatefold jumps to AI Scan with only Gatefold checked
+    const user = userEvent.setup();
+    await user.click(within(drawer).getByRole("tab", { name: "Sleeve" }));
+    await user.click(within(drawer).getByRole("tab", { name: "Gatefold" }));
+    await user.click(await within(drawer).findByRole("button", { name: "Find with AI →" }));
+    expect(within(drawer).getByRole("tab", { name: "AI Scan" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await within(drawer).findByTestId("studio-ai-scan-button")).toHaveTextContent(
+      "Scan Selected (1)",
+    );
+    expect(within(drawer).getByTestId("studio-ai-scan-summary")).toHaveTextContent(
+      "Will scan: Gatefold",
+    );
   });
 
   it("renders compact Defaults and inline MediaAiQueuePanel in Settings -> Media & AI", async () => {
@@ -708,6 +742,20 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       last_error: null,
     });
 
+    vi.spyOn(api, "previewMediaArtAiAssist").mockResolvedValue({
+      model: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      estimated_cost_usd: 0.0016,
+      targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+      scope: "missing",
+      matching_count: 1,
+      skipped_manual: 0,
+      skipped_already_scanned: 0,
+      skipped_not_applicable: 0,
+      skipped_hidden_media: 0,
+      per_target_matching: { media: 1, back_cover: 1, gatefold: 1, inner_sleeves: 1 },
+      coverage: {},
+    });
     render(
       <SettingsPage
         syncStatus={BASE_SYNC_STATUS}
@@ -723,10 +771,13 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
 
     const defaults = await screen.findByTestId("settings-media-defaults-section");
     expect(within(defaults).getByText("Defaults")).toBeInTheDocument();
-    expect(await within(defaults).findByLabelText("Discogs Photo Vision model")).toBeInTheDocument();
+    expect(within(defaults).queryByLabelText("Discogs Photo Vision model")).not.toBeInTheDocument();
+    expect(await within(defaults).findByTestId("media-ai-config-summary")).toHaveTextContent(
+      "Vision: 3.5 Flash-Lite",
+    );
     const panel = await screen.findByTestId("media-ai-queue-panel");
     expect(
-      await within(panel).findByRole("button", { name: /AI Scan Missing Photos \(1\)/i }),
+      await within(panel).findByRole("button", { name: /Start AI Scan \(1\)/i }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("release-preview-editor")).not.toBeInTheDocument();
   });
@@ -781,11 +832,13 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    // Model option deduplicated: first option inherits default, first preset has no "(3.5 Flash-Lite)" duplicate suffix
+    // Model option deduplicated inside the AI Scan tab
+    await user.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
     const modelSelect = await within(drawer).findByLabelText("AI scan model");
     const options = Array.from(modelSelect.querySelectorAll("option"));
     expect(options[0]?.textContent).toBe("Inherit default (3.5 Flash-Lite)");
     expect(options[1]?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    await user.click(within(drawer).getByRole("tab", { name: "Discs" }));
 
     // Sheet opens expanded full-screen by default on mobile/portrait; toggle collapses and re-expands
     const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
@@ -836,7 +889,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await waitFor(() => expect(onSelectQueueRelease).toHaveBeenCalledWith(902, "sleeve"));
 
     // Discard & Continue clears draft and advances without saving
-    await user.click(within(drawer).getByRole("tab", { name: "Discs & Labels" }));
+    await user.click(within(drawer).getByRole("tab", { name: "Discs" }));
     await user.click(within(drawer).getByRole("tab", { name: /Discs & Finish/i }));
     await user.click(within(drawer).getByRole("button", { name: "3LP" }));
     await user.click(within(stepper).getByRole("button", { name: "Previous queued record" }));
@@ -875,7 +928,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    await user.click(within(drawer).getByRole("tab", { name: "Track Previews" }));
+    await user.click(within(drawer).getByRole("tab", { name: "Previews" }));
     expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
     expect(
       within(drawer).queryByRole("button", { name: /AI Find Missing|AI Find All/i }),
@@ -1073,10 +1126,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("Discogs Photo Vision model");
-    await user.selectOptions(modelSelect, "openai/gpt-5-mini");
+    const summary = await screen.findByTestId("media-ai-config-summary");
+    expect(summary).toHaveTextContent("Vision: 3.5 Flash-Lite");
     expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
-    expect(screen.getByTestId("media-queue-model-pill")).not.toHaveTextContent("GPT-5 Mini");
+    await user.click(screen.getByRole("checkbox", { name: /Use label, disc, tape-shell/i }));
     expect(screen.getByRole("button", { name: "Discard" })).toHaveClass("uppercase");
     unmount();
 
@@ -1099,7 +1152,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     const defaults = await screen.findByTestId("settings-media-defaults-section");
     expect(within(defaults).queryByText("Keyless Mode")).not.toBeInTheDocument();
-    expect(within(defaults).getByText(/to unlock optional vision-assisted/i)).toHaveTextContent(
+    expect(within(defaults).getByText(/to unlock Vision AI scanning/i)).toHaveTextContent(
       "LLM_API_KEY",
     );
     expect(screen.getByTestId("media-bulk-scan-bar")).not.toHaveTextContent("LLM_API_KEY");
@@ -1110,6 +1163,9 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       ["components/PressingStudioDrawer.tsx", pressingStudioDrawerSource],
       ["components/PressingOverrideEditor.tsx", pressingOverrideEditorSource],
       ["components/MediaAiQueuePanel.tsx", mediaAiQueuePanelSource],
+      ["components/MediaAiTargetChecklist.tsx", mediaAiTargetChecklistSource],
+      ["components/ReleaseAiScanPanel.tsx", releaseAiScanPanelSource],
+      ["components/BulkAiScanWorkbench.tsx", bulkAiScanWorkbenchSource],
       ["components/MediaArtCircleCropModal.tsx", mediaArtCircleCropModalSource],
       ["components/ReleasePreviewEditor.tsx", releasePreviewEditorSource],
       ["pages/SettingsPage.tsx", settingsPageSource],
@@ -1303,14 +1359,12 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       />,
     );
 
-    const modelSelect = await screen.findByLabelText("Discogs Photo Vision model");
-    const options = Array.from(modelSelect.querySelectorAll("option"));
-    expect(options[0]?.textContent).toContain("Use global AI default");
-    expect(options[1]?.textContent).toBe("Gemini 3.5 Flash-Lite");
-    expect(options[1]?.textContent).not.toContain("—");
+    const summary = await screen.findByTestId("media-ai-config-summary");
+    expect(summary).toHaveTextContent("Vision: 3.5 Flash-Lite");
+    expect(summary).not.toHaveTextContent("—");
 
-    // Make Settings dirty, then click Open in Studio →
-    await user.selectOptions(modelSelect, "openai/gpt-5-mini");
+    // Make Settings dirty via media_art_enabled toggle, then click Open in Studio →
+    await user.click(screen.getByRole("checkbox", { name: /Use label, disc, tape-shell/i }));
     expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
 
     const row = await screen.findByTestId("media-queue-row-901");
@@ -1615,16 +1669,12 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       "false",
     );
     const displayCard = within(drawer).getByTestId("studio-art-display-card");
-    const detectionCard = within(drawer).getByTestId("studio-media-action-bar");
     expect(within(displayCard).getByText("Disc Artwork Display")).toBeInTheDocument();
-    expect(within(detectionCard).getByText("Discogs Photo Detection")).toBeInTheDocument();
-    expect(within(detectionCard).getByText("Vision AI model (this session)")).toBeInTheDocument();
-    expect(within(detectionCard).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
-    expect(within(detectionCard).getByTestId("studio-media-art-provenance")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-media-action-bar")).not.toBeInTheDocument();
     expect(await within(drawer).findByTestId("media-art-slots-manager")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
 
-    // Switch to Drawn Art -> hides AI controls and slots, shows jump button to Discs & Finish
+    // Switch to Drawn Art -> hides slots on Discs tab while keeping top-level AI Scan accessible
     await user.click(within(displayCard).getByRole("button", { name: "Drawn Art" }));
     await waitFor(() =>
       expect(within(displayCard).getByRole("button", { name: "Drawn Art" })).toHaveAttribute(
@@ -1633,11 +1683,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       ),
     );
     expect(within(displayCard).getByTestId("studio-drawn-art-note")).toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-media-action-bar")).not.toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-rescan-cv-button")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
+    expect(within(drawer).getByRole("tab", { name: "AI Scan" })).toBeInTheDocument();
 
     await user.click(within(displayCard).getByRole("button", { name: /Customize in Discs & Finish/i }));
     expect(within(discSubTabs).getByRole("tab", { name: /Discs & Finish/i })).toHaveAttribute(
@@ -1880,19 +1927,23 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       "aria-selected",
       "true",
     );
-    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "AI Scan" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
 
-    // Disc Artwork Display + AI Auto-Crop All + Disc Artwork Slots, NO discs-sub-tabs, NO vinyl PressingOverrideEditor
+    // Disc Artwork Display + Disc Artwork Slots, NO discs-sub-tabs, NO vinyl PressingOverrideEditor
     expect(within(drawer).queryByTestId("discs-sub-tabs")).not.toBeInTheDocument();
     expect(within(drawer).getByText("Disc Artwork Display")).toBeInTheDocument();
     expect(within(drawer).getByText(/disc face photos on stage/i)).toBeInTheDocument();
-    expect(within(drawer).getByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
     const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
     expect(within(slotsMgr).getByText("Disc Artwork Slots")).toBeInTheDocument();
     await user.click(within(slotsMgr).getByLabelText("Choose image for CD 1"));
     const floatingPanel = await screen.findByTestId("media-art-slot-floating-panel");
     expect(within(floatingPanel).getByRole("button", { name: "Adjust circle for CD 1" })).toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+
+    // AI Scan tab hosts Disc Crop Refinement (AI Auto-Crop All)
+    await user.click(within(tablist).getByRole("tab", { name: "AI Scan" }));
+    expect(await within(drawer).findByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
 
     // Cover tab has Front Cover + Back Cover, NO Gatefold
     await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
@@ -1987,19 +2038,17 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
     expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
-    expect(within(tablist).getByRole("tab", { name: "Cassette Art" })).toHaveAttribute(
+    expect(within(tablist).getByRole("tab", { name: "Cassette" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "AI Scan" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
 
-    // Shell Artwork Display + AI Scan + CV re-detect, NO discs-sub-tabs, NO circular AI Auto-Crop All
+    // Shell Artwork Display, NO discs-sub-tabs
     expect(within(drawer).queryByTestId("discs-sub-tabs")).not.toBeInTheDocument();
     expect(within(drawer).getByText("Shell Artwork Display")).toBeInTheDocument();
     expect(within(drawer).getByRole("group", { name: "Shell art source" })).toBeInTheDocument();
-    expect(within(drawer).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
 
     // Shell Artwork Slots rendered rectangularly without circular Crop button
     const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
@@ -2017,6 +2066,12 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(floatingPanel).getByLabelText("Clear Side A")).toBeEnabled();
     expect(within(floatingPanel).queryByText("Adjust Crop")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+
+    // AI Scan tab offers Scan Selected + Keyless CV, NO circular AI Auto-Crop All
+    await user.click(within(tablist).getByRole("tab", { name: "AI Scan" }));
+    expect(await within(drawer).findByTestId("studio-ai-scan-button")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
 
     // Cover tab has Front Cover + Back Cover, NO Gatefold
     await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
@@ -2075,8 +2130,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       "aria-selected",
       "true",
     );
-    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
-    expect(within(tablist).queryByRole("tab", { name: /Discs|Disc Art|Cassette Art/i })).not.toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
+    expect(within(tablist).queryByRole("tab", { name: /Discs|Disc Art|Cassette|AI Scan/i })).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
     expect(within(drawer).getByRole("tabpanel", { name: "Cover" })).toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();

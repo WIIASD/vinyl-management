@@ -419,9 +419,9 @@ describe("LlmSettingsPanel", () => {
     );
 
     await user.click(screen.getByRole("tab", { name: /media & ai/i }));
-    const select = await screen.findByLabelText("Discogs Photo Vision model");
-    expect(select.querySelector('option[value=""]')?.textContent).toBe(
-      "Use global AI default (google/gemini-2.5-flash-lite)",
+    expect(screen.queryByLabelText("Discogs Photo Vision model")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("media-ai-config-summary")).toHaveTextContent(
+      /Vision:\s*3\.5 Flash-Lite/i,
     );
 
     await user.click(screen.getByTestId("media-manage-ai-settings-btn"));
