@@ -3664,11 +3664,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 <StageControlButton
                   icon={needleSfxEnabled ? Volume2 : VolumeX}
                   label="Needle SFX"
+                  className="stage-control-sfx"
+                  aria-label="Needle SFX"
                   aria-pressed={needleSfxEnabled}
                   title={
                     needleSfxEnabled
-                      ? "Disable vinyl needle-drop sound"
-                      : "Enable vinyl needle-drop sound"
+                      ? "Needle SFX on — click to mute vinyl needle-drop sound"
+                      : "Needle SFX off — click to enable vinyl needle-drop sound"
                   }
                   onClick={() => {
                     const next = !needleSfxEnabled;

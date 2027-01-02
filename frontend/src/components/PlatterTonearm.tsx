@@ -123,21 +123,23 @@ export const PlatterTonearm = memo(function PlatterTonearm({
   const cwTop = -Math.round(L * 0.2);
   const cwHeight = Math.round(L * 0.13);
   const cwY = cwTop;
-  const collarY = L * 0.815;
   const headshellPivotY = L * 0.84;
+  const HEADSHELL_OFFSET_RAD = (23 * Math.PI) / 180;
+  const sinOffset = Math.sin(HEADSHELL_OFFSET_RAD);
+  const cosOffset = Math.cos(HEADSHELL_OFFSET_RAD);
+  const collarTopDist = L - headshellPivotY + 5.5;
+  const collarX = collarTopDist * sinOffset;
+  const collarY = L - collarTopDist * cosOffset;
+  const restClipY = L * 0.52;
+  const entryTangent = L * 0.1;
 
-  // Classic S-shaped tonearm tube from gimbal bearing (0, 8) to headshell collar (-5.5, collarY)
+  // Classic S-shaped tonearm tube from gimbal bearing (0, 8), passing dead-center through
+  // the rest clip (0, L * 0.52), bowing right, and entering the angled headshell collar
+  // tangentially along (-sin(23°), +cos(23°)).
   const armTubePath = [
     `M 0 8`,
-    `C 1.2 ${(L * 0.24).toFixed(1)}, 10.5 ${(L * 0.44).toFixed(1)}, 6.8 ${(L * 0.62).toFixed(1)}`,
-    `C 4.0 ${(L * 0.72).toFixed(1)}, -2.4 ${(L * 0.77).toFixed(1)}, -5.2 ${collarY.toFixed(1)}`,
-  ].join(" ");
-
-  // Subtle top specular highlight tracing along the brass tube
-  const armHighlightPath = [
-    `M -0.8 9`,
-    `C 0.4 ${(L * 0.24).toFixed(1)}, 9.5 ${(L * 0.44).toFixed(1)}, 5.9 ${(L * 0.62).toFixed(1)}`,
-    `C 3.1 ${(L * 0.72).toFixed(1)}, -3.2 ${(L * 0.77).toFixed(1)}, -5.9 ${collarY.toFixed(1)}`,
+    `C 0 ${(L * 0.22).toFixed(1)}, -4.0 ${(L * 0.38).toFixed(1)}, 0 ${restClipY.toFixed(1)}`,
+    `C 4.4 ${(restClipY + L * 0.154).toFixed(1)}, ${(collarX + entryTangent * sinOffset).toFixed(1)} ${(collarY - entryTangent * cosOffset).toFixed(1)}, ${collarX.toFixed(1)} ${collarY.toFixed(1)}`,
   ].join(" ");
 
   return (
@@ -351,7 +353,8 @@ export const PlatterTonearm = memo(function PlatterTonearm({
             />
             {/* Crisp specular ridge along tube */}
             <path
-              d={armHighlightPath}
+              d={armTubePath}
+              transform="translate(-0.75 0)"
               fill="none"
               stroke="rgba(246, 232, 200, 0.55)"
               strokeWidth="1.05"

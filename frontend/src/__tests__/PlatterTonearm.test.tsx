@@ -710,4 +710,28 @@ describe("PlatterTonearm & GrooveBandOverlay components", () => {
       "A2 · Midnight Waltz · 6:00",
     );
   });
+
+  it("terminates the S-curve arm tube cleanly inside the rotated headshell collar and passes through the rest clip", () => {
+    const geom = computeTonearmGeometry("2lp");
+    const L = geom.armLength;
+    const collarTopDist = L - L * 0.84 + 5.5;
+    const rad = (23 * Math.PI) / 180;
+    const expectedX = collarTopDist * Math.sin(rad);
+    const expectedY = L - collarTopDist * Math.cos(rad);
+
+    const { container } = render(
+      <PlatterTonearm packaging="2lp" bands={[]} isActiveDiscPlaying={false} />,
+    );
+    const arm = container.querySelector('[data-testid="platter-tonearm-arm"]')!;
+    const tubePaths = Array.from(arm.querySelectorAll("path")).filter((p) =>
+      p.getAttribute("d")?.startsWith("M 0 8 "),
+    );
+    expect(tubePaths.length).toBe(3); // shadow, main brass tube, specular highlight
+    const d = tubePaths[1].getAttribute("d")!;
+    expect(d).toContain(` 0 ${(L * 0.52).toFixed(1)} `);
+    expect(d.endsWith(`${expectedX.toFixed(1)} ${expectedY.toFixed(1)}`)).toBe(true);
+    // Specular highlight reuses the exact tube path via translate
+    expect(tubePaths[2].getAttribute("d")).toBe(d);
+    expect(tubePaths[2].getAttribute("transform")).toBe("translate(-0.75 0)");
+  });
 });
