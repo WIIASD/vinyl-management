@@ -2,13 +2,20 @@ import { X } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useCloseDialogOnHostExit } from "../lib/overlayHost";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
+import { useDiscLightInspection } from "../lib/waxInspection";
 
-interface ArtworkZoomProps {
+export interface ArtworkZoomProps {
   title: string;
   label: string;
   onClose: () => void;
   src?: string;
   children?: ReactNode;
+  /** Optional extra toolbar actions (e.g. "Hold to lamp" toggle when inspecting a zoomed disc). */
+  extraActions?: ReactNode;
+  /** Enables warm tungsten lamp backlight behind a zoomed disc child. */
+  lampBacklight?: boolean;
+  /** Enables interactive pointer/tilt specular light sweep on a zoomed disc child. */
+  enableSpecularLight?: boolean;
 }
 
 type ZoomScale = 1 | 2 | 3;
@@ -28,16 +35,28 @@ const ZOOM_SIZE_CLASS: Record<ZoomScale, string> = {
 const closeButtonClass =
   "inline-flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-[2px] border border-ink/20 bg-surface text-xs hover:border-accent sm:w-auto sm:px-3";
 
-export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoomProps) {
+export function ArtworkZoom({
+  title,
+  label,
+  onClose,
+  src,
+  children,
+  extraActions,
+  lampBacklight = false,
+  enableSpecularLight = false,
+}: ArtworkZoomProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const inspectionTarget = useRef<HTMLDivElement>(null);
   const [zoomScale, setZoomScale] = useState<ZoomScale>(1);
   const [failedSrc, setFailedSrc] = useState<string>();
   const zoomed = zoomScale > 1;
   const showPhoto = src && src !== failedSrc;
   const description = `${title} (${label})`;
+  const inspectionActive = Boolean(!showPhoto && children && (enableSpecularLight || lampBacklight));
   useBodyScrollLock(true);
   useCloseDialogOnHostExit(dialog);
+  useDiscLightInspection(inspectionTarget, inspectionActive);
 
   useLayoutEffect(() => {
     dialog.current?.showModal();
@@ -72,6 +91,7 @@ export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoo
           <div className="truncate font-serif">{title}</div>
           <div className="truncate font-mono text-[10px] uppercase tracking-wider text-accent">{label}</div>
         </div>
+        {extraActions && <div className="flex shrink-0 items-center gap-1.5">{extraActions}</div>}
         {(showPhoto || children) && (
           <div
             role="group"
@@ -125,8 +145,26 @@ export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoo
               className="h-full w-full object-contain"
             />
           ) : children ? (
-            <div role="img" aria-label={description} className="h-full w-full">
-              {children}
+            <div
+              ref={inspectionTarget}
+              role="img"
+              aria-label={description}
+              data-lamp-backlight={lampBacklight ? "true" : undefined}
+              data-specular-light={enableSpecularLight ? "true" : undefined}
+              className="artwork-zoom-disc relative h-full w-full"
+            >
+              {lampBacklight && (
+                <div
+                  aria-hidden="true"
+                  data-testid="artwork-zoom-lamp-glow"
+                  className="pointer-events-none absolute inset-0 rounded-full"
+                  style={{
+                    background:
+                      "radial-gradient(circle 62% at var(--lamp-x, 50%) var(--lamp-y, 46%), rgba(255, 224, 158, 0.72) 0%, rgba(232, 166, 76, 0.34) 44%, rgba(214, 160, 84, 0) 76%)",
+                  }}
+                />
+              )}
+              <div className="relative h-full w-full">{children}</div>
             </div>
           ) : (
             <p role="status" className="grid h-full place-items-center text-sm">

@@ -430,7 +430,7 @@ def _build_release_stub_html(
             (
                 '<script>(function(){var p=location.pathname.replace('
                 r'/\/release\/\d+\/?(?:index\.html)?$/,"/");'
-                f'location.replace(p+"#/release/{rid}");}})();</script>'
+                f'location.replace(p+"#/release/{rid}"+location.search);}})();</script>'
             ),
             "</head>",
             (

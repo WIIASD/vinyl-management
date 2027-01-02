@@ -418,6 +418,7 @@ def test_showcase_release_stubs_with_public_url_and_pruning(tmp_path: Path) -> N
     assert 'name="theme-color" content="#274e6c"' in stub_101
     assert 'content="0;url=../../#/release/101"' in stub_101
     assert '#/release/101' in stub_101
+    assert 'location.replace(p+"#/release/101"+location.search);' in stub_101
 
     assert 'property="og:title" content="Alpha Score — Composer B"' in stub_202
     assert 'property="og:image" content="https://example.invalid/discogs-202.jpg"' in stub_202
@@ -904,3 +905,27 @@ def test_showcase_year_in_vinyl_sanitized_export_and_narrative_gate(tmp_path: Pa
     assert y2025["rarity"]["off_market_count"] == 1
     # Any /api/ cover path on non-exported/fallback refs must be stripped to None
     assert y2025["first_pickup"]["cover_image"] is None
+
+
+def test_showcase_release_stub_preserves_query_string_across_redirect(tmp_path: Path) -> None:
+    store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
+    exporter = ShowcaseExporter(
+        store,
+        covers_dir=covers_dir,
+        dist_dir=dist_dir,
+        export_dir=export_dir,
+        title="Public Shelf",
+        public_url="https://showcase.example.com",
+    )
+    status = exporter.export_now()
+    assert status["last_error"] is None
+
+    for rid in (101, 202):
+        stub_html = (export_dir / "release" / str(rid) / "index.html").read_text("utf-8")
+        expected_script = (
+            '<script>(function(){var p=location.pathname.replace('
+            r'/\/release\/\d+\/?(?:index\.html)?$/,"/");'
+            f'location.replace(p+"#/release/{rid}"+location.search);}})();</script>'
+        )
+        assert expected_script in stub_html
+

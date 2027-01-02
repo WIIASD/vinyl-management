@@ -45,6 +45,10 @@ interface VinylDiscSvgProps {
   playing?: boolean;
   sideLabel?: string;
   isBackFace?: boolean;
+  /** Enable pointer/tilt-driven conic specular wedge over the groove annulus. */
+  enableSpecularLight?: boolean;
+  /** Enable warm tungsten lamp backlight transmission on eligible vinyl finishes. */
+  lampBacklight?: boolean;
   onHitClick?: (e: ReactMouseEvent<SVGCircleElement>) => void;
   onHitPointerDown?: (e: ReactPointerEvent<SVGCircleElement>) => void;
   onHitPointerMove?: (e: ReactPointerEvent<SVGCircleElement>) => void;
@@ -703,6 +707,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   playing = false,
   sideLabel,
   isBackFace = false,
+  enableSpecularLight = false,
+  lampBacklight = false,
   onHitClick,
   onHitPointerDown,
   onHitPointerMove,
@@ -715,6 +721,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const seed = patternSeed ?? uid;
   const reducedMotion = prefersReducedMotion();
   const animateLiquid = !mini && !reducedMotion && liveLiquid !== false;
+  const showSpecular = Boolean(enableSpecularLight && !mini && !disc.optical && !reducedMotion);
+  const showLampBacklight = Boolean(lampBacklight && !mini && !disc.optical);
 
   const c = 132;
   const R = 129;
@@ -2532,7 +2540,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     );
 
     return (
-      <div className="vinyl-disc-surface">
+      <div className="vinyl-disc-surface" data-finish={disc.finish}>
         {isLiveLiquid && (
           <canvas
             ref={canvasRef}
@@ -2594,6 +2602,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   return (
     <div
       className="vinyl-disc-surface"
+      data-finish={disc.finish}
+      data-lamp-backlight={showLampBacklight ? "true" : undefined}
       style={showHalo ? { overflow: "visible", clipPath: "none" } : undefined}
     >
       {isLiveLiquid && (
@@ -2638,7 +2648,14 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               {showLiquidFallbackSvg && liquidFallbackDefs}
             </defs>
             {showHalo && (
-              <circle cx={c} cy={c} r={R * 1.25} fill={`url(#${safeId}-halo)`} pointerEvents="none" />
+              <circle
+                className="vinyl-glow-halo"
+                cx={c}
+                cy={c}
+                r={R * 1.25}
+                fill={`url(#${safeId}-halo)`}
+                pointerEvents="none"
+              />
             )}
             {showLiquidFallbackSvg && (
               <g clipPath={`url(#${safeId}-bclip)`} opacity={discOpacity}>
@@ -2876,6 +2893,17 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 strokeWidth={0.75}
               />
             )}
+            {isGlow && (
+              <circle
+                className="vinyl-glow-rim"
+                cx={c}
+                cy={c}
+                r={R - 1.2}
+                fill="none"
+                stroke={disc.secondary}
+                strokeWidth={1.6}
+              />
+            )}
             {sheenNode}
           </g>
           {outerRimStroke}
@@ -2970,11 +2998,33 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
           />
         </svg>
       </div>
+      {showLampBacklight && (
+        <div
+          aria-hidden="true"
+          data-testid="vinyl-lamp-backlight"
+          className="vinyl-lamp-backlight"
+        />
+      )}
+      {showSpecular && (
+        <div
+          aria-hidden="true"
+          data-testid="vinyl-specular-wedge"
+          className="vinyl-specular-wedge"
+        />
+      )}
     </div>
   );
 });
 
 /** Vinyl gets grooves and a paper label; CDs, DVDs and Blu-rays get an optical disc. */
 export const VinylDiscSvg = memo(function VinylDiscSvg(props: VinylDiscSvgProps) {
-  return props.disc.optical ? <OpticalDiscSvg {...props} /> : <GroovedDiscSvg {...props} />;
+  if (props.disc.optical) {
+    const {
+      enableSpecularLight: _enableSpecularLight,
+      lampBacklight: _lampBacklight,
+      ...opticalProps
+    } = props;
+    return <OpticalDiscSvg {...opticalProps} />;
+  }
+  return <GroovedDiscSvg {...props} />;
 });

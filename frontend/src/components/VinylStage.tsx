@@ -1,4 +1,4 @@
-import { ArrowRight, Image as ImageIcon, RotateCw, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
+import { ArrowRight, Image as ImageIcon, Lamp, RotateCw, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
@@ -39,7 +39,9 @@ import {
   playNeedleDropSfx,
   setNeedleDropSfxEnabled,
 } from "../lib/needleDropAudio";
+import type { ShowcaseListeningMoment } from "../lib/randomSpin";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
+import { isBacklightEligible, useDiscLightInspection } from "../lib/waxInspection";
 import {
   plexTrackDuration,
   type TrackPreviewState,
@@ -127,6 +129,12 @@ interface VinylStageProps {
   focusedMode?: boolean;
   isPlayingPreview?: boolean;
   suppressHint?: boolean;
+  /** Optional initial "Hold to lamp" backlight state (controlled/initial hydration). */
+  initialLampBacklight?: boolean;
+  /** Optional listening moment deep-link pose hydrated cleanly on mount without fighting FLIP. */
+  initialMoment?: ShowcaseListeningMoment | null;
+  /** Called whenever the live physical pose (`disc`, `side`, `pulled`, `track`, `lamp`) changes. */
+  onMomentChange?: (moment: ShowcaseListeningMoment) => void;
   onPortalFlightChange?: (active: boolean) => void;
 }
 
@@ -462,6 +470,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     focusedMode = false,
     isPlayingPreview = false,
     suppressHint = false,
+    initialLampBacklight = false,
+    initialMoment = null,
+    onMomentChange,
     onPortalFlightChange,
   },
   ref,
@@ -549,6 +560,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const [sleevesRetracted, setSleevesRetracted] = useState(false);
   const [hoveredGrooveBandKey, setHoveredGrooveBandKey] = useState<string | null>(null);
   const [needleSfxEnabled, setNeedleSfxEnabled] = useState<boolean>(() => isNeedleDropSfxEnabled());
+  const [lampBacklight, setLampBacklight] = useState<boolean>(() =>
+    Boolean(initialLampBacklight || initialMoment?.lamp),
+  );
   const [showInteractHint, setShowInteractHint] = useState(false);
   const { mounted: hintMounted, exiting: hintExiting } = useAnimatedMount(showInteractHint, 200);
   const isCoarsePointer =
@@ -619,6 +633,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const activeGrooveBandsRef = useRef<readonly GrooveBand[]>([]);
   const onSelectDiscRef = useRef(onSelectDisc);
   onSelectDiscRef.current = onSelectDisc;
+  const onFlipDiscRef = useRef(onFlipDisc);
+  onFlipDiscRef.current = onFlipDisc;
+  const onMomentChangeRef = useRef(onMomentChange);
+  onMomentChangeRef.current = onMomentChange;
+  const hydratedMomentKeyRef = useRef<string | null>(null);
+  const prevLampReleaseIdRef = useRef<number>(releaseId);
+  const prevLampActiveDiscIdxRef = useRef<number>(activeDiscIdx);
+  const prevInitialLampPropRef = useRef<boolean>(initialLampBacklight);
+  const lastEmittedMomentKeyRef = useRef<string | null>(null);
 
   const isMountedRef = useRef(true);
   const isRetractingRef = useRef(false);
@@ -3237,6 +3260,168 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       !activeDisc.optical &&
       localActiveIdx !== -1,
   );
+  const activeDiscBacklightEligible = Boolean(activeDisc && isBacklightEligible(activeDisc));
+  const specularInspectionEnabled = Boolean(
+    isEligibleTonearmDisc &&
+      !isClosing &&
+      !holdForFlight &&
+      !sleevesRetracted &&
+      dragPortal === null,
+  );
+  const effectiveLampBacklight = Boolean(
+    lampBacklight &&
+      activeDiscBacklightEligible &&
+      localActiveIdx !== -1 &&
+      !isClosing &&
+      !holdForFlight &&
+      !sleevesRetracted &&
+      dragPortal === null,
+  );
+  const foregroundLightRef = useMemo<{ current: HTMLDivElement | null }>(
+    () => ({ current: null }),
+    [releaseId, localActiveIdx],
+  );
+  useDiscLightInspection(foregroundLightRef, specularInspectionEnabled);
+
+  useEffect(() => {
+    if (prevLampReleaseIdRef.current !== releaseId) {
+      prevLampReleaseIdRef.current = releaseId;
+      hydratedMomentKeyRef.current = null;
+      lastEmittedMomentKeyRef.current = null;
+      setLampBacklight(Boolean(initialLampBacklight || initialMoment?.lamp));
+    }
+  }, [releaseId, initialLampBacklight, initialMoment?.lamp]);
+
+  useEffect(() => {
+    if (prevInitialLampPropRef.current !== initialLampBacklight) {
+      prevInitialLampPropRef.current = initialLampBacklight;
+      setLampBacklight(Boolean(initialLampBacklight));
+    }
+  }, [initialLampBacklight]);
+
+  useEffect(() => {
+    const prevIdx = prevLampActiveDiscIdxRef.current;
+    prevLampActiveDiscIdxRef.current = activeDiscIdx;
+    if (activeDiscIdx === -1 && prevIdx !== -1) {
+      setLampBacklight(false);
+      return;
+    }
+    if (activeDiscIdx >= 0 && !activeDiscBacklightEligible) {
+      setLampBacklight(false);
+    }
+  }, [activeDiscIdx, activeDiscBacklightEligible]);
+
+  const initialMomentKey = initialMoment
+    ? `${releaseId}:${initialMoment.disc ?? ""}:${initialMoment.side ?? ""}:${initialMoment.pulled ? 1 : 0}:${initialMoment.track ?? ""}:${initialMoment.lamp ? 1 : 0}`
+    : null;
+
+  useEffect(() => {
+    if (!initialMoment || !initialMomentKey || holdForFlight || isClosing) return;
+    if (hydratedMomentKeyRef.current === initialMomentKey) return;
+    hydratedMomentKeyRef.current = initialMomentKey;
+
+    if (!pressing.hasDisc || pressing.discs.length === 0) return;
+
+    const requestedSide = (initialMoment.side ?? "").trim().toUpperCase();
+    const matchesSideLabel = (label: string, badge: string): boolean => {
+      const normalized = label.trim().toUpperCase();
+      return normalized === badge || normalized === `SIDE ${badge}` || normalized === `DISC ${badge}`;
+    };
+
+    let targetIdx = 0;
+    if (
+      typeof initialMoment.disc === "number" &&
+      Number.isInteger(initialMoment.disc) &&
+      initialMoment.disc >= 1
+    ) {
+      targetIdx = Math.min(pressing.discs.length - 1, Math.max(0, initialMoment.disc - 1));
+    } else if (requestedSide) {
+      for (let idx = 0; idx < pressing.discs.length; idx++) {
+        const d = pressing.discs[idx];
+        const labels = getDiscSideLabels(discSides, idx, pressing.isVinyl && !d.medium, d);
+        if (matchesSideLabel(labels.front, requestedSide) || matchesSideLabel(labels.back, requestedSide)) {
+          targetIdx = idx;
+          break;
+        }
+      }
+    }
+
+    const targetDisc = pressing.discs[targetIdx];
+    const targetLabels = getDiscSideLabels(
+      discSides,
+      targetIdx,
+      pressing.isVinyl && !targetDisc.medium,
+      targetDisc,
+    );
+    const wantsBackFace = Boolean(requestedSide && matchesSideLabel(targetLabels.back, requestedSide));
+    const shouldPull = Boolean(
+      initialMoment.pulled ||
+        initialMoment.lamp ||
+        requestedSide ||
+        (typeof initialMoment.disc === "number" && initialMoment.disc > 1),
+    );
+
+    if (shouldPull && activeDiscIdx === -1) {
+      onSelectDiscRef.current(targetIdx);
+    }
+    if (shouldPull && wantsBackFace && activeDiscFace === "front" && onFlipDiscRef.current) {
+      onFlipDiscRef.current();
+    }
+    if (initialMoment.lamp) {
+      setLampBacklight(isBacklightEligible(targetDisc));
+    }
+  }, [
+    initialMoment,
+    initialMomentKey,
+    holdForFlight,
+    isClosing,
+    pressing.hasDisc,
+    pressing.discs,
+    pressing.isVinyl,
+    discSides,
+    activeDiscIdx,
+    activeDiscFace,
+  ]);
+
+  const liveMoment = useMemo<ShowcaseListeningMoment>(() => {
+    if (activeDiscIdx < 0 || !activeDisc) {
+      return {};
+    }
+    const rawSideLabel = activeLabels?.[activeFace] ?? "";
+    const sideMatch = rawSideLabel.trim().match(/^(?:Side|Disc)\s+([A-Z0-9]+)$/i);
+    const sideBadge = sideMatch
+      ? sideMatch[1].toUpperCase()
+      : rawSideLabel.trim().toUpperCase() || undefined;
+    const playingBand = activeFacePlayingBandKey
+      ? activeGrooveBands.find((band) => band.previewKey === activeFacePlayingBandKey)
+      : undefined;
+    const trackPos = playingBand?.track.position?.trim() || undefined;
+    return {
+      disc: activeDiscIdx + 1,
+      side: sideBadge,
+      pulled: true,
+      track: trackPos,
+      lamp: effectiveLampBacklight || undefined,
+    };
+  }, [
+    activeDiscIdx,
+    activeDisc,
+    activeLabels,
+    activeFace,
+    activeFacePlayingBandKey,
+    activeGrooveBands,
+    effectiveLampBacklight,
+  ]);
+
+  useEffect(() => {
+    const cb = onMomentChangeRef.current;
+    if (!cb) return;
+    const key = `${releaseId}:${liveMoment.disc ?? ""}:${liveMoment.side ?? ""}:${liveMoment.pulled ? 1 : 0}:${liveMoment.track ?? ""}:${liveMoment.lamp ? 1 : 0}`;
+    if (lastEmittedMomentKeyRef.current === key) return;
+    lastEmittedMomentKeyRef.current = key;
+    cb(liveMoment);
+  }, [releaseId, liveMoment]);
+
   const showTonearm = Boolean(
     isEligibleTonearmDisc &&
       !isClosing &&
@@ -3383,11 +3568,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 <div
                   ref={(node) => {
                     discRefs.current[slotIdx] = node;
+                    if (isForegroundSlot) {
+                      foregroundLightRef.current = node;
+                    }
                   }}
                   data-disc-idx={i}
                   data-disc-layer={layer}
                   data-disc-spinning={spinningState}
                   data-disc-paused={isDiscPaused ? "true" : undefined}
+                  data-lamp-backlight={
+                    isForegroundSlot && effectiveLampBacklight ? "true" : undefined
+                  }
                   data-groove-hover={
                     isForegroundSlot && hoveredGrooveBandPlayable ? "true" : undefined
                   }
@@ -3398,6 +3589,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   style={{ zIndex: 14 - slotIdx }}
                 >
                   <div className="vinyl-disc-flip-scene">
+                    {isForegroundSlot && effectiveLampBacklight && (
+                      <div
+                        aria-hidden="true"
+                        data-testid="vinyl-lamp-backdrop"
+                        className="vinyl-lamp-backdrop"
+                      />
+                    )}
                     <div
                       ref={(node) => {
                         flipperRefs.current[slotIdx] = node;
@@ -3419,6 +3617,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                             : undefined
                         }
                         isBackFace={isFlipped}
+                        enableSpecularLight={isForegroundSlot && specularInspectionEnabled}
+                        lampBacklight={isForegroundSlot && effectiveLampBacklight}
                         paused={isDiscPaused}
                         playing={spinningState === "fast"}
                         onHitClick={handleHitClick}
@@ -3660,6 +3860,21 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   onClick={() => setInnerSleeveOpenIdx(activeDiscIdx)}
                 />
               )}
+              {activeDiscBacklightEligible && (
+                <StageControlButton
+                  icon={Lamp}
+                  label="Hold to lamp"
+                  className="stage-control-lamp"
+                  aria-label="Hold to lamp"
+                  aria-pressed={effectiveLampBacklight}
+                  title={
+                    effectiveLampBacklight
+                      ? "Turn off warm lamp backlight"
+                      : "Hold vinyl up to a warm lamp"
+                  }
+                  onClick={() => setLampBacklight((cur) => !cur)}
+                />
+              )}
               {hasPlayableGrooveBands && (
                 <StageControlButton
                   icon={needleSfxEnabled ? Volume2 : VolumeX}
@@ -3726,6 +3941,32 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           title={title}
           label={`${discName(pressing, activeDiscIdx)} · ${activeLabels[activeFace]}`}
           onClose={() => setZoom(null)}
+          enableSpecularLight={Boolean(
+            pressing.isVinyl && !activeDisc.optical && !activeDisc.medium,
+          )}
+          lampBacklight={effectiveLampBacklight}
+          extraActions={
+            activeDiscBacklightEligible ? (
+              <button
+                type="button"
+                aria-pressed={effectiveLampBacklight}
+                title={
+                  effectiveLampBacklight
+                    ? "Turn off warm lamp backlight"
+                    : "Hold vinyl up to a warm lamp"
+                }
+                onClick={() => setLampBacklight((cur) => !cur)}
+                className={`inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[2px] border px-2.5 font-mono text-[10px] uppercase tracking-[0.08em] transition ${
+                  effectiveLampBacklight
+                    ? "border-accent bg-accent/20 text-ink"
+                    : "border-ink/20 bg-surface text-ink/80 hover:border-accent hover:text-ink"
+                }`}
+              >
+                <Lamp aria-hidden="true" className="h-3.5 w-3.5" />
+                <span>Hold to lamp</span>
+              </button>
+            ) : undefined
+          }
         >
           <VinylDiscSvg
             disc={activeDisc}
@@ -3735,6 +3976,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             coverSrc={coverSrc}
             sideLabel={activeLabels[activeFace]}
             isBackFace={activeFace === "back"}
+            enableSpecularLight={Boolean(
+              pressing.isVinyl && !activeDisc.optical && !activeDisc.medium,
+            )}
+            lampBacklight={effectiveLampBacklight}
             liveLiquid={false}
             fullRes
           />

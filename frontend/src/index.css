@@ -1157,12 +1157,28 @@
 .stage-control-sfx > span {
   display: none;
 }
+/* When all 6 disc controls appear together, tighten padding and make Zoom icon-only so the row stays single-line on desktop. */
+.stage-control-actions:has(> button:nth-of-type(6)) {
+  gap: 5px;
+}
+.stage-control-actions:has(> button:nth-of-type(6)) .stage-control-btn {
+  padding-inline: 8px;
+}
+.stage-control-actions:has(> button:nth-of-type(6)) .stage-control-zoom > span {
+  display: none;
+}
 @media (max-width: 639px) {
-  .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx) {
+  .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx):not(.stage-control-lamp) {
     padding-inline: 6px;
     letter-spacing: 0.04em;
   }
-  .stage-control-zoom > span {
+  .stage-control-zoom,
+  .stage-control-lamp,
+  .stage-control-sfx {
+    padding-inline: 7px;
+  }
+  .stage-control-zoom > span,
+  .stage-control-lamp > span {
     display: none;
   }
 }
@@ -1172,17 +1188,17 @@
   }
   /* Keep actions on one line by dropping only the icons that have text labels. */
   .stage-control-actions:has(> button:nth-of-type(4))
-    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx) {
+    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx):not(.stage-control-lamp) {
     padding-inline: 4px;
     letter-spacing: normal;
   }
   .stage-control-actions:has(> button:nth-of-type(4))
-    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx)
+    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx):not(.stage-control-lamp)
     > svg {
     display: none;
   }
   .stage-control-actions:has(> button:nth-of-type(5)) {
-    gap: 5px;
+    gap: 4px;
   }
 }
 .stage-control-group-enter {
@@ -1920,6 +1936,114 @@
   height: 97.727%;
   border-radius: 50%;
   pointer-events: none;
+}
+
+/* Warm tungsten backlight pool behind pulled-out vinyl when "Hold to lamp" is active. */
+.vinyl-lamp-backdrop {
+  position: absolute;
+  inset: -18%;
+  z-index: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle 54% at var(--lamp-x, 50%) var(--lamp-y, 46%),
+    rgba(255, 224, 158, 0.56) 0%,
+    rgba(232, 166, 76, 0.24) 44%,
+    rgba(214, 160, 84, 0) 76%
+  );
+  transition: opacity 220ms ease;
+}
+
+/* Warm tungsten transmission layer over the vinyl groove annulus (zero blur). */
+.vinyl-lamp-backlight {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: 50%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    circle 60% at var(--lamp-x, 50%) var(--lamp-y, 46%),
+    rgba(255, 228, 166, 0.54) 0%,
+    rgba(236, 174, 86, 0.24) 46%,
+    rgba(214, 160, 84, 0) 78%
+  );
+  -webkit-mask-image: radial-gradient(
+    circle closest-side,
+    transparent 33%,
+    #000 35%,
+    #000 97.5%,
+    transparent 98.5%
+  );
+  mask-image: radial-gradient(
+    circle closest-side,
+    transparent 33%,
+    #000 35%,
+    #000 97.5%,
+    transparent 98.5%
+  );
+  transition: opacity 220ms ease;
+}
+
+.vinyl-disc-surface[data-lamp-backlight="true"] .vinyl-disc-layer-rotor,
+.vinyl-disc-surface[data-lamp-backlight="true"] .vinyl-disc-layer-base,
+.vinyl-disc-surface[data-lamp-backlight="true"] .vinyl-liquid-canvas {
+  filter: brightness(1.22) saturate(1.28) contrast(1.06);
+  transition: filter 220ms ease;
+}
+
+/* Pointer/tilt-reactive conic specular reflection across the vinyl groove annulus [34%, 98%]. */
+.vinyl-specular-wedge {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--specular-angle, 318deg),
+    rgba(255, 248, 232, 0) 0deg,
+    rgba(255, 248, 232, 0.26) 14deg,
+    rgba(255, 255, 255, 0.06) 28deg,
+    rgba(255, 248, 232, 0) 44deg,
+    rgba(255, 248, 232, 0) 176deg,
+    rgba(255, 244, 222, 0.18) 192deg,
+    rgba(255, 255, 255, 0.04) 208deg,
+    rgba(255, 248, 232, 0) 224deg
+  );
+  -webkit-mask-image: radial-gradient(
+    circle closest-side,
+    transparent 34%,
+    #000 35%,
+    #000 97.5%,
+    transparent 98%
+  );
+  mask-image: radial-gradient(
+    circle closest-side,
+    transparent 34%,
+    #000 35%,
+    #000 97.5%,
+    transparent 98%
+  );
+  transition: opacity 180ms ease;
+}
+
+/* Phosphor luminescence boost on glow-in-the-dark wax in Late Night room lighting (zero blur). */
+.vinyl-disc-surface[data-finish="glow"] .vinyl-glow-rim {
+  opacity: 0.36;
+  transition: opacity 280ms ease;
+}
+.vinyl-disc-surface[data-finish="glow"] .vinyl-glow-halo {
+  transition: opacity 280ms ease, filter 280ms ease;
+}
+:root[data-room-light="night"] .vinyl-disc-surface[data-finish="glow"] .vinyl-glow-halo {
+  opacity: 1;
+  filter: brightness(1.24) saturate(1.3);
+}
+:root[data-room-light="night"] .vinyl-disc-surface[data-finish="glow"] .vinyl-glow-rim {
+  opacity: 0.92;
+}
+:root[data-room-light="night"] .vinyl-disc-surface[data-finish="glow"] .vinyl-disc-layer-rotor {
+  filter: brightness(1.14) saturate(1.22);
 }
 
 .vinyl-disc-flip-scene {
@@ -3019,8 +3143,20 @@ body.is-vinyl-dragging * {
   .focus-chrome-collapse,
   .focus-chrome-collapse > .collapse-inner,
   .mobile-focus-collapse,
-  .mobile-focus-collapse > .collapse-inner {
+  .mobile-focus-collapse > .collapse-inner,
+  .vinyl-specular-wedge,
+  .vinyl-lamp-backlight,
+  .vinyl-lamp-backdrop,
+  .vinyl-disc-surface[data-lamp-backlight="true"] .vinyl-disc-layer-rotor,
+  .vinyl-disc-surface[data-lamp-backlight="true"] .vinyl-disc-layer-base,
+  .vinyl-disc-surface[data-lamp-backlight="true"] .vinyl-liquid-canvas,
+  .vinyl-disc-surface[data-finish="glow"] .vinyl-glow-rim,
+  .vinyl-disc-surface[data-finish="glow"] .vinyl-glow-halo {
     transition: none !important;
+  }
+
+  .vinyl-specular-wedge {
+    display: none !important;
   }
 
   .sleeve-art-clip::before {

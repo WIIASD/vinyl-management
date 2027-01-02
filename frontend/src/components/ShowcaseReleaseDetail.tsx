@@ -5,8 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  ImageDown,
   Link2,
   Music2,
+  Play,
   Shuffle,
   Video,
 } from "lucide-react";
@@ -28,12 +30,15 @@ import {
   pickArtistWebsite,
 } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { playNeedleDropSfx } from "../lib/needleDropAudio";
 import { OverlayHostProvider } from "../lib/overlayHost";
 import {
   buildShowcaseShareUrl,
   pickRandomReleaseId,
   rememberRandomPick,
+  type ShowcaseListeningMoment,
 } from "../lib/randomSpin";
+import { downloadVinylPostcard } from "../lib/vinylPostcard";
 import {
   applyDocumentThemeColor,
   buildMobileSheetGradientStyle,
@@ -50,7 +55,9 @@ import {
   buildAlbumPreviewQueue,
   type GlobalTrackPreviewController,
   type NowPlayingMeta,
+  plexTrackDuration,
   type PreviewQueueItem,
+  trackAudioUrl,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
@@ -59,6 +66,7 @@ import {
   discName,
   discOfTotal,
   formatDiscCount,
+  getDiscSideLabels,
   MAX_STAGE_DISCS,
   partitionOtherMediaTracks,
   partitionTracksByDisc,
@@ -70,7 +78,7 @@ import {
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin, TrackItem } from "../types";
 import { PlexListenLink } from "./PlexListenLink";
-import { TracklistView } from "./TracklistView";
+import { makeTrackPreviewKey, TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
 
@@ -159,6 +167,8 @@ function animateThicknessChildren(
 
 interface ShowcaseReleaseDetailProps {
   release: ShowcaseRelease;
+  siteTitle?: string;
+  initialMoment?: ShowcaseListeningMoment | null;
   navReleases: ShowcaseRelease[];
   transitionOrigin?: ReleaseTransitionOrigin | null;
   isClosing?: boolean;
@@ -180,6 +190,8 @@ interface ShowcaseReleaseDetailProps {
 
 export function ShowcaseReleaseDetail({
   release,
+  siteTitle,
+  initialMoment = null,
   navReleases,
   transitionOrigin = null,
   isClosing = false,
@@ -230,6 +242,11 @@ export function ShowcaseReleaseDetail({
   const [siblingExitDir, setSiblingExitDir] = useState<"prev" | "next" | null>(null);
   const [portalFlightActive, setPortalFlightActive] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [postcardState, setPostcardState] = useState<"idle" | "saving" | "saved">("idle");
+  const [stageMoment, setStageMoment] = useState<ShowcaseListeningMoment>({});
+  const [pendingMomentTrackPos, setPendingMomentTrackPos] = useState<string | null>(
+    () => initialMoment?.track?.trim() || null,
+  );
 
   const pageRootRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
@@ -246,6 +263,9 @@ export function ShowcaseReleaseDetail({
   const siblingNavSeqRef = useRef(0);
   const recentRandomIdsRef = useRef<number[]>([]);
   const shareTimerRef = useRef<number | null>(null);
+  const postcardTimerRef = useRef<number | null>(null);
+  const appliedMomentPoseKeyRef = useRef<string | null>(null);
+  const consumedMomentTrackKeyRef = useRef<string | null>(null);
   const onOpenAnimationEndRef = useRef(onOpenAnimationEnd);
   onOpenAnimationEndRef.current = onOpenAnimationEnd;
   const onCloseAnimationEndRef = useRef(onCloseAnimationEnd);
@@ -605,6 +625,7 @@ export function ShowcaseReleaseDetail({
     (track: TrackItem) => {
       autoFocusDoneForReleaseRef.current = releaseId;
       setAutoFocusReleaseId(null);
+      setPendingMomentTrackPos(null);
       captureMobileStackSnapshot();
       const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
         track,
@@ -1175,11 +1196,191 @@ export function ShowcaseReleaseDetail({
     return () => window.clearTimeout(timer);
   }, [releaseId, release.cover_palette, enterMode]);
 
+  const initialMomentKey = initialMoment
+    ? `${releaseId}:${initialMoment.disc ?? ""}:${initialMoment.side ?? ""}:${initialMoment.pulled ? 1 : 0}:${initialMoment.track ?? ""}:${initialMoment.lamp ? 1 : 0}`
+    : null;
+
+  const resolvedMoment = useMemo(() => {
+    if (!initialMoment) return null;
+    const requestedTrack = initialMoment.track?.trim() || "";
+    const matchedTrack = requestedTrack
+      ? release.tracklist.find(
+          (t) =>
+            t.type !== "heading" &&
+            t.position.trim().toUpperCase() === requestedTrack.toUpperCase(),
+        ) ?? null
+      : null;
+
+    const requestedSide = initialMoment.side?.trim().toUpperCase() || "";
+    const matchesSideLabel = (label: string, badge: string): boolean => {
+      const normalized = label.trim().toUpperCase();
+      return normalized === badge || normalized === `SIDE ${badge}` || normalized === `DISC ${badge}`;
+    };
+
+    let discIdx = 0;
+    let face: DiscFace = "front";
+
+    if (matchedTrack && pressing.discs.length > 0) {
+      const loc = resolveTrackDiscAndSide(
+        matchedTrack,
+        pressing.discs.length,
+        pressing.isVinyl,
+        discSides,
+      );
+      discIdx = loc.discIdx;
+      face = loc.face;
+    }
+
+    if (
+      typeof initialMoment.disc === "number" &&
+      Number.isInteger(initialMoment.disc) &&
+      initialMoment.disc >= 1 &&
+      pressing.discs.length > 0
+    ) {
+      discIdx = Math.min(pressing.discs.length - 1, Math.max(0, initialMoment.disc - 1));
+    } else if (requestedSide && pressing.discs.length > 0) {
+      for (let idx = 0; idx < pressing.discs.length; idx++) {
+        const d = pressing.discs[idx];
+        const labels = getDiscSideLabels(discSides, idx, pressing.isVinyl && !d.medium, d);
+        if (matchesSideLabel(labels.front, requestedSide)) {
+          discIdx = idx;
+          face = "front";
+          break;
+        }
+        if (matchesSideLabel(labels.back, requestedSide)) {
+          discIdx = idx;
+          face = "back";
+          break;
+        }
+      }
+    }
+
+    if (requestedSide && pressing.discs[discIdx]) {
+      const d = pressing.discs[discIdx];
+      const labels = getDiscSideLabels(discSides, discIdx, pressing.isVinyl && !d.medium, d);
+      if (matchesSideLabel(labels.back, requestedSide)) {
+        face = "back";
+      } else if (matchesSideLabel(labels.front, requestedSide)) {
+        face = "front";
+      }
+    }
+
+    const shouldPull = Boolean(
+      pressing.hasDisc &&
+        pressing.discs.length > 0 &&
+        (initialMoment.pulled ||
+          initialMoment.lamp ||
+          Boolean(requestedSide) ||
+          (typeof initialMoment.disc === "number" && initialMoment.disc > 1) ||
+          Boolean(requestedTrack)),
+    );
+
+    let matchedTrackKey: string | null = null;
+    if (matchedTrack) {
+      for (const group of allSides) {
+        const idxInSide = group.tracks.indexOf(matchedTrack);
+        if (idxInSide !== -1) {
+          matchedTrackKey = makeTrackPreviewKey(group.side, matchedTrack, idxInSide, releaseId);
+          break;
+        }
+      }
+      if (!matchedTrackKey) {
+        const flatIdx = release.tracklist.indexOf(matchedTrack);
+        if (flatIdx !== -1) {
+          matchedTrackKey = makeTrackPreviewKey("flat", matchedTrack, flatIdx, releaseId);
+        }
+      }
+    }
+
+    return {
+      discIdx,
+      face,
+      shouldPull,
+      matchedTrack,
+      matchedTrackKey,
+      trackPos: matchedTrack?.position.trim() || requestedTrack || null,
+    };
+  }, [initialMoment, release.tracklist, pressing.discs, pressing.isVinyl, pressing.hasDisc, discSides, allSides, releaseId]);
+
+  useEffect(() => {
+    if (!initialMomentKey || !resolvedMoment) {
+      setPendingMomentTrackPos(null);
+      return;
+    }
+    if (isClosing || siblingExitDir !== null || coverFlightActive) return;
+
+    if (appliedMomentPoseKeyRef.current !== initialMomentKey) {
+      appliedMomentPoseKeyRef.current = initialMomentKey;
+      if (resolvedMoment.shouldPull) {
+        setDiscSelection({ releaseId, idx: resolvedMoment.discIdx });
+        setPreviewDiscIdx(resolvedMoment.discIdx);
+        setShowAllTracks(false);
+        setDiscFace(resolvedMoment.face);
+      }
+    }
+    if (
+      resolvedMoment.trackPos &&
+      consumedMomentTrackKeyRef.current !== initialMomentKey
+    ) {
+      setPendingMomentTrackPos(resolvedMoment.trackPos);
+    }
+  }, [initialMomentKey, resolvedMoment, isClosing, siblingExitDir, coverFlightActive, releaseId]);
+
+  const pendingMomentTrack = useMemo(() => {
+    if (!pendingMomentTrackPos) return null;
+    const upper = pendingMomentTrackPos.trim().toUpperCase();
+    return (
+      release.tracklist.find(
+        (t) => t.type !== "heading" && t.position.trim().toUpperCase() === upper,
+      ) ?? null
+    );
+  }, [pendingMomentTrackPos, release.tracklist]);
+
+  const pendingMomentTrackKey = useMemo(() => {
+    if (!pendingMomentTrack) return null;
+    for (const group of allSides) {
+      const idxInSide = group.tracks.indexOf(pendingMomentTrack);
+      if (idxInSide !== -1) {
+        return makeTrackPreviewKey(group.side, pendingMomentTrack, idxInSide, releaseId);
+      }
+    }
+    const flatIdx = release.tracklist.indexOf(pendingMomentTrack);
+    return flatIdx !== -1
+      ? makeTrackPreviewKey("flat", pendingMomentTrack, flatIdx, releaseId)
+      : null;
+  }, [pendingMomentTrack, allSides, release.tracklist, releaseId]);
+
+  const handlePlayMomentTrack = useCallback(() => {
+    if (!pendingMomentTrack || !pendingMomentTrackKey) return;
+    const audioUrl = trackAudioUrl(pendingMomentTrack);
+    if (!audioUrl) return;
+    if (initialMomentKey) {
+      consumedMomentTrackKeyRef.current = initialMomentKey;
+    }
+    setPendingMomentTrackPos(null);
+    playNeedleDropSfx();
+    previewAudio.toggleTrack(
+      pendingMomentTrackKey,
+      audioUrl,
+      pendingMomentTrack.title,
+      plexTrackDuration(pendingMomentTrack),
+    );
+    handleTrackPlay(pendingMomentTrack);
+  }, [pendingMomentTrack, pendingMomentTrackKey, initialMomentKey, previewAudio, handleTrackPlay]);
+
   useEffect(() => {
     setShareCopied(false);
+    setPostcardState("idle");
+    setStageMoment({});
+    appliedMomentPoseKeyRef.current = null;
+    consumedMomentTrackKeyRef.current = null;
     if (shareTimerRef.current !== null) {
       window.clearTimeout(shareTimerRef.current);
       shareTimerRef.current = null;
+    }
+    if (postcardTimerRef.current !== null) {
+      window.clearTimeout(postcardTimerRef.current);
+      postcardTimerRef.current = null;
     }
   }, [releaseId]);
 
@@ -1188,6 +1389,9 @@ export function ShowcaseReleaseDetail({
       siblingNavSeqRef.current += 1;
       if (shareTimerRef.current !== null) {
         window.clearTimeout(shareTimerRef.current);
+      }
+      if (postcardTimerRef.current !== null) {
+        window.clearTimeout(postcardTimerRef.current);
       }
     },
     [],
@@ -1304,8 +1508,62 @@ export function ShowcaseReleaseDetail({
     void navigateSibling(nextId, "next");
   }, [navReleases, siblingExitDir, isClosing, releaseId, navigateSibling]);
 
+  const liveShareMoment = useMemo<ShowcaseListeningMoment | null>(() => {
+    const normalizeSide = (raw: string | undefined): string | undefined => {
+      if (!raw) return undefined;
+      const m = raw.trim().match(/^(?:Side|Disc)\s+([A-Z0-9]+)$/i);
+      return m ? m[1].toUpperCase() : raw.trim().toUpperCase() || undefined;
+    };
+
+    if (activeDiscIdx !== -1 && pressing.discs[activeDiscIdx]) {
+      const activeDisc = pressing.discs[activeDiscIdx];
+      const labels = getDiscSideLabels(
+        discSides,
+        activeDiscIdx,
+        pressing.isVinyl && !activeDisc.medium,
+        activeDisc,
+      );
+      const fallbackSide = normalizeSide(labels[discFace]);
+      const playingPos =
+        isPlayingThisRelease && activeNowPlayingMeta?.discIdx === activeDiscIdx
+          ? activeNowPlayingMeta.position.trim() || undefined
+          : undefined;
+      return {
+        disc: stageMoment.disc ?? activeDiscIdx + 1,
+        side: stageMoment.side ?? fallbackSide,
+        pulled: true,
+        track: playingPos ?? stageMoment.track ?? pendingMomentTrackPos ?? undefined,
+        lamp: stageMoment.lamp || undefined,
+      };
+    }
+
+    if (isPlayingThisRelease && activeNowPlayingMeta) {
+      return {
+        disc: activeNowPlayingMeta.discIdx + 1,
+        side: normalizeSide(activeNowPlayingMeta.sideLabel),
+        track: activeNowPlayingMeta.position.trim() || undefined,
+      };
+    }
+
+    if (pendingMomentTrackPos) {
+      return { track: pendingMomentTrackPos };
+    }
+
+    return null;
+  }, [
+    activeDiscIdx,
+    pressing.discs,
+    pressing.isVinyl,
+    discSides,
+    discFace,
+    stageMoment,
+    isPlayingThisRelease,
+    activeNowPlayingMeta,
+    pendingMomentTrackPos,
+  ]);
+
   const handleCopyShareLink = useCallback(async () => {
-    const url = buildShowcaseShareUrl(releaseId);
+    const url = buildShowcaseShareUrl(releaseId, window.location, liveShareMoment);
     let copied = false;
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       try {
@@ -1340,7 +1598,73 @@ export function ShowcaseReleaseDetail({
         shareTimerRef.current = null;
       }, 1800);
     }
-  }, [releaseId]);
+  }, [releaseId, liveShareMoment]);
+
+  const postcardDisc = shownDisc ?? pressing.discs[0] ?? null;
+  const handleDownloadPostcard = useCallback(async () => {
+    if (!postcardDisc || postcardState === "saving") return;
+    setPostcardState("saving");
+    try {
+      const postcardLabels = getDiscSideLabels(
+        discSides,
+        shownDiscIdx,
+        pressing.isVinyl && !postcardDisc.medium,
+        postcardDisc,
+      );
+      const nowSpinning =
+        isPlayingThisRelease && activeNowPlayingMeta
+          ? { position: activeNowPlayingMeta.position, title: activeNowPlayingMeta.title }
+          : pendingMomentTrack
+            ? { position: pendingMomentTrack.position, title: pendingMomentTrack.title }
+            : null;
+      await downloadVinylPostcard({
+        title: release.title,
+        artists: release.artists,
+        year: release.year,
+        label: release.labels[0]?.name ?? null,
+        catno: release.labels[0]?.catno ?? null,
+        coverUrl: earlyCoverSrc,
+        palette: release.cover_palette,
+        disc: postcardDisc,
+        discSeed: `${releaseId}-${shownDiscIdx}`,
+        sideLabel: postcardLabels[discFace],
+        pressingLabel: postcardDisc.label,
+        editionStamp: formatEditionStamp(release.edition),
+        nowSpinning,
+        siteTitle: siteTitle || "Vinyl Archive",
+        releaseId,
+      });
+      setPostcardState("saved");
+      if (postcardTimerRef.current !== null) {
+        window.clearTimeout(postcardTimerRef.current);
+      }
+      postcardTimerRef.current = window.setTimeout(() => {
+        setPostcardState("idle");
+        postcardTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setPostcardState("idle");
+    }
+  }, [
+    postcardDisc,
+    postcardState,
+    discSides,
+    shownDiscIdx,
+    pressing.isVinyl,
+    isPlayingThisRelease,
+    activeNowPlayingMeta,
+    pendingMomentTrack,
+    release.title,
+    release.artists,
+    release.year,
+    release.labels,
+    release.cover_palette,
+    release.edition,
+    earlyCoverSrc,
+    releaseId,
+    discFace,
+    siteTitle,
+  ]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1634,8 +1958,44 @@ export function ShowcaseReleaseDetail({
       pressing.discs.length > 1 &&
       release.tracklist.length > 0;
 
+    const momentAudioUrl = pendingMomentTrack ? trackAudioUrl(pendingMomentTrack) : null;
+    const isMomentTrackAlreadyPlaying = Boolean(
+      pendingMomentTrackKey && previewAudio.playingKey === pendingMomentTrackKey && previewAudio.isPlaying,
+    );
+    const momentTrackPos = pendingMomentTrack?.position.trim() || "";
+    const momentPlayLabel = pendingMomentTrack
+      ? momentTrackPos
+        ? `Play ${momentTrackPos} · ${pendingMomentTrack.title}`
+        : `Play ${pendingMomentTrack.title}`
+      : null;
+
     return (
       <>
+        {pendingMomentTrack && !isMomentTrackAlreadyPlaying && (
+          <div
+            data-testid="moment-play-banner"
+            className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1.5"
+          >
+            {momentAudioUrl && momentPlayLabel ? (
+              <button
+                type="button"
+                data-testid="moment-play-cta"
+                onClick={handlePlayMomentTrack}
+                className="inline-flex min-w-0 items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:text-[var(--detail-accent)]"
+              >
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--detail-accent)] text-[#15120f]">
+                  <Play className="ml-0.5 h-2.5 w-2.5 fill-current" />
+                </span>
+                <span className="truncate">{momentPlayLabel}</span>
+              </button>
+            ) : (
+              <span className="truncate font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)]">
+                Shared moment · {momentTrackPos ? `${momentTrackPos} · ` : ""}
+                {pendingMomentTrack.title}
+              </span>
+            )}
+          </div>
+        )}
         {showUnmappedDiscNote && (
           <p className="mb-2 font-mono text-[10px] tracking-[0.04em] text-[rgba(246,241,232,0.56)]">
             Full tracklist · tracks aren&apos;t split by disc
@@ -1647,6 +2007,7 @@ export function ShowcaseReleaseDetail({
           sides={activeSides}
           tracklist={release.tracklist}
           preview={previewAudio}
+          highlightedPosition={pendingMomentTrackPos}
           onTrackPlay={handleTrackPlay}
         />
       </>
@@ -1795,6 +2156,32 @@ export function ShowcaseReleaseDetail({
                     </>
                   )}
                 </button>
+                {postcardDisc && (
+                  <button
+                    type="button"
+                    aria-label="Download collector postcard"
+                    title="Download collector postcard PNG"
+                    disabled={postcardState === "saving"}
+                    onClick={() => void handleDownloadPostcard()}
+                    className={`inline-flex items-center gap-1 border-b py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] transition disabled:opacity-60 ${
+                      postcardState === "saved"
+                        ? "border-[var(--detail-accent)] text-[#f6f1e8]"
+                        : "border-transparent text-[rgba(246,241,232,0.72)] hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                    }`}
+                  >
+                    {postcardState === "saved" ? (
+                      <>
+                        <Check className="h-3 w-3 text-[var(--detail-accent)]" />
+                        <span>Saved</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageDown className="h-3 w-3" />
+                        <span>{postcardState === "saving" ? "Saving…" : "Postcard"}</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <a
                   href={`https://www.discogs.com/release/${release.release_id}`}
                   target="_blank"
@@ -1869,6 +2256,8 @@ export function ShowcaseReleaseDetail({
               animateMetaClass={metaAnimClass}
               focusedMode={sheetOpen}
               isPlayingPreview={previewAudio.isPlaying}
+              initialMoment={initialMoment}
+              onMomentChange={setStageMoment}
               onPortalFlightChange={handlePortalFlightChange}
             />
           </div>

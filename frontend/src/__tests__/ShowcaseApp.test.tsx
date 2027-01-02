@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShowcaseApp } from "../ShowcaseApp";
 import { ShowcaseReleaseDetail } from "../components/ShowcaseReleaseDetail";
+import * as vinylPostcard from "../lib/vinylPostcard";
 import {
   applyDocumentThemeColor,
   buildReleaseThemeColor,
@@ -3445,5 +3446,117 @@ describe("ShowcaseApp", () => {
     expect(
       fetchSpy.mock.calls.filter(([url]) => String(url) === "./data/year-in-vinyl.json"),
     ).toHaveLength(1);
+  });
+
+  it("hydrates listening-moment deep links without clobbering shelf params, renders one-tap Play CTA, copies live pose Share URLs, and downloads Postcard PNG", async () => {
+    const playSpy = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      play() {
+        this.paused = false;
+        for (const cb of this.listeners.playing ?? []) cb();
+        return playSpy();
+      }
+      pause() {
+        this.paused = true;
+        for (const cb of this.listeners.pause ?? []) cb();
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    vi.stubGlobal("Audio", MockAudio);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    if (!navigator.clipboard) {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: vi.fn() },
+      });
+    }
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const postcardSpy = vi
+      .spyOn(vinylPostcard, "downloadVinylPostcard")
+      .mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+
+    const user = userEvent.setup();
+    try {
+      // Deep link combining shelf query (`q=Clair`) + listening moment (`disc=1&pulled=1&track=A1&lamp=1`)
+      window.location.hash = "#/release/301?q=Clair&disc=1&pulled=1&track=A1&lamp=1";
+      const { container } = render(<ShowcaseApp />);
+
+      expect(await screen.findByTestId("disc-focus-panel")).toBeInTheDocument();
+      // Shelf query did NOT clobber moment params in hash
+      expect(window.location.hash).toContain("q=Clair");
+      expect(window.location.hash).toContain("lamp=1");
+      expect(window.location.hash).toContain("track=A1");
+
+      // LP 1 (Pink Galaxy -> backlight eligible) hydrated as foreground with lamp ON
+      const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      expect(stageDiscControls().getByRole("button", { name: "Hold to lamp" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      // Highlighted track row + one-tap Play CTA respect browser autoplay policy (not auto-played!)
+      expect(playSpy).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-moment-highlight="true"]')).not.toBeNull();
+      const momentPlayBtn = screen.getAllByTestId("moment-play-cta")[0];
+      expect(momentPlayBtn).toHaveTextContent("Play A1 · Lumiere");
+
+      // Live pose Share URL encodes pulled + track + lamp (omitting default disc=1 and side=A)
+      const shareBtn = screen.getByRole("button", { name: "Copy share link" });
+      await user.click(shareBtn);
+      expect(writeText).toHaveBeenLastCalledWith(
+        `${window.location.origin}/release/301/?pulled=1&track=A1&lamp=1`,
+      );
+
+      // Tapping Play CTA starts playback immediately with zero extra API fetches
+      await user.click(momentPlayBtn);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Postcard button invokes client-side PNG generator with live metadata and transitions to Saved
+      const postcardBtn = screen.getByRole("button", { name: "Download collector postcard" });
+      expect(postcardBtn).toHaveTextContent("Postcard");
+      await user.click(postcardBtn);
+      await waitFor(() => expect(postcardBtn).toHaveTextContent("Saved"));
+      expect(postcardSpy).toHaveBeenCalledTimes(1);
+      expect(postcardSpy.mock.calls[0][0]).toMatchObject({
+        title: "Clair Obscur OST",
+        releaseId: 301,
+        siteTitle: "Friends Vinyl Shelf",
+        nowSpinning: { position: "A1", title: "Lumiere" },
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Tuck disc back, stop playback (not playing on Nier 302) -> bare clean Share URL
+      await user.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
+      );
+      // Shelf query filter (`q=Clair`) stayed intact while moment params were stripped on close
+      expect(window.location.hash).toBe("#/?q=Clair");
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
   });
 });
