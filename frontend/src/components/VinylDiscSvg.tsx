@@ -33,6 +33,8 @@ interface VinylDiscSvgProps {
   disc: VinylDiscSpec;
   uid: string;
   mini?: boolean;
+  /** Request full saved media-art resolution (omit ?w=256 / ?w=384) for zoom inspection. */
+  fullRes?: boolean;
   liveLiquid?: boolean;
   miniSpinState?: "running" | "paused";
   discIdx?: number;
@@ -689,6 +691,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   disc,
   uid,
   mini = false,
+  fullRes = false,
   liveLiquid,
   miniSpinState,
   discIdx = 0,
@@ -726,7 +729,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const selectedArt = getDiscFaceImage(disc, isBackFace ? "back" : "front");
   const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
   const labelArtSrc = sideArt
-    ? (!__IS_SHOWCASE__ ? (withMediaArtWidth(sideArt, 256) ?? sideArt) : sideArt)
+    ? (!__IS_SHOWCASE__ && !fullRes ? (withMediaArtWidth(sideArt, 256) ?? sideArt) : sideArt)
     : undefined;
   const isFullDiscFaceArt = !isPicture && activeArtMode === "full" && Boolean(sideArt);
   const pictureSrc = isBlankFace
@@ -737,7 +740,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         ? sideArt
         : undefined;
   const pictureArtSrc = pictureSrc
-    ? (!__IS_SHOWCASE__
+    ? (!__IS_SHOWCASE__ && !fullRes
         ? (withMediaArtWidth(pictureSrc, mini ? 256 : 384) ?? pictureSrc)
         : pictureSrc)
     : undefined;
@@ -2575,7 +2578,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     );
   }
 
-  const hasBaseLayer = showHalo || (isLiquid && !useLiveLiquidCanvas);
+  const showLiquidFallbackSvg = isLiquid && !useLiveLiquidCanvas && textureUrl === null;
+  const hasBaseLayer = showHalo || showLiquidFallbackSvg;
   const showDrawnLabelVignette =
     !isFullDiscFaceArt &&
     !(sideArt && !isPicture) &&
@@ -2607,7 +2611,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             overflow={showHalo ? "visible" : undefined}
           >
             <defs>
-              {isLiquid && !useLiveLiquidCanvas && (
+              {showLiquidFallbackSvg && (
                 <>
                   <clipPath id={`${safeId}-bclip`}>
                     <circle cx={c} cy={c} r={R} />
@@ -2628,12 +2632,12 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                   <stop offset="100%" stopColor={disc.secondary} stopOpacity={0} />
                 </radialGradient>
               )}
-              {liquidFallbackDefs}
+              {showLiquidFallbackSvg && liquidFallbackDefs}
             </defs>
             {showHalo && (
               <circle cx={c} cy={c} r={R * 1.25} fill={`url(#${safeId}-halo)`} pointerEvents="none" />
             )}
-            {isLiquid && !useLiveLiquidCanvas && (
+            {showLiquidFallbackSvg && (
               <g clipPath={`url(#${safeId}-bclip)`} opacity={discOpacity}>
                 {liquidFallbackBody}
               </g>

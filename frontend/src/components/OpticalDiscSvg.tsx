@@ -1,10 +1,12 @@
 import { type PointerEvent as ReactPointerEvent, useState } from "react";
-import type { VinylDiscSpec } from "../lib/vinylPressing";
+import { withMediaArtWidth } from "../lib/coverUrl";
+import { getDiscFaceImage, type VinylDiscSpec } from "../lib/vinylPressing";
 
 interface OpticalDiscSvgProps {
   disc: VinylDiscSpec;
   uid: string;
   mini?: boolean;
+  fullRes?: boolean;
   discIdx?: number;
   coverSrc?: string | null;
   isBackFace?: boolean;
@@ -39,6 +41,7 @@ export function OpticalDiscSvg({
   disc,
   uid,
   mini = false,
+  fullRes = false,
   discIdx = 0,
   coverSrc = null,
   isBackFace = false,
@@ -48,9 +51,15 @@ export function OpticalDiscSvg({
 }: OpticalDiscSvgProps) {
   const id = `od-${uid.replace(/[^a-zA-Z0-9]/g, "")}-${mini ? "m" : "f"}`;
   const [failedArt, setFailedArt] = useState<string[]>([]);
-  const art = [disc.frontImage, coverSrc].find(
+  const frontArt = getDiscFaceImage(disc, "front");
+  const art = (disc.frontArtMode === "blank" ? [] : [frontArt, coverSrc]).find(
     (src): src is string => Boolean(src) && !failedArt.includes(src as string),
   );
+  const artSrc = art
+    ? (!__IS_SHOWCASE__ && !fullRes
+        ? (withMediaArtWidth(art, mini ? 256 : 384) ?? art)
+        : art)
+    : undefined;
   const rotorDelay = `${(-discIdx * 4.3).toFixed(1)}s`;
 
   const hitCircle = !mini && (
@@ -105,9 +114,9 @@ export function OpticalDiscSvg({
     </>
   );
 
-  const labelContent = art ? (
+  const labelContent = art && artSrc ? (
     <image
-      href={art}
+      href={artSrc}
       x={C - EDGE_R}
       y={C - EDGE_R}
       width={EDGE_R * 2}

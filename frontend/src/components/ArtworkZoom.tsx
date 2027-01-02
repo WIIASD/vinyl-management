@@ -1,4 +1,4 @@
-import { X, ZoomIn, ZoomOut } from "lucide-react";
+import { X } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useCloseDialogOnHostExit } from "../lib/overlayHost";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
@@ -11,14 +11,29 @@ interface ArtworkZoomProps {
   children?: ReactNode;
 }
 
-const viewerButtonClass =
-  "inline-flex h-10 items-center gap-2 rounded-[2px] border border-ink/20 bg-surface px-3 text-xs hover:border-accent";
+type ZoomScale = 1 | 2 | 3;
+
+const ZOOM_STEPS: ReadonlyArray<{ scale: ZoomScale; text: string; ariaLabel: string }> = [
+  { scale: 1, text: "Fit", ariaLabel: "Fit artwork" },
+  { scale: 2, text: "2×", ariaLabel: "Zoom in (2×)" },
+  { scale: 3, text: "3×", ariaLabel: "Zoom in (3×)" },
+];
+
+const ZOOM_SIZE_CLASS: Record<ZoomScale, string> = {
+  1: "h-full w-full",
+  2: "h-[200%] w-[200%]",
+  3: "h-[300%] w-[300%]",
+};
+
+const closeButtonClass =
+  "inline-flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-[2px] border border-ink/20 bg-surface text-xs hover:border-accent sm:w-auto sm:px-3";
 
 export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoomProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const [zoomed, setZoomed] = useState(false);
+  const [zoomScale, setZoomScale] = useState<ZoomScale>(1);
   const [failedSrc, setFailedSrc] = useState<string>();
+  const zoomed = zoomScale > 1;
   const showPhoto = src && src !== failedSrc;
   const description = `${title} (${label})`;
   useBodyScrollLock(true);
@@ -28,13 +43,18 @@ export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoo
     dialog.current?.showModal();
   }, []);
 
-  // Start on the center label, then let the browser handle touch and keyboard panning.
+  // Center on the center label when switching zoom levels, then let the browser handle panning.
   useLayoutEffect(() => {
     const el = viewport.current;
-    if (!zoomed || !el) return;
+    if (!el) return;
+    if (zoomScale === 1) {
+      el.scrollLeft = 0;
+      el.scrollTop = 0;
+      return;
+    }
     el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
     el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
-  }, [zoomed]);
+  }, [zoomScale]);
 
   return (
     <dialog
@@ -53,34 +73,49 @@ export function ArtworkZoom({ title, label, onClose, src, children }: ArtworkZoo
           <div className="truncate font-mono text-[10px] uppercase tracking-wider text-accent">{label}</div>
         </div>
         {(showPhoto || children) && (
-          <button
-            type="button"
-            aria-label={zoomed ? "Fit artwork" : "Zoom in (2×)"}
-            onClick={() => setZoomed(!zoomed)}
-            className={viewerButtonClass}
+          <div
+            role="group"
+            aria-label="Zoom level"
+            className="inline-flex h-10 shrink-0 items-center rounded-[2px] border border-ink/20 bg-surface p-0.5"
           >
-            {zoomed ? <ZoomOut aria-hidden="true" size={16} /> : <ZoomIn aria-hidden="true" size={16} />}
-            {zoomed ? "Fit" : "2×"}
-          </button>
+            {ZOOM_STEPS.map(({ scale, text, ariaLabel }) => {
+              const active = zoomScale === scale;
+              return (
+                <button
+                  key={scale}
+                  type="button"
+                  aria-label={ariaLabel}
+                  aria-pressed={active}
+                  onClick={() => setZoomScale(scale)}
+                  className={`inline-flex h-full items-center justify-center rounded-[2px] px-2 font-mono text-xs transition sm:px-2.5 ${
+                    active ? "bg-accent/20 text-accent" : "text-ink/75 hover:text-ink"
+                  }`}
+                >
+                  {text}
+                </button>
+              );
+            })}
+          </div>
         )}
         <button
           type="button"
           aria-label="Close artwork"
           onClick={() => dialog.current?.close()}
-          className={viewerButtonClass}
+          className={closeButtonClass}
         >
           <X aria-hidden="true" size={16} />
-          Close
+          <span className="hidden sm:inline">Close</span>
         </button>
       </div>
       <div
         ref={viewport}
         role="region"
         aria-label={zoomed ? "Enlarged artwork, scroll to pan" : "Artwork"}
+        data-zoom-scale={zoomScale}
         tabIndex={zoomed ? 0 : undefined}
         className="aspect-square overflow-auto overscroll-contain"
       >
-        <div className={zoomed ? "h-[200%] w-[200%]" : "h-full w-full"}>
+        <div className={ZOOM_SIZE_CLASS[zoomScale]}>
           {showPhoto ? (
             <img
               src={src}

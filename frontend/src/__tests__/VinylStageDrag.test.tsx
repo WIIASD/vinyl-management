@@ -1722,7 +1722,10 @@ describe("VinylStage drag pull-out", () => {
     const sleeve = within(screen.getByTestId("stage-controls-sleeve"));
     const front = openArtwork(sleeve.getByRole("button", { name: "Zoom cover" }));
     expect(front.querySelector("img")).toHaveAttribute("src", "/front.jpg");
-    fireEvent.click(screen.getByRole("button", { name: /Zoom in/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in (2×)" }));
+    expect(screen.getByRole("button", { name: "Zoom in (2×)" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in (3×)" }));
+    expect(screen.getByRole("button", { name: "Zoom in (3×)" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Fit artwork" })).toBeInTheDocument();
     const onKey = vi.fn();
     window.addEventListener("keydown", onKey);
@@ -1734,34 +1737,81 @@ describe("VinylStage drag pull-out", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
     const back = openArtwork(sleeve.getByRole("button", { name: "Zoom cover" }));
     expect(back.querySelector("img")).toHaveAttribute("src", "/back.jpg");
-    expect(screen.getByRole("button", { name: /Zoom in/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fit artwork" })).toHaveAttribute("aria-pressed", "true");
     expect(onSelect).not.toHaveBeenCalled();
     rerender(<Harness releaseId={42} />);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: /Zoom cover/ })).toBeNull();
   });
 
-  it("zooms the pulled disc's current side and falls back to its drawn label for missing photos", () => {
+  it("zooms the whole rendered disc with full-res center-label art and falls back to its drawn label on load error", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const frontUrl = "/api/covers/31049534/media-art/side_c.jpg";
+    const backUrl = "/api/covers/31049534/media-art/side_d.jpg";
     const pressing = {
       ...PRESSING_3LP,
       discs: PRESSING_3LP.discs.map((disc, i) =>
-        i === 1 ? { ...disc, frontImage: "/c.jpg", backImage: "/d.jpg" } : disc,
+        i === 1 ? { ...disc, frontImage: frontUrl, backImage: backUrl } : disc,
       ),
     };
-    render(<Harness pressing={pressing} />);
+    const { container } = render(<Harness pressing={pressing} />);
     expect(screen.queryByRole("button", { name: /Zoom disc/ })).toBeNull();
     fireEvent.click(screen.getByTestId("ctrl-d1-back"));
+    // Stage disc still requests sized ?w=256 thumbnail
+    expect(
+      container.querySelector(`.vinyl-disc[data-disc-idx="1"] image[href="${backUrl}?w=256"]`),
+    ).toBeInTheDocument();
     const back = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
     expect(back).toHaveAccessibleName("Test 3LP (LP 2 · Side D)");
-    const photo = screen.getByAltText("Test 3LP (LP 2 · Side D)");
-    expect(photo).toHaveAttribute("src", "/d.jpg");
-    fireEvent.error(photo);
+    // Stage DISC -> ZOOM renders the whole <VinylDiscSvg> (never a bare <img> replacing it)
+    expect(back.querySelector("img")).toBeNull();
+    expect(back.querySelector(".vinyl-disc-surface")).toBeInTheDocument();
+    const svgPhoto = back.querySelector(`image[href="${backUrl}"]`);
+    expect(svgPhoto).toBeInTheDocument();
+    expect(back.querySelector('image[href*="w=256"]')).toBeNull();
+    fireEvent.error(svgPhoto!);
     expect(back).toHaveTextContent("SIDE D");
-    expect(back.querySelector('[href="/d.jpg"]')).toBeNull();
+    expect(back.querySelector(`[href="${backUrl}"]`)).toBeNull();
     fireEvent.click(back);
     fireEvent.click(screen.getByTestId("ctrl-d0-front"));
-    expect(openArtwork(screen.getByRole("button", { name: "Zoom disc" }))).toHaveTextContent("SIDE A");
+    const front = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
+    expect(front.querySelector(".vinyl-disc-surface")).toBeInTheDocument();
+    expect(front).toHaveTextContent("SIDE A");
+  });
+
+  it("renders whole-disc <VinylDiscSvg fullRes> in Stage DISC -> ZOOM for picture discs and CDs", () => {
+    const picUrl = "/api/covers/91/media-art/pic_a.jpg";
+    const picPressing = resolveVinylPressing(
+      [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP", "Picture Disc"] }],
+      null,
+      { labels: [], discs: [picUrl], shells: [] },
+    );
+    const { container, rerender } = render(<Harness initialActive={0} pressing={picPressing} />);
+    expect(
+      container.querySelector(`.vinyl-disc[data-disc-idx="0"] image[href="${picUrl}?w=384"]`),
+    ).toBeInTheDocument();
+    const picDialog = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
+    expect(picDialog.querySelector("img")).toBeNull();
+    expect(picDialog.querySelector(".vinyl-disc-surface")).toBeInTheDocument();
+    expect(picDialog.querySelector(`image[href="${picUrl}"]`)).toBeInTheDocument();
+    expect(picDialog.querySelector('image[href*="w=384"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close artwork" }));
+
+    const cdUrl = "/api/covers/92/media-art/cd_label.jpg";
+    const cdPressing = resolveVinylPressing(
+      [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      null,
+      { labels: [], discs: [cdUrl], shells: [] },
+    );
+    rerender(<Harness releaseId={92} initialActive={0} pressing={cdPressing} />);
+    expect(
+      container.querySelector(`.vinyl-disc[data-disc-idx="0"] image[href="${cdUrl}?w=384"]`),
+    ).toBeInTheDocument();
+    const cdDialog = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
+    expect(cdDialog.querySelector("img")).toBeNull();
+    expect(cdDialog.querySelector('.vinyl-disc-surface[data-optical-face="label"]')).toBeInTheDocument();
+    expect(cdDialog.querySelector(`image[href="${cdUrl}"]`)).toBeInTheDocument();
+    expect(cdDialog.querySelector('image[href*="w=384"]')).toBeNull();
   });
 
   it("keeps suppressed photos out of the enlarged disc", () => {

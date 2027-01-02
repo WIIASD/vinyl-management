@@ -514,4 +514,60 @@ it("requests sized media-art variants for local center labels (?w=256) and full-
   const mini = render(<VinylDiscSvg disc={picDisc} uid="sized-pic-mini" mini />);
   expect(mini.container.querySelector(`image[href="${localArt}?w=256"]`)).toBeInTheDocument();
   mini.unmount();
+
+  const cdDisc = {
+    finish: "metallic" as const,
+    label: "Compact Disc",
+    base: "#b9bfc7",
+    secondary: "#eef1f4",
+    labelColor: "#d9dde2",
+    optical: true,
+    frontImage: localArt,
+  };
+  const cdStage = render(<VinylDiscSvg disc={cdDisc} uid="sized-cd-stage" />);
+  expect(cdStage.container.querySelector(`image[href="${localArt}?w=384"]`)).toBeInTheDocument();
+  cdStage.unmount();
+});
+
+it("omits ?w=256 / ?w=384 media-art width params when fullRes is true for zoomed whole discs", () => {
+  const localArt = "/api/covers/42/media-art/side_a.jpg?v=9";
+  const labelDisc = {
+    finish: "solid" as const,
+    label: "Black",
+    base: "#111111",
+    secondary: "#222222",
+    labelColor: "#c8a46a",
+    frontImage: localArt,
+  };
+  const labelZoom = render(<VinylDiscSvg disc={labelDisc} uid="fullres-label" fullRes />);
+  expect(labelZoom.container.querySelector(`image[href="${localArt}"]`)).toBeInTheDocument();
+  expect(labelZoom.container.querySelector('image[href*="w=256"]')).toBeNull();
+  labelZoom.unmount();
+
+  const picDisc = {
+    finish: "picture" as const,
+    label: "Picture Disc",
+    base: "#111111",
+    secondary: "#222222",
+    labelColor: "#c8a46a",
+    frontImage: localArt,
+  };
+  const picZoom = render(<VinylDiscSvg disc={picDisc} uid="fullres-pic" fullRes />);
+  expect(picZoom.container.querySelector(`image[href="${localArt}"]`)).toBeInTheDocument();
+  expect(picZoom.container.querySelector('image[href*="w=384"]')).toBeNull();
+  picZoom.unmount();
+
+  const cdDisc = {
+    finish: "metallic" as const,
+    label: "Compact Disc",
+    base: "#b9bfc7",
+    secondary: "#eef1f4",
+    labelColor: "#d9dde2",
+    optical: true,
+    frontImage: localArt,
+  };
+  const cdZoom = render(<VinylDiscSvg disc={cdDisc} uid="fullres-cd" fullRes />);
+  expect(cdZoom.container.querySelector(`image[href="${localArt}"]`)).toBeInTheDocument();
+  expect(cdZoom.container.querySelector('image[href*="w=384"]')).toBeNull();
+  cdZoom.unmount();
 });

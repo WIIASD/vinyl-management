@@ -94,8 +94,13 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       await userEvent.click(zoom);
       const dialog = screen.getByRole("dialog", { name: /LP 1 · Side B/ });
       expect(dialog.querySelector("img")).toHaveAttribute("src", side.url);
-      await userEvent.click(screen.getByRole("button", { name: /Zoom in/ }));
-      expect(screen.getByRole("region", { name: /scroll to pan/ })).toBeInTheDocument();
+      expect(dialog.querySelector(".vinyl-disc-surface")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Zoom in (2×)" }));
+      expect(screen.getByRole("region", { name: /scroll to pan/ })).toHaveAttribute("data-zoom-scale", "2");
+      await userEvent.click(screen.getByRole("button", { name: "Zoom in (3×)" }));
+      expect(screen.getByRole("region", { name: /scroll to pan/ })).toHaveAttribute("data-zoom-scale", "3");
+      await userEvent.click(screen.getByRole("button", { name: "Fit artwork" }));
+      expect(screen.getByRole("region", { name: "Artwork" })).toHaveAttribute("data-zoom-scale", "1");
       fireEvent(dialog, new Event("close"));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(onUpdated).not.toHaveBeenCalled();

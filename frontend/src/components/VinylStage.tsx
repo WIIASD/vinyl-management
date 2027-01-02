@@ -37,7 +37,6 @@ import {
   type DiscFace,
   type DiscSideGroup,
   discName,
-  getDiscFaceImage,
   getDiscSideLabels,
   hasMixedVinylSizes,
   MAX_STAGE_DISCS,
@@ -3415,11 +3414,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           title={title}
           label={`${discName(pressing, activeDiscIdx)} · ${activeLabels[activeFace]}`}
           onClose={() => setZoom(null)}
-          src={getDiscFaceImage(activeDisc, activeFace)}
         >
-          {/* The fallback must not request a failed or suppressed photo again. */}
           <VinylDiscSvg
-            disc={{ ...activeDisc, frontImage: undefined, backImage: undefined }}
+            disc={activeDisc}
             uid={`${releaseId}-${activeDiscIdx}-zoom`}
             patternSeed={`${releaseId}-${activeDiscIdx}`}
             discIdx={activeDiscIdx}
@@ -3427,6 +3424,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             sideLabel={activeLabels[activeFace]}
             isBackFace={activeFace === "back"}
             liveLiquid={false}
+            fullRes
           />
         </ArtworkZoom>
       )}
