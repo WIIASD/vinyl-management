@@ -10,6 +10,7 @@ import {
   NEEDLE_DROP_SFX_STORAGE_KEY,
   resetNeedleDropAudioForTest,
 } from "../lib/needleDropAudio";
+import type { ShowcaseListeningMoment } from "../lib/randomSpin";
 import type { TrackPreviewState } from "../lib/useTrackPreviewAudio";
 import {
   parseVinylPressing,
@@ -152,6 +153,10 @@ function Harness({
   tracklist,
   preview,
   onPlayTrack,
+  initialLampBacklight,
+  initialMoment,
+  onMomentChange,
+  holdForFlight,
 }: {
   initialActive?: number;
   initialFace?: DiscFace;
@@ -175,6 +180,10 @@ function Harness({
   tracklist?: TrackItem[];
   preview?: TrackPreviewState | null;
   onPlayTrack?: (track: TrackItem, previewKey: string) => void;
+  initialLampBacklight?: boolean;
+  initialMoment?: ShowcaseListeningMoment | null;
+  onMomentChange?: (moment: ShowcaseListeningMoment) => void;
+  holdForFlight?: boolean;
 }) {
   const [active, setActive] = useState(initialActive);
   const [face, setFace] = useState<DiscFace>(initialFace);
@@ -261,6 +270,10 @@ function Harness({
           withFlipDisc ? () => setFace((cur) => (cur === "front" ? "back" : "front")) : undefined
         }
         flipDiscDisabled={flipDiscDisabled}
+        initialLampBacklight={initialLampBacklight}
+        initialMoment={initialMoment}
+        onMomentChange={onMomentChange}
+        holdForFlight={holdForFlight}
         heroCoverRef={heroCoverRef}
       />
     </>
@@ -1866,7 +1879,7 @@ describe("VinylStage drag pull-out", () => {
     fireEvent.click(screen.getByTestId("ctrl-d1-front"));
     const controls = within(screen.getByRole("group", { name: "Disc controls" }));
     expect(controls.getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Flip to Side D", "Inner sleeve", "Zoom", "Put disc back",
+      "Flip to Side D", "Inner sleeve", "Hold to lamp", "Zoom", "Put disc back",
     ]);
     expect(screen.getAllByText("Inner sleeve")).toHaveLength(1);
     fireEvent.click(controls.getByRole("button", { name: "Put disc back" }));
@@ -4114,5 +4127,150 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.queryByTestId("platter-tonearm")).toBeNull();
     expect(screen.queryByTestId("groove-band-overlay")).toBeNull();
     expect(screen.queryByRole("button", { name: "Needle SFX" })).toBeNull();
+  });
+
+  it("wires specular light wedge, Hold to lamp toggle (stage + ArtworkZoom), auto-reset, and initialMoment hydration", () => {
+    const mixedPressing: VinylPressingSpec = {
+      packaging: "2lp",
+      size: "12in",
+      shortPkg: "2LP",
+      label: "2LP Gatefold",
+      discCount: 2,
+      isBoxSet: false,
+      isVinyl: true,
+      hasDisc: true,
+      unit: "LP",
+      discs: [
+        {
+          label: "Translucent Amber",
+          finish: "translucent",
+          base: "#d6a054",
+          secondary: "#f0c878",
+          labelColor: "#f0e8da",
+        },
+        {
+          label: "Classic Black",
+          finish: "black",
+          base: "#171412",
+          secondary: "#2a2520",
+          labelColor: "#ece5d8",
+        },
+      ],
+    };
+
+    const moments: ShowcaseListeningMoment[] = [];
+    const { container, rerender } = render(
+      <Harness
+        pressing={mixedPressing}
+        withFlipDisc
+        onMomentChange={(m) => moments.push(m)}
+      />,
+    );
+    finishFanOut();
+
+    // At rest: no specular wedge, no Hold to lamp button
+    expect(container.querySelector('[data-testid="vinyl-specular-wedge"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hold to lamp" })).toBeNull();
+
+    // Pull out LP 1 (translucent): specular wedge renders on foreground disc, not on mini swatches
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const surface0 = disc0.querySelector<HTMLElement>(".vinyl-disc-surface")!;
+    expect(surface0).toHaveAttribute("data-finish", "translucent");
+    expect(disc0.querySelector('[data-testid="vinyl-specular-wedge"]')).not.toBeNull();
+    const miniSurfaces = container.querySelectorAll(".swatch-mini .vinyl-disc-surface");
+    expect(miniSurfaces.length).toBe(2);
+    miniSurfaces.forEach((el) => {
+      expect(el.querySelector('[data-testid="vinyl-specular-wedge"]')).toBeNull();
+    });
+
+    // Pointermove updates CSS custom properties imperatively on foreground disc wrapper
+    fireEvent.pointerMove(disc0, { clientX: 250, clientY: 120 });
+    expect(disc0.style.getPropertyValue("--specular-angle")).toMatch(/deg$/);
+    expect(disc0.style.getPropertyValue("--lamp-x")).toMatch(/%$/);
+    expect(disc0.style.getPropertyValue("--lamp-y")).toMatch(/%$/);
+
+    // Toggle Hold to lamp ON in StageControls
+    const lampBtn = within(screen.getByRole("group", { name: "Disc controls" })).getByRole(
+      "button",
+      { name: "Hold to lamp" },
+    );
+    expect(lampBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(lampBtn);
+    expect(lampBtn).toHaveAttribute("aria-pressed", "true");
+    expect(surface0).toHaveAttribute("data-lamp-backlight", "true");
+    expect(disc0.querySelector('[data-testid="vinyl-lamp-backlight"]')).not.toBeNull();
+    expect(disc0.querySelector('[data-testid="vinyl-lamp-backdrop"]')).not.toBeNull();
+    expect(moments[moments.length - 1]).toMatchObject({
+      disc: 1,
+      side: "A",
+      pulled: true,
+      lamp: true,
+    });
+
+    // Zoom disc mirrors Hold to lamp + specular light + backlight inside ArtworkZoom
+    const zoomDialog = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
+    const zoomLampBtn = within(zoomDialog).getByRole("button", { name: "Hold to lamp" });
+    expect(zoomLampBtn).toHaveAttribute("aria-pressed", "true");
+    expect(within(zoomDialog).getByTestId("artwork-zoom-lamp-glow")).toBeInTheDocument();
+    expect(zoomDialog.querySelector('[data-testid="vinyl-specular-wedge"]')).not.toBeNull();
+    expect(zoomDialog.querySelector('[data-testid="vinyl-lamp-backlight"]')).not.toBeNull();
+    fireEvent.click(zoomLampBtn);
+    expect(zoomLampBtn).toHaveAttribute("aria-pressed", "false");
+    expect(lampBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(zoomDialog).getByRole("button", { name: "Close artwork" }));
+
+    // Turn lamp back on, then switch to opaque black LP 2 -> Hold to lamp hides and auto-resets
+    fireEvent.click(lampBtn);
+    expect(lampBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("ctrl-d1-front"));
+    expect(
+      within(screen.getByRole("group", { name: "Disc controls" })).queryByRole("button", {
+        name: "Hold to lamp",
+      }),
+    ).toBeNull();
+    // Returning to LP 1 stays reset (off)
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(
+      within(screen.getByRole("group", { name: "Disc controls" })).getByRole("button", {
+        name: "Hold to lamp",
+      }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    // Turn lamp on, then tuck disc back -> auto-resets
+    fireEvent.click(screen.getByRole("button", { name: "Hold to lamp" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put disc back" }));
+    expect(moments[moments.length - 1]).toEqual({});
+
+    // initialMoment waits while holdForFlight is true, then hydrates cleanly once settled
+    const onSelectMoment = vi.fn();
+    rerender(
+      <Harness
+        releaseId={99901}
+        pressing={mixedPressing}
+        withFlipDisc
+        holdForFlight
+        initialMoment={{ disc: 1, side: "B", pulled: true, lamp: true }}
+        onSelectSpy={onSelectMoment}
+      />,
+    );
+    expect(onSelectMoment).not.toHaveBeenCalled();
+
+    rerender(
+      <Harness
+        releaseId={99901}
+        pressing={mixedPressing}
+        withFlipDisc
+        holdForFlight={false}
+        initialMoment={{ disc: 1, side: "B", pulled: true, lamp: true }}
+        onSelectSpy={onSelectMoment}
+      />,
+    );
+    expect(onSelectMoment).toHaveBeenCalledWith(0);
+    expect(
+      within(screen.getByRole("group", { name: "Disc controls" })).getByRole("button", {
+        name: "Hold to lamp",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 });

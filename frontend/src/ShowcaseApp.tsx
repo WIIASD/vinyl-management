@@ -40,7 +40,14 @@ import {
 } from "./lib/format";
 import { isNonVinylRelease, mediaUnitCounts } from "./lib/media";
 import { mediaTypeLabel } from "./lib/mediaType";
-import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
+import {
+  MOMENT_QUERY_KEYS,
+  parseShowcaseListeningMoment,
+  pickRandomReleaseId,
+  rememberRandomPick,
+  type ShowcaseListeningMoment,
+  stripMomentQueryParams,
+} from "./lib/randomSpin";
 import {
   ARTIST_SORT_FIELDS,
   type ArtistGroupSort,
@@ -237,8 +244,10 @@ function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
   tab: ShowcaseTab;
   releaseId: number | null;
   year: number | null;
+  moment: ShowcaseListeningMoment | null;
 } {
-  const parts = window.location.hash
+  const rawHash = window.location.hash;
+  const parts = rawHash
     .replace(/^#\/?/, "")
     .split("?")[0]
     .toLowerCase()
@@ -246,11 +255,16 @@ function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
   if (parts[0] === "release" && parts[1]) {
     const parsed = Number.parseInt(parts[1], 10);
     if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === parts[1]) {
-      return { tab: currentTab, releaseId: parsed, year: null };
+      return {
+        tab: currentTab,
+        releaseId: parsed,
+        year: null,
+        moment: parseShowcaseListeningMoment(rawHash),
+      };
     }
   }
   if (parts[0] === "dna" || (parts[0] === "stats" && parts[1] === "dna")) {
-    return { tab: "dna", releaseId: null, year: null };
+    return { tab: "dna", releaseId: null, year: null, moment: null };
   }
   if (parts[0] === "year") {
     const parsedYear = parts[1] ? Number.parseInt(parts[1], 10) : NaN;
@@ -261,14 +275,32 @@ function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
       String(parsedYear) === parts[1]
         ? parsedYear
         : null;
-    return { tab: "year", releaseId: null, year: validYear };
+    return { tab: "year", releaseId: null, year: validYear, moment: null };
   }
-  return { tab: "shelf", releaseId: null, year: null };
+  return { tab: "shelf", releaseId: null, year: null, moment: null };
 }
 
 function hashPath(hash: string): string {
   const at = hash.indexOf("?");
   return at === -1 ? hash : hash.slice(0, at);
+}
+
+function mergeViewAndMomentQuery(hash: string, viewQuery: string): string {
+  const params = new URLSearchParams(viewQuery);
+  const path = hashPath(hash);
+  if (path.toLowerCase().startsWith("#/release/")) {
+    const at = hash.indexOf("?");
+    if (at !== -1) {
+      const current = new URLSearchParams(hash.slice(at + 1));
+      for (const key of MOMENT_QUERY_KEYS) {
+        const val = current.get(key);
+        if (val !== null && val.trim() !== "") {
+          params.set(key, val);
+        }
+      }
+    }
+  }
+  return params.toString();
 }
 
 function readSortParam<K extends string>(
@@ -294,9 +326,10 @@ function listParam(params: URLSearchParams, key: string): string[] {
 function readShowcaseView(): ShowcaseView {
   const hash = window.location.hash;
   const at = hash.indexOf("?");
-  const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
+  const shelfQuery = at === -1 ? "" : stripMomentQueryParams(hash.slice(at + 1));
+  const params = new URLSearchParams(shelfQuery);
   // A link without view settings keeps the visitor's own saved sort and layout.
-  const shared = at !== -1;
+  const shared = shelfQuery.length > 0;
   const group = params.get("group");
   const edition = params.get("edition");
   const mediaType = params.get("type");
@@ -424,6 +457,9 @@ export function ShowcaseApp() {
   const [yearData, setYearData] = useState<ShowcaseYearInVinylData | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(
     initialRoute.releaseId,
+  );
+  const [initialMoment, setInitialMoment] = useState<ShowcaseListeningMoment | null>(
+    initialRoute.moment,
   );
   const [overlayState, setOverlayState] = useState<DetailOverlayState>(
     initialRoute.releaseId !== null ? "open" : "closed",
@@ -730,7 +766,8 @@ export function ShowcaseApp() {
   useEffect(() => {
     const hash = window.location.hash;
     const path = hashPath(hash);
-    const next = viewQuery ? `${path || "#/"}?${viewQuery}` : path;
+    const mergedQuery = mergeViewAndMomentQuery(hash, viewQuery);
+    const next = mergedQuery ? `${path || "#/"}?${mergedQuery}` : path;
     if (next === hash) return;
     window.history.replaceState(
       window.history.state,
@@ -766,6 +803,7 @@ export function ShowcaseApp() {
       setTransitionOrigin(
         !isAlreadyOpen && origin && origin.releaseId === releaseId ? origin : null,
       );
+      setInitialMoment(null);
       setHashSilently(`#/release/${releaseId}`);
       setOverlayState(isAlreadyOpen ? "open" : "opening");
       setSelectedReleaseId(releaseId);
@@ -803,6 +841,7 @@ export function ShowcaseApp() {
         pendingOriginRef.current = null;
         setDiscFocused(false);
         setSelectedReleaseId(null);
+        setInitialMoment(null);
         setOverlayState("closed");
         setTransitionOrigin(null);
       }
@@ -840,6 +879,7 @@ export function ShowcaseApp() {
     lastWrittenHashRef.current = null;
     setDiscFocused(false);
     setSelectedReleaseId(null);
+    setInitialMoment(null);
     setOverlayState("closed");
     setTransitionOrigin(null);
   }, []);
@@ -860,10 +900,12 @@ export function ShowcaseApp() {
       applyView(readShowcaseView());
       const next = parseShowcaseHash(activeTabRef.current);
       if (next.releaseId !== null) {
+        setInitialMoment(next.moment);
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
         setSelectedReleaseId(next.releaseId);
         return;
       }
+      setInitialMoment(null);
       activeTabRef.current = next.tab;
       setActiveTab(next.tab);
       if (next.tab === "year" && next.year !== null) {
@@ -1696,6 +1738,8 @@ export function ShowcaseApp() {
           <Suspense fallback={null}>
             <ShowcaseReleaseDetail
               release={selectedRelease}
+              siteTitle={data?.title}
+              initialMoment={initialMoment}
               headerCollapsed={hideHeader}
               navReleases={
                 activeTab === "dna"

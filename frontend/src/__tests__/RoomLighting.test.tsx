@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomLightControl } from "../components/RoomLightControl";
+import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import {
   ROOM_LIGHT_STORAGE_KEY,
   roomLightForHour,
@@ -72,5 +73,31 @@ describe("time-of-day room lighting", () => {
     fireEvent.click(screen.getByRole("button", { name: "Room lighting: Late night" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Auto/ }));
     expect(root.dataset.roomLight).toBe("morning");
+  });
+
+  it("tags glow-in-the-dark discs with data-finish='glow' and phosphor rim elements for Late Night lighting", () => {
+    document.documentElement.dataset.roomLight = "night";
+    const { container } = render(
+      <VinylDiscSvg
+        disc={{
+          label: "Glow in the Dark",
+          finish: "glow",
+          base: "#d4e8c4",
+          secondary: "#a8f070",
+          labelColor: "#f2ece1",
+        }}
+        uid="glow-night-test"
+        enableSpecularLight
+        lampBacklight
+      />,
+    );
+
+    const surface = container.querySelector<HTMLElement>(".vinyl-disc-surface");
+    expect(surface).toHaveAttribute("data-finish", "glow");
+    expect(surface).toHaveAttribute("data-lamp-backlight", "true");
+    expect(container.querySelector(".vinyl-glow-halo")).not.toBeNull();
+    expect(container.querySelector(".vinyl-glow-rim")).not.toBeNull();
+    expect(container.querySelector('[data-testid="vinyl-lamp-backlight"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="vinyl-specular-wedge"]')).not.toBeNull();
   });
 });

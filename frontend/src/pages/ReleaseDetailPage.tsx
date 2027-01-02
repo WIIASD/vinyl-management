@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
+  ImageDown,
   Loader2,
   Music2,
   Pencil,
@@ -56,6 +57,7 @@ import {
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
+import { downloadVinylPostcard } from "../lib/vinylPostcard";
 import {
   extractCleanArtists,
   extractFormatTags,
@@ -100,6 +102,7 @@ import {
   discName,
   discOfTotal,
   formatDiscCount,
+  getDiscSideLabels,
   MAX_STAGE_DISCS,
   partitionOtherMediaTracks,
   partitionTracksByDisc,
@@ -1558,6 +1561,83 @@ export function ReleaseDetailPage({
   const isFocusedDiscPlaying = Boolean(
     previewAudio.isPlaying && isPlayingThisRelease && activeNowPlayingMeta?.discIdx === shownDiscIdx,
   );
+
+  const [postcardState, setPostcardState] = useState<"idle" | "saving" | "saved">("idle");
+  const postcardTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    setPostcardState("idle");
+    if (postcardTimerRef.current !== null) {
+      window.clearTimeout(postcardTimerRef.current);
+      postcardTimerRef.current = null;
+    }
+  }, [releaseId]);
+  useEffect(
+    () => () => {
+      if (postcardTimerRef.current !== null) {
+        window.clearTimeout(postcardTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const postcardDisc = shownDisc ?? pressing.discs[0] ?? null;
+  const handleDownloadPostcard = useCallback(async () => {
+    if (!heroItem || !postcardDisc || postcardState === "saving") return;
+    setPostcardState("saving");
+    try {
+      const labels = getDiscSideLabels(
+        discSides,
+        shownDiscIdx,
+        pressing.isVinyl && !postcardDisc.medium,
+        postcardDisc,
+      );
+      const firstLabel = activeDetail?.labels?.[0] ?? heroItem.labels?.[0];
+      const nowSpinning =
+        isPlayingThisRelease && activeNowPlayingMeta
+          ? { position: activeNowPlayingMeta.position, title: activeNowPlayingMeta.title }
+          : null;
+      await downloadVinylPostcard({
+        title: heroItem.title,
+        artists: heroItem.artists,
+        year: heroItem.year,
+        label: firstLabel?.name ?? null,
+        catno: firstLabel?.catno ?? null,
+        coverUrl: earlyCoverSrc,
+        palette,
+        disc: postcardDisc,
+        discSeed: `${releaseId}-${shownDiscIdx}`,
+        sideLabel: labels[discFace],
+        pressingLabel: postcardDisc.label,
+        editionStamp: formatEditionStamp(heroItem.edition),
+        nowSpinning,
+        releaseId,
+      });
+      setPostcardState("saved");
+      if (postcardTimerRef.current !== null) {
+        window.clearTimeout(postcardTimerRef.current);
+      }
+      postcardTimerRef.current = window.setTimeout(() => {
+        setPostcardState("idle");
+        postcardTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setPostcardState("idle");
+    }
+  }, [
+    heroItem,
+    postcardDisc,
+    postcardState,
+    discSides,
+    shownDiscIdx,
+    pressing.isVinyl,
+    activeDetail?.labels,
+    isPlayingThisRelease,
+    activeNowPlayingMeta,
+    earlyCoverSrc,
+    palette,
+    releaseId,
+    discFace,
+  ]);
 
   const captureMobileStackSnapshot = useCallback(() => {
     if (
@@ -3087,6 +3167,32 @@ export function ReleaseDetailPage({
                   >
                     <Trash2 className="h-3 w-3" />
                     Remove Mock
+                  </button>
+                )}
+                {heroItem && postcardDisc && (
+                  <button
+                    type="button"
+                    aria-label="Download collector postcard"
+                    title="Download collector postcard PNG"
+                    disabled={postcardState === "saving"}
+                    onClick={() => void handleDownloadPostcard()}
+                    className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] transition disabled:opacity-60 ${
+                      postcardState === "saved"
+                        ? "border-[var(--detail-accent)] text-[#f6f1e8]"
+                        : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.82)] hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                    }`}
+                  >
+                    {postcardState === "saved" ? (
+                      <>
+                        <Check className="h-3 w-3 text-[var(--detail-accent)]" />
+                        <span>Saved</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageDown className="h-3 w-3" />
+                        <span>{postcardState === "saving" ? "Saving…" : "Postcard"}</span>
+                      </>
+                    )}
                   </button>
                 )}
                 {heroItem && !isSandbox && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}

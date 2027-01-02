@@ -75,6 +75,8 @@ interface TracklistViewProps {
   sides?: DiscSideGroup[];
   tracklist?: TrackItem[];
   preview?: TrackPreviewState;
+  /** Optional track position highlighted by a shared listening-moment deep link. */
+  highlightedPosition?: string | null;
   emptyText?: string;
   showMatchMeta?: boolean;
   onTrackPlay?: (track: TrackItem, key: string) => void;
@@ -118,6 +120,7 @@ export function TracklistView({
   sides = [],
   tracklist = [],
   preview,
+  highlightedPosition = null,
   emptyText = "No tracklist metadata available.",
   showMatchMeta = false,
   onTrackPlay,
@@ -189,6 +192,12 @@ export function TracklistView({
     const isPlaying = isActive && Boolean(preview?.isPlaying);
     const isLoading = isActive && Boolean(preview?.isLoading);
     const isError = Boolean(preview && preview.errorKey === key);
+    const normalizedHighlight = highlightedPosition?.trim().toUpperCase() || "";
+    const isMomentHighlighted = Boolean(
+      !isActive &&
+        normalizedHighlight &&
+        t.position.trim().toUpperCase() === normalizedHighlight,
+    );
     const titleDiffers = Boolean(
       t.matched_title &&
         t.matched_title.trim().toLowerCase() !== t.title.trim().toLowerCase(),
@@ -204,10 +213,13 @@ export function TracklistView({
         key={key}
         data-track-row={key}
         data-preview-active={isActive ? "true" : undefined}
+        data-moment-highlight={isMomentHighlighted ? "true" : undefined}
         className={`relative grid ${rowGridCols} items-center gap-2 py-1.5 text-[13.5px] transition-colors ${
           isActive
             ? "bg-[rgba(246,241,232,0.05)] text-[#f6f1e8]"
-            : "text-[rgba(246,241,232,0.92)]"
+            : isMomentHighlighted
+              ? "border-l-2 border-l-[var(--detail-accent,var(--accent))] bg-[rgba(214,160,84,0.09)] pl-1.5 text-[#f6f1e8]"
+              : "text-[rgba(246,241,232,0.92)]"
         }`}
       >
         <div className="relative flex h-6 w-6 items-center justify-center">
