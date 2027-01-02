@@ -1,8 +1,10 @@
-import { ArrowRight, RotateCw, X, ZoomIn } from "lucide-react";
+import { ArrowRight, Image as ImageIcon, RotateCw, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
+  Fragment,
   memo,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
@@ -16,12 +18,32 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { withCoverWidth } from "../lib/coverUrl";
 import {
+  buildGrooveBands,
+  computeNormalizedDiscRadius,
+  findGrooveBandAtRadius,
+  getDiscPlayingPlaybackRate,
+  type GrooveBand,
+} from "../lib/grooveBands";
+import {
+  isPeekingInnerSleeveEligible,
+  resolvePeekingInnerSleeveImage,
+} from "../lib/innerSleeveLayout";
+import {
   flipLiquidSim,
   type LiquidMotionInput,
   pushLiquidMotion,
   renderLiquidSimFrame,
 } from "../lib/liquidSim";
+import {
+  isNeedleDropSfxEnabled,
+  playNeedleDropSfx,
+  setNeedleDropSfxEnabled,
+} from "../lib/needleDropAudio";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
+import {
+  plexTrackDuration,
+  type TrackPreviewState,
+} from "../lib/useTrackPreviewAudio";
 import {
   canAnimateElement,
   cancelTrackedAnimations,
@@ -46,11 +68,13 @@ import {
   type VinylPackaging,
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
-import type { InnerSleeve } from "../types";
+import type { InnerSleeve, TrackItem } from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { GatefoldInterior } from "./GatefoldInterior";
 import { InnerSleeveViewer } from "./InnerSleeveViewer";
+import { PeekingInnerSleeve } from "./PeekingInnerSleeve";
+import { GrooveBandOverlay, PlatterTonearm } from "./PlatterTonearm";
 import { StageControlButton, StageControlGroup } from "./StageControls";
 import {
   CassetteCase,
@@ -86,6 +110,9 @@ interface VinylStageProps {
   playingDiscIdx?: number | null;
   playingDiscFace?: DiscFace;
   discSides?: DiscSideGroup[][];
+  tracklist?: TrackItem[];
+  preview?: TrackPreviewState | null;
+  onPlayTrack?: (track: TrackItem, previewKey: string) => void;
   onSelectDisc: (nextIdx: number) => void;
   /** Turns the pulled-out disc over; omit to hide the flip action. */
   onFlipDisc?: () => void;
@@ -116,6 +143,7 @@ interface DragPortalState {
 }
 
 const EMPTY_DISC_SIDES: DiscSideGroup[][] = [];
+const EMPTY_TRACKLIST: TrackItem[] = [];
 
 interface ActiveDragState {
   pointerId: number;
@@ -419,6 +447,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     playingDiscIdx = null,
     playingDiscFace = "front",
     discSides = EMPTY_DISC_SIDES,
+    tracklist = EMPTY_TRACKLIST,
+    preview = null,
+    onPlayTrack,
     onSelectDisc,
     onFlipDisc,
     flipDiscDisabled = false,
@@ -462,10 +493,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     releaseId: number;
     page: number;
     forActiveIdx: number;
+    pageSwitched: boolean;
   }>({
     releaseId,
     page: 0,
     forActiveIdx: -1,
+    pageSwitched: false,
   });
   const effectivePage = useMemo(() => {
     if (totalPages <= 1) return 0;
@@ -512,6 +545,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const [dragPortal, setDragPortal] = useState<DragPortalState | null>(null);
   const [portalReady, setPortalReady] = useState(false);
   const [displayedFaces, setDisplayedFaces] = useState<Record<number, DiscFace>>({});
+  const [innerSleeveOpenIdx, setInnerSleeveOpenIdx] = useState<number | null>(null);
+  const [sleevesRetracted, setSleevesRetracted] = useState(false);
+  const [hoveredGrooveBandKey, setHoveredGrooveBandKey] = useState<string | null>(null);
+  const [needleSfxEnabled, setNeedleSfxEnabled] = useState<boolean>(() => isNeedleDropSfxEnabled());
   const [showInteractHint, setShowInteractHint] = useState(false);
   const { mounted: hintMounted, exiting: hintExiting } = useAnimatedMount(showInteractHint, 200);
   const isCoarsePointer =
@@ -579,6 +616,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   holdForFlightRef.current = holdForFlight;
   const discSpecsRef = useRef(pressing.discs);
   discSpecsRef.current = pressing.discs;
+  const activeGrooveBandsRef = useRef<readonly GrooveBand[]>([]);
   const onSelectDiscRef = useRef(onSelectDisc);
   onSelectDiscRef.current = onSelectDisc;
 
@@ -808,11 +846,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const el = discRefs.current[slotIdx];
       if (!el) continue;
       const globalIdx = pageStart + slotIdx;
-      const rate = isPlayingPreview && playingDiscIdx === globalIdx ? 9.5 : 1;
+      const rate = getDiscPlayingPlaybackRate(
+        visibleDiscs[slotIdx],
+        isPlayingPreview && playingDiscIdx === globalIdx,
+      );
       applyDiscPlaybackRate(el, rate);
     }
     if (portalElRef.current && dragPortal) {
-      const rate = isPlayingPreview && playingDiscIdx === dragPortal.idx ? 9.5 : 1;
+      const rate = getDiscPlayingPlaybackRate(
+        dragPortal.disc,
+        isPlayingPreview && playingDiscIdx === dragPortal.idx,
+      );
       applyDiscPlaybackRate(portalElRef.current, rate);
     }
   }, [
@@ -821,7 +865,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     releaseId,
     activeDiscIdx,
     pageStart,
-    visibleDiscs.length,
+    visibleDiscs,
     dragPortal,
   ]);
 
@@ -997,8 +1041,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       const slotIdx = discIdx - pageStartRef.current;
       const flipperEl =
         slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
-      const nextRate =
-        isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+      const nextRate = getDiscPlayingPlaybackRate(
+        discSpecsRef.current[discIdx],
+        isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx,
+      );
 
       if (prefersReducedMotion() || !flipperEl || typeof flipperEl.animate !== "function") {
         prevAnim?.cancel();
@@ -1074,8 +1120,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
 
         const savedTime = readRotorTime(flipperEl);
-        const rateNow =
-          isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+        const rateNow = getDiscPlayingPlaybackRate(
+          discSpecsRef.current[discIdx],
+          isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx,
+        );
         const p1StartTime = p1.startTime;
         flipLiquid(discIdx, dir, true);
         displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
@@ -1146,7 +1194,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useEffect(() => {
     const releaseChanged = prevFlipReleaseIdRef.current !== releaseId;
     prevFlipReleaseIdRef.current = releaseId;
-    if (releaseChanged || isClosing || holdForFlight) setZoom(null);
+    if (releaseChanged || isClosing || holdForFlight) {
+      setZoom(null);
+      setInnerSleeveOpenIdx(null);
+    }
     if (releaseChanged) {
       clearAllFlips();
       prevFlipActiveIdxRef.current = -1;
@@ -1199,7 +1250,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         const token = flipTokensRef.current[i];
         const flipperEl = flipperRefs.current[slotIdx];
         const savedTime = readRotorTime(flipperEl);
-        const rateNow = isPlayingPreviewRef.current && playingDiscIdxRef.current === i ? 9.5 : 1;
+        const rateNow = getDiscPlayingPlaybackRate(
+          discSpecsRef.current[i],
+          isPlayingPreviewRef.current && playingDiscIdxRef.current === i,
+        );
         flipLiquid(i, target === "back" ? 1 : -1, false);
         displayedFacesRef.current = { ...displayedFacesRef.current, [i]: target };
         setDisplayedFaces((prev) =>
@@ -1453,8 +1507,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         drag.el.style.filter = "";
         if (restoreDisc) {
           const liveRotorTime = readRotorTime(portalElRef.current);
-          const rateNow =
-            isPlayingPreviewRef.current && playingDiscIdxRef.current === drag.idx ? 9.5 : 1;
+          const rateNow = getDiscPlayingPlaybackRate(
+            discSpecsRef.current[drag.idx],
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === drag.idx,
+          );
           syncDiscBeforeReveal(drag.el, drag.idx, liveRotorTime, rateNow);
           drag.el.style.visibility = "";
           drag.el.style.opacity = "1";
@@ -1476,8 +1532,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         if (el) {
           const globalIdx = pageStartRef.current + landingIdx;
           const liveRotorTime = readRotorTime(portalElRef.current);
-          const rateNow =
-            isPlayingPreviewRef.current && playingDiscIdxRef.current === globalIdx ? 9.5 : 1;
+          const rateNow = getDiscPlayingPlaybackRate(
+            discSpecsRef.current[globalIdx],
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === globalIdx,
+          );
           const shouldBeFront =
             !wasReturning &&
             (landingWasFrontRef.current || localActiveIdxRef.current === landingIdx);
@@ -1624,6 +1682,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useLayoutEffect(() => {
     abortActiveDrag(false);
     isRetractingRef.current = false;
+    setSleevesRetracted(false);
     prevDiscIdxRef.current = -1;
     const prevFan = prevFanContextRef.current;
     const isSameReleasePageSwitch =
@@ -2090,8 +2149,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       drag.phase = "portal";
 
       const rotorTime = readRotorTime(el);
-      const playbackRate =
-        isPlayingPreviewRef.current && playingDiscIdxRef.current === drag.idx ? 9.5 : 1;
+      const playbackRate = getDiscPlayingPlaybackRate(
+        discSpecsRef.current[drag.idx],
+        isPlayingPreviewRef.current && playingDiscIdxRef.current === drag.idx,
+      );
       const initialPose = computePortalPose(drag, tilt, nowMs);
       const initialTransform = formatPortalTransform(
         startCenterX,
@@ -2319,6 +2380,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           if (ev.cancelable) ev.preventDefault();
 
           justDraggedRef.current = true;
+          setHoveredGrooveBandKey(null);
           focusSeqRef.current += 1;
           clearElementAnims(cur.el);
           cur.el.classList.add("is-dragging");
@@ -2477,8 +2539,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         if (!portalReadyRef.current) {
           const prePortalEl = portalElRef.current;
           const liveRotorTime = readRotorTime(targetEl);
-          const rateNow =
-            isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx ? 9.5 : 1;
+          const rateNow = getDiscPlayingPlaybackRate(
+            discSpecsRef.current[targetIdx],
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx,
+          );
           if (prePortalEl) {
             applyRotorTime(prePortalEl, liveRotorTime, rateNow);
             if (discSpecsRef.current[targetIdx]?.finish === "liquid") {
@@ -2626,8 +2690,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             }
             const portalEl = portalElRef.current;
             const liveRotorTime = readRotorTime(portalEl);
-            const rateNow =
-              isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx ? 9.5 : 1;
+            const rateNow = getDiscPlayingPlaybackRate(
+              discSpecsRef.current[targetIdx],
+              isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx,
+            );
             if (portalAnimRef.current) {
               portalAnimRef.current.onfinish = null;
             }
@@ -2786,8 +2852,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           }
           const portalEl = portalElRef.current;
           const liveRotorTime = readRotorTime(portalEl);
-          const rateNow =
-            isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx ? 9.5 : 1;
+          const rateNow = getDiscPlayingPlaybackRate(
+            discSpecsRef.current[targetIdx],
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === targetIdx,
+          );
           if (portalAnimRef.current) {
             portalAnimRef.current.onfinish = null;
           }
@@ -2886,6 +2954,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const handleDiscPointerMove = useCallback(
     (i: number, e: ReactPointerEvent<SVGCircleElement>) => {
       if (dragStateRef.current || e.pointerType === "touch") return;
+      if (i === activeDiscIdxRef.current && activeGrooveBandsRef.current.length > 0) {
+        const rNorm = computeNormalizedDiscRadius(
+          e.clientX,
+          e.clientY,
+          e.currentTarget.getBoundingClientRect(),
+        );
+        const hitBand =
+          rNorm !== null ? findGrooveBandAtRadius(activeGrooveBandsRef.current, rNorm) : null;
+        const nextKey = hitBand ? hitBand.previewKey : null;
+        setHoveredGrooveBandKey((prev) => (prev === nextKey ? prev : nextKey));
+      }
       if (discSpecsRef.current[i]?.finish !== "liquid") return;
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       const prev = hoverLiquidRef.current;
@@ -2908,8 +2987,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     [pushLiquid],
   );
 
+  const handleDiscPointerLeave = useCallback((i: number) => {
+    if (i === activeDiscIdxRef.current) {
+      setHoveredGrooveBandKey(null);
+    }
+  }, []);
+
   const retractDiscs = useCallback((): Promise<void> => {
     isRetractingRef.current = true;
+    setSleevesRetracted(true);
+    setInnerSleeveOpenIdx(null);
+    setHoveredGrooveBandKey(null);
     cancelTugAnim("commit");
     setShowInteractHint(false);
     clearAllFlips();
@@ -2926,9 +3014,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       clearElementAnims(coverEl);
       coverEl.style.transform = "";
     }
+    const sleeveEls = Array.from(
+      stageRef.current?.querySelectorAll<HTMLElement>(".vinyl-inner-sleeve") ?? [],
+    );
     if (cassette) return sinkCassetteShells(coverEl?.parentElement ?? null, cassette);
     const els = discRefs.current.slice(0, visibleDiscs.length).filter((e): e is HTMLDivElement => Boolean(e));
     if (els.length === 0 || prefersReducedMotion()) {
+      sleeveEls.forEach((sEl) => {
+        sEl.style.transition = "none";
+        sEl.style.opacity = "0";
+        sEl.style.transform = "translate3d(0px, 0px, 0)";
+      });
       els.forEach((el, i) => {
         el.style.transition = "none";
         el.classList.remove("is-front", "is-focused", "is-fanned", "is-dragging");
@@ -3063,6 +3159,104 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   );
   const flipTargetLabel = activeLabels?.[activeDiscFace === "front" ? "back" : "front"];
   const activeFace = displayedFaces[activeDiscIdx] ?? "front";
+
+  const availableInnerSleeves = useMemo(
+    () => (innerSleeves ? innerSleeves.slice(0, pressing.discCount) : []),
+    [innerSleeves, pressing.discCount],
+  );
+  const hasAnyInnerSleeve = useMemo(
+    () => availableInnerSleeves.some((s) => Boolean(s?.front?.trim() || s?.back?.trim())),
+    [availableInnerSleeves],
+  );
+  const activeDiscHasInnerSleeve = Boolean(
+    activeDisc &&
+      isPeekingInnerSleeveEligible(
+        pressing.isVinyl,
+        activeDisc,
+        availableInnerSleeves,
+        activeDiscIdx,
+      ),
+  );
+  const sleeveFanDelayBase =
+    manualPageState.releaseId === releaseId && manualPageState.pageSwitched
+      ? 0
+      : (enterDelayMs ?? phys.discDelay);
+  const handleInspectInnerSleeve = useCallback(
+    (idx: number) => {
+      if (isClosingRef.current || isRetractingRef.current) return;
+      dismissInteractHint(true);
+      setInnerSleeveOpenIdx(idx);
+    },
+    [dismissInteractHint],
+  );
+
+  const activeGrooveBands = useMemo(() => {
+    if (activeDiscIdx < 0 || !pressing.isVinyl || !activeDisc) return [];
+    return buildGrooveBands({
+      tracklist,
+      discSides,
+      activeDiscIdx,
+      activeDiscFace: activeFace,
+      releaseId,
+      disc: activeDisc,
+      discCount: pressing.discs.length,
+    });
+  }, [
+    activeDiscIdx,
+    pressing.isVinyl,
+    activeDisc,
+    tracklist,
+    discSides,
+    activeFace,
+    releaseId,
+    pressing.discs.length,
+  ]);
+  activeGrooveBandsRef.current = activeGrooveBands;
+
+  const hasPlayableGrooveBands = useMemo(
+    () => activeGrooveBands.some((band) => band.playable),
+    [activeGrooveBands],
+  );
+  const hoveredGrooveBandPlayable = useMemo(
+    () =>
+      hoveredGrooveBandKey !== null &&
+      activeGrooveBands.some((band) => band.previewKey === hoveredGrooveBandKey && band.playable),
+    [activeGrooveBands, hoveredGrooveBandKey],
+  );
+  const isActiveDiscPlaying = Boolean(
+    isPlayingPreview &&
+      activeDiscIdx >= 0 &&
+      playingDiscIdx === activeDiscIdx &&
+      playingDiscFace === activeFace,
+  );
+  const activeFacePlayingBandKey = isActiveDiscPlaying ? (preview?.playingKey ?? null) : null;
+  const isEligibleTonearmDisc = Boolean(
+    pressing.isVinyl &&
+      activeDisc &&
+      !activeDisc.medium &&
+      !activeDisc.optical &&
+      localActiveIdx !== -1,
+  );
+  const showTonearm = Boolean(
+    isEligibleTonearmDisc &&
+      !isClosing &&
+      !holdForFlight &&
+      !sleevesRetracted &&
+      dragPortal === null,
+  );
+  const activeDiscRelSize = activeDisc ? relativeDiscSize(activeDisc, pressing.size) : undefined;
+  const activeDiscScale =
+    activeDiscRelSize === "10in"
+      ? 0.84
+      : activeDiscRelSize === "7in"
+        ? pressing.size === "10in"
+          ? 0.74
+          : 0.64
+        : 1;
+
+  useEffect(() => {
+    setHoveredGrooveBandKey(null);
+  }, [activeDiscIdx, activeFace, releaseId, isClosing, holdForFlight, dragPortal]);
   const shownCover = showingBackCover ? backCoverSrc : coverSrc;
   const stageCoverSrc = !__IS_SHOWCASE__
     ? (withCoverWidth(coverSrc, 1200) ?? coverSrc)
@@ -3123,10 +3317,26 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             );
             const shownFace: DiscFace = displayedFaces[i] ?? "front";
             const isFlipped = shownFace === "back";
-            const layer = slotIdx === localActiveIdx ? "foreground" : "sleeve";
+            const isForegroundSlot = slotIdx === localActiveIdx;
+            const layer = isForegroundSlot ? "foreground" : "sleeve";
             const spinningState = isPlayingPreview && localPlayingIdx === slotIdx ? "fast" : "idle";
             const isDiscPaused = portalReady && dragPortal?.idx === i;
-            const handleHitClick = () => {
+            const showSlotGrooveOverlay =
+              isForegroundSlot &&
+              activeGrooveBands.length > 0 &&
+              !isClosing &&
+              !holdForFlight &&
+              !sleevesRetracted &&
+              !isDiscPaused;
+            const sleeveImage = isPeekingInnerSleeveEligible(
+              pressing.isVinyl,
+              disc,
+              availableInnerSleeves,
+              i,
+            )
+              ? resolvePeekingInnerSleeveImage(availableInnerSleeves, i)
+              : null;
+            const handleHitClick = (e: ReactMouseEvent<SVGCircleElement>) => {
               if (isClosing || isRetractingRef.current) return;
               dismissInteractHint(true);
               if (justDraggedRef.current) {
@@ -3134,55 +3344,116 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 clearJustDraggedTimer();
                 return;
               }
+              if (activeDiscIdx === i && activeGrooveBands.length > 0) {
+                const rNorm = computeNormalizedDiscRadius(
+                  e.clientX,
+                  e.clientY,
+                  e.currentTarget.getBoundingClientRect(),
+                );
+                const hitBand =
+                  rNorm !== null ? findGrooveBandAtRadius(activeGrooveBands, rNorm) : null;
+                if (hitBand && hitBand.playable) {
+                  if (preview && hitBand.audioUrl) {
+                    const startingPlayback = !(
+                      preview.playingKey === hitBand.previewKey && preview.isPlaying
+                    );
+                    preview.toggleTrack(
+                      hitBand.previewKey,
+                      hitBand.audioUrl,
+                      hitBand.track.title,
+                      plexTrackDuration(hitBand.track),
+                    );
+                    if (startingPlayback) {
+                      playNeedleDropSfx();
+                      onPlayTrack?.(hitBand.track, hitBand.previewKey);
+                    }
+                    return;
+                  }
+                  if (onPlayTrack) {
+                    playNeedleDropSfx();
+                    onPlayTrack(hitBand.track, hitBand.previewKey);
+                    return;
+                  }
+                }
+              }
               onSelectDisc(activeDiscIdx === i ? -1 : i);
             };
             return (
-              <div
-                key={`${releaseId}-disc-${i}`}
-                ref={(node) => {
-                  discRefs.current[slotIdx] = node;
-                }}
-                data-disc-idx={i}
-                data-disc-layer={layer}
-                data-disc-spinning={spinningState}
-                data-disc-paused={isDiscPaused ? "true" : undefined}
-                data-packed={disc.medium}
-                data-disc-size={relativeDiscSize(disc, pressing.size)}
-                data-testid={slotIdx === 0 ? "release-hero-vinyl-peek" : undefined}
-                className="vinyl-disc"
-                style={{ zIndex: 14 - slotIdx }}
-              >
-                <div className="vinyl-disc-flip-scene">
-                  <div
-                    ref={(node) => {
-                      flipperRefs.current[slotIdx] = node;
-                    }}
-                    className={`vinyl-disc-flipper ${isFlipped ? "is-flipped" : ""}`}
-                    data-disc-face={shownFace}
-                  >
-                    <VinylDiscSvg
-                      disc={disc}
-                      uid={`${releaseId}-${i}`}
-                      patternSeed={`${releaseId}-${i}`}
-                      discIdx={i}
-                      coverSrc={coverSrc}
-                      sideLabel={
-                        pressing.isVinyl && !disc.medium
-                          ? isFlipped
-                            ? faces.back
-                            : faces.front
-                          : undefined
-                      }
-                      isBackFace={isFlipped}
-                      paused={isDiscPaused}
-                      playing={spinningState === "fast"}
-                      onHitClick={handleHitClick}
-                      onHitPointerDown={(e) => handleDiscPointerDown(slotIdx, i, e)}
-                      onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
-                    />
+              <Fragment key={`${releaseId}-disc-${i}`}>
+                <div
+                  ref={(node) => {
+                    discRefs.current[slotIdx] = node;
+                  }}
+                  data-disc-idx={i}
+                  data-disc-layer={layer}
+                  data-disc-spinning={spinningState}
+                  data-disc-paused={isDiscPaused ? "true" : undefined}
+                  data-groove-hover={
+                    isForegroundSlot && hoveredGrooveBandPlayable ? "true" : undefined
+                  }
+                  data-packed={disc.medium}
+                  data-disc-size={relativeDiscSize(disc, pressing.size)}
+                  data-testid={slotIdx === 0 ? "release-hero-vinyl-peek" : undefined}
+                  className="vinyl-disc"
+                  style={{ zIndex: 14 - slotIdx }}
+                >
+                  <div className="vinyl-disc-flip-scene">
+                    <div
+                      ref={(node) => {
+                        flipperRefs.current[slotIdx] = node;
+                      }}
+                      className={`vinyl-disc-flipper ${isFlipped ? "is-flipped" : ""}`}
+                      data-disc-face={shownFace}
+                    >
+                      <VinylDiscSvg
+                        disc={disc}
+                        uid={`${releaseId}-${i}`}
+                        patternSeed={`${releaseId}-${i}`}
+                        discIdx={i}
+                        coverSrc={coverSrc}
+                        sideLabel={
+                          pressing.isVinyl && !disc.medium
+                            ? isFlipped
+                              ? faces.back
+                              : faces.front
+                            : undefined
+                        }
+                        isBackFace={isFlipped}
+                        paused={isDiscPaused}
+                        playing={spinningState === "fast"}
+                        onHitClick={handleHitClick}
+                        onHitPointerDown={(e) => handleDiscPointerDown(slotIdx, i, e)}
+                        onHitPointerMove={(e) => handleDiscPointerMove(i, e)}
+                        onHitPointerLeave={() => handleDiscPointerLeave(i)}
+                      />
+                      {showSlotGrooveOverlay && (
+                        <GrooveBandOverlay
+                          bands={activeGrooveBands}
+                          activeBandKey={activeFacePlayingBandKey}
+                          hoveredBandKey={hoveredGrooveBandKey}
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
+                {sleeveImage && (
+                  <PeekingInnerSleeve
+                    globalIdx={i}
+                    slotIdx={slotIdx}
+                    visibleDiscCount={visibleDiscs.length}
+                    packaging={pressing.packaging}
+                    sleeve={sleeveImage}
+                    fanDelayMs={sleeveFanDelayBase + slotIdx * phys.discStagger}
+                    fanDurationMs={phys.discDur}
+                    skipFanEnter={skipFanEnter}
+                    holdForFlight={holdForFlight}
+                    isRetracted={sleevesRetracted || isClosing}
+                    isActiveDisc={isForegroundSlot}
+                    isSomeDiscActive={localActiveIdx !== -1}
+                    onInspect={handleInspectInnerSleeve}
+                  />
+                )}
+              </Fragment>
             );
           })}
           {cassette && (
@@ -3284,6 +3555,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               />
             )}
           </div>
+          {showTonearm && (
+            <PlatterTonearm
+              packaging={pressing.packaging}
+              discScale={activeDiscScale}
+              bands={activeGrooveBands}
+              preview={preview}
+              isActiveDiscPlaying={isActiveDiscPlaying}
+              activeTrackKey={activeFacePlayingBandKey}
+              visible={showTonearm}
+            />
+          )}
         </div>
         {hintMounted && (
           <div
@@ -3370,12 +3652,31 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   onClick={onFlipDisc}
                 />
               )}
-              {pressing.isVinyl && !activeDisc.medium && innerSleeves && (
-                <InnerSleeveViewer
-                  key={`${releaseId}:${activeDiscIdx}`}
-                  title={title}
-                  sleeves={innerSleeves.slice(0, pressing.discCount)}
-                  activeDiscIdx={activeDiscIdx}
+              {pressing.isVinyl && !activeDisc.medium && activeDiscHasInnerSleeve && (
+                <StageControlButton
+                  icon={ImageIcon}
+                  label="Inner sleeve"
+                  aria-haspopup="dialog"
+                  onClick={() => setInnerSleeveOpenIdx(activeDiscIdx)}
+                />
+              )}
+              {hasPlayableGrooveBands && (
+                <StageControlButton
+                  icon={needleSfxEnabled ? Volume2 : VolumeX}
+                  label="Needle SFX"
+                  className="stage-control-sfx"
+                  aria-label="Needle SFX"
+                  aria-pressed={needleSfxEnabled}
+                  title={
+                    needleSfxEnabled
+                      ? "Needle SFX on — click to mute vinyl needle-drop sound"
+                      : "Needle SFX off — click to enable vinyl needle-drop sound"
+                  }
+                  onClick={() => {
+                    const next = !needleSfxEnabled;
+                    setNeedleDropSfxEnabled(next);
+                    setNeedleSfxEnabled(next);
+                  }}
                 />
               )}
               <StageControlButton
@@ -3401,6 +3702,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         </div>
       )}
 
+      {pressing.isVinyl && hasAnyInnerSleeve && (
+        <InnerSleeveViewer
+          key={`${releaseId}-inner-sleeves`}
+          title={title}
+          sleeves={availableInnerSleeves}
+          activeDiscIdx={activeDiscIdx >= 0 ? activeDiscIdx : 0}
+          openIndex={innerSleeveOpenIdx}
+          onOpenChange={setInnerSleeveOpenIdx}
+          hideTrigger
+        />
+      )}
       {zoom === "cover" && shownCover && (
         <ArtworkZoom
           title={title}
@@ -3468,6 +3780,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                             releaseId,
                             page: p,
                             forActiveIdx: activeDiscIdx,
+                            pageSwitched: true,
                           });
                         }}
                         style={

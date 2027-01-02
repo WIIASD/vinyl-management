@@ -1851,6 +1851,9 @@ export function ShowcaseReleaseDetail({
               playingDiscIdx={playingDiscIdx}
               playingDiscFace={playingDiscFace}
               discSides={discSides}
+              tracklist={release.tracklist}
+              preview={previewAudio}
+              onPlayTrack={handleTrackPlay}
               onSelectDisc={handleSelectDisc}
               onFlipDisc={handleFlipDisc}
               flipDiscDisabled={isFocusedDiscPlaying}
