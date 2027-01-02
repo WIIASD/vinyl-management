@@ -5,10 +5,21 @@ import re
 import sqlite3
 import threading
 import uuid
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
+
+MEDIA_TRIAGE_DISMISS_SCOPES: tuple[str, ...] = ("media", "cover", "previews")
+_MEDIA_TRIAGE_DISMISS_SCOPE_ORDER: dict[str, int] = {
+    scope: idx for idx, scope in enumerate(MEDIA_TRIAGE_DISMISS_SCOPES)
+}
+
+
+def _sort_triage_dismiss_scopes(scopes: Iterable[str]) -> list[str]:
+    unique = {s for s in scopes if s in _MEDIA_TRIAGE_DISMISS_SCOPE_ORDER}
+    return sorted(unique, key=lambda s: _MEDIA_TRIAGE_DISMISS_SCOPE_ORDER[s])
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "archive_title": "",
@@ -286,6 +297,14 @@ CREATE TABLE IF NOT EXISTS media_art (
     art_json TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     hidden INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS media_triage_dismissals (
+    release_id INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'lacks_discogs_metadata',
+    dismissed_at TEXT NOT NULL,
+    PRIMARY KEY (release_id, scope)
 );
 
 CREATE TABLE IF NOT EXISTS pressing_overrides (
@@ -1401,7 +1420,22 @@ class VinylStore:
 
     def delete_release_by_instance(self, instance_id: int) -> None:
         with self.connect() as conn:
+            row = conn.execute(
+                "SELECT release_id FROM releases WHERE instance_id = ?",
+                (instance_id,),
+            ).fetchone()
             conn.execute("DELETE FROM releases WHERE instance_id = ?", (instance_id,))
+            if row is not None:
+                rid = int(row["release_id"])
+                still_exists = conn.execute(
+                    "SELECT 1 FROM releases WHERE release_id = ? LIMIT 1",
+                    (rid,),
+                ).fetchone()
+                if still_exists is None:
+                    conn.execute(
+                        "DELETE FROM media_triage_dismissals WHERE release_id = ?",
+                        (rid,),
+                    )
 
     # ── Purchases ────────────────────────────────────────────────────────────
     @staticmethod
@@ -3249,6 +3283,84 @@ class VinylStore:
                 ON CONFLICT(release_id) DO UPDATE SET hidden = excluded.hidden
                 """,
                 (release_id, int(hidden)),
+            )
+
+    # ── Scoped Media Triage Dismissals ───────────────────────────────────────
+    def list_media_triage_dismissals(self) -> dict[int, list[str]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT release_id, scope FROM media_triage_dismissals"
+            ).fetchall()
+        grouped: dict[int, set[str]] = {}
+        for row in rows:
+            scope = str(row["scope"])
+            if scope not in _MEDIA_TRIAGE_DISMISS_SCOPE_ORDER:
+                continue
+            rid = int(row["release_id"])
+            grouped.setdefault(rid, set()).add(scope)
+        return {
+            rid: _sort_triage_dismiss_scopes(scopes)
+            for rid, scopes in sorted(grouped.items())
+            if scopes
+        }
+
+    def get_media_triage_dismissals(self, release_id: int) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT scope FROM media_triage_dismissals WHERE release_id = ?",
+                (release_id,),
+            ).fetchall()
+        return _sort_triage_dismiss_scopes(str(r["scope"]) for r in rows)
+
+    def set_media_triage_dismissed(
+        self,
+        release_id: int,
+        scopes: Sequence[str],
+        *,
+        dismissed: bool,
+        reason: str = "lacks_discogs_metadata",
+    ) -> list[str]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in scopes:
+            scope = str(raw).strip()
+            if scope not in _MEDIA_TRIAGE_DISMISS_SCOPE_ORDER:
+                raise ValueError(f"Unsupported triage dismissal scope: {raw!r}")
+            if scope not in seen:
+                seen.add(scope)
+                normalized.append(scope)
+        if not normalized:
+            raise ValueError("At least one triage dismissal scope is required")
+        clean_reason = str(reason or "").strip() or "lacks_discogs_metadata"
+        now = utc_now_iso()
+        with self.connect() as conn:
+            if dismissed:
+                conn.executemany(
+                    """
+                    INSERT INTO media_triage_dismissals (release_id, scope, reason, dismissed_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(release_id, scope) DO UPDATE SET
+                        reason = excluded.reason,
+                        dismissed_at = excluded.dismissed_at
+                    """,
+                    [(release_id, scope, clean_reason, now) for scope in normalized],
+                )
+            else:
+                conn.executemany(
+                    "DELETE FROM media_triage_dismissals WHERE release_id = ? AND scope = ?",
+                    [(release_id, scope) for scope in normalized],
+                )
+            rows = conn.execute(
+                "SELECT scope FROM media_triage_dismissals WHERE release_id = ?",
+                (release_id,),
+            ).fetchall()
+        return _sort_triage_dismiss_scopes(str(r["scope"]) for r in rows)
+
+    def delete_media_triage_dismissals(self, release_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "DELETE FROM media_triage_dismissals WHERE release_id = ?",
+                (release_id,),
             )
 
     # ── Purchase Receipt Archive ─────────────────────────────────────────────

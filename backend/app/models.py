@@ -496,6 +496,19 @@ class MediaArtAIModelOption(BaseModel):
 
 
 MediaAiTarget = Literal["media", "back_cover", "gatefold", "inner_sleeves"]
+MediaTriageDismissScope = Literal["media", "cover", "previews"]
+
+
+class MediaTriageDismissRequest(BaseModel):
+    dismissed: bool
+    scopes: list[MediaTriageDismissScope] = Field(min_length=1)
+    reason: str = Field(default="lacks_discogs_metadata", max_length=200)
+
+
+class MediaTriageDismissResponse(BaseModel):
+    release_id: int
+    scopes: list[MediaTriageDismissScope]
+    triage_dismissals: dict[int, list[MediaTriageDismissScope]]
 
 
 class MediaArtTargetStatus(BaseModel):
@@ -550,6 +563,7 @@ class MediaArtStatusResponse(BaseModel):
     ai_scope: str | None = None
     ai_found_counts: dict[MediaAiTarget, int] = Field(default_factory=dict)
     target_coverage: dict[MediaAiTarget, MediaArtTargetCoverage] = Field(default_factory=dict)
+    triage_dismissals: dict[int, list[MediaTriageDismissScope]] = Field(default_factory=dict)
 
 
 class MediaArtAIScanRequest(BaseModel):
@@ -660,6 +674,7 @@ class MediaArtAIAssistPreviewResponse(BaseModel):
     skipped_already_scanned: int = 0
     skipped_not_applicable: int = 0
     skipped_hidden_media: int = 0
+    skipped_dismissed: int = 0
     per_target_matching: dict[MediaAiTarget, int] = Field(default_factory=dict)
     coverage: dict[MediaAiTarget, MediaArtTargetCoverage] = Field(default_factory=dict)
 

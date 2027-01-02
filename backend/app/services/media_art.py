@@ -3236,6 +3236,8 @@ class MediaArtService:
             for release_id in set(cached) - current:
                 self.store.delete_media_art(release_id)
                 self._remove_files(release_id)
+            for release_id in set(self.store.list_media_triage_dismissals()) - current:
+                self.store.delete_media_triage_dismissals(release_id)
             seen: set[int] = set()
             scanned: set[int] = set()
             pending = 0
@@ -3391,6 +3393,7 @@ class MediaArtService:
         )
 
         cached = self.store.list_media_art()
+        dismissals = self.store.list_media_triage_dismissals()
         back_picks = self.store.list_back_covers()
         gf_picks = self.store.list_gatefold_interiors()
         all_inner_picks = self.store.list_inner_sleeve_picks()
@@ -3413,6 +3416,7 @@ class MediaArtService:
         skipped_already_scanned = 0
         skipped_not_applicable = 0
         skipped_hidden_media = 0
+        skipped_dismissed = 0
 
         for rel in physical:
             rid = int(rel["release_id"])
@@ -3449,6 +3453,9 @@ class MediaArtService:
                     cov["missing"] += 1
 
             if restrict_ids is not None and rid not in restrict_ids:
+                continue
+            if restrict_ids is None and "media" in dismissals.get(rid, ()):
+                skipped_dismissed += 1
                 continue
 
             eff_targets: list[str] = []
@@ -3512,6 +3519,7 @@ class MediaArtService:
             "skipped_already_scanned": skipped_already_scanned,
             "skipped_not_applicable": skipped_not_applicable,
             "skipped_hidden_media": skipped_hidden_media,
+            "skipped_dismissed": skipped_dismissed,
             "per_target_matching": per_target_matching,
             "coverage": coverage,
             "items": items,
@@ -3682,6 +3690,7 @@ class MediaArtService:
         active_model = self._resolve_model(model)
         settings = self.store.get_settings()
         cached = self.store.list_media_art()
+        dismissals = self.store.list_media_triage_dismissals()
         back_picks = self.store.list_back_covers()
         gf_picks = self.store.list_gatefold_interiors()
         all_inner_picks = self.store.list_inner_sleeve_picks()
@@ -3737,6 +3746,8 @@ class MediaArtService:
                     cov["missing"] += 1
             if row and row.get("hidden"):
                 continue
+            if "media" in dismissals.get(rid, ()):
+                continue
             if is_media_art_incomplete(
                 rel,
                 row["art"] if row else None,
@@ -3775,6 +3786,7 @@ class MediaArtService:
             "ai_scope": self._ai_scope,
             "ai_found_counts": dict(self._ai_found_counts),
             "target_coverage": target_coverage,
+            "triage_dismissals": dismissals,
         }
 
     async def _run_ai_assist(

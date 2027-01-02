@@ -41,6 +41,8 @@ from app.models import (
     MediaArtStateInput,
     MediaArtStateResponse,
     MediaArtStatusResponse,
+    MediaTriageDismissRequest,
+    MediaTriageDismissResponse,
     SleevePhotoInput,
     discogs_image_url,
 )
@@ -357,6 +359,29 @@ async def set_media_art_state(
         release_id=release_id,
         media_art=MediaArtInfo(**urls) if urls else None,
         media_art_hidden=hidden,
+    )
+
+
+@router.put("/{release_id}/triage-dismiss", response_model=MediaTriageDismissResponse)
+async def set_media_triage_dismissal(
+    release_id: int,
+    payload: MediaTriageDismissRequest,
+    request: Request,
+) -> MediaTriageDismissResponse:
+    """Dismisses or restores specific triage scopes for one release."""
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    remaining = store.set_media_triage_dismissed(
+        release_id,
+        payload.scopes,
+        dismissed=payload.dismissed,
+        reason=payload.reason,
+    )
+    return MediaTriageDismissResponse(
+        release_id=release_id,
+        scopes=remaining,
+        triage_dismissals=store.list_media_triage_dismissals(),
     )
 
 

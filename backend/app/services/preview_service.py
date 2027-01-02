@@ -4919,6 +4919,7 @@ class PreviewService:
     def _collect_backfill_targets(self, *, force: bool = False) -> list[dict[str, Any]]:
         releases = self.store.list_releases()
         meta_map = self.store.list_release_preview_meta()
+        dismissals = {} if force else self.store.list_media_triage_dismissals()
         seen: set[int] = set()
         targets: list[dict[str, Any]] = []
         for rel in releases:
@@ -4930,6 +4931,8 @@ class PreviewService:
             if existing and existing.get("status") == "unavailable":
                 continue
             if existing and existing.get("manual"):
+                continue
+            if not force and "previews" in dismissals.get(rid, ()):
                 continue
             if not force and existing is not None and existing.get("status") == "matched":
                 continue
