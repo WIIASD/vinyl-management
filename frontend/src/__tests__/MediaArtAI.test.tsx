@@ -248,9 +248,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     expect(
       await screen.findByText(/AI scan found back cover \+ gatefold \(3\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
-    expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
-      "Back cover & gatefold via AI · 3.5 Flash-Lite",
-    );
+    expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
     expect(await screen.findByTestId("studio-media-art-provenance")).toHaveTextContent(
       "Last AI · 3.5 Flash-Lite",
     );
@@ -362,7 +360,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     );
   });
 
-  it("shows AI badge accurately including Drawn Art with an AI-matched back cover", async () => {
+  it("omits AI model provenance pill below the hero stage even when media_art_ai_model is present", async () => {
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
     vi.spyOn(api, "getRelease").mockResolvedValue({
@@ -376,69 +374,6 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
       media_art_ai_model: "google/gemini-3.5-flash-lite",
     });
 
-    const { unmount } = render(
-      <ReleaseDetailPage
-        releaseId={500}
-        backLabel="Collection"
-        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
-        fields={[]}
-        retailers={[]}
-        fxRates={{ USD: 1 }}
-        discogsConfigured
-        onBack={vi.fn()}
-        onSelectRelease={vi.fn()}
-        onChanged={vi.fn()}
-      />,
-    );
-    const badge = await screen.findByTestId("stage-media-art-ai-badge");
-    expect(badge).toHaveTextContent("Labels via AI · 3.5 Flash-Lite");
-    expect(badge).toHaveAttribute(
-      "title",
-      "Labels matched from Discogs photos by google/gemini-3.5-flash-lite — adjust in Release Studio",
-    );
-    unmount();
-
-    // Drawn Art with an active AI back cover still shows Back cover via AI
-    vi.spyOn(api, "getRelease").mockResolvedValue({
-      ...BASE_DETAIL,
-      media_art: { labels: [], discs: [], shells: [] },
-      media_art_hidden: true,
-      media_art_ai_model: "google/gemini-3.5-flash-lite",
-      back_cover_automatic: true,
-      back_cover_image: "https://i.discogs.com/back.jpg",
-      media_art_targets: {
-        media: { applicable: true, status: "checked_empty", source: "ai", matched_count: 0, expected_count: 4 },
-        back_cover: { applicable: true, status: "complete", source: "ai", model: "google/gemini-3.5-flash-lite", model_short_label: "3.5 Flash-Lite", matched_count: 1, expected_count: 1 },
-        gatefold: { applicable: true, status: "missing", source: "none", matched_count: 0, expected_count: 1 },
-        inner_sleeves: { applicable: true, status: "missing", source: "none", matched_count: 0, expected_count: 4 },
-      },
-    });
-    const { unmount: unmountBackOnly } = render(
-      <ReleaseDetailPage
-        releaseId={500}
-        backLabel="Collection"
-        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
-        fields={[]}
-        retailers={[]}
-        fxRates={{ USD: 1 }}
-        discogsConfigured
-        onBack={vi.fn()}
-        onSelectRelease={vi.fn()}
-        onChanged={vi.fn()}
-      />,
-    );
-    const backBadge = await screen.findByTestId("stage-media-art-ai-badge");
-    expect(backBadge).toHaveTextContent("Back cover via AI · 3.5 Flash-Lite");
-    expect(backBadge.className).not.toMatch(/\bborder\b|\bbg-/);
-    unmountBackOnly();
-
-    vi.spyOn(api, "getRelease").mockResolvedValue({
-      ...BASE_DETAIL,
-      media_art: null,
-      media_art_hidden: true,
-      media_art_ai_model: "google/gemini-3.5-flash-lite",
-      back_cover_automatic: true,
-    });
     render(
       <ReleaseDetailPage
         releaseId={500}
@@ -585,9 +520,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
       await screen.findByText(/AI scan found 0 sides \+ gatefold \+ 1 inner sleeve \(3\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Open Gatefold/i })).toBeInTheDocument();
-    expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
-      "Gatefold via AI · 3.5 Flash-Lite",
-    );
+    expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Highlight LP 1/i }));
     expect(await screen.findByRole("button", { name: /^Inner sleeve$/i })).toBeInTheDocument();
 
