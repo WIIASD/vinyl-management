@@ -274,6 +274,28 @@ export interface MediaArtAIScanResponse {
   media_art_targets?: Partial<Record<MediaAiTarget, MediaArtTargetStatus>> | null;
 }
 
+export type MediaArtReleaseAIScanState = "idle" | "running" | "done" | "error";
+
+export type MediaArtReleaseAIScanPhase =
+  | "idle"
+  | "fetching_photos"
+  | "analyzing"
+  | "cropping"
+  | "done"
+  | "error";
+
+export interface MediaArtReleaseAIScanStatusResponse {
+  release_id: number;
+  state: MediaArtReleaseAIScanState;
+  phase: MediaArtReleaseAIScanPhase;
+  model: string | null;
+  targets: MediaAiTarget[];
+  started_at?: string | null;
+  finished_at?: string | null;
+  error: string | null;
+  result: MediaArtAIScanResponse | null;
+}
+
 export type MediaArtAIReviewCategory = "found_art" | "back_cover_only" | "empty";
 
 export interface MediaArtAIReviewItem {

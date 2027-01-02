@@ -580,6 +580,29 @@ class MediaArtAIScanResponse(BaseModel):
     media_art_targets: dict[MediaAiTarget, MediaArtTargetStatus] | None = None
 
 
+MediaArtReleaseAIScanState = Literal["idle", "running", "done", "error"]
+MediaArtReleaseAIScanPhase = Literal[
+    "idle",
+    "fetching_photos",
+    "analyzing",
+    "cropping",
+    "done",
+    "error",
+]
+
+
+class MediaArtReleaseAIScanStatusResponse(BaseModel):
+    release_id: int
+    state: MediaArtReleaseAIScanState = "idle"
+    phase: MediaArtReleaseAIScanPhase = "idle"
+    model: str | None = None
+    targets: list[MediaAiTarget] = Field(default_factory=list)
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None
+    result: MediaArtAIScanResponse | None = None
+
+
 class MediaArtAIReviewItem(BaseModel):
     release_id: int
     title: str

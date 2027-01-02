@@ -127,58 +127,75 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     });
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
-    const scanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+    vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue({
       release_id: 500,
-      media_art: {
-        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg", "", "", ""],
-        discs: [],
-        shells: [],
-      },
-      media_art_hidden: false,
-      back_cover_image: "https://i.discogs.com/back.jpg",
-      back_cover_automatic: true,
-      gatefold_image: "https://i.discogs.com/gf.jpg",
-      gatefold_automatic: true,
-      model_used: "google/gemini-2.5-flash-lite",
-      matched_sides: 0,
-      back_cover_found: true,
-      gatefold_found: true,
-      scanned_targets: ["back_cover", "gatefold"],
-      gallery_photo_count: 6,
-      media_art_targets: {
-        media: {
-          applicable: true,
-          status: "manual",
-          source: "manual",
-          matched_count: 4,
-          expected_count: 4,
+      state: "idle",
+      phase: "idle",
+      model: null,
+      targets: [],
+      error: null,
+      result: null,
+    });
+    const scanSpy = vi.spyOn(api, "startReleaseMediaArtAIScan").mockResolvedValue({
+      release_id: 500,
+      state: "done",
+      phase: "done",
+      model: "google/gemini-2.5-flash-lite",
+      targets: ["back_cover", "gatefold"],
+      error: null,
+      result: {
+        release_id: 500,
+        media_art: {
+          labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg", "", "", ""],
+          discs: [],
+          shells: [],
         },
-        back_cover: {
-          applicable: true,
-          status: "complete",
-          source: "ai",
-          model: "google/gemini-2.5-flash-lite",
-          model_short_label: "2.5 Flash-Lite",
-          matched_count: 1,
-          expected_count: 1,
-        },
-        gatefold: {
-          applicable: true,
-          status: "complete",
-          source: "ai",
-          model: "google/gemini-2.5-flash-lite",
-          model_short_label: "2.5 Flash-Lite",
-          matched_count: 1,
-          expected_count: 1,
-        },
-        inner_sleeves: {
-          applicable: true,
-          status: "complete",
-          source: "ai",
-          model: "google/gemini-3.5-flash-lite",
-          model_short_label: "3.5 Flash-Lite",
-          matched_count: 2,
-          expected_count: 4,
+        media_art_hidden: false,
+        back_cover_image: "https://i.discogs.com/back.jpg",
+        back_cover_automatic: true,
+        gatefold_image: "https://i.discogs.com/gf.jpg",
+        gatefold_automatic: true,
+        model_used: "google/gemini-2.5-flash-lite",
+        matched_sides: 0,
+        back_cover_found: true,
+        gatefold_found: true,
+        scanned_targets: ["back_cover", "gatefold"],
+        gallery_photo_count: 6,
+        media_art_targets: {
+          media: {
+            applicable: true,
+            status: "manual",
+            source: "manual",
+            matched_count: 4,
+            expected_count: 4,
+          },
+          back_cover: {
+            applicable: true,
+            status: "complete",
+            source: "ai",
+            model: "google/gemini-2.5-flash-lite",
+            model_short_label: "2.5 Flash-Lite",
+            matched_count: 1,
+            expected_count: 1,
+          },
+          gatefold: {
+            applicable: true,
+            status: "complete",
+            source: "ai",
+            model: "google/gemini-2.5-flash-lite",
+            model_short_label: "2.5 Flash-Lite",
+            matched_count: 1,
+            expected_count: 1,
+          },
+          inner_sleeves: {
+            applicable: true,
+            status: "complete",
+            source: "ai",
+            model: "google/gemini-3.5-flash-lite",
+            model_short_label: "3.5 Flash-Lite",
+            matched_count: 2,
+            expected_count: 4,
+          },
         },
       },
     });
@@ -280,17 +297,34 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     });
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
-    const scanSpy = vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+    vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue({
       release_id: 500,
-      media_art: null,
-      media_art_hidden: false,
-      back_cover_image: "https://i.discogs.com/back.jpg",
-      back_cover_automatic: true,
-      model_used: "google/gemini-3.5-flash-lite",
-      matched_sides: 0,
-      back_cover_found: true,
-      scanned_targets: ["back_cover"],
-      gallery_photo_count: 3,
+      state: "idle",
+      phase: "idle",
+      model: null,
+      targets: [],
+      error: null,
+      result: null,
+    });
+    const scanSpy = vi.spyOn(api, "startReleaseMediaArtAIScan").mockResolvedValue({
+      release_id: 500,
+      state: "done",
+      phase: "done",
+      model: "google/gemini-3.5-flash-lite",
+      targets: ["back_cover"],
+      error: null,
+      result: {
+        release_id: 500,
+        media_art: null,
+        media_art_hidden: false,
+        back_cover_image: "https://i.discogs.com/back.jpg",
+        back_cover_automatic: true,
+        model_used: "google/gemini-3.5-flash-lite",
+        matched_sides: 0,
+        back_cover_found: true,
+        scanned_targets: ["back_cover"],
+        gallery_photo_count: 3,
+      },
     });
 
     const user = userEvent.setup();
@@ -482,23 +516,40 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
     vi.spyOn(api, "getReleaseImages").mockResolvedValue([]);
-    vi.spyOn(api, "aiScanReleaseMediaArt").mockResolvedValue({
+    vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue({
       release_id: 500,
-      media_art: null,
-      media_art_hidden: false,
-      back_cover_image: null,
-      back_cover_automatic: false,
-      gatefold_image: gatefoldLeft,
-      gatefold_right_image: gatefoldRight,
-      gatefold_automatic: true,
-      inner_sleeves: [{ front: innerFront, back: null }, { front: null, back: null }],
-      model_used: "google/gemini-3.5-flash-lite",
-      matched_sides: 0,
-      back_cover_found: false,
-      gatefold_found: true,
-      inner_sleeves_found: 1,
-      scanned_targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
-      gallery_photo_count: 5,
+      state: "idle",
+      phase: "idle",
+      model: null,
+      targets: [],
+      error: null,
+      result: null,
+    });
+    vi.spyOn(api, "startReleaseMediaArtAIScan").mockResolvedValue({
+      release_id: 500,
+      state: "done",
+      phase: "done",
+      model: "google/gemini-3.5-flash-lite",
+      targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+      error: null,
+      result: {
+        release_id: 500,
+        media_art: null,
+        media_art_hidden: false,
+        back_cover_image: null,
+        back_cover_automatic: false,
+        gatefold_image: gatefoldLeft,
+        gatefold_right_image: gatefoldRight,
+        gatefold_automatic: true,
+        inner_sleeves: [{ front: innerFront, back: null }, { front: null, back: null }],
+        model_used: "google/gemini-3.5-flash-lite",
+        matched_sides: 0,
+        back_cover_found: false,
+        gatefold_found: true,
+        inner_sleeves_found: 1,
+        scanned_targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+        gallery_photo_count: 5,
+      },
     });
     const setGatefoldSpy = vi.spyOn(api, "setGatefold").mockResolvedValue({
       release_id: 500,
@@ -567,6 +618,15 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
   });
 
   it("invokes onRefreshDetail after Keyless CV and AI Auto-Crop All succeed", async () => {
+    vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue({
+      release_id: 500,
+      state: "idle",
+      phase: "idle",
+      model: null,
+      targets: [],
+      error: null,
+      result: null,
+    });
     vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
       release_id: 500,
       media_art: {

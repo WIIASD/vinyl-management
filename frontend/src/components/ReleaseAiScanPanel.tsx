@@ -1,9 +1,10 @@
 import { Check, Loader2, RefreshCw, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type {
   MediaAiTarget,
   MediaArtAIScanResponse,
+  MediaArtReleaseAIScanPhase,
   MediaArtStatusResponse,
   ReleaseDetail,
 } from "../types";
@@ -32,6 +33,22 @@ export interface ReleaseAiScanPanelProps {
   onChanged: () => void;
   onToast: (msg: string) => void;
   onError: (msg: string | null) => void;
+}
+
+const SCAN_POLL_INTERVAL_MS = 1200;
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+
+function formatScanPhaseLabel(phase: MediaArtReleaseAIScanPhase | null): string {
+  switch (phase) {
+    case "fetching_photos":
+      return "Fetching photos…";
+    case "analyzing":
+      return "Analyzing with AI…";
+    case "cropping":
+      return "Cropping artwork…";
+    default:
+      return "Scanning…";
+  }
 }
 
 function formatShortModelLabel(
@@ -98,85 +115,68 @@ export function ReleaseAiScanPanel({
     computeDefaultTargets(detail, formatKind),
   );
   const [selectedModel, setSelectedModel] = useState("");
-  const [scanning, setScanning] = useState(false);
+  const [startingScan, setStartingScan] = useState(false);
+  const [pollingScan, setPollingScan] = useState(false);
+  const [scanPhase, setScanPhase] = useState<MediaArtReleaseAIScanPhase | null>(null);
   const [autoCropping, setAutoCropping] = useState(false);
   const [rescanningCv, setRescanningCv] = useState(false);
   const [lastResult, setLastResult] = useState<MediaArtAIScanResponse | null>(null);
   const [initializedFor, setInitializedFor] = useState<string>("");
 
+  const scanning = startingScan || pollingScan;
+
+  const pollTimerRef = useRef<number | null>(null);
+  const pollInFlightRef = useRef(false);
+  const pollErrorCountRef = useRef(0);
+  const activeReleaseIdRef = useRef(releaseId);
+  const scanTargetsRef = useRef<MediaAiTarget[]>(selectedTargets);
+  const mountedRef = useRef(true);
+
   const hasTargetMap = Boolean(detail?.media_art_targets);
   const initKey = `${releaseId}:${hasTargetMap ? "map" : "nomap"}:${formatKind}`;
 
-  useEffect(() => {
-    setLastResult(null);
-  }, [releaseId]);
-
-  useEffect(() => {
-    if (preselectedTargets && preselectedTargets.length > 0) {
-      const filtered = normalizeTargetSelection(
-        preselectedTargets.filter((t) => applicableTargets.includes(t)),
-      );
-      setSelectedTargets(filtered);
-      setInitializedFor(initKey);
-      onPreselectedConsumed?.();
-      return;
-    }
-    if (initializedFor !== initKey) {
-      setSelectedTargets(computeDefaultTargets(detail, formatKind));
-      setInitializedFor(initKey);
-    }
-  }, [
-    preselectedTargets,
-    applicableTargets,
-    onPreselectedConsumed,
-    initializedFor,
-    initKey,
-    detail,
-    formatKind,
-  ]);
-
   const llmReady = Boolean(mediaArtStatus?.llm_configured);
   const mediaArtEnabled = mediaArtStatus ? mediaArtStatus.enabled : true;
-  const busy = scanning || autoCropping || rescanningCv;
-
-  const targetStatus = detail?.media_art_targets ?? null;
 
   const labelOpts = useMemo(
     () => ({ formatKind, isPictureDisc }),
     [formatKind, isPictureDisc],
   );
 
-  const untouchedTargets = useMemo(
-    () => applicableTargets.filter((t) => !selectedTargets.includes(t)),
-    [applicableTargets, selectedTargets],
-  );
+  const callbacksRef = useRef({
+    onDetailPatched,
+    onRefreshDetail,
+    onSlotsRefresh,
+    onChanged,
+    onToast,
+    onError,
+    availableModels: mediaArtStatus?.available_models,
+  });
+  callbacksRef.current = {
+    onDetailPatched,
+    onRefreshDetail,
+    onSlotsRefresh,
+    onChanged,
+    onToast,
+    onError,
+    availableModels: mediaArtStatus?.available_models,
+  };
 
-  const manualCheckedTargets = useMemo(
-    () =>
-      selectedTargets.filter((t) => {
-        const st = targetStatus?.[t];
-        return st?.status === "manual" || st?.status === "removed";
-      }),
-    [selectedTargets, targetStatus],
-  );
-
-  const hasHiddenMediaChecked =
-    selectedTargets.includes("media") && Boolean(detail?.media_art_hidden);
-
-  const handleScanSelected = async () => {
-    if (busy || !detail || !llmReady || !discogsConfigured || selectedTargets.length === 0) {
-      return;
+  const clearPollTimer = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
     }
-    setScanning(true);
-    onError(null);
-    const targetModel = selectedModel || mediaArtStatus?.ai_model || undefined;
-    try {
-      const res = await api.aiScanReleaseMediaArt(detail.release_id, {
-        targets: selectedTargets,
-        ...(targetModel ? { model: targetModel } : {}),
-        overwrite_manual: manualCheckedTargets.length > 0,
-      });
-      const scannedSet = new Set<MediaAiTarget>(res.scanned_targets ?? selectedTargets);
+  }, []);
+
+  const applyScanResult = useCallback(
+    (res: MediaArtAIScanResponse, fallbackTargets: MediaAiTarget[]) => {
+      const cb = callbacksRef.current;
+      const scannedSet = new Set<MediaAiTarget>(
+        res.scanned_targets && res.scanned_targets.length > 0
+          ? res.scanned_targets
+          : fallbackTargets,
+      );
       const patch: Partial<ReleaseDetail> = {
         media_art_ai_model: res.model_used,
       };
@@ -209,18 +209,15 @@ export function ReleaseAiScanPanel({
       if (res.media_art_targets) {
         patch.media_art_targets = res.media_art_targets;
       }
-      onDetailPatched(patch);
+      cb.onDetailPatched(patch);
       if (scannedSet.has("media")) {
-        onSlotsRefresh();
+        cb.onSlotsRefresh();
       }
       setLastResult(res);
 
-      const shortModel = formatShortModelLabel(
-        res.model_used,
-        mediaArtStatus?.available_models,
-      );
+      const shortModel = formatShortModelLabel(res.model_used, cb.availableModels);
       if (res.gallery_photo_count === 0) {
-        onToast("No secondary gallery photos on Discogs");
+        cb.onToast("No secondary gallery photos on Discogs");
       } else {
         const parts: string[] = [];
         if (scannedSet.has("media")) {
@@ -238,17 +235,257 @@ export function ReleaseAiScanPanel({
           const n = res.inner_sleeves_found ?? 0;
           parts.push(n === 1 ? "1 inner sleeve" : `${n} inner sleeves`);
         }
-        onToast(
+        cb.onToast(
           parts.length > 0
             ? `AI scan found ${parts.join(" + ")} (${shortModel})`
             : `AI scan complete — no new matches (${shortModel})`,
         );
       }
-      onChanged();
+      cb.onChanged();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPollTimer();
+    };
+  }, [clearPollTimer]);
+
+  useEffect(() => {
+    activeReleaseIdRef.current = releaseId;
+    clearPollTimer();
+    pollInFlightRef.current = false;
+    pollErrorCountRef.current = 0;
+    setStartingScan(false);
+    setPollingScan(false);
+    setScanPhase(null);
+    setLastResult(null);
+
+    if (!llmReady || !discogsConfigured || !mediaArtEnabled) {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getReleaseMediaArtAIScanStatus(releaseId)
+      .then((status) => {
+        if (cancelled || !mountedRef.current || activeReleaseIdRef.current !== releaseId) {
+          return;
+        }
+        if (status && status.state === "running") {
+          if (status.targets?.length) {
+            scanTargetsRef.current = status.targets;
+          }
+          setScanPhase(status.phase);
+          setPollingScan(true);
+        }
+      })
+      .catch(() => {
+        // Ignore silent mount-time status check errors.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [releaseId, llmReady, discogsConfigured, mediaArtEnabled, clearPollTimer]);
+
+  useEffect(() => {
+    if (!pollingScan) {
+      clearPollTimer();
+      return;
+    }
+    let cancelled = false;
+    const targetReleaseId = releaseId;
+
+    const scheduleNext = () => {
+      if (cancelled || !mountedRef.current || activeReleaseIdRef.current !== targetReleaseId) {
+        return;
+      }
+      clearPollTimer();
+      pollTimerRef.current = window.setTimeout(() => {
+        void pollOnce();
+      }, SCAN_POLL_INTERVAL_MS);
+    };
+
+    const pollOnce = async () => {
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        activeReleaseIdRef.current !== targetReleaseId ||
+        pollInFlightRef.current
+      ) {
+        return;
+      }
+      pollInFlightRef.current = true;
+      try {
+        const status = await api.getReleaseMediaArtAIScanStatus(targetReleaseId);
+        if (cancelled || !mountedRef.current || activeReleaseIdRef.current !== targetReleaseId) {
+          return;
+        }
+        pollErrorCountRef.current = 0;
+        if (status.state === "running") {
+          setScanPhase(status.phase);
+          if (status.targets?.length) {
+            scanTargetsRef.current = status.targets;
+          }
+          scheduleNext();
+        } else if (status.state === "done") {
+          clearPollTimer();
+          setPollingScan(false);
+          setScanPhase(null);
+          if (status.result) {
+            applyScanResult(
+              status.result,
+              status.targets?.length ? status.targets : scanTargetsRef.current,
+            );
+          } else {
+            callbacksRef.current.onRefreshDetail?.();
+            callbacksRef.current.onSlotsRefresh();
+            callbacksRef.current.onChanged();
+          }
+        } else if (status.state === "error") {
+          clearPollTimer();
+          setPollingScan(false);
+          setScanPhase(null);
+          callbacksRef.current.onError(status.error || "Failed to run AI photo scan");
+        } else {
+          clearPollTimer();
+          setPollingScan(false);
+          setScanPhase(null);
+          callbacksRef.current.onError(
+            "AI photo scan status was lost. Refresh to check results or try again.",
+          );
+        }
+      } catch {
+        if (cancelled || !mountedRef.current || activeReleaseIdRef.current !== targetReleaseId) {
+          return;
+        }
+        pollErrorCountRef.current += 1;
+        if (pollErrorCountRef.current >= MAX_CONSECUTIVE_POLL_ERRORS) {
+          clearPollTimer();
+          setPollingScan(false);
+          setScanPhase(null);
+          callbacksRef.current.onError(
+            "Connection interrupted while checking AI scan progress. Refresh to see if it finished or try again.",
+          );
+        } else {
+          scheduleNext();
+        }
+      } finally {
+        pollInFlightRef.current = false;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !cancelled && !pollInFlightRef.current) {
+        clearPollTimer();
+        void pollOnce();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    scheduleNext();
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      clearPollTimer();
+    };
+  }, [pollingScan, releaseId, clearPollTimer, applyScanResult]);
+
+  useEffect(() => {
+    if (preselectedTargets && preselectedTargets.length > 0) {
+      const filtered = normalizeTargetSelection(
+        preselectedTargets.filter((t) => applicableTargets.includes(t)),
+      );
+      setSelectedTargets(filtered);
+      setInitializedFor(initKey);
+      onPreselectedConsumed?.();
+      return;
+    }
+    if (initializedFor !== initKey) {
+      setSelectedTargets(computeDefaultTargets(detail, formatKind));
+      setInitializedFor(initKey);
+    }
+  }, [
+    preselectedTargets,
+    applicableTargets,
+    onPreselectedConsumed,
+    initializedFor,
+    initKey,
+    detail,
+    formatKind,
+  ]);
+
+  const busy = scanning || autoCropping || rescanningCv;
+
+  const targetStatus = detail?.media_art_targets ?? null;
+
+  const untouchedTargets = useMemo(
+    () => applicableTargets.filter((t) => !selectedTargets.includes(t)),
+    [applicableTargets, selectedTargets],
+  );
+
+  const manualCheckedTargets = useMemo(
+    () =>
+      selectedTargets.filter((t) => {
+        const st = targetStatus?.[t];
+        return st?.status === "manual" || st?.status === "removed";
+      }),
+    [selectedTargets, targetStatus],
+  );
+
+  const hasHiddenMediaChecked =
+    selectedTargets.includes("media") && Boolean(detail?.media_art_hidden);
+
+  const handleScanSelected = async () => {
+    if (busy || !detail || !llmReady || !discogsConfigured || selectedTargets.length === 0) {
+      return;
+    }
+    pollErrorCountRef.current = 0;
+    scanTargetsRef.current = selectedTargets;
+    setStartingScan(true);
+    setScanPhase("fetching_photos");
+    onError(null);
+    const targetModel = selectedModel || mediaArtStatus?.ai_model || undefined;
+    try {
+      const started = await api.startReleaseMediaArtAIScan(detail.release_id, {
+        targets: selectedTargets,
+        ...(targetModel ? { model: targetModel } : {}),
+        overwrite_manual: manualCheckedTargets.length > 0,
+      });
+      if (!mountedRef.current || activeReleaseIdRef.current !== detail.release_id) {
+        return;
+      }
+      setStartingScan(false);
+      if (started.state === "done" && started.result) {
+        setPollingScan(false);
+        setScanPhase(null);
+        applyScanResult(
+          started.result,
+          started.targets?.length ? started.targets : selectedTargets,
+        );
+      } else if (started.state === "error") {
+        setPollingScan(false);
+        setScanPhase(null);
+        onError(started.error || "Failed to run AI photo scan");
+      } else {
+        setScanPhase(started.phase || "fetching_photos");
+        if (started.targets?.length) {
+          scanTargetsRef.current = started.targets;
+        }
+        setPollingScan(true);
+      }
     } catch (err) {
+      if (!mountedRef.current || activeReleaseIdRef.current !== detail.release_id) {
+        return;
+      }
+      setStartingScan(false);
+      setPollingScan(false);
+      setScanPhase(null);
       onError(err instanceof Error ? err.message : "Failed to run AI photo scan");
-    } finally {
-      setScanning(false);
     }
   };
 
@@ -501,7 +738,9 @@ export function ReleaseAiScanPanel({
               ) : (
                 <Sparkles className="h-3 w-3" />
               )}
-              {scanning ? "Scanning…" : `Scan Selected (${selectedTargets.length})`}
+              {scanning
+                ? formatScanPhaseLabel(scanPhase)
+                : `Scan Selected (${selectedTargets.length})`}
             </button>
           )}
           {discogsConfigured && (

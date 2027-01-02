@@ -34,6 +34,7 @@ from app.models import (
     MediaArtCropInput,
     MediaArtInfo,
     MediaArtOrderInput,
+    MediaArtReleaseAIScanStatusResponse,
     MediaArtRescanResponse,
     MediaArtSlotInfo,
     MediaArtSlotsResponse,
@@ -195,6 +196,55 @@ async def ai_scan_release_media_art(
         gallery_photo_count=result["gallery_photo_count"],
         media_art_targets=result["media_art_targets"],
     )
+
+
+@router.post(
+    "/{release_id}/media-art/ai-scan/start",
+    response_model=MediaArtReleaseAIScanStatusResponse,
+    status_code=202,
+)
+async def start_ai_scan_release_media_art(
+    release_id: int,
+    payload: MediaArtAIScanRequest,
+    request: Request,
+) -> MediaArtReleaseAIScanStatusResponse:
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    if not service.llm_configured:
+        raise HTTPException(
+            status_code=503,
+            detail=LLM_NOT_CONFIGURED_DETAIL,
+        )
+    if not request.app.state.discogs_client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs is not configured")
+    try:
+        status = service.start_ai_scan_release(
+            rel,
+            model=payload.model,
+            targets=payload.targets,
+            overwrite_manual=payload.overwrite_manual,
+        )
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MediaArtReleaseAIScanStatusResponse(**status)
+
+
+@router.get(
+    "/{release_id}/media-art/ai-scan/status",
+    response_model=MediaArtReleaseAIScanStatusResponse,
+)
+async def get_ai_scan_release_media_art_status(
+    release_id: int,
+    request: Request,
+) -> MediaArtReleaseAIScanStatusResponse:
+    if not request.app.state.store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    status = request.app.state.media_art_service.get_ai_scan_release_status(release_id)
+    return MediaArtReleaseAIScanStatusResponse(**status)
 
 
 @router.get("/{release_id}/release-images")

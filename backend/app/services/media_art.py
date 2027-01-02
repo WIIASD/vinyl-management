@@ -85,6 +85,9 @@ REFRESH_AFTER = timedelta(days=30)
 MAX_PHOTOS = 72
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 SAVED_MAX_PX = 640
+LLM_CDN_CONCURRENCY = 6
+_MAX_RELEASE_AI_JOBS = 64
+_RELEASE_AI_JOB_TTL_SECONDS = 30 * 60
 ALLOWED_MEDIA_ART_WIDTHS: frozenset[int] = frozenset({256, 384})
 OPTICAL_MEDIA = frozenset({"CD", "SACD", "DVD", "Blu-ray", "MiniDisc"})
 # A cassette shell is 100 x 64 mm; J-cards, inserts and case photos are other shapes.
@@ -154,6 +157,49 @@ class _LLMDetectionResult:
     gatefold_panels: Literal[2, 3] = 2
     gatefold_found: bool = False
     inner_sleeves: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _CropJob:
+    slot: int | None
+    photo_url: str
+    cat: str
+    is_picture_disc: bool = False
+
+
+@dataclass
+class _ReleaseAIScanJob:
+    release_id: int
+    state: Literal["idle", "running", "done", "error"] = "idle"
+    phase: Literal[
+        "idle", "fetching_photos", "analyzing", "cropping", "done", "error"
+    ] = "idle"
+    model: str | None = None
+    targets: list[str] = field(default_factory=list)
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None
+    result: dict[str, Any] | None = None
+    task: asyncio.Task[None] | None = None
+    updated_monotonic: float = field(default_factory=time.monotonic)
+
+
+async def _gather_tasks(
+    tasks: Sequence[asyncio.Task[Any]],
+    extra_cancel: Iterable[asyncio.Task[Any]] = (),
+) -> list[Any]:
+    """Await tasks in order; cancel any still-pending tasks cleanly if one raises."""
+    if not tasks:
+        return []
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        all_tasks = list(tasks) + list(extra_cancel)
+        for task in all_tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*all_tasks, return_exceptions=True)
+        raise
 
 
 def _detection_image(data: bytes) -> Image.Image:
@@ -1013,6 +1059,7 @@ class MediaArtService:
         self._ai_targets: list[str] = []
         self._ai_scope: str | None = None
         self._ai_found_counts: dict[str, int] = {}
+        self._release_ai_jobs: dict[int, _ReleaseAIScanJob] = {}
 
     def file_path(self, release_id: int, filename: str) -> Path | None:
         match = MEDIA_ART_FILENAME_RE.match(filename)
@@ -1076,7 +1123,9 @@ class MediaArtService:
         tmp.replace(self.media_dir / name)
         return name
 
-    async def _fetch(self, client: httpx.AsyncClient, url: str) -> bytes | None:
+    async def _fetch(
+        self, client: httpx.AsyncClient, url: str, *, pause: bool = True
+    ) -> bytes | None:
         try:
             resp = await client.get(url)
             resp.raise_for_status()
@@ -1092,7 +1141,8 @@ class MediaArtService:
             logger.info("Media art photo fetch failed for %s: %s", url, exc)
             return None
         finally:
-            await self._sleep(self._photo_pause)
+            if pause:
+                await self._sleep(self._photo_pause)
         data = resp.content
         return data if 0 < len(data) <= MAX_PHOTO_BYTES else None
 
@@ -1398,6 +1448,7 @@ class MediaArtService:
         details: dict[str, Any] | None = None,
         targets: frozenset[str] = frozenset(MEDIA_AI_TARGETS),
         excluded_urls: frozenset[str] = frozenset(),
+        progress_cb: Callable[[str], None] | None = None,
     ) -> _LLMDetectionResult:
         if self.llm_client is None or not self.llm_client.is_configured:
             raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
@@ -1422,26 +1473,40 @@ class MediaArtService:
             headers={"User-Agent": self._user_agent},
             follow_redirects=False,
         )
+        cdn_sem = asyncio.Semaphore(LLM_CDN_CONCURRENCY)
         try:
+            if progress_cb is not None:
+                progress_cb("fetching_photos")
+
+            def _verify_thumb(raw: bytes) -> None:
+                with Image.open(io.BytesIO(raw)) as im:
+                    im.load()
+
+            async def _fetch_and_verify_thumb(photo: _Photo) -> tuple[_Photo, bytes] | None:
+                async with cdn_sem:
+                    thumb = await self._fetch(client, photo.thumbnail, pause=False)
+                    if not thumb:
+                        return None
+                    try:
+                        await asyncio.to_thread(_verify_thumb, thumb)
+                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                        logger.info(
+                            "Skipping unreadable Discogs thumbnail %s: %s", photo.thumbnail, exc
+                        )
+                        return None
+                    return (photo, thumb)
+
+            thumb_tasks = [
+                asyncio.create_task(_fetch_and_verify_thumb(photo))
+                for photo in photos[:MAX_PHOTOS]
+            ]
+            thumb_results = await _gather_tasks(thumb_tasks)
             photos_valid: list[_Photo] = []
             thumbs_valid: list[bytes] = []
-            for photo in photos[:MAX_PHOTOS]:
-                thumb = await self._fetch(client, photo.thumbnail)
-                if not thumb:
-                    continue
-                try:
-                    def _verify(raw: bytes) -> None:
-                        with Image.open(io.BytesIO(raw)) as im:
-                            im.load()
-
-                    await asyncio.to_thread(_verify, thumb)
-                except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                    logger.info(
-                        "Skipping unreadable Discogs thumbnail %s: %s", photo.thumbnail, exc
-                    )
-                    continue
-                photos_valid.append(photo)
-                thumbs_valid.append(thumb)
+            for item in thumb_results:
+                if item is not None:
+                    photos_valid.append(item[0])
+                    thumbs_valid.append(item[1])
 
             if not photos_valid:
                 return _LLMDetectionResult(
@@ -1451,6 +1516,9 @@ class MediaArtService:
                     back_cover_found=False,
                     sources={},
                 )
+
+            if progress_cb is not None:
+                progress_cb("analyzing")
 
             sheets_jpeg, tiles_meta = await asyncio.to_thread(
                 build_contact_sheets, photos_valid, thumbs_valid
@@ -1500,20 +1568,13 @@ class MediaArtService:
                 f"{gallery_hash}:{model}:{time.time_ns()}".encode("utf-8")
             ).hexdigest()[:8]
             disc_by_num = {int(d["disc"]): d for d in discs}
-            full_cache: dict[int, bytes | None] = {}
             sources: dict[str, dict[str, Any]] = {}
             art = empty_media_art()
             matched_sides = 0
 
-            async def _fetch_tile(tile_num: int) -> bytes | None:
-                if tile_num not in full_cache:
-                    full_cache[tile_num] = await self._fetch(client, photos_valid[tile_num - 1].url)
-                return full_cache[tile_num]
-
             if "media" in targets:
+                crop_jobs: list[_CropJob] = []
                 if kind == "vinyl":
-                    labels = [""] * (2 * len(discs))
-                    discs_out = [""] * (2 * len(discs))
                     for entry in validated["discs"]:
                         disc_num = int(entry["disc"])
                         disc_meta = disc_by_num[disc_num]
@@ -1525,43 +1586,15 @@ class MediaArtService:
                             photo_url = photos_valid[tile_num - 1].url
                             if photo_url in excluded_urls:
                                 continue
-                            raw = await _fetch_tile(tile_num)
-                            if not raw:
-                                continue
-                            cat = str(sel["kind"])
-                            try:
-                                cropped, circle_meta = await asyncio.to_thread(
-                                    crop_llm_media_image_with_meta, raw, cat
+                            crop_jobs.append(
+                                _CropJob(
+                                    slot=(disc_num - 1) * 2 + side_offset,
+                                    photo_url=photo_url,
+                                    cat=str(sel["kind"]),
+                                    is_picture_disc=bool(disc_meta.get("is_picture_disc")),
                                 )
-                            except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                                logger.info(
-                                    "Skipping unreadable full Discogs photo %s: %s",
-                                    photo_url,
-                                    exc,
-                                )
-                                continue
-                            slot = (disc_num - 1) * 2 + side_offset
-                            if cat in ("round_vinyl_disc", "round_label_closeup"):
-                                fname = self._save(release_id, "label", slot, cropped, tag)
-                                labels[slot] = fname
-                                sources[fname] = _circle_source_entry(photo_url, circle_meta, cat)
-                                matched_sides += 1
-                            elif cat == "picture_disc":
-                                face_name = self._save(release_id, "face", slot, cropped, tag)
-                                discs_out[slot] = face_name
-                                if not disc_meta.get("is_picture_disc"):
-                                    labels[slot] = face_name
-                                sources[face_name] = _circle_source_entry(
-                                    photo_url, circle_meta, cat
-                                )
-                                matched_sides += 1
-                    if not any(labels):
-                        labels = []
-                    if not any(discs_out):
-                        discs_out = []
-                    art = {"labels": labels, "discs": discs_out, "shells": []}
+                            )
                 elif kind == "optical":
-                    discs_out = [""] * len(discs)
                     for entry in validated["discs"]:
                         disc_num = int(entry["disc"])
                         sel = entry.get("front") or entry.get("back")
@@ -1571,31 +1604,14 @@ class MediaArtService:
                         photo_url = photos_valid[tile_num - 1].url
                         if photo_url in excluded_urls:
                             continue
-                        raw = await _fetch_tile(tile_num)
-                        if not raw:
-                            continue
-                        try:
-                            cropped, circle_meta = await asyncio.to_thread(
-                                crop_llm_media_image_with_meta, raw, "optical_disc"
+                        crop_jobs.append(
+                            _CropJob(
+                                slot=disc_num - 1,
+                                photo_url=photo_url,
+                                cat="optical_disc",
                             )
-                        except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                            logger.info(
-                                "Skipping unreadable full Discogs photo %s: %s",
-                                photo_url,
-                                exc,
-                            )
-                            continue
-                        fname = self._save(release_id, "face", disc_num - 1, cropped, tag)
-                        discs_out[disc_num - 1] = fname
-                        sources[fname] = _circle_source_entry(
-                            photo_url, circle_meta, "optical_disc"
                         )
-                        matched_sides += 1
-                    if not any(discs_out):
-                        discs_out = []
-                    art = {"labels": [], "discs": discs_out, "shells": []}
                 else:
-                    shells: list[str] = []
                     for entry in validated["discs"]:
                         for side_key in ("front", "back"):
                             sel = entry.get(side_key)
@@ -1605,27 +1621,109 @@ class MediaArtService:
                             photo_url = photos_valid[tile_num - 1].url
                             if photo_url in excluded_urls:
                                 continue
-                            raw = await _fetch_tile(tile_num)
-                            if not raw:
-                                continue
+                            crop_jobs.append(
+                                _CropJob(
+                                    slot=None,
+                                    photo_url=photo_url,
+                                    cat="cassette_shell",
+                                )
+                            )
+
+                if crop_jobs:
+                    if progress_cb is not None:
+                        progress_cb("cropping")
+                    unique_urls = list(dict.fromkeys(job.photo_url for job in crop_jobs))
+
+                    async def _fetch_full_url(url: str) -> bytes | None:
+                        async with cdn_sem:
+                            return await self._fetch(client, url, pause=False)
+
+                    raw_tasks: dict[str, asyncio.Task[bytes | None]] = {
+                        url: asyncio.create_task(_fetch_full_url(url)) for url in unique_urls
+                    }
+                    crop_sem = asyncio.Semaphore(LLM_CDN_CONCURRENCY)
+
+                    async def _run_crop_job(
+                        job: _CropJob,
+                    ) -> tuple[bytes, tuple[float, float, float]] | None:
+                        raw = await raw_tasks[job.photo_url]
+                        if not raw:
+                            return None
+                        async with crop_sem:
                             try:
-                                cropped, circle_meta = await asyncio.to_thread(
-                                    crop_llm_media_image_with_meta, raw, "cassette_shell"
+                                return await asyncio.to_thread(
+                                    crop_llm_media_image_with_meta, raw, job.cat
                                 )
                             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                                 logger.info(
                                     "Skipping unreadable full Discogs photo %s: %s",
-                                    photo_url,
+                                    job.photo_url,
                                     exc,
                                 )
+                                return None
+
+                    crop_tasks = [asyncio.create_task(_run_crop_job(job)) for job in crop_jobs]
+                    crop_results = await _gather_tasks(
+                        crop_tasks, extra_cancel=raw_tasks.values()
+                    )
+
+                    if kind == "vinyl":
+                        labels = [""] * (2 * len(discs))
+                        discs_out = [""] * (2 * len(discs))
+                        for job, cropped_res in zip(crop_jobs, crop_results, strict=True):
+                            if cropped_res is None or job.slot is None:
                                 continue
+                            cropped, circle_meta = cropped_res
+                            slot = job.slot
+                            if job.cat in ("round_vinyl_disc", "round_label_closeup"):
+                                fname = self._save(release_id, "label", slot, cropped, tag)
+                                labels[slot] = fname
+                                sources[fname] = _circle_source_entry(
+                                    job.photo_url, circle_meta, job.cat
+                                )
+                                matched_sides += 1
+                            elif job.cat == "picture_disc":
+                                face_name = self._save(release_id, "face", slot, cropped, tag)
+                                discs_out[slot] = face_name
+                                if not job.is_picture_disc:
+                                    labels[slot] = face_name
+                                sources[face_name] = _circle_source_entry(
+                                    job.photo_url, circle_meta, job.cat
+                                )
+                                matched_sides += 1
+                        if not any(labels):
+                            labels = []
+                        if not any(discs_out):
+                            discs_out = []
+                        art = {"labels": labels, "discs": discs_out, "shells": []}
+                    elif kind == "optical":
+                        discs_out = [""] * len(discs)
+                        for job, cropped_res in zip(crop_jobs, crop_results, strict=True):
+                            if cropped_res is None or job.slot is None:
+                                continue
+                            cropped, circle_meta = cropped_res
+                            fname = self._save(release_id, "face", job.slot, cropped, tag)
+                            discs_out[job.slot] = fname
+                            sources[fname] = _circle_source_entry(
+                                job.photo_url, circle_meta, "optical_disc"
+                            )
+                            matched_sides += 1
+                        if not any(discs_out):
+                            discs_out = []
+                        art = {"labels": [], "discs": discs_out, "shells": []}
+                    else:
+                        shells: list[str] = []
+                        for job, cropped_res in zip(crop_jobs, crop_results, strict=True):
+                            if cropped_res is None:
+                                continue
+                            cropped, circle_meta = cropped_res
                             fname = self._save(release_id, "shell", len(shells), cropped, tag)
                             shells.append(fname)
                             sources[fname] = _circle_source_entry(
-                                photo_url, circle_meta, "cassette_shell"
+                                job.photo_url, circle_meta, "cassette_shell"
                             )
                             matched_sides += 1
-                    art = {"labels": [], "discs": [], "shells": shells}
+                        art = {"labels": [], "discs": [], "shells": shells}
 
             back_cover: str | None = preserved_back
             back_cover_found = False
@@ -1936,6 +2034,7 @@ class MediaArtService:
         model: str | None = None,
         targets: Sequence[str] | None = None,
         overwrite_manual: bool = False,
+        progress_cb: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Run a selective Vision LLM photo scan for one release, preserving untouched targets."""
         if not self.llm_configured:
@@ -1950,6 +2049,8 @@ class MediaArtService:
         active_set = frozenset(active_targets)
         target_model = self._resolve_model(model)
         async with self._lock:
+            if progress_cb is not None:
+                progress_cb("fetching_photos")
             details = await self.discogs_client.get_release(release_id)
             photos = _release_photos(details)
             gallery_hash = _gallery_hash(kind, photos)
@@ -2011,6 +2112,7 @@ class MediaArtService:
                         details=details,
                         targets=active_set,
                         excluded_urls=frozenset(excluded),
+                        progress_cb=progress_cb,
                     )
                 except BaseException:
                     if "media" in active_set:
@@ -2149,6 +2251,7 @@ class MediaArtService:
         )
         return {
             "release_id": release_id,
+            "inner_sleeves": [s.model_dump() for s in release_inner_sleeves(self.store, release)],
             "media_art": urls,
             "media_art_hidden": hidden,
             "back_cover_image": effective_bc,
@@ -2169,6 +2272,157 @@ class MediaArtService:
             "gallery_photo_count": len(photos),
             "media_art_targets": target_statuses,
         }
+
+    def _prune_release_ai_jobs(self) -> None:
+        now = time.monotonic()
+        expired = [
+            rid
+            for rid, job in self._release_ai_jobs.items()
+            if job.state != "running"
+            and (job.task is None or job.task.done())
+            and (now - job.updated_monotonic) > _RELEASE_AI_JOB_TTL_SECONDS
+        ]
+        for rid in expired:
+            self._release_ai_jobs.pop(rid, None)
+        if len(self._release_ai_jobs) > _MAX_RELEASE_AI_JOBS:
+            evictable = sorted(
+                (
+                    (job.updated_monotonic, rid)
+                    for rid, job in self._release_ai_jobs.items()
+                    if job.state != "running" and (job.task is None or job.task.done())
+                ),
+                key=lambda item: item[0],
+            )
+            excess = len(self._release_ai_jobs) - _MAX_RELEASE_AI_JOBS
+            for _ts, rid in evictable[:excess]:
+                self._release_ai_jobs.pop(rid, None)
+
+    @staticmethod
+    def _serialize_release_ai_job(
+        release_id: int, job: _ReleaseAIScanJob | None
+    ) -> dict[str, Any]:
+        if job is None:
+            return {
+                "release_id": release_id,
+                "state": "idle",
+                "phase": "idle",
+                "model": None,
+                "targets": [],
+                "started_at": None,
+                "finished_at": None,
+                "error": None,
+                "result": None,
+            }
+        return {
+            "release_id": job.release_id,
+            "state": job.state,
+            "phase": job.phase,
+            "model": job.model,
+            "targets": list(job.targets),
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+            "error": job.error,
+            "result": job.result,
+        }
+
+    def start_ai_scan_release(
+        self,
+        release: dict[str, Any],
+        *,
+        model: str | None = None,
+        targets: Sequence[str] | None = None,
+        overwrite_manual: bool = False,
+    ) -> dict[str, Any]:
+        """Start (or return in-flight) non-blocking Vision AI photo scan for one release."""
+        if not self.llm_configured:
+            raise LLMNotConfiguredError(LLM_NOT_CONFIGURED_DETAIL)
+        release_id = int(release["release_id"])
+        kind = release_media_kind(release.get("formats"))
+        if kind is None:
+            raise ValueError("Release has no supported physical media formats")
+        active_targets = normalize_ai_targets(targets, kind=kind)
+        if not active_targets:
+            raise ValueError("Selected media types do not apply to this release format")
+        target_model = self._resolve_model(model)
+
+        self._prune_release_ai_jobs()
+        existing = self._release_ai_jobs.get(release_id)
+        if (
+            existing is not None
+            and existing.state == "running"
+            and existing.task is not None
+            and not existing.task.done()
+        ):
+            return self._serialize_release_ai_job(release_id, existing)
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        job = _ReleaseAIScanJob(
+            release_id=release_id,
+            state="running",
+            phase="fetching_photos",
+            model=target_model,
+            targets=list(active_targets),
+            started_at=now_iso,
+            finished_at=None,
+            error=None,
+            result=None,
+        )
+        self._release_ai_jobs[release_id] = job
+
+        def _on_phase(phase: str) -> None:
+            if job.state == "running" and phase in (
+                "fetching_photos",
+                "analyzing",
+                "cropping",
+            ):
+                job.phase = phase  # type: ignore[assignment]
+                job.updated_monotonic = time.monotonic()
+
+        async def _runner() -> None:
+            try:
+                res = await self.ai_scan_release(
+                    release,
+                    model=target_model,
+                    targets=active_targets,
+                    overwrite_manual=overwrite_manual,
+                    progress_cb=_on_phase,
+                )
+                job.result = res
+                job.state = "done"
+                job.phase = "done"
+                job.error = None
+            except asyncio.CancelledError:
+                job.state = "error"
+                job.phase = "error"
+                job.error = "AI photo scan was cancelled"
+                raise
+            except (
+                LLMNotConfiguredError,
+                LLMError,
+                DiscogsError,
+                MediaArtFetchError,
+                ValueError,
+            ) as exc:
+                job.state = "error"
+                job.phase = "error"
+                job.error = str(exc) or "AI photo scan failed"
+            except Exception as exc:
+                logger.exception("Async AI photo scan failed for release %s", release_id)
+                job.state = "error"
+                job.phase = "error"
+                job.error = str(exc) or "AI photo scan failed"
+            finally:
+                job.finished_at = datetime.now(timezone.utc).isoformat()
+                job.updated_monotonic = time.monotonic()
+
+        loop = asyncio.get_running_loop()
+        job.task = loop.create_task(_runner())
+        return self._serialize_release_ai_job(release_id, job)
+
+    def get_ai_scan_release_status(self, release_id: int) -> dict[str, Any]:
+        """Return current async AI photo scan job state for a single release."""
+        self._prune_release_ai_jobs()
+        return self._serialize_release_ai_job(release_id, self._release_ai_jobs.get(release_id))
 
     def _clear_legacy_pressing_side_images(
         self,
@@ -3687,6 +3941,14 @@ class MediaArtService:
             except asyncio.CancelledError:
                 pass
         self._ai_task = None
+        for job in list(self._release_ai_jobs.values()):
+            if job.task is not None and not job.task.done():
+                job.task.cancel()
+                try:
+                    await job.task
+                except asyncio.CancelledError:
+                    pass
+        self._release_ai_jobs.clear()
 
 
 def media_art_files(

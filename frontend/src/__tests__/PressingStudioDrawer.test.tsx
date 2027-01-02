@@ -239,6 +239,15 @@ function stubDetailApis() {
   vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
   vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 901, palette: null });
   vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+  vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue({
+    release_id: 901,
+    state: "idle",
+    phase: "idle",
+    model: null,
+    targets: [],
+    error: null,
+    result: null,
+  });
   vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(SLOTS_RESPONSE);
   vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue(PREVIEW_TRACKS_RESPONSE);
   vi.spyOn(api, "getPreviewAIAssistStatus").mockResolvedValue({

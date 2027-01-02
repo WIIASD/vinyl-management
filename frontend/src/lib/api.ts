@@ -33,6 +33,7 @@ import type {
   MediaArtAutofitResponse,
   MediaArtCropInput,
   MediaArtOrderInput,
+  MediaArtReleaseAIScanStatusResponse,
   MediaArtSlotsResponse,
   MediaArtStateResponse,
   MediaArtStatusResponse,
@@ -298,6 +299,24 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
+  startReleaseMediaArtAIScan: (
+    releaseId: number,
+    payload?: string | MediaArtAIScanRequest,
+  ) => {
+    const body: MediaArtAIScanRequest =
+      typeof payload === "string" ? { model: payload } : (payload ?? {});
+    return request<MediaArtReleaseAIScanStatusResponse>(
+      `/api/covers/${releaseId}/media-art/ai-scan/start`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+  getReleaseMediaArtAIScanStatus: (releaseId: number) =>
+    request<MediaArtReleaseAIScanStatusResponse>(
+      `/api/covers/${releaseId}/media-art/ai-scan/status`,
+    ),
   getMediaArtSlots: (releaseId: number) =>
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/slots`),
   assignMediaArtSlot: (
