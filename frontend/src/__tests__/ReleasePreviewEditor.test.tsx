@@ -271,7 +271,7 @@ describe("ReleasePreviewEditor", () => {
     expect(onToast).toHaveBeenCalledWith("Applied 1 match (2/3 tracks)");
   });
 
-  it("gates Clear and Replace All behind ConfirmDialog while keeping Fill Missing instant", async () => {
+  it("removes global Fill Missing / Replace All toggle, shows a single Apply button per candidate, and keeps Clear behind ConfirmDialog", async () => {
     vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue(BASE_TRACKS);
     vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
       query: "Partial OST Composer A",
@@ -296,6 +296,122 @@ describe("ReleasePreviewEditor", () => {
     const applySpy = vi.spyOn(api, "applyPreviewAlbum").mockResolvedValue(BASE_TRACKS);
 
     const user = userEvent.setup();
+    const { rerender } = render(
+      <ReleasePreviewEditor
+        releaseId={202}
+        title="Partial OST"
+        artists={["Composer A"]}
+        llmConfigured
+        externalAiAssist={null}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("1/3 tracks")).toBeInTheDocument());
+
+    // Global Fill Missing / Replace All mode switch is gone
+    expect(screen.queryByRole("group", { name: "Apply mode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fill Missing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Replace All" })).not.toBeInTheDocument();
+
+    // Clear still requires confirmation
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    const clearDlg = await screen.findByRole("dialog");
+    expect(clearDlg).toHaveTextContent("Clear All Track Previews?");
+    await user.click(within(clearDlg).getByRole("button", { name: "Clear All" }));
+    await waitFor(() => expect(clearSpy).toHaveBeenCalledWith(202));
+
+    // Candidate row shows exactly 1 Apply button (no Fill Smart / Fill by Order / Fill with AI)
+    await user.click(screen.getByRole("button", { name: /^Search$/i }));
+    await waitFor(() => expect(screen.getByText("Candidate OST")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Fill Smart/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Fill by Order/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Fill with AI/i })).not.toBeInTheDocument();
+
+    const applyButtons = screen.getAllByRole("button", { name: "Apply" });
+    expect(applyButtons).toHaveLength(1);
+
+    // With LLM configured, Apply uses smart-first + AI alignment while preserving existing tracks
+    await user.click(applyButtons[0]);
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(202, {
+        itunes_collection_id: 888,
+        storefront: "us",
+        match_mode: "ai",
+        merge: true,
+      }),
+    );
+
+    // Without LLM configured, Apply uses deterministic smart matching while preserving existing tracks
+    rerender(
+      <ReleasePreviewEditor
+        releaseId={202}
+        title="Partial OST"
+        artists={["Composer A"]}
+        llmConfigured={false}
+        externalAiAssist={null}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenLastCalledWith(202, {
+        itunes_collection_id: 888,
+        storefront: "us",
+        match_mode: "smart",
+        merge: true,
+      }),
+    );
+  });
+
+  it("keeps manual per-track song picker, audio tryout, External Listen Link, Not on Apple Music, and Re-run Auto working", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue(BASE_TRACKS);
+    const searchSongsSpy = vi.spyOn(api, "searchPreviewSongs").mockResolvedValue({
+      query: "Track Two Composer A",
+      storefront: "us",
+      candidates: [
+        {
+          track_id: 505,
+          track_name: "Track Two (Single)",
+          artist_name: "Composer A",
+          collection_name: "Single EP",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2-single.m4a",
+          artwork_url: null,
+          duration_ms: 240000,
+          storefront: "us",
+        },
+      ],
+    });
+    const setTrackSpy = vi.spyOn(api, "setTrackPreview").mockResolvedValue({
+      ...BASE_TRACKS,
+      meta: { ...BASE_TRACKS.meta, matched_tracks: 2 },
+      tracklist: [
+        BASE_TRACKS.tracklist[0],
+        {
+          ...BASE_TRACKS.tracklist[1],
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2-single.m4a",
+        },
+        BASE_TRACKS.tracklist[2],
+      ],
+    });
+    const extLinkSpy = vi.spyOn(api, "setReleaseExternalListenLink").mockResolvedValue({
+      ...BASE_TRACKS,
+      meta: {
+        ...BASE_TRACKS.meta,
+        external_listen_url: "https://bandcamp.example/partial-ost",
+        external_listen_label: "Bandcamp",
+      },
+    });
+    const autoSpy = vi.spyOn(api, "resolveReleasePreviews").mockResolvedValue(BASE_TRACKS);
+    const unavailSpy = vi.spyOn(api, "setReleasePreviewUnavailable").mockResolvedValue({
+      ...BASE_TRACKS,
+      meta: { ...BASE_TRACKS.meta, status: "unavailable" },
+    });
+
+    const user = userEvent.setup();
     render(
       <ReleasePreviewEditor
         releaseId={202}
@@ -310,37 +426,39 @@ describe("ReleasePreviewEditor", () => {
 
     await waitFor(() => expect(screen.getByText("1/3 tracks")).toBeInTheDocument());
 
-    await user.click(screen.getByRole("button", { name: "Clear" }));
-    const clearDlg = await screen.findByRole("dialog");
-    expect(clearDlg).toHaveTextContent("Clear All Track Previews?");
-    await user.click(within(clearDlg).getByRole("button", { name: "Clear All" }));
-    await waitFor(() => expect(clearSpy).toHaveBeenCalledWith(202));
-
-    await user.click(screen.getByRole("button", { name: /^Search$/i }));
-    await waitFor(() => expect(screen.getByText("Candidate OST")).toBeInTheDocument());
-
-    await user.click(screen.getByRole("button", { name: "Fill Smart" }));
+    // Manual per-track song picker + audio tryout + assign
+    await user.click(screen.getByRole("button", { name: "Find preview for Track Two" }));
+    await user.click(screen.getByRole("button", { name: /Search Songs/i }));
+    await waitFor(() => expect(searchSongsSpy).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Preview Track Two (Single)" }));
+    expect(screen.getByRole("button", { name: "Pause Track Two (Single)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use" }));
     await waitFor(() =>
-      expect(applySpy).toHaveBeenCalledWith(202, {
-        itunes_collection_id: 888,
-        storefront: "us",
-        match_mode: "smart",
-        merge: true,
+      expect(setTrackSpy).toHaveBeenCalledWith(202, 1, {
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/t2-single.m4a",
+        itunes_track_id: 505,
+        matched_title: "Track Two (Single)",
+        matched_artist: "Composer A",
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Replace All" }));
-    await user.click(screen.getByRole("button", { name: "Replace with AI" }));
-    const replaceDlg = await screen.findByRole("dialog");
-    expect(replaceDlg).toHaveTextContent("Replace All Track Previews?");
-    await user.click(within(replaceDlg).getByRole("button", { name: "Replace All" }));
+    // External Listen Link save
+    await user.type(
+      screen.getByLabelText("External listen link"),
+      "https://bandcamp.example/partial-ost",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(applySpy).toHaveBeenLastCalledWith(202, {
-        itunes_collection_id: 888,
-        storefront: "us",
-        match_mode: "ai",
-        merge: false,
+      expect(extLinkSpy).toHaveBeenCalledWith(202, {
+        url: "https://bandcamp.example/partial-ost",
       }),
     );
+
+    // Re-run Auto and Not on Apple Music
+    await user.click(screen.getByRole("button", { name: "Re-run Auto" }));
+    await waitFor(() => expect(autoSpy).toHaveBeenCalledWith(202));
+
+    await user.click(screen.getByRole("button", { name: "Not on Apple Music" }));
+    await waitFor(() => expect(unavailSpy).toHaveBeenCalledWith(202, true));
   });
 });

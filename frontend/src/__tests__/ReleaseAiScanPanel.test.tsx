@@ -189,6 +189,10 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
       await flushMicrotasks();
     });
 
+    expect(screen.getByTestId("studio-ai-scan-button")).toHaveTextContent(
+      "Auto-Find Missing Photos",
+    );
+
     await act(async () => {
       fireEvent.click(screen.getByTestId("studio-ai-scan-button"));
       await flushMicrotasks();
@@ -226,7 +230,9 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
       "AI scan found 1 side + back cover (3.5 Flash-Lite)",
     );
     expect(screen.getByTestId("studio-ai-scan-result")).toBeInTheDocument();
-    expect(screen.getByTestId("studio-ai-scan-button")).toHaveTextContent("Scan Selected (4)");
+    expect(screen.getByTestId("studio-ai-scan-button")).toHaveTextContent(
+      "Auto-Find Missing Photos",
+    );
   });
 
   it("retries through transient poll Load failed errors and still completes", async () => {
@@ -484,7 +490,7 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
     );
   });
 
-  it("toggles No Discogs Photos / Restore to Triage Queue in non-sandbox mode and hides it in sandbox mode", async () => {
+  it("toggles No Discogs Photos / Restore in non-sandbox mode and hides it in sandbox mode", async () => {
     vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue(IDLE_JOB);
     const dismissSpy = vi
       .spyOn(api, "setMediaTriageDismissed")
@@ -523,15 +529,18 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
 
     const toggle = screen.getByTestId("studio-triage-dismiss-toggle");
     expect(toggle).toHaveTextContent("No Discogs Photos");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(toggle);
     await waitFor(() =>
       expect(dismissSpy).toHaveBeenCalledWith(501, { dismissed: true, scopes: ["media"] }),
     );
     await waitFor(() =>
-      expect(screen.getByTestId("studio-triage-dismiss-toggle")).toHaveTextContent(
-        "Restore to Triage Queue",
-      ),
+      expect(screen.getByTestId("studio-triage-dismiss-toggle")).toHaveTextContent("Restore"),
+    );
+    expect(screen.getByTestId("studio-triage-dismiss-toggle")).toHaveAttribute(
+      "aria-pressed",
+      "true",
     );
     expect(screen.getByTestId("studio-triage-dismissed-badge")).toHaveTextContent(
       "No Discogs Photos",
@@ -550,12 +559,16 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
         "No Discogs Photos",
       ),
     );
+    expect(screen.getByTestId("studio-triage-dismiss-toggle")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     expect(screen.queryByTestId("studio-triage-dismissed-badge")).not.toBeInTheDocument();
     expect(onTriageDismissalsChange).toHaveBeenLastCalledWith({});
     expect(onToast).toHaveBeenLastCalledWith("Restored to triage queue");
     expect(onChanged).toHaveBeenCalledTimes(2);
 
-    // Sandbox mode must hide the triage dismissal card completely
+    // Sandbox mode must hide the triage dismissal toggle completely
     rerender(
       <ReleaseAiScanPanel
         releaseId={501}
@@ -573,6 +586,60 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
         onError={onError}
       />,
     );
-    expect(screen.queryByTestId("studio-triage-dismiss-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("studio-triage-dismiss-toggle")).not.toBeInTheDocument();
+  });
+
+  it("offers free Keyless CV and a concise hint when Vision AI is not configured", async () => {
+    const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
+      release_id: 501,
+      media_art: {
+        labels: ["/api/covers/501/media-art/rel_501_label_0_abcd1234.jpg"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+      manual: false,
+      slots: [
+        {
+          slot: 0,
+          label: "LP 1 · Side A",
+          category: "labels",
+          filename: "rel_501_label_0_abcd1234.jpg",
+          url: "/api/covers/501/media-art/rel_501_label_0_abcd1234.jpg",
+          source_url: "https://i.discogs.com/label-a.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.45,
+          kind: "round_vinyl_disc",
+        },
+      ],
+    });
+    const onToast = vi.fn();
+    const onOpenIntegrations = vi.fn();
+
+    render(
+      <ReleaseAiScanPanel
+        releaseId={501}
+        detail={BASE_DETAIL}
+        formatKind="vinyl"
+        mediaArtStatus={{ ...READY_STATUS, llm_configured: false }}
+        discogsConfigured
+        onOpenIntegrations={onOpenIntegrations}
+        onDetailPatched={vi.fn()}
+        onSlotsRefresh={vi.fn()}
+        onChanged={vi.fn()}
+        onToast={onToast}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(screen.getByText(/Vision AI not configured/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /configure in Settings/i }));
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("studio-rescan-cv-button"));
+    await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(501));
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith("Keyless CV found 1 side"));
   });
 });

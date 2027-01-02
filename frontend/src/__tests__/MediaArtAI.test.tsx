@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
+import { parseVinylPressing } from "../lib/vinylPressing";
+import { PressingStudioDrawer } from "../components/PressingStudioDrawer";
 import { ReleaseAiScanPanel } from "../components/ReleaseAiScanPanel";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import type { MediaArtStatusResponse, ReleaseDetail } from "../types";
@@ -88,8 +90,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ReleaseDetailPage centralized AI Scan tab", () => {
-  it("runs selective per-release AI Scan with checked targets + model and updates detail state", async () => {
+describe("ReleaseDetailPage compact Photo Scan strip", () => {
+  it("runs 1-click Auto-Find Missing Photos for missing targets only (protecting manual) and updates detail state", async () => {
     vi.spyOn(api, "getRelease").mockResolvedValue({
       ...BASE_DETAIL,
       media_art_targets: {
@@ -220,24 +222,15 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     await waitFor(() => expect(studioBtn).toBeEnabled());
     await userEvent.click(studioBtn);
 
-    // Switch to centralized AI Scan tab
+    // Opens directly on Discs with compact 1-click Photo Scan strip (no AI Scan tab or checklist)
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    await userEvent.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
+    expect(within(drawer).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText("Disc Labels")).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText("AI scan model")).not.toBeInTheDocument();
 
-    // Smart defaults check ONLY missing targets (back_cover + gatefold), protecting manual labels
-    expect(screen.getByLabelText("Disc Labels")).not.toBeChecked();
-    expect(screen.getByLabelText("Back Cover")).toBeChecked();
-    expect(screen.getByLabelText("Gatefold Interior")).toBeChecked();
-    expect(screen.getByLabelText("Inner Sleeves")).not.toBeChecked();
-    expect(screen.getByTestId("studio-ai-scan-summary")).toHaveTextContent(
-      /Will scan: Back Cover, Gatefold · Untouched: Disc Labels \(manual\), Inner Sleeves/i,
-    );
-    expect(screen.queryByTestId("studio-ai-manual-warning")).not.toBeInTheDocument();
-
-    // Per-run model dropdown removed — always uses the configured global model
-    expect(screen.queryByLabelText("AI scan model")).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByTestId("studio-ai-scan-button"));
+    const scanBtn = await within(drawer).findByTestId("studio-ai-scan-button");
+    expect(scanBtn).toHaveTextContent("Auto-Find Missing Photos");
+    await userEvent.click(scanBtn);
     await waitFor(() =>
       expect(scanSpy).toHaveBeenCalledWith(500, {
         targets: ["back_cover", "gatefold"],
@@ -258,7 +251,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
-  it("warns and sets overwrite_manual when a manually set target is checked", async () => {
+  it("disables Auto-Find Missing Photos when all applicable targets are manual/removed while keeping Keyless CV available", async () => {
     vi.spyOn(api, "getRelease").mockResolvedValue({
       ...BASE_DETAIL,
       media_art_targets: {
@@ -278,16 +271,16 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
         },
         gatefold: {
           applicable: true,
-          status: "complete",
-          source: "ai",
+          status: "manual",
+          source: "manual",
           matched_count: 1,
           expected_count: 1,
         },
         inner_sleeves: {
           applicable: true,
-          status: "complete",
-          source: "ai",
-          matched_count: 2,
+          status: "removed",
+          source: "manual",
+          matched_count: 0,
           expected_count: 4,
         },
       },
@@ -303,26 +296,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
       error: null,
       result: null,
     });
-    const scanSpy = vi.spyOn(api, "startReleaseMediaArtAIScan").mockResolvedValue({
-      release_id: 500,
-      state: "done",
-      phase: "done",
-      model: "google/gemini-3.5-flash-lite",
-      targets: ["back_cover"],
-      error: null,
-      result: {
-        release_id: 500,
-        media_art: null,
-        media_art_hidden: false,
-        back_cover_image: "https://i.discogs.com/back.jpg",
-        back_cover_automatic: true,
-        model_used: "google/gemini-3.5-flash-lite",
-        matched_sides: 0,
-        back_cover_found: true,
-        scanned_targets: ["back_cover"],
-        gallery_photo_count: 3,
-      },
-    });
+    const scanSpy = vi.spyOn(api, "startReleaseMediaArtAIScan");
 
     const user = userEvent.setup();
     render(
@@ -343,21 +317,11 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     const studioBtn = await screen.findByTestId("open-pressing-studio-button");
     await waitFor(() => expect(studioBtn).toBeEnabled());
     await user.click(studioBtn);
-    await user.click(screen.getByRole("tab", { name: "AI Scan" }));
 
-    // Initially none checked because all are complete/manual/removed
-    expect(screen.getByTestId("studio-ai-scan-button")).toBeDisabled();
-    await user.click(screen.getByLabelText("Back Cover"));
-    expect(await screen.findByTestId("studio-ai-manual-warning")).toHaveTextContent(/Back Cover/i);
-
-    await user.click(screen.getByTestId("studio-ai-scan-button"));
-    await waitFor(() =>
-      expect(scanSpy).toHaveBeenCalledWith(500, {
-        targets: ["back_cover"],
-        model: "google/gemini-3.5-flash-lite",
-        overwrite_manual: true,
-      }),
-    );
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(drawer).getByTestId("studio-ai-scan-button")).toBeDisabled();
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeEnabled();
+    expect(scanSpy).not.toHaveBeenCalled();
   });
 
   it("omits AI model provenance pill below the hero stage even when media_art_ai_model is present", async () => {
@@ -392,7 +356,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
   });
 
-  it("hides AI Scan button when LLM is unconfigured and omits AI Scan tab for digital-only releases", async () => {
+  it("hides AI Scan button when LLM is unconfigured and omits Photo Scan strip for digital-only releases", async () => {
     vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
     vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 500, palette: null });
     vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({ ...READY_STATUS, llm_configured: false });
@@ -413,9 +377,10 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     );
     expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
-    await userEvent.click(screen.getByRole("tab", { name: "AI Scan" }));
-    expect(screen.queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(drawer).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
     unmount();
 
     vi.spyOn(api, "getRelease").mockResolvedValue({
@@ -439,7 +404,9 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     );
     expect(await screen.findByRole("heading", { name: "Nocturne Echoes" })).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("open-pressing-studio-button"));
-    expect(screen.queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
+    const digitalDrawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(digitalDrawer).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
+    expect(within(digitalDrawer).queryByTestId("release-ai-scan-panel")).not.toBeInTheDocument();
   });
 
   it("propagates AI-detected gatefold and inner sleeves onto the live stage and clears provenance on remove", async () => {
@@ -513,7 +480,6 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     expect(screen.queryByRole("button", { name: /Open Gatefold/i })).not.toBeInTheDocument();
 
     await user.click(studioBtn);
-    await user.click(screen.getByRole("tab", { name: "AI Scan" }));
     await user.click(await screen.findByTestId("studio-ai-scan-button"));
 
     expect(
@@ -559,6 +525,17 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
       error: null,
       result: null,
     });
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({
+      release_id: 500,
+      media_art: {
+        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+      manual: false,
+      slots: [],
+    });
     vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
       release_id: 500,
       media_art: {
@@ -585,21 +562,22 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
       model_used: "google/gemini-3.5-flash-lite",
       model_short_label: "3.5 Flash-Lite",
     });
+    const detailWithLabels: ReleaseDetail = {
+      ...BASE_DETAIL,
+      media_art: {
+        labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+        discs: [],
+        shells: [],
+      },
+      media_art_hidden: false,
+    };
     const onRefreshDetail = vi.fn();
     const user = userEvent.setup();
 
-    render(
+    const { unmount } = render(
       <ReleaseAiScanPanel
         releaseId={500}
-        detail={{
-          ...BASE_DETAIL,
-          media_art: {
-            labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
-            discs: [],
-            shells: [],
-          },
-          media_art_hidden: false,
-        }}
+        detail={detailWithLabels}
         formatKind="vinyl"
         mediaArtStatus={READY_STATUS}
         discogsConfigured
@@ -615,8 +593,40 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
 
     await user.click(screen.getByTestId("studio-rescan-cv-button"));
     await waitFor(() => expect(onRefreshDetail).toHaveBeenCalledTimes(1));
+    unmount();
 
-    await user.click(screen.getByTestId("studio-ai-autocrop-button"));
+    render(
+      <PressingStudioDrawer
+        open
+        initialTab="discs"
+        onClose={vi.fn()}
+        release={detailWithLabels}
+        detail={detailWithLabels}
+        coverSrc={detailWithLabels.cover_image ?? null}
+        pressing={parseVinylPressing(detailWithLabels.formats)}
+        mediaArtStatus={READY_STATUS}
+        discogsConfigured
+        savingMediaArt={false}
+        onToggleMediaArt={vi.fn()}
+        slotsRefreshKey="k1"
+        onMediaArtUpdated={vi.fn()}
+        onRefreshDetail={onRefreshDetail}
+        onSlotsRefresh={vi.fn()}
+        onChanged={vi.fn()}
+        draftPressing={null}
+        onDraftPressingChange={vi.fn()}
+        onPressingSaved={vi.fn()}
+        onPressingReset={vi.fn()}
+        onCoverUpdated={vi.fn()}
+        onBackCoverChange={vi.fn()}
+        onGatefoldChange={vi.fn()}
+        onInnerSleevesChange={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("studio-ai-autocrop-button"));
     await waitFor(() => expect(onRefreshDetail).toHaveBeenCalledTimes(2));
   });
 });

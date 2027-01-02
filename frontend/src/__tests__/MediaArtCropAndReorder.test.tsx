@@ -650,7 +650,6 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     await userEvent.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    await userEvent.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
 
     const btn = await within(drawer).findByTestId("studio-ai-autocrop-button");
     expect(btn).toHaveTextContent("AI Auto-Crop All");

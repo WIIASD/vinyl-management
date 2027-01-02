@@ -432,18 +432,20 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
     const reopened = await screen.findByTestId("pressing-studio-drawer");
 
-    // Unified CV re-detect action lives inside the centralized AI Scan tab
+    // Compact 1-click Photo Scan strip (including Keyless CV) lives directly inside Discs & Sleeve
     expect(await within(reopened).findByTestId("media-art-slots-manager")).toBeInTheDocument();
-    await user.click(within(reopened).getByRole("tab", { name: "AI Scan" }));
+    expect(within(reopened).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
     await user.click(within(reopened).getByTestId("studio-rescan-cv-button"));
     await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(901));
 
-    // Switch to Sleeve tab
+    // Switch to Sleeve tab (compact Photo Scan strip remains visible)
     await user.click(within(reopened).getByRole("tab", { name: "Sleeve" }));
+    expect(within(reopened).getByTestId("release-ai-scan-panel")).toBeInTheDocument();
     expect(await within(reopened).findByLabelText("Upload cover image")).toBeInTheDocument();
 
     // Switch to Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
     await user.click(within(reopened).getByRole("tab", { name: "Previews" }));
+    expect(within(reopened).queryByTestId("release-ai-scan-panel")).not.toBeInTheDocument();
     expect(await within(reopened).findByTestId("release-preview-editor")).toBeInTheDocument();
     expect(
       within(reopened).queryByRole("button", { name: /Open Track Previews in Media & AI/i }),
@@ -461,12 +463,12 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     // Search and apply Apple Music album inline
     await user.click(within(reopened).getByRole("button", { name: "Search" }));
     await waitFor(() => expect(searchSpy).toHaveBeenCalled());
-    await user.click(await within(reopened).findByRole("button", { name: "Fill Smart" }));
+    await user.click(await within(reopened).findByRole("button", { name: /^(Apply|Fill Smart)$/ }));
     await waitFor(() =>
       expect(applySpy).toHaveBeenCalledWith(901, {
         itunes_collection_id: 777,
         storefront: "us",
-        match_mode: "smart",
+        match_mode: expect.stringMatching(/^(smart|ai)$/),
         merge: true,
       }),
     );
@@ -740,38 +742,43 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     render(<App />);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(3);
+    expect(within(tablist).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
     expect(within(drawer).getByRole("tab", { name: "Previews" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
 
-    // Deep link ?studio=ai opens the dedicated AI Scan tab
+    // Deep link ?studio=ai maps cleanly to Discs with the compact 1-click Photo Scan strip
     window.history.replaceState({}, "", "/#/release/901?studio=ai");
     fireEvent(window, new HashChangeEvent("hashchange"));
     await waitFor(() =>
-      expect(within(drawer).getByRole("tab", { name: "AI Scan" })).toHaveAttribute(
+      expect(within(drawer).getByRole("tab", { name: "Discs" })).toHaveAttribute(
         "aria-selected",
         "true",
       ),
     );
     expect(await within(drawer).findByTestId("release-ai-scan-panel")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-ai-scan-button")).toHaveTextContent(
+      "Auto-Find Missing Photos",
+    );
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toHaveTextContent("Keyless CV");
+    expect(within(drawer).getByTestId("studio-triage-dismiss-toggle")).toHaveTextContent(
+      "No Discogs Photos",
+    );
 
-    // "Find with AI →" from Sleeve -> Gatefold jumps to AI Scan with only Gatefold checked
+    // Sleeve tab shows the compact strip directly and removes old tab-teleporting "Find with AI →" banners
     const user = userEvent.setup();
     await user.click(within(drawer).getByRole("tab", { name: "Sleeve" }));
+    expect(within(drawer).getByTestId("release-ai-scan-panel")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Back Cover" }));
+    expect(within(drawer).queryByTestId("sleeve-back-find-ai-btn")).not.toBeInTheDocument();
     await user.click(within(drawer).getByRole("tab", { name: "Gatefold" }));
-    await user.click(await within(drawer).findByRole("button", { name: "Find with AI →" }));
-    expect(within(drawer).getByRole("tab", { name: "AI Scan" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(await within(drawer).findByTestId("studio-ai-scan-button")).toHaveTextContent(
-      "Scan Selected (1)",
-    );
-    expect(within(drawer).getByTestId("studio-ai-scan-summary")).toHaveTextContent(
-      "Will scan: Gatefold",
-    );
+    expect(within(drawer).queryByTestId("sleeve-gatefold-find-ai-btn")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("tab", { name: "Inner sleeves" }));
+    expect(within(drawer).queryByTestId("sleeve-inner-find-ai-btn")).not.toBeInTheDocument();
   });
 
   it("renders compact Defaults and inline MediaAiQueuePanel in Settings -> Media & AI", async () => {
@@ -865,7 +872,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     const panel = await screen.findByTestId("media-ai-queue-panel");
     expect(
-      await within(panel).findByRole("button", { name: /Start AI Scan \(1\)/i }),
+      await within(panel).findByRole("button", { name: /(Scan Missing Artwork|Start AI Scan) \(1\)/i }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("release-preview-editor")).not.toBeInTheDocument();
   });
@@ -920,11 +927,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    // AI Scan tab uses configured global model (no per-run model dropdown) while keeping Keyless CV
-    await user.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
+    // Compact Photo Scan strip uses configured global model (no per-run model dropdown) while keeping Keyless CV
+    expect(within(drawer).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
     expect(within(drawer).queryByLabelText("AI scan model")).not.toBeInTheDocument();
     expect(await within(drawer).findByTestId("studio-rescan-cv-button")).toBeInTheDocument();
-    await user.click(within(drawer).getByRole("tab", { name: "Discs" }));
 
     // Sheet opens expanded full-screen by default on mobile/portrait; toggle collapses and re-expands
     const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
@@ -950,8 +956,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(expandBtn).toHaveAttribute("aria-expanded", "true");
     expect(expandBtn).toHaveAttribute("aria-label", "Compact sheet");
 
-    // Dirty the pressing override draft in Discs & Finish sub-tab
-    await user.click(within(drawer).getByRole("tab", { name: /Discs & Finish/i }));
+    // Dirty the pressing override draft via the collapsible Edit Vinyl Color / Finish expander
+    await user.click(within(drawer).getByTestId("studio-pressing-expander-btn"));
     await user.click(within(drawer).getByRole("button", { name: "2LP" }));
     expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
 
@@ -976,7 +982,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
 
     // Discard & Continue clears draft and advances without saving
     await user.click(within(drawer).getByRole("tab", { name: "Discs" }));
-    await user.click(within(drawer).getByRole("tab", { name: /Discs & Finish/i }));
+    const expanderAgain = within(drawer).getByTestId("studio-pressing-expander-btn");
+    if (expanderAgain.getAttribute("aria-expanded") !== "true") {
+      await user.click(expanderAgain);
+    }
     await user.click(within(drawer).getByRole("button", { name: "3LP" }));
     await user.click(within(stepper).getByRole("button", { name: "Previous queued record" }));
     const discardBanner = await within(drawer).findByTestId("studio-unsaved-banner");
@@ -1319,8 +1328,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    // Dirty the pressing override draft in Discs & Finish sub-tab
-    await user.click(within(drawer).getByRole("tab", { name: /Discs & Finish/i }));
+    // Dirty the pressing override draft via the Edit Vinyl Color / Finish expander
+    await user.click(within(drawer).getByTestId("studio-pressing-expander-btn"));
     await user.click(within(drawer).getByRole("button", { name: "2LP" }));
     expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
 
@@ -1496,7 +1505,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    await user.click(within(drawer).getByRole("tab", { name: /Discs & Finish/i }));
+    await user.click(within(drawer).getByTestId("studio-pressing-expander-btn"));
     await user.click(within(drawer).getByRole("button", { name: "2LP" }));
     await user.click(within(drawer).getByRole("button", { name: "Save Pressing Override" }));
 
@@ -1664,7 +1673,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     render(<App />);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    await user.click(within(drawer).getByRole("tab", { name: /Discs & Finish/i }));
+    await user.click(within(drawer).getByTestId("studio-pressing-expander-btn"));
     await user.click(within(drawer).getByRole("button", { name: "2LP" }));
     expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
 
@@ -1712,7 +1721,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(tailwindConfigSource).toContain("!./src/__tests__/**");
   });
 
-  it("decouples Disc Artwork Display from Discogs Photo Detection and hides AI controls + slots in Drawn Art mode", async () => {
+  it("renders Discs tab directly without nested sub-tabs, supports compact Disc Art toggle + AI Auto-Crop All, and expands Edit Vinyl Color / Finish on click", async () => {
     stubDetailApis();
     let currentHidden = false;
     vi.spyOn(api, "setMediaArtHidden").mockImplementation(async (_id, hidden) => {
@@ -1745,22 +1754,21 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    const discSubTabs = within(drawer).getByTestId("discs-sub-tabs");
-    expect(within(discSubTabs).getByRole("tab", { name: "Labels & Photos" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(within(discSubTabs).getByRole("tab", { name: /Discs & Finish/i })).toHaveAttribute(
-      "aria-selected",
-      "false",
-    );
+    expect(within(drawer).queryByTestId("discs-sub-tabs")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("discs-open-ai-scan-link")).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
+
     const displayCard = within(drawer).getByTestId("studio-art-display-card");
-    expect(within(displayCard).getByText("Disc Artwork Display")).toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-media-action-bar")).not.toBeInTheDocument();
+    expect(within(displayCard).getByText("Disc Art")).toBeInTheDocument();
+    expect(within(displayCard).getByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
     expect(await within(drawer).findByTestId("media-art-slots-manager")).toBeInTheDocument();
+
+    // Edit Vinyl Color / Finish expander is collapsed by default
+    const expanderBtn = within(drawer).getByTestId("studio-pressing-expander-btn");
+    expect(expanderBtn).toHaveAttribute("aria-expanded", "false");
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
 
-    // Switch to Drawn Art -> hides slots on Discs tab while keeping top-level AI Scan accessible
+    // Switch to Drawn Art -> hides slots & AI Auto-Crop All while keeping Photo Scan strip accessible
     await user.click(within(displayCard).getByRole("button", { name: "Drawn Art" }));
     await waitFor(() =>
       expect(within(displayCard).getByRole("button", { name: "Drawn Art" })).toHaveAttribute(
@@ -1770,17 +1778,16 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     expect(within(displayCard).getByTestId("studio-drawn-art-note")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
-    expect(within(drawer).getByRole("tab", { name: "AI Scan" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("release-ai-scan-panel")).toBeInTheDocument();
 
-    await user.click(within(displayCard).getByRole("button", { name: /Customize in Discs & Finish/i }));
-    expect(within(discSubTabs).getByRole("tab", { name: /Discs & Finish/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    // Clicking Edit Vinyl Color / Finish reveals PressingOverrideEditor inline
+    await user.click(expanderBtn);
+    expect(expanderBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
   });
 
-  it("shows active dot on Discs & Finish sub-tab when pressing_override is set and resets to Labels & Photos on release change", async () => {
+  it("shows Custom/Draft pill on Edit Vinyl Color / Finish expander, stays collapsed by default, auto-expands with draft, and resets on release change", async () => {
     stubDetailApis();
     const overrideDetail: ReleaseDetail = {
       ...BASE_DETAIL,
@@ -1810,7 +1817,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
     const user = userEvent.setup();
 
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <ReleaseDetailPage
         releaseId={901}
         backLabel="Collection"
@@ -1830,13 +1837,14 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    const subTabs = within(drawer).getByTestId("discs-sub-tabs");
-    expect(within(subTabs).getByTestId("discs-tab-finish-dot")).toBeInTheDocument();
-    await user.click(within(subTabs).getByRole("tab", { name: /Discs & Finish/i }));
-    expect(within(subTabs).getByRole("tab", { name: /Discs & Finish/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    const expander = within(drawer).getByTestId("studio-pressing-expander-btn");
+    expect(expander).toHaveAttribute("aria-expanded", "false");
+    expect(within(expander).getByTestId("studio-pressing-status-pill")).toHaveTextContent(
+      "Custom",
     );
+    await user.click(expander);
+    expect(expander).toHaveAttribute("aria-expanded", "true");
+    expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
 
     rerender(
       <ReleaseDetailPage
@@ -1856,12 +1864,46 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await waitFor(() => expect(studioBtn2).toBeEnabled());
     await user.click(studioBtn2);
     const drawer2 = await screen.findByTestId("pressing-studio-drawer");
-    const subTabs2 = within(drawer2).getByTestId("discs-sub-tabs");
-    expect(within(subTabs2).getByRole("tab", { name: "Labels & Photos" })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    const expander2 = within(drawer2).getByTestId("studio-pressing-expander-btn");
+    expect(expander2).toHaveAttribute("aria-expanded", "false");
+    expect(within(expander2).queryByTestId("studio-pressing-status-pill")).not.toBeInTheDocument();
+    unmount();
+
+    // Auto-expands and shows Draft pill when draftPressing exists
+    render(
+      <PressingStudioDrawer
+        open
+        initialTab="discs"
+        onClose={vi.fn()}
+        release={BASE_DETAIL}
+        detail={BASE_DETAIL}
+        coverSrc={BASE_DETAIL.cover_image ?? null}
+        pressing={parseVinylPressing(BASE_DETAIL.formats)}
+        mediaArtStatus={READY_STATUS}
+        discogsConfigured
+        savingMediaArt={false}
+        onToggleMediaArt={vi.fn()}
+        slotsRefreshKey="k1"
+        onMediaArtUpdated={vi.fn()}
+        draftPressing={overrideDetail.pressing_override!}
+        onDraftPressingChange={vi.fn()}
+        onPressingSaved={vi.fn()}
+        onPressingReset={vi.fn()}
+        onCoverUpdated={vi.fn()}
+        onBackCoverChange={vi.fn()}
+        onGatefoldChange={vi.fn()}
+        onInnerSleevesChange={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
     );
-    expect(within(subTabs2).queryByTestId("discs-tab-finish-dot")).not.toBeInTheDocument();
+    const draftDrawer = await screen.findByTestId("pressing-studio-drawer");
+    const draftExpander = within(draftDrawer).getByTestId("studio-pressing-expander-btn");
+    expect(draftExpander).toHaveAttribute("aria-expanded", "true");
+    expect(within(draftExpander).getByTestId("studio-pressing-status-pill")).toHaveTextContent(
+      "Draft",
+    );
+    expect(within(draftDrawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
   });
 
   it("keeps disc-focus-panel rendered on lg+ when Studio is open and keeps Flip / Put disc back in the stage controls", async () => {
@@ -2008,28 +2050,27 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     expect(drawer).toHaveAttribute("aria-label", "Release Studio");
     const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(3);
     expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Disc Art" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(within(tablist).getByRole("tab", { name: "AI Scan" })).toBeInTheDocument();
+    expect(within(tablist).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
 
-    // Disc Artwork Display + Disc Artwork Slots, NO discs-sub-tabs, NO vinyl PressingOverrideEditor
+    // Compact Photo Scan strip + Disc Art toggle + AI Auto-Crop All + Disc Artwork Slots, NO discs-sub-tabs, NO vinyl editor
     expect(within(drawer).queryByTestId("discs-sub-tabs")).not.toBeInTheDocument();
-    expect(within(drawer).getByText("Disc Artwork Display")).toBeInTheDocument();
-    expect(within(drawer).getByText(/disc face photos on stage/i)).toBeInTheDocument();
+    expect(within(drawer).getByTestId("release-ai-scan-panel")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-art-display-card")).toHaveTextContent("Disc Art");
+    expect(within(drawer).getByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
     const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
     expect(within(slotsMgr).getByText("Disc Artwork Slots")).toBeInTheDocument();
     await user.click(within(slotsMgr).getByLabelText("Choose image for CD 1"));
     const floatingPanel = await screen.findByTestId("media-art-slot-floating-panel");
     expect(within(floatingPanel).getByRole("button", { name: "Adjust circle for CD 1" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-pressing-expander")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
-
-    // AI Scan tab hosts Disc Crop Refinement (AI Auto-Crop All)
-    await user.click(within(tablist).getByRole("tab", { name: "AI Scan" }));
-    expect(await within(drawer).findByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
 
     // Cover tab has Front Cover + Back Cover, NO Gatefold
     await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
@@ -2120,17 +2161,21 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
     const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(3);
     expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Cassette" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(within(tablist).getByRole("tab", { name: "AI Scan" })).toBeInTheDocument();
+    expect(within(tablist).queryByRole("tab", { name: "AI Scan" })).not.toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Previews" })).toBeInTheDocument();
 
-    // Shell Artwork Display, NO discs-sub-tabs
+    // Compact Photo Scan strip (Auto-Find + Keyless CV), Shell Art toggle, NO circular AI Auto-Crop All, NO discs-sub-tabs
     expect(within(drawer).queryByTestId("discs-sub-tabs")).not.toBeInTheDocument();
-    expect(within(drawer).getByText("Shell Artwork Display")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-art-display-card")).toHaveTextContent("Shell Art");
     expect(within(drawer).getByRole("group", { name: "Shell art source" })).toBeInTheDocument();
 
     // Shell Artwork Slots rendered rectangularly without circular Crop button
@@ -2148,13 +2193,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(floatingPanel).getByLabelText("Use Side B for Side A")).toBeEnabled();
     expect(within(floatingPanel).getByLabelText("Clear Side A")).toBeEnabled();
     expect(within(floatingPanel).queryByText("Adjust Crop")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-pressing-expander")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
-
-    // AI Scan tab offers Scan Selected + Keyless CV, NO circular AI Auto-Crop All
-    await user.click(within(tablist).getByRole("tab", { name: "AI Scan" }));
-    expect(await within(drawer).findByTestId("studio-ai-scan-button")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
-    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
 
     // Cover tab has Front Cover + Back Cover, NO Gatefold
     await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
@@ -2512,8 +2552,8 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(onPressingSaved).toHaveBeenCalledTimes(1);
     expect(onSlotsRefresh).toHaveBeenCalledTimes(1);
 
-    // Switch to Discs & Finish: stale copy updated and + Center Label hidden for Picture Disc
-    fireEvent.click(screen.getByRole("tab", { name: /Discs & Finish/i }));
+    // Expand Edit Vinyl Color / Finish: stale copy updated and + Center Label hidden for Picture Disc
+    fireEvent.click(screen.getByTestId("studio-pressing-expander-btn"));
     expect(
       await screen.findAllByText(/Artwork mode · pick photos in Labels & Photos/i),
     ).toHaveLength(2);

@@ -26,7 +26,6 @@ import { useDialogFocus } from "../lib/useDialogFocus";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
 import type {
   InnerSleeve,
-  MediaAiTarget,
   MediaArt,
   MediaArtCategory,
   MediaArtSlotsResponse,
@@ -50,12 +49,14 @@ import { ReleaseAiScanPanel } from "./ReleaseAiScanPanel";
 import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
 
 export type PressingStudioTab = "sleeve" | "discs" | "ai" | "previews";
+export type ActivePressingStudioTab = "sleeve" | "discs" | "previews";
 export type StudioQueueSection = "attention" | "photos" | "covers" | "previews";
 
 export function normalizePressingStudioTab(
   raw: PressingStudioTab | "audio" | null | undefined,
-): PressingStudioTab {
-  if (raw === "sleeve" || raw === "discs" || raw === "ai" || raw === "previews") return raw;
+): ActivePressingStudioTab {
+  if (raw === "sleeve" || raw === "discs" || raw === "previews") return raw;
+  if (raw === "ai") return "discs";
   if (raw === "audio") return "previews";
   return "discs";
 }
@@ -1024,11 +1025,12 @@ export function PressingStudioDrawer({
   onSandboxUploadFile,
   onSandboxMediaArtChange,
 }: PressingStudioDrawerProps) {
-  const [activeTab, setActiveTab] = useState<PressingStudioTab>(() =>
+  const [activeTab, setActiveTab] = useState<ActivePressingStudioTab>(() =>
     normalizePressingStudioTab(initialTab),
   );
-  const [discSubTab, setDiscSubTab] = useState<"labels" | "finish">("labels");
-  const [pendingAiTargets, setPendingAiTargets] = useState<MediaAiTarget[] | null>(null);
+  const [pressingEditorOpen, setPressingEditorOpen] = useState<boolean>(() =>
+    Boolean(draftPressing),
+  );
   const [pendingSleeveSubTab, setPendingSleeveSubTab] = useState<
     "front" | "back" | "gatefold" | "inner"
   >("front");
@@ -1037,6 +1039,8 @@ export function PressingStudioDrawer({
   const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
   const [togglingDiscIndex, setTogglingDiscIndex] = useState<number | null>(null);
+  const [autoCropping, setAutoCropping] = useState(false);
+  const hadDraftRef = useRef<boolean>(Boolean(draftPressing));
   const drawerRef = useRef<HTMLElement | null>(null);
   const { mounted, exiting, active: effectiveOpen } = useAnimatedMount(open, 195);
 
@@ -1047,17 +1051,24 @@ export function PressingStudioDrawer({
       setActiveTab(normalizePressingStudioTab(initialTab));
       setSheetExpanded(true);
       setPendingNav(null);
+      if (draftPressing) {
+        setPressingEditorOpen(true);
+      }
     }
-  }, [effectiveOpen, initialTab]);
+  }, [effectiveOpen, initialTab, draftPressing]);
 
   useEffect(() => {
     setPendingNav(null);
-    setDiscSubTab("labels");
-    setPendingAiTargets(null);
     setPendingSleeveSubTab("front");
+    setPressingEditorOpen(Boolean(draftPressing));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [release.release_id]);
 
   useEffect(() => {
+    if (draftPressing && !hadDraftRef.current) {
+      setPressingEditorOpen(true);
+    }
+    hadDraftRef.current = Boolean(draftPressing);
     if (!draftPressing) {
       setPendingNav(null);
     }
@@ -1107,19 +1118,9 @@ export function PressingStudioDrawer({
   const supportsMediaPhotos = pressing.hasDisc || isCassette;
   const supportsPressing = isVinyl || Boolean(detail?.pressing_override);
   const hasMediaTab = supportsMediaPhotos || supportsPressing;
-  const hasAiTab = !sandboxMode && supportsMediaPhotos;
-  const showDiscSubTabs = Boolean(supportsMediaPhotos && supportsPressing);
-  const effectiveDiscSubTab: "labels" | "finish" = showDiscSubTabs
-    ? discSubTab
-    : supportsMediaPhotos
-      ? "labels"
-      : "finish";
-  const resolvedTab: PressingStudioTab =
-    activeTab === "discs" && !hasMediaTab
-      ? "sleeve"
-      : activeTab === "ai" && !hasAiTab
-        ? "sleeve"
-        : activeTab;
+  const showPhotoScanStrip = Boolean(supportsMediaPhotos && !sandboxMode && detail);
+  const resolvedTab: ActivePressingStudioTab =
+    activeTab === "discs" && !hasMediaTab ? "sleeve" : activeTab;
   const sleeveTabLabel = isVinyl ? "Sleeve" : "Cover";
   const mediaTabLabel = isVinyl
     ? "Discs"
@@ -1178,16 +1179,48 @@ export function PressingStudioDrawer({
     }
   };
 
-  const openAiScanWithTargets = (targets: MediaAiTarget[]) => {
-    setPendingAiTargets(targets);
-    setActiveTab("ai");
+  const llmReady = Boolean(mediaArtStatus?.llm_configured);
+
+  const handleAutoCropAll = async () => {
+    if (autoCropping || !detail || !llmReady) return;
+    setAutoCropping(true);
+    onError(null);
+    const targetModel = mediaArtStatus?.ai_model || undefined;
+    try {
+      const res = await api.aiAutofitAllMediaArt(
+        detail.release_id,
+        targetModel ? { model: targetModel } : {},
+      );
+      onDetailPatched?.({
+        media_art: res.media_art,
+        media_art_hidden: res.media_art_hidden,
+      });
+      onSlotsRefresh?.();
+      onRefreshDetail?.();
+      if (res.recalibrated === 0 && res.skipped === 0) {
+        onToast("No label photos to auto-crop");
+      } else if (res.skipped > 0) {
+        onToast(
+          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.skipped} skipped)`,
+        );
+      } else {
+        onToast(
+          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.model_short_label})`,
+        );
+      }
+      onChanged?.();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "AI Auto-Crop failed");
+    } finally {
+      setAutoCropping(false);
+    }
   };
 
   useEffect(() => {
-    if (detail && ((activeTab === "discs" && !hasMediaTab) || (activeTab === "ai" && !hasAiTab))) {
+    if (detail && activeTab === "discs" && !hasMediaTab) {
       setActiveTab("sleeve");
     }
-  }, [detail, activeTab, hasMediaTab, hasAiTab]);
+  }, [detail, activeTab, hasMediaTab]);
 
   if (!mounted) return null;
 
@@ -1203,20 +1236,28 @@ export function PressingStudioDrawer({
       }}
       sandbox={sandboxMode}
       onUploadFile={onSandboxUploadFile}
-      onOpenAiScan={hasAiTab ? openAiScanWithTargets : undefined}
     />
   );
   const hasMediaArtState = Boolean(
     detail && supportsMediaPhotos && (detail.media_art || detail.media_art_hidden),
   );
-  const llmReady = Boolean(mediaArtStatus?.llm_configured);
-  const anyMediaBusy = savingMediaArt;
+  const hasCircularPhotos = Boolean(
+    detail?.media_art &&
+      (detail.media_art.labels.some(Boolean) || detail.media_art.discs.some(Boolean)),
+  );
+  const canAutoCrop =
+    !sandboxMode &&
+    llmReady &&
+    formatKind !== "cassette" &&
+    hasCircularPhotos &&
+    !detail?.media_art_hidden;
+  const anyMediaBusy = savingMediaArt || autoCropping;
 
   const queueIndex =
     queueReleaseIds && queueReleaseIds.length > 1 ? queueReleaseIds.indexOf(release.release_id) : -1;
   const showQueueStepper = Boolean(onSelectQueueRelease && queueReleaseIds && queueIndex >= 0);
 
-  const tabBtnClass = (tab: PressingStudioTab) =>
+  const tabBtnClass = (tab: ActivePressingStudioTab) =>
     `inline-flex flex-1 min-w-0 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1 py-2.5 font-mono text-[9.5px] uppercase tracking-[0.04em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054] sm:gap-1.5 sm:px-2 sm:text-[10px] sm:tracking-[0.07em] ${
       resolvedTab === tab
         ? "border-[#d6a054] text-[#f2ece1]"
@@ -1245,7 +1286,7 @@ export function PressingStudioDrawer({
     const section: StudioQueueSection =
       resolvedTab === "sleeve"
         ? "covers"
-        : resolvedTab === "discs" || resolvedTab === "ai"
+        : resolvedTab === "discs"
           ? "photos"
           : "previews";
     if (draftPressing) {
@@ -1593,18 +1634,6 @@ export function PressingStudioDrawer({
               <span>{mediaTabLabel}</span>
             </button>
           )}
-          {hasAiTab && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={resolvedTab === "ai"}
-              onClick={() => setActiveTab("ai")}
-              className={tabBtnClass("ai")}
-            >
-              <Sparkles className="h-3 w-3 shrink-0" />
-              <span>AI Scan</span>
-            </button>
-          )}
           <button
             type="button"
             role="tab"
@@ -1638,6 +1667,37 @@ export function PressingStudioDrawer({
 
         {/* Scrollable Content */}
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))]">
+          {(resolvedTab === "sleeve" || resolvedTab === "discs") && showPhotoScanStrip && (
+            <div className="mb-4">
+              <ReleaseAiScanPanel
+                releaseId={detail!.release_id}
+                detail={detail}
+                formatKind={formatKind}
+                isPictureDisc={isPictureDisc}
+                mediaArtStatus={mediaArtStatus}
+                discogsConfigured={discogsConfigured}
+                sandboxMode={sandboxMode}
+                onOpenIntegrations={onOpenIntegrations}
+                onJumpToResult={(target) => {
+                  if (target === "discs") {
+                    setActiveTab("discs");
+                    return;
+                  }
+                  setPendingSleeveSubTab(target);
+                  setSleeveTabSeq((n) => n + 1);
+                  setActiveTab("sleeve");
+                }}
+                onDetailPatched={(patch) => onDetailPatched?.(patch)}
+                onTriageDismissalsChange={onTriageDismissalsChange}
+                onRefreshDetail={onRefreshDetail}
+                onSlotsRefresh={() => onSlotsRefresh?.()}
+                onChanged={() => onChanged?.()}
+                onToast={onToast}
+                onError={onError}
+              />
+            </div>
+          )}
+
           {resolvedTab === "sleeve" && (
             <div role="tabpanel" aria-label={sleeveTabLabel}>
               {sandboxMode ? (
@@ -1659,7 +1719,6 @@ export function PressingStudioDrawer({
                   embedded
                   initialSubTab={pendingSleeveSubTab}
                   mediaArtTargets={detail?.media_art_targets ?? null}
-                  onOpenAiScan={hasAiTab ? openAiScanWithTargets : undefined}
                   innerSleeveEditor={innerSleeveEditor}
                   onInnerSleevesRefresh={onInnerSleevesChange}
                   release={detail ?? release}
@@ -1687,286 +1746,223 @@ export function PressingStudioDrawer({
 
           {resolvedTab === "discs" && hasMediaTab && (
             <div role="tabpanel" aria-label={mediaTabLabel} className="space-y-4">
-              {showDiscSubTabs && (
+              {/* Compact Disc Art source toggle + subtle AI Auto-Crop All */}
+              {hasMediaArtState && (
                 <div
-                  role="tablist"
-                  aria-label="Discs and labels sections"
-                  data-testid="discs-sub-tabs"
-                  className="grid grid-cols-2 gap-1 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-0.5"
+                  data-testid="studio-art-display-card"
+                  className="space-y-2 rounded-[2px] border border-ink/[0.12] bg-[#15120f] px-3 py-2"
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveDiscSubTab === "labels"}
-                    onClick={() => setDiscSubTab("labels")}
-                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
-                      effectiveDiscSubTab === "labels"
-                        ? "bg-[#d6a054] font-semibold text-[#161310]"
-                        : "text-[#a39686] hover:text-[#f2ece1]"
-                    }`}
-                  >
-                    <span>Labels &amp; Photos</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveDiscSubTab === "finish"}
-                    onClick={() => setDiscSubTab("finish")}
-                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
-                      effectiveDiscSubTab === "finish"
-                        ? "bg-[#d6a054] font-semibold text-[#161310]"
-                        : "text-[#a39686] hover:text-[#f2ece1]"
-                    }`}
-                  >
-                    <span>Discs &amp; Finish</span>
-                    {detail?.pressing_override && (
-                      <span
-                        aria-label="Custom pressing override set"
-                        data-testid="discs-tab-finish-dot"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#85c299]"
-                      />
-                    )}
-                  </button>
-                </div>
-              )}
-
-              {effectiveDiscSubTab === "labels" && (
-                <div
-                  role={showDiscSubTabs ? "tabpanel" : undefined}
-                  aria-label={showDiscSubTabs ? "Labels & Photos" : undefined}
-                  className="space-y-5"
-                >
-                  {/* Section 1: Artwork Display (decoupled from AI detection) */}
-                  {hasMediaArtState && (
-                    <div
-                      data-testid="studio-art-display-card"
-                      className="space-y-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
-                    >
-                      <div className="space-y-0.5">
-                        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-                          {isCassette ? "Shell Artwork Display" : "Disc Artwork Display"}
-                        </h3>
-                        <p className="text-[11px] leading-snug text-[#a39686]">
-                          {sandboxMode
-                            ? isCassette
-                              ? "Preview local cassette shell photos on stage, or switch to procedural drawn cassette."
-                              : isOptical
-                                ? "Preview local disc face photos on stage, or switch to procedural drawn disc."
-                                : "Preview local label & disc photos on stage, or switch to procedural drawn vinyl."
-                            : isCassette
-                              ? "Show real Discogs cassette shell photos on stage, or switch to procedural drawn cassette."
-                              : isOptical
-                                ? "Show real Discogs disc face photos on stage, or switch to procedural drawn disc."
-                                : "Show real Discogs label & disc photos on stage, or switch to procedural drawn vinyl."}
-                        </p>
-                      </div>
-
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#a39686]">
+                        {isCassette ? "Shell Art" : "Disc Art"}
+                      </span>
                       <div
                         role="group"
                         aria-label={isCassette ? "Shell art source" : "Disc art source"}
-                        className="grid grid-cols-2 gap-1 rounded-[2px] border border-ink/[0.12] bg-[#1d1915] p-0.5"
+                        className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.12] bg-[#1d1915] p-0.5"
                       >
                         <button
                           type="button"
                           disabled={anyMediaBusy}
+                          aria-label={sandboxMode ? "Custom Photos" : "Discogs Photos"}
                           aria-pressed={!detail?.media_art_hidden}
                           onClick={() => {
                             if (detail?.media_art_hidden) onToggleMediaArt();
                           }}
-                          className={`rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45 ${
+                          className={`rounded-[1.5px] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45 ${
                             !detail?.media_art_hidden
                               ? "bg-[#d6a054] font-semibold text-[#161310]"
                               : "text-[#a39686] hover:text-[#f2ece1]"
                           }`}
                         >
-                          {sandboxMode ? "Custom Photos" : "Discogs Photos"}
+                          Photos
                         </button>
                         <button
                           type="button"
                           disabled={anyMediaBusy}
+                          aria-label="Drawn Art"
                           aria-pressed={Boolean(detail?.media_art_hidden)}
                           onClick={() => {
                             if (!detail?.media_art_hidden) onToggleMediaArt();
                           }}
-                          className={`rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45 ${
+                          className={`rounded-[1.5px] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45 ${
                             detail?.media_art_hidden
                               ? "bg-[#d6a054] font-semibold text-[#161310]"
                               : "text-[#a39686] hover:text-[#f2ece1]"
                           }`}
                         >
-                          Drawn Art
+                          Drawn
                         </button>
                       </div>
+                    </div>
 
-                      {detail?.media_art_hidden && (
-                        <div className="space-y-2.5">
-                          <p
-                            data-testid="studio-drawn-art-note"
-                            className="text-[11px] leading-snug text-[#a39686]"
-                          >
-                            {sandboxMode
-                              ? supportsPressing && isVinyl
-                                ? "Using procedural drawn vinyl art. Customize colors and finishes in Discs & Finish, or switch to Custom Photos to preview local images."
-                                : isCassette
-                                  ? "Using procedural drawn cassette art. Switch to Custom Photos to preview local shell images."
-                                  : isOptical
-                                    ? "Using procedural drawn disc art. Switch to Custom Photos to preview local disc face images."
-                                    : "Using procedural drawn art. Switch to Custom Photos to show local preview images."
-                              : supportsPressing && isVinyl
-                                ? "Using procedural drawn vinyl art. Customize colors and finishes in Discs & Finish, or switch to Discogs Photos to scan or crop label photos."
-                                : supportsPressing
-                                  ? "Using procedural drawn art. Adjust the legacy pressing override in Discs & Finish, or switch to Discogs Photos to scan photos."
-                                  : isCassette
-                                    ? "Using procedural drawn cassette art. Switch to Discogs Photos to scan shell photos."
-                                    : isOptical
-                                      ? "Using procedural drawn disc art. Switch to Discogs Photos to scan or crop disc face photos."
-                                      : "Using procedural drawn art. Switch to Discogs Photos to show scanned artwork."}
-                          </p>
-                          {showDiscSubTabs && (
-                            <button
-                              type="button"
-                              onClick={() => setDiscSubTab("finish")}
-                              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/10 px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
-                            >
-                              Customize in Discs &amp; Finish →
-                            </button>
-                          )}
-                        </div>
+                    {canAutoCrop && (
+                      <button
+                        type="button"
+                        data-testid="studio-ai-autocrop-button"
+                        disabled={anyMediaBusy}
+                        onClick={() => void handleAutoCropAll()}
+                        title="Re-center and tighten circular crops on existing photos without reassigning Discogs photos"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#d6a054]/45 bg-[#1d1915] px-2 py-1 font-mono text-[9.5px] font-medium uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {autoCropping ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3 w-3" />
+                        )}
+                        {autoCropping ? "Cropping…" : "AI Auto-Crop All"}
+                      </button>
+                    )}
+                  </div>
+
+                  {detail?.media_art_hidden && (
+                    <p
+                      data-testid="studio-drawn-art-note"
+                      className="text-[11px] leading-snug text-[#a39686]"
+                    >
+                      {sandboxMode
+                        ? supportsPressing && isVinyl
+                          ? "Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Photos to preview local images."
+                          : isCassette
+                            ? "Using procedural drawn cassette art. Switch to Photos to preview local shell images."
+                            : isOptical
+                              ? "Using procedural drawn disc art. Switch to Photos to preview local disc face images."
+                              : "Using procedural drawn art. Switch to Photos to show local preview images."
+                        : supportsPressing && isVinyl
+                          ? "Using procedural drawn vinyl art. Customize colors and finishes below, or switch to Photos to manage label photos."
+                          : supportsPressing
+                            ? "Using procedural drawn art. Adjust the legacy pressing override below, or switch to Photos to manage photos."
+                            : isCassette
+                              ? "Using procedural drawn cassette art. Switch to Photos to manage shell photos."
+                              : isOptical
+                                ? "Using procedural drawn disc art. Switch to Photos to manage or crop disc face photos."
+                                : "Using procedural drawn art. Switch to Photos to show scanned artwork."}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!detail ? (
+                <p className="py-6 text-center font-serif text-sm italic text-[#a39686]">
+                  Loading release details…
+                </p>
+              ) : supportsMediaPhotos && !detail.media_art_hidden ? (
+                sandboxMode ? (
+                  <SandboxLocalMediaArtCard
+                    releaseId={detail.release_id}
+                    pressing={pressing}
+                    mediaArt={detail.media_art}
+                    isVinyl={isVinyl}
+                    isOptical={isOptical}
+                    isCassette={isCassette}
+                    onMediaArtChange={onSandboxMediaArtChange}
+                    onUploadFile={onSandboxUploadFile}
+                    onError={onError}
+                  />
+                ) : (
+                  <MediaArtSlotsManager
+                    embedded
+                    releaseId={detail.release_id}
+                    refreshKey={slotsRefreshKey}
+                    llmConfigured={llmReady}
+                    aiModel={mediaArtStatus?.ai_model || null}
+                    aiModelLabel={
+                      mediaArtStatus?.ai_model
+                        ? formatShortModelLabel(
+                            mediaArtStatus.ai_model,
+                            mediaArtStatus.available_models,
+                          )
+                        : null
+                    }
+                    isVinyl={isVinyl}
+                    discPictureFlags={discPictureFlags}
+                    togglingDiscIndex={togglingDiscIndex}
+                    onTogglePictureDisc={sandboxMode ? undefined : handleTogglePictureDisc}
+                    onUpdated={onMediaArtUpdated}
+                    onToast={onToast}
+                    onError={onError}
+                  />
+                )
+              ) : !supportsMediaPhotos && !supportsPressing ? (
+                <div className="rounded-[2px] border border-dashed border-ink/[0.16] p-4 text-xs text-[#a39686]">
+                  Physical disc and vinyl appearance controls aren&apos;t available for this format.
+                  Switch to <strong className="text-[#f2ece1]">Cover</strong> to manage cover art.
+                </div>
+              ) : null}
+
+              {/* Collapsible Vinyl Color / Finish editor */}
+              {supportsPressing && (
+                <div
+                  data-testid="studio-pressing-expander"
+                  className="rounded-[2px] border border-ink/[0.12] bg-[#15120f]"
+                >
+                  <button
+                    type="button"
+                    data-testid="studio-pressing-expander-btn"
+                    aria-expanded={pressingEditorOpen}
+                    aria-controls={`studio-pressing-editor-panel-${release.release_id}`}
+                    onClick={() => setPressingEditorOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-[#1d1915]/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#d6a054]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#f2ece1]">
+                        Edit Vinyl Color / Finish
+                      </span>
+                      {draftPressing ? (
+                        <span
+                          data-testid="studio-pressing-status-pill"
+                          className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] text-[#85c299]"
+                        >
+                          Draft
+                        </span>
+                      ) : detail?.pressing_override ? (
+                        <span
+                          data-testid="studio-pressing-status-pill"
+                          className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d]"
+                        >
+                          Custom
+                        </span>
+                      ) : null}
+                    </span>
+                    {pressingEditorOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#a39686]" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#a39686]" />
+                    )}
+                  </button>
+
+                  {pressingEditorOpen && (
+                    <div
+                      id={`studio-pressing-editor-panel-${release.release_id}`}
+                      className="border-t border-ink/[0.1] p-3"
+                    >
+                      {!detail ? (
+                        <p className="py-4 text-center font-serif text-sm italic text-[#a39686]">
+                          Loading release details…
+                        </p>
+                      ) : (
+                        <PressingOverrideEditor
+                          key={`studio-pressing-${detail.release_id}-${detail.pressing_override?.updated_at ?? "none"}`}
+                          embedded
+                          hideSidePhotoPicker={Boolean(pressing.hasDisc || sandboxMode)}
+                          releaseId={detail.release_id}
+                          formats={detail.formats}
+                          coverSrc={coverSrc}
+                          savedOverride={detail.pressing_override ?? null}
+                          draftOverride={draftPressing}
+                          onSaveLocalOverride={sandboxMode ? onSaveLocalOverride : undefined}
+                          onResetLocalOverride={sandboxMode ? onResetLocalOverride : undefined}
+                          onDraftChange={onDraftPressingChange}
+                          onSaved={onPressingSaved}
+                          onReset={onPressingReset}
+                          onError={onError}
+                        />
                       )}
                     </div>
                   )}
-
-                  {/* Subtle pointer to centralized AI Scan tab */}
-                  {hasAiTab && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-ink/[0.1] bg-[#15120f]/70 px-3 py-2 text-[11px] text-[#a39686]">
-                      <span>
-                        Need to scan Discogs gallery photos or tighten crops?
-                      </span>
-                      <button
-                        type="button"
-                        data-testid="discs-open-ai-scan-link"
-                        onClick={() => openAiScanWithTargets(["media"])}
-                        className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.05em] text-[#d6a054] transition hover:text-[#e6c38d]"
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        Open AI Scan →
-                      </button>
-                    </div>
-                  )}
-
-                  {!detail ? (
-                    <p className="py-6 text-center font-serif text-sm italic text-[#a39686]">
-                      Loading release details…
-                    </p>
-                  ) : supportsMediaPhotos && !detail.media_art_hidden ? (
-                    sandboxMode ? (
-                      <SandboxLocalMediaArtCard
-                        releaseId={detail.release_id}
-                        pressing={pressing}
-                        mediaArt={detail.media_art}
-                        isVinyl={isVinyl}
-                        isOptical={isOptical}
-                        isCassette={isCassette}
-                        onMediaArtChange={onSandboxMediaArtChange}
-                        onUploadFile={onSandboxUploadFile}
-                        onError={onError}
-                      />
-                    ) : (
-                      <MediaArtSlotsManager
-                        embedded
-                        releaseId={detail.release_id}
-                        refreshKey={slotsRefreshKey}
-                        llmConfigured={llmReady}
-                        aiModel={mediaArtStatus?.ai_model || null}
-                        aiModelLabel={
-                          mediaArtStatus?.ai_model
-                            ? formatShortModelLabel(
-                                mediaArtStatus.ai_model,
-                                mediaArtStatus.available_models,
-                              )
-                            : null
-                        }
-                        isVinyl={isVinyl}
-                        discPictureFlags={discPictureFlags}
-                        togglingDiscIndex={togglingDiscIndex}
-                        onTogglePictureDisc={sandboxMode ? undefined : handleTogglePictureDisc}
-                        onUpdated={onMediaArtUpdated}
-                        onToast={onToast}
-                        onError={onError}
-                      />
-                    )
-                  ) : !supportsMediaPhotos && !supportsPressing ? (
-                    <div className="rounded-[2px] border border-dashed border-ink/[0.16] p-4 text-xs text-[#a39686]">
-                      Physical disc and vinyl appearance controls aren&apos;t available for this format.
-                      Switch to <strong className="text-[#f2ece1]">Cover</strong> to manage cover art.
-                    </div>
-                  ) : null}
                 </div>
               )}
-
-              {effectiveDiscSubTab === "finish" && supportsPressing && (
-                <div
-                  role={showDiscSubTabs ? "tabpanel" : undefined}
-                  aria-label={showDiscSubTabs ? "Discs & Finish" : undefined}
-                >
-                  {!detail ? (
-                    <p className="py-6 text-center font-serif text-sm italic text-[#a39686]">
-                      Loading release details…
-                    </p>
-                  ) : (
-                    <PressingOverrideEditor
-                      key={`studio-pressing-${detail.release_id}-${detail.pressing_override?.updated_at ?? "none"}`}
-                      embedded
-                      hideSidePhotoPicker={Boolean(pressing.hasDisc || sandboxMode)}
-                      releaseId={detail.release_id}
-                      formats={detail.formats}
-                      coverSrc={coverSrc}
-                      savedOverride={detail.pressing_override ?? null}
-                      draftOverride={draftPressing}
-                      onSaveLocalOverride={sandboxMode ? onSaveLocalOverride : undefined}
-                      onResetLocalOverride={sandboxMode ? onResetLocalOverride : undefined}
-                      onDraftChange={onDraftPressingChange}
-                      onSaved={onPressingSaved}
-                      onReset={onPressingReset}
-                      onError={onError}
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {resolvedTab === "ai" && hasAiTab && (
-            <div role="tabpanel" aria-label="AI Scan">
-              <ReleaseAiScanPanel
-                releaseId={detail?.release_id ?? release.release_id}
-                detail={detail}
-                formatKind={formatKind}
-                isPictureDisc={isPictureDisc}
-                mediaArtStatus={mediaArtStatus}
-                discogsConfigured={discogsConfigured}
-                sandboxMode={sandboxMode}
-                preselectedTargets={pendingAiTargets}
-                onPreselectedConsumed={() => setPendingAiTargets(null)}
-                onOpenIntegrations={onOpenIntegrations}
-                onJumpToResult={(target) => {
-                  if (target === "discs") {
-                    setDiscSubTab("labels");
-                    setActiveTab("discs");
-                    return;
-                  }
-                  setPendingSleeveSubTab(target);
-                  setSleeveTabSeq((n) => n + 1);
-                  setActiveTab("sleeve");
-                }}
-                onDetailPatched={(patch) => onDetailPatched?.(patch)}
-                onTriageDismissalsChange={onTriageDismissalsChange}
-                onRefreshDetail={onRefreshDetail}
-                onSlotsRefresh={() => onSlotsRefresh?.()}
-                onChanged={() => onChanged?.()}
-                onToast={onToast}
-                onError={onError}
-              />
             </div>
           )}
 
