@@ -920,12 +920,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    // Model option deduplicated inside the AI Scan tab
+    // AI Scan tab uses configured global model (no per-run model dropdown) while keeping Keyless CV
     await user.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
-    const modelSelect = await within(drawer).findByLabelText("AI scan model");
-    const options = Array.from(modelSelect.querySelectorAll("option"));
-    expect(options[0]?.textContent).toBe("Inherit default (3.5 Flash-Lite)");
-    expect(options[1]?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    expect(within(drawer).queryByLabelText("AI scan model")).not.toBeInTheDocument();
+    expect(await within(drawer).findByTestId("studio-rescan-cv-button")).toBeInTheDocument();
     await user.click(within(drawer).getByRole("tab", { name: "Discs" }));
 
     // Sheet opens expanded full-screen by default on mobile/portrait; toggle collapses and re-expands

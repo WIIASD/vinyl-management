@@ -231,7 +231,8 @@ describe("SettingsPage navigation and sticky save bar", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
     expect(screen.getByRole("tabpanel", { name: "Integrations" })).toBeInTheDocument();
-    expect(screen.getByTestId("keyless-vs-ai-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("llm-settings-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("keyless-vs-ai-panel")).not.toBeInTheDocument();
   });
 
   it("signs in with Plex in a popup and links records on the only server", async () => {
@@ -420,7 +421,8 @@ describe("SettingsPage navigation and sticky save bar", () => {
       "aria-selected",
       "true",
     );
-    expect(screen.getByTestId("keyless-vs-ai-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("llm-settings-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("keyless-vs-ai-panel")).not.toBeInTheDocument();
     expect(await screen.findByText(/Optional — Not Configured/i)).toBeInTheDocument();
   });
 

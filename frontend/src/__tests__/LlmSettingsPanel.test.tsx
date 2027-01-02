@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LlmSettingsPanel } from "../components/LlmSettingsPanel";
@@ -133,7 +133,7 @@ afterEach(() => {
 });
 
 describe("LlmSettingsPanel", () => {
-  it("renders configured status, key source pill, safe host, and all 6 AI features with Override vs Global default badges", async () => {
+  it("renders configured status, key source pill, safe host, 1-line summary, and omits legacy override/overview table", async () => {
     vi.spyOn(api, "getLlmStatus").mockResolvedValue({
       ...CONFIGURED_STATUS,
       key_source: "OPENROUTER_API_KEY",
@@ -152,14 +152,14 @@ describe("LlmSettingsPanel", () => {
     expect(meta).not.toHaveTextContent("secret");
     expect(meta).toHaveTextContent("45s timeout");
 
-    const overview = screen.getByTestId("llm-features-overview");
-    expect(overview).toHaveTextContent("AI Features Overview (6)");
-    for (const feat of ALL_SIX_FEATURES) {
-      const row = within(overview).getByTestId(`llm-feature-row-${feat.id}`);
-      expect(row).toHaveTextContent(feat.label);
-      expect(row).toHaveTextContent(feat.active_model);
-      expect(row).toHaveTextContent(feat.uses_override ? "Override" : "Global default");
-    }
+    expect(screen.getByTestId("llm-features-summary")).toHaveTextContent(
+      /Vision AI photo scans.*receipt scanning.*track preview matching.*franchise tagging.*Year in Vinyl notes/i,
+    );
+    expect(screen.queryByTestId("llm-features-overview")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Discogs Photo Vision Override")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: /Auto-fallback to AI when CV misses/i }),
+    ).toBeInTheDocument();
   });
 
   it("renders unconfigured state with disabled Test Connection button and setup hint", async () => {
@@ -178,15 +178,19 @@ describe("LlmSettingsPanel", () => {
     expect(screen.queryByLabelText("Global Default Model")).not.toBeInTheDocument();
   });
 
-  it("saves global default model selection and notifies parent", async () => {
+  it("saves global default model selection, clears legacy media_art_ai_model override, and notifies parent", async () => {
     vi.spyOn(api, "getLlmStatus").mockResolvedValue(CONFIGURED_STATUS);
     const updated: LlmStatusResponse = {
       ...CONFIGURED_STATUS,
       saved_default_model: "openai/gpt-5-mini",
       effective_default_model: "openai/gpt-5-mini",
-      features: ALL_SIX_FEATURES.map((f) =>
-        f.uses_override ? f : { ...f, active_model: "openai/gpt-5-mini" },
-      ),
+      media_art_model_override: "",
+      effective_media_art_model: "openai/gpt-5-mini",
+      features: ALL_SIX_FEATURES.map((f) => ({
+        ...f,
+        active_model: "openai/gpt-5-mini",
+        uses_override: false,
+      })),
     };
     const updateSpy = vi.spyOn(api, "updateLlmSettings").mockResolvedValue(updated);
     const onStatusUpdated = vi.fn();
@@ -210,18 +214,16 @@ describe("LlmSettingsPanel", () => {
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith({
         llm_model: "openai/gpt-5-mini",
-        media_art_ai_model: "google/gemini-3.5-flash-lite",
+        media_art_ai_model: "",
         media_art_ai_fallback: false,
       }),
     );
     expect(onStatusUpdated).toHaveBeenCalledWith(updated);
     expect(await screen.findByText("AI settings saved")).toBeInTheDocument();
-    expect(screen.getByTestId("llm-feature-row-receipt_ocr")).toHaveTextContent(
-      "openai/gpt-5-mini",
-    );
+    expect(screen.getByText("openai/gpt-5-mini")).toBeInTheDocument();
   });
 
-  it("supports custom Ollama model ID input for global default and Discogs photo override", async () => {
+  it("supports custom Ollama model ID input and Auto-fallback toggle while clearing legacy override", async () => {
     vi.spyOn(api, "getLlmStatus").mockResolvedValue({
       ...CONFIGURED_STATUS,
       key_source: "LLM_API_KEY",
@@ -235,8 +237,8 @@ describe("LlmSettingsPanel", () => {
       ...CONFIGURED_STATUS,
       saved_default_model: "llama3.2-vision",
       effective_default_model: "llama3.2-vision",
-      media_art_model_override: "qwen2.5vl:7b",
-      effective_media_art_model: "qwen2.5vl:7b",
+      media_art_model_override: "",
+      effective_media_art_model: "llama3.2-vision",
       media_art_ai_fallback: true,
     });
     const user = userEvent.setup();
@@ -249,13 +251,7 @@ describe("LlmSettingsPanel", () => {
     expect(screen.getByTestId("llm-save-btn")).toBeDisabled();
     await user.type(customGlobalInput, "llama3.2-vision");
 
-    const mediaSelect = screen.getByLabelText("Discogs Photo Vision Override");
-    expect(mediaSelect.querySelector('option[value=""]')?.textContent).toContain(
-      "Inherit global AI default (google/gemini-2.5-flash-lite)",
-    );
-    await user.selectOptions(mediaSelect, "__custom__");
-    const customMediaInput = screen.getByLabelText("Custom Discogs photo vision model ID");
-    await user.type(customMediaInput, "qwen2.5vl:7b");
+    expect(screen.queryByLabelText("Discogs Photo Vision Override")).not.toBeInTheDocument();
 
     const fallbackBox = screen.getByRole("checkbox", {
       name: /Auto-fallback to AI when CV misses/i,
@@ -266,7 +262,7 @@ describe("LlmSettingsPanel", () => {
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith({
         llm_model: "llama3.2-vision",
-        media_art_ai_model: "qwen2.5vl:7b",
+        media_art_ai_model: "",
         media_art_ai_fallback: true,
       }),
     );

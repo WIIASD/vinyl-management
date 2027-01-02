@@ -255,9 +255,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
     await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     expect(screen.getByTestId("media-art-crop-modal")).toBeInTheDocument();
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.480 · cy 0.520 · r 0.400",
-    );
+    expect(screen.queryByTestId("crop-numeric-readout")).not.toBeInTheDocument();
 
     // Pressing Escape stops propagation so parent drawer doesn't close
     fireEvent.keyDown(window, { key: "Escape" });
@@ -270,15 +268,10 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     // Reopen, click Center, adjust Circle Size slider, Apply Crop
     await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     await userEvent.click(screen.getByRole("button", { name: "Center" }));
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.500 · cy 0.500 · r 0.400",
-    );
 
-    const slider = screen.getByLabelText("Circle Size");
+    const slider = screen.getByLabelText("Circle Size") as HTMLInputElement;
     fireEvent.change(slider, { target: { value: "0.35" } });
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.500 · cy 0.500 · r 0.350",
-    );
+    expect(slider.value).toBe("0.35");
 
     const previewImg = screen
       .getByTestId("crop-live-preview")
@@ -400,7 +393,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     expect(screen.queryByTestId("crop-ai-autofit-panel")).not.toBeInTheDocument();
   });
 
-  it("runs AI Auto-Fit, defaults target from slot category, toggles Edge Snap vs Raw AI, and applies", async () => {
+  it("runs AI Auto-Fit, silently applies recommended circle with plain-English status, and allows manual tweak before apply", async () => {
     const discSlots: MediaArtSlotsResponse = {
       ...BASE_SLOTS,
       slots: [
@@ -460,30 +453,15 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       }),
     );
 
-    // Recommended snapped circle applied immediately
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.520 · cy 0.480 · r 0.450",
+    // Recommended snapped circle applied silently with plain-English confirmation; no Edge Snap / Raw AI buttons or numeric readout
+    expect(await screen.findByTestId("crop-autofit-status")).toHaveTextContent(
+      "Auto-fitted — drag to adjust",
     );
-    expect(screen.getByTestId("crop-autofit-mode-snapped")).toHaveTextContent("Edge Snap · 86%");
+    expect(screen.queryByTestId("crop-autofit-mode-snapped")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("crop-autofit-mode-raw")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("crop-numeric-readout")).not.toBeInTheDocument();
     expect(screen.getByTestId("crop-autofit-model-badge")).toHaveTextContent("3.5 Flash-Lite");
 
-    // Toggle to Raw AI -> instant switch with zero extra API calls
-    await userEvent.click(screen.getByTestId("crop-autofit-mode-raw"));
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.510 · cy 0.490 · r 0.460",
-    );
-    expect(autofitSpy).toHaveBeenCalledTimes(1);
-
-    // Manual slider adjustment clears active AI pill while keeping toggle clickable
-    fireEvent.change(screen.getByLabelText("Circle Size"), { target: { value: "0.44" } });
-    expect(screen.getByTestId("crop-autofit-mode-raw")).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByTestId("crop-autofit-mode-snapped")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-
-    // Click Edge Snap pill to jump right back and Apply Crop
-    await userEvent.click(screen.getByTestId("crop-autofit-mode-snapped"));
     await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
     await waitFor(() =>
       expect(cropSpy).toHaveBeenCalledWith(700, {
@@ -497,7 +475,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     );
   });
 
-  it("handles snapped: null low-contrast AI Auto-Fit results gracefully", async () => {
+  it("handles snapped: null low-contrast AI Auto-Fit results by applying raw circle cleanly", async () => {
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
     const autofitSpy = vi.spyOn(api, "aiAutofitMediaArt").mockResolvedValue({
       source_url: "https://i.discogs.com/side_a.jpg",
@@ -510,6 +488,10 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       edge_coverage: 0.34,
       confidence: 0.72,
       note: "Dark label on dark vinyl",
+    });
+    const cropSpy = vi.spyOn(api, "cropMediaArtSlot").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: true,
     });
 
     render(
@@ -534,11 +516,22 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
         target: "label",
       }),
     );
-    expect(await screen.findByTestId("crop-autofit-low-contrast")).toHaveTextContent(
-      "Raw AI (low edge contrast)",
+    expect(await screen.findByTestId("crop-autofit-status")).toHaveTextContent(
+      "Auto-fitted — drag to adjust",
     );
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.490 · cy 0.510 · r 0.220",
+    expect(screen.queryByTestId("crop-autofit-low-contrast")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("crop-numeric-readout")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
+    await waitFor(() =>
+      expect(cropSpy).toHaveBeenCalledWith(700, {
+        category: "labels",
+        slot: 0,
+        source_url: "https://i.discogs.com/side_a.jpg",
+        cx: 0.49,
+        cy: 0.51,
+        r: 0.22,
+      }),
     );
   });
 
@@ -787,9 +780,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     await userEvent.click(cropBtn);
     const modal = screen.getByTestId("media-art-crop-modal");
     expect(modal).toHaveTextContent("LP 2 · Side D · Cropping Unused 1");
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.440 · cy 0.560 · r 0.360",
-    );
+    expect(screen.queryByTestId("crop-numeric-readout")).not.toBeInTheDocument();
 
     // Cancelling preserves pendingChange
     await userEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
@@ -821,9 +812,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     expect(screen.getByTestId("media-art-crop-modal")).toHaveTextContent(
       "LP 2 · Side D · Cropping Discogs photo",
     );
-    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
-      "cx 0.500 · cy 0.500 · r 0.450",
-    );
+    expect(screen.queryByTestId("crop-numeric-readout")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
     await waitFor(() =>
       expect(cropSpy).toHaveBeenLastCalledWith(700, {

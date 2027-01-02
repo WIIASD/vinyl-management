@@ -140,7 +140,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
       release_id: 500,
       state: "done",
       phase: "done",
-      model: "google/gemini-2.5-flash-lite",
+      model: "google/gemini-3.5-flash-lite",
       targets: ["back_cover", "gatefold"],
       error: null,
       result: {
@@ -155,7 +155,7 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
         back_cover_automatic: true,
         gatefold_image: "https://i.discogs.com/gf.jpg",
         gatefold_automatic: true,
-        model_used: "google/gemini-2.5-flash-lite",
+        model_used: "google/gemini-3.5-flash-lite",
         matched_sides: 0,
         back_cover_found: true,
         gatefold_found: true,
@@ -173,8 +173,8 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
             applicable: true,
             status: "complete",
             source: "ai",
-            model: "google/gemini-2.5-flash-lite",
-            model_short_label: "2.5 Flash-Lite",
+            model: "google/gemini-3.5-flash-lite",
+            model_short_label: "3.5 Flash-Lite",
             matched_count: 1,
             expected_count: 1,
           },
@@ -182,8 +182,8 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
             applicable: true,
             status: "complete",
             source: "ai",
-            model: "google/gemini-2.5-flash-lite",
-            model_short_label: "2.5 Flash-Lite",
+            model: "google/gemini-3.5-flash-lite",
+            model_short_label: "3.5 Flash-Lite",
             matched_count: 1,
             expected_count: 1,
           },
@@ -234,26 +234,25 @@ describe("ReleaseDetailPage centralized AI Scan tab", () => {
     );
     expect(screen.queryByTestId("studio-ai-manual-warning")).not.toBeInTheDocument();
 
-    const modelSelect = await screen.findByLabelText("AI scan model");
-    expect(modelSelect).toHaveValue("");
-    await userEvent.selectOptions(modelSelect, "google/gemini-2.5-flash-lite");
+    // Per-run model dropdown removed — always uses the configured global model
+    expect(screen.queryByLabelText("AI scan model")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("studio-ai-scan-button"));
     await waitFor(() =>
       expect(scanSpy).toHaveBeenCalledWith(500, {
         targets: ["back_cover", "gatefold"],
-        model: "google/gemini-2.5-flash-lite",
+        model: "google/gemini-3.5-flash-lite",
         overwrite_manual: false,
       }),
     );
     expect(
-      await screen.findByText(/AI scan found back cover \+ gatefold \(2\.5 Flash-Lite\)/i),
+      await screen.findByText(/AI scan found back cover \+ gatefold \(3\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
-      "Back cover & gatefold via AI · 2.5 Flash-Lite",
+      "Back cover & gatefold via AI · 3.5 Flash-Lite",
     );
     expect(await screen.findByTestId("studio-media-art-provenance")).toHaveTextContent(
-      "Last AI · 2.5 Flash-Lite",
+      "Last AI · 3.5 Flash-Lite",
     );
     expect(await screen.findByTestId("studio-ai-scan-result")).toHaveTextContent(
       /Gatefold: Found/i,

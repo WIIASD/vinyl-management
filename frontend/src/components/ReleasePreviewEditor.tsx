@@ -1132,105 +1132,55 @@ export function ReleasePreviewEditor({
         </p>
       ) : null}
 
-      {/* AI Pipeline Activity Panel */}
-      {aiAssist &&
-        (aiAssist.running || (aiAssist.release_id === releaseId && aiAssist.phase !== "idle")) && (
-          <div
-            className="space-y-2 rounded-[2px] border border-accent/35 bg-canvas-deep/80 p-3"
-            aria-label="AI pipeline activity"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] ${
-                    aiAssist.phase === "error"
-                      ? "border-loss/45 text-loss"
-                      : aiAssist.phase === "done"
-                        ? "border-gain/45 text-gain"
-                        : "border-accent/45 text-accent"
-                  }`}
-                >
-                  {aiAssist.running && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                  {aiAssist.phase}
-                </span>
-                {aiAssist.running &&
-                  aiAssist.release_id !== releaseId &&
-                  aiAssist.release_title && (
-                    <span className="truncate font-mono text-[10px] text-muted">
-                      {aiAssist.release_title}
-                    </span>
-                  )}
-                {aiAssist.step_message && (
-                  <span className="truncate font-mono text-[10.5px] text-ink/90">
-                    {aiAssist.step_message}
-                  </span>
-                )}
-              </div>
-              {aiAssist.running && (
-                <button
-                  type="button"
-                  disabled={aiCancelling}
-                  onClick={handleCancelAIAssist}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
-                >
-                  <Square className="h-2.5 w-2.5 fill-current" />
-                  Cancel
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-dim tabular-nums">
-              <span>
-                Matched:{" "}
-                <span className="text-ink/90">
-                  {aiAssist.matched_now}/{aiAssist.total_tracks}
-                </span>
-              </span>
-              <span>
-                iTunes calls:{" "}
-                <span className="text-ink/90">
-                  {aiAssist.itunes_calls}/{aiAssist.max_itunes_calls}
-                </span>
-              </span>
-              <span>
-                Albums: <span className="text-ink/90">{aiAssist.discovered_albums.length}</span>
-              </span>
-              {aiAssist.cost_usd > 0 && (
-                <span>
-                  Cost: <span className="text-ink/90">${aiAssist.cost_usd.toFixed(4)}</span>
-                </span>
-              )}
-            </div>
-
-            {aiAssist.discovered_albums.length > 0 && (
-              <p className="truncate font-mono text-[10px] text-muted">
-                Discovered: {aiAssist.discovered_albums.join(" · ")}
-              </p>
-            )}
-
-            {aiAssist.last_error && (
-              <p className="font-mono text-[10px] text-loss">{aiAssist.last_error}</p>
-            )}
-
-            {aiAssist.logs.length > 0 && (
-              <ul className="max-h-32 space-y-0.5 overflow-y-auto rounded-[2px] border border-ink/[0.08] bg-canvas/70 px-2.5 py-1.5 font-mono text-[10px] text-muted">
-                {aiAssist.logs.map((entry, idx) => (
-                  <li key={idx} className="leading-snug">
-                    {entry}
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {!aiAssist.running &&
-              aiAssist.release_id === releaseId &&
-              (aiAssist.phase === "done" || aiAssist.phase === "cancelled") &&
-              activeProposals.length === 0 && (
-                <p className="font-mono text-[10.5px] text-muted">
-                  No reliable Apple Music matches found — consider marking Not on Apple Music
-                </p>
-              )}
+      {/* AI Matching Progress / Status */}
+      {aiAssist?.running && (
+        <div
+          role="status"
+          data-testid="preview-ai-progress"
+          aria-label="AI matching progress"
+          className="flex items-center justify-between gap-2 rounded-[2px] border border-accent/35 bg-canvas-deep/80 px-3 py-2"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+            <span className="truncate font-mono text-[10.5px] text-ink/90">
+              {aiAssist.release_id !== releaseId && aiAssist.release_title
+                ? `${aiAssist.release_title}: ${aiAssist.step_message || "Matching tracks…"}`
+                : aiAssist.step_message || "Matching tracks with AI…"}
+            </span>
           </div>
+          <button
+            type="button"
+            disabled={aiCancelling}
+            onClick={handleCancelAIAssist}
+            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {aiAssist &&
+        !aiAssist.running &&
+        aiAssist.release_id === releaseId &&
+        aiAssist.last_error && (
+          <p
+            role="alert"
+            className="rounded-[2px] border border-loss/40 bg-loss/10 px-3 py-2 font-mono text-[10.5px] text-loss"
+          >
+            {aiAssist.last_error}
+          </p>
+        )}
+
+      {aiAssist &&
+        !aiAssist.running &&
+        aiAssist.release_id === releaseId &&
+        !aiAssist.last_error &&
+        (aiAssist.phase === "done" || aiAssist.phase === "cancelled") &&
+        activeProposals.length === 0 && (
+          <p className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep/65 px-3 py-2 font-mono text-[10.5px] text-muted">
+            No reliable Apple Music matches found — consider marking Not on Apple Music
+          </p>
         )}
 
       {/* Draft Match Review Report */}

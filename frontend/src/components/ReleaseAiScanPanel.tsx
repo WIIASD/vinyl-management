@@ -68,15 +68,6 @@ function formatShortModelLabel(
   return (parts[parts.length - 1] || modelId).slice(0, 24);
 }
 
-function formatModelOptionLabel(opt: { label: string; short_label: string }): string {
-  const label = opt.label.trim();
-  const short = opt.short_label.trim();
-  if (!short || label.toLowerCase().includes(short.toLowerCase())) {
-    return label;
-  }
-  return `${label} (${short})`;
-}
-
 function computeDefaultTargets(
   detail: ReleaseDetail | null,
   formatKind: MediaAiFormatKind,
@@ -123,7 +114,6 @@ export function ReleaseAiScanPanel({
   const [selectedTargets, setSelectedTargets] = useState<MediaAiTarget[]>(() =>
     computeDefaultTargets(detail, formatKind),
   );
-  const [selectedModel, setSelectedModel] = useState("");
   const [startingScan, setStartingScan] = useState(false);
   const [pollingScan, setPollingScan] = useState(false);
   const [scanPhase, setScanPhase] = useState<MediaArtReleaseAIScanPhase | null>(null);
@@ -481,7 +471,7 @@ export function ReleaseAiScanPanel({
     setStartingScan(true);
     setScanPhase("fetching_photos");
     onError(null);
-    const targetModel = selectedModel || mediaArtStatus?.ai_model || undefined;
+    const targetModel = mediaArtStatus?.ai_model || undefined;
     try {
       const started = await api.startReleaseMediaArtAIScan(detail.release_id, {
         targets: selectedTargets,
@@ -548,7 +538,7 @@ export function ReleaseAiScanPanel({
     if (busy || !detail || !llmReady) return;
     setAutoCropping(true);
     onError(null);
-    const targetModel = selectedModel || mediaArtStatus?.ai_model || undefined;
+    const targetModel = mediaArtStatus?.ai_model || undefined;
     try {
       const res = await api.aiAutofitAllMediaArt(
         detail.release_id,
@@ -721,51 +711,6 @@ export function ReleaseAiScanPanel({
             Scanning {mediaAiTargetShortLabel("media", labelOpts)} will switch this release back
             from Drawn Art to Discogs Photos.
           </p>
-        )}
-
-        {llmReady && mediaArtStatus && discogsConfigured && mediaArtEnabled && (
-          <label className="block space-y-1">
-            <span className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
-              <span>Vision AI model (this run)</span>
-              <span className="normal-case tracking-normal text-[#796d5e]">
-                {selectedModel ? "Temporary override" : "Inherits Settings"}
-              </span>
-            </span>
-            <select
-              aria-label="AI scan model"
-              disabled={busy}
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45"
-            >
-              <option value="" className="bg-[#171310] text-[#f2ece1]">
-                Inherit default (
-                {formatShortModelLabel(
-                  mediaArtStatus.ai_model,
-                  mediaArtStatus.available_models,
-                )}
-                )
-              </option>
-              {mediaArtStatus.available_models.map((opt) => (
-                <option
-                  key={opt.id}
-                  value={opt.id}
-                  className="bg-[#171310] text-[#f2ece1]"
-                >
-                  {formatModelOptionLabel(opt)}
-                </option>
-              ))}
-              {selectedModel &&
-                !mediaArtStatus.available_models.some((m) => m.id === selectedModel) && (
-                  <option
-                    value={selectedModel}
-                    className="bg-[#171310] text-[#f2ece1]"
-                  >
-                    {selectedModel} (custom)
-                  </option>
-                )}
-            </select>
-          </label>
         )}
 
         {!llmReady && (

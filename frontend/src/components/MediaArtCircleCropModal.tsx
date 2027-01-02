@@ -76,7 +76,7 @@ export function MediaArtCircleCropModal({
   );
   const [autofitting, setAutofitting] = useState(false);
   const [autofitResult, setAutofitResult] = useState<MediaArtAutofitResponse | null>(null);
-  const [autofitMode, setAutofitMode] = useState<"snapped" | "raw" | null>(null);
+  const [autofitApplied, setAutofitApplied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
@@ -104,17 +104,9 @@ export function MediaArtCircleCropModal({
     setR(DEFAULT_R);
     setNatSize(null);
     setAutofitResult(null);
-    setAutofitMode(null);
+    setAutofitApplied(false);
     setImgError(null);
     setError(null);
-  };
-
-  const applyAutofitMode = (mode: "snapped" | "raw", res: MediaArtAutofitResponse) => {
-    const coords = mode === "snapped" && res.snapped ? res.snapped : res.raw;
-    setCx(clamp(coords.cx, 0, 1));
-    setCy(clamp(coords.cy, 0, 1));
-    setR(clamp(coords.r, MIN_R, MAX_R));
-    setAutofitMode(mode === "snapped" && res.snapped ? "snapped" : "raw");
   };
 
   const handleAiAutofit = async () => {
@@ -128,7 +120,11 @@ export function MediaArtCircleCropModal({
         ...(aiModel ? { model: aiModel } : {}),
       });
       setAutofitResult(res);
-      applyAutofitMode(res.recommended, res);
+      const coords = res.recommended === "snapped" && res.snapped ? res.snapped : res.raw;
+      setCx(clamp(coords.cx, 0, 1));
+      setCy(clamp(coords.cy, 0, 1));
+      setR(clamp(coords.r, MIN_R, MAX_R));
+      setAutofitApplied(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI Auto-Fit failed");
     } finally {
@@ -212,7 +208,7 @@ export function MediaArtCircleCropModal({
       const nextR = Math.hypot(nx - pxCx, ny - pxCy) / minDim;
       setR(clamp(nextR, MIN_R, MAX_R));
     }
-    setAutofitMode(null);
+    setAutofitApplied(false);
   };
 
   const endDrag = (e: React.PointerEvent<SVGElement>) => {
@@ -477,19 +473,12 @@ export function MediaArtCircleCropModal({
                     </div>
                   )}
                 </div>
-                {!sourceUrl && slot.url ? (
+                {!sourceUrl && slot.url && (
                   <p
                     data-testid="crop-legacy-hint"
                     className="mt-3 text-center font-mono text-[9.5px] leading-snug text-[rgba(246,241,232,0.62)]"
                   >
                     Current crop · pick original photo below to re-crop
-                  </p>
-                ) : (
-                  <p
-                    data-testid="crop-numeric-readout"
-                    className="mt-3 font-mono text-[10px] tabular-nums text-[rgba(246,241,232,0.68)]"
-                  >
-                    cx {cx.toFixed(3)} · cy {cy.toFixed(3)} · r {r.toFixed(3)}
                   </p>
                 )}
               </div>
@@ -510,7 +499,7 @@ export function MediaArtCircleCropModal({
                     disabled={!sourceUrl || submitting || autofitting}
                     onChange={(e) => {
                       setR(clamp(Number(e.target.value), MIN_R, MAX_R));
-                      setAutofitMode(null);
+                      setAutofitApplied(false);
                     }}
                     className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[rgba(246,241,232,0.18)] accent-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
                   />
@@ -523,7 +512,7 @@ export function MediaArtCircleCropModal({
                     onClick={() => {
                       setCx(DEFAULT_CX);
                       setCy(DEFAULT_CY);
-                      setAutofitMode(null);
+                      setAutofitApplied(false);
                     }}
                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:opacity-45"
                   >
@@ -537,7 +526,7 @@ export function MediaArtCircleCropModal({
                       setCx(initialCx);
                       setCy(initialCy);
                       setR(initialR);
-                      setAutofitMode(null);
+                      setAutofitApplied(false);
                     }}
                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:opacity-45"
                   >
@@ -608,58 +597,14 @@ export function MediaArtCircleCropModal({
                     {autofitting ? "Fitting..." : "AI Auto-Fit"}
                   </button>
 
-                  {autofitResult && (
-                    <div className="space-y-1.5 pt-0.5">
-                      {autofitResult.snapped ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            data-testid="crop-autofit-mode-snapped"
-                            aria-pressed={autofitMode === "snapped"}
-                            onClick={() => applyAutofitMode("snapped", autofitResult)}
-                            className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                              autofitMode === "snapped"
-                                ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
-                                : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.78)] hover:border-[#d6a054]/60"
-                            }`}
-                          >
-                            Edge Snap · {Math.round(autofitResult.edge_coverage * 100)}%
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="crop-autofit-mode-raw"
-                            aria-pressed={autofitMode === "raw"}
-                            onClick={() => applyAutofitMode("raw", autofitResult)}
-                            className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                              autofitMode === "raw"
-                                ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
-                                : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.78)] hover:border-[#d6a054]/60"
-                            }`}
-                          >
-                            Raw AI
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid="crop-autofit-low-contrast"
-                          aria-pressed={autofitMode === "raw"}
-                          onClick={() => applyAutofitMode("raw", autofitResult)}
-                          className={`inline-flex rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                            autofitMode === "raw"
-                              ? "border-[#d6a054]/70 bg-[#d6a054]/20 text-[#e6c38d]"
-                              : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.72)] hover:border-[#d6a054]/60"
-                          }`}
-                        >
-                          Raw AI (low edge contrast)
-                        </button>
-                      )}
-                      {autofitResult.note && (
-                        <p className="text-[11px] leading-snug text-[rgba(246,241,232,0.62)]">
-                          {autofitResult.note}
-                        </p>
-                      )}
-                    </div>
+                  {autofitApplied && (
+                    <p
+                      data-testid="crop-autofit-status"
+                      role="status"
+                      className="text-[11px] leading-snug text-[#85c299]"
+                    >
+                      Auto-fitted — drag to adjust
+                    </p>
                   )}
                 </div>
               )}

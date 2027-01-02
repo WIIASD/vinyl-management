@@ -108,7 +108,6 @@ export function BulkAiScanWorkbench({
   const [scope, setScope] = useState<"missing" | "all">("missing");
   const [preserveManual, setPreserveManual] = useState(true);
   const [onlyGatefoldTagged, setOnlyGatefoldTagged] = useState(false);
-  const [modelOverride, setModelOverride] = useState("");
   const [preview, setPreview] = useState<MediaArtAIAssistPreviewResponse | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -119,7 +118,6 @@ export function BulkAiScanWorkbench({
   };
 
   const activeModel =
-    modelOverride ||
     defaultAiModel ||
     mediaArtStatus?.ai_model ||
     "google/gemini-3.5-flash-lite";
@@ -280,102 +278,62 @@ export function BulkAiScanWorkbench({
             disabled={isRunning || startingAiScan}
           />
 
-          {/* Scope, safety toggles & model picker */}
-          <div className="flex flex-col gap-2.5 border-t border-ink/[0.1] pt-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div
-                role="group"
-                aria-label="Bulk scan scope"
-                className="inline-flex rounded-[2px] border border-ink/[0.14] bg-[#1d1915] p-0.5"
+          {/* Scope & safety toggles */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink/[0.1] pt-3">
+            <div
+              role="group"
+              aria-label="Bulk scan scope"
+              className="inline-flex rounded-[2px] border border-ink/[0.14] bg-[#1d1915] p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={scope === "missing"}
+                disabled={isRunning || startingAiScan}
+                onClick={() => setScope("missing")}
+                className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                  scope === "missing"
+                    ? "bg-[#d6a054] font-semibold text-[#161310]"
+                    : "text-[#a39686] hover:text-[#f2ece1]"
+                }`}
               >
-                <button
-                  type="button"
-                  aria-pressed={scope === "missing"}
-                  disabled={isRunning || startingAiScan}
-                  onClick={() => setScope("missing")}
-                  className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                    scope === "missing"
-                      ? "bg-[#d6a054] font-semibold text-[#161310]"
-                      : "text-[#a39686] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  Missing / Unscanned
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={scope === "all"}
-                  disabled={isRunning || startingAiScan}
-                  onClick={() => setScope("all")}
-                  className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                    scope === "all"
-                      ? "bg-[#d6a054] font-semibold text-[#161310]"
-                      : "text-[#a39686] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  Re-scan Existing
-                </button>
-              </div>
+                Missing / Unscanned
+              </button>
+              <button
+                type="button"
+                aria-pressed={scope === "all"}
+                disabled={isRunning || startingAiScan}
+                onClick={() => setScope("all")}
+                className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                  scope === "all"
+                    ? "bg-[#d6a054] font-semibold text-[#161310]"
+                    : "text-[#a39686] hover:text-[#f2ece1]"
+                }`}
+              >
+                Re-scan Existing
+              </button>
+            </div>
 
+            <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
+              <input
+                type="checkbox"
+                checked={preserveManual}
+                disabled={isRunning || startingAiScan}
+                onChange={(e) => setPreserveManual(e.target.checked)}
+                className="accent-[#d6a054]"
+              />
+              Keep manual picks &amp; custom label crops
+            </label>
+
+            {hasGatefoldSelected && (
               <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
                 <input
                   type="checkbox"
-                  checked={preserveManual}
+                  checked={onlyGatefoldTagged}
                   disabled={isRunning || startingAiScan}
-                  onChange={(e) => setPreserveManual(e.target.checked)}
+                  onChange={(e) => setOnlyGatefoldTagged(e.target.checked)}
                   className="accent-[#d6a054]"
                 />
-                Keep manual picks &amp; custom label crops
-              </label>
-
-              {hasGatefoldSelected && (
-                <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
-                  <input
-                    type="checkbox"
-                    checked={onlyGatefoldTagged}
-                    disabled={isRunning || startingAiScan}
-                    onChange={(e) => setOnlyGatefoldTagged(e.target.checked)}
-                    className="accent-[#d6a054]"
-                  />
-                  Only vinyl tagged Gatefold / multi-LP
-                </label>
-              )}
-            </div>
-
-            {mediaArtStatus && mediaArtStatus.available_models.length > 0 && (
-              <label className="flex shrink-0 flex-col gap-1 text-[11px] text-[#a39686] lg:items-end">
-                <span className="flex w-full items-center justify-between gap-3 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                  <span>Model</span>
-                  <span className="normal-case tracking-normal text-[#796d5e]">
-                    {modelOverride ? "Temporary override" : "Inherits Settings"}
-                  </span>
-                </span>
-                <select
-                  aria-label="Bulk AI scan model"
-                  disabled={isRunning || startingAiScan}
-                  value={modelOverride}
-                  onChange={(e) => setModelOverride(e.target.value)}
-                  className="w-full rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none disabled:opacity-45 lg:w-auto"
-                >
-                  <option value="" className="bg-[#171310] text-[#f2ece1]">
-                    Inherit default (
-                    {formatModelShort(defaultAiModel || mediaArtStatus.ai_model, modelById)})
-                  </option>
-                  {mediaArtStatus.available_models.map((opt) => (
-                    <option
-                      key={opt.id}
-                      value={opt.id}
-                      className="bg-[#171310] text-[#f2ece1]"
-                    >
-                      {opt.short_label}
-                    </option>
-                  ))}
-                  {modelOverride &&
-                    !mediaArtStatus.available_models.some((m) => m.id === modelOverride) && (
-                      <option value={modelOverride} className="bg-[#171310] text-[#f2ece1]">
-                        {activeModelShort}
-                      </option>
-                    )}
-                </select>
+                Only vinyl tagged Gatefold / multi-LP
               </label>
             )}
           </div>
