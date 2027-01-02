@@ -3,7 +3,14 @@ import { createRef, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cassetteStageGeometry } from "../components/CassetteShell";
 import { resetStageHintSeenForTest, VinylStage, type VinylStageHandle } from "../components/VinylStage";
+import { getDiscPlayingPlaybackRate } from "../lib/grooveBands";
 import * as liquidSim from "../lib/liquidSim";
+import {
+  isNeedleDropSfxEnabled,
+  NEEDLE_DROP_SFX_STORAGE_KEY,
+  resetNeedleDropAudioForTest,
+} from "../lib/needleDropAudio";
+import type { TrackPreviewState } from "../lib/useTrackPreviewAudio";
 import {
   parseVinylPressing,
   resolveVinylPressing,
@@ -11,6 +18,7 @@ import {
   type DiscSideGroup,
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
+import type { TrackItem } from "../types";
 
 const PRESSING_3LP: VinylPressingSpec = {
   packaging: "3lp",
@@ -141,6 +149,9 @@ function Harness({
   withFlipDisc = false,
   flipDiscDisabled = false,
   innerSleeves,
+  tracklist,
+  preview,
+  onPlayTrack,
 }: {
   initialActive?: number;
   initialFace?: DiscFace;
@@ -161,6 +172,9 @@ function Harness({
   withFlipDisc?: boolean;
   flipDiscDisabled?: boolean;
   innerSleeves?: import("../types").InnerSleeve[];
+  tracklist?: TrackItem[];
+  preview?: TrackPreviewState | null;
+  onPlayTrack?: (track: TrackItem, previewKey: string) => void;
 }) {
   const [active, setActive] = useState(initialActive);
   const [face, setFace] = useState<DiscFace>(initialFace);
@@ -235,6 +249,9 @@ function Harness({
         playingDiscFace={playingDiscFace}
         isPlayingPreview={isPlayingPreview}
         discSides={discSides}
+        tracklist={tracklist}
+        preview={preview}
+        onPlayTrack={onPlayTrack}
         onSelectDisc={(next) => {
           onSelectSpy?.(next);
           setActive(next);
@@ -1073,8 +1090,9 @@ describe("VinylStage drag pull-out", () => {
     expect(flipper0.style.transform).toBe("");
   });
 
-  it("updates rotor playback rate per disc (9.5x playing vs 1x idle/paused/ended) and exposes data-disc-spinning", () => {
-    const { container } = render(<Harness />);
+  it("updates rotor playback rate per disc using true RPM (33⅓ vs 45 RPM playing vs 1x idle/paused/ended) and exposes data-disc-spinning", () => {
+    const rate33 = getDiscPlayingPlaybackRate(PRESSING_3LP.discs[0], true);
+    const { container, unmount } = render(<Harness />);
     finishFanOut();
 
     const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
@@ -1092,7 +1110,7 @@ describe("VinylStage drag pull-out", () => {
     expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
     expect(disc1).toHaveAttribute("data-disc-spinning", "idle");
     expect(disc2).toHaveAttribute("data-disc-spinning", "idle");
-    expect((rotor0.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBe(9.5);
+    expect((rotor0.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBeCloseTo(rate33, 5);
     expect((rotor1.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBe(1);
     expect((rotor2.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBe(1);
 
@@ -1103,10 +1121,22 @@ describe("VinylStage drag pull-out", () => {
 
     // Resuming speeds disc 0 up again; ending resets to idle
     fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
-    expect((rotor0.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBe(9.5);
+    expect((rotor0.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBeCloseTo(rate33, 5);
     fireEvent.click(screen.getByTestId("ctrl-end"));
     expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
     expect((rotor0.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBe(1);
+    unmount();
+
+    // 45 RPM vinyl spins faster (28.5x over 38s)
+    const pressing45: VinylPressingSpec = {
+      ...PRESSING_LIQUID_1LP,
+      discs: [{ ...PRESSING_3LP.discs[0], rpm: "45" }],
+    };
+    const view45 = render(<Harness pressing={pressing45} />);
+    finishFanOut();
+    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
+    const rotor45 = view45.container.querySelector('[data-disc-idx="0"] .disc-rotor')!;
+    expect((rotor45.getAnimations()[0] as unknown as { playbackRate: number }).playbackRate).toBeCloseTo(28.5, 5);
   });
 
   it("keeps strictly 1 disc in foreground on switch (with cover nudge & z-index clearance), keeps sleeve disc spinning fast, silently resets tucked back disc on end, and keeps foreground disc on end", () => {
@@ -3835,5 +3865,254 @@ describe("VinylStage drag pull-out", () => {
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
     }
+  });
+
+  it("mounts peeking inner sleeves directly after paired discs with equal zIndex, opens the single lifted 3D viewer on click when idle, and retracts cleanly", async () => {
+    const sleeves = [
+      { front: "lp1-front.jpg", back: "lp1-back.jpg" },
+      { front: null, back: null },
+      { front: "lp3-front.jpg", back: null },
+    ];
+    const stageRef = createRef<VinylStageHandle>();
+    const { container } = render(
+      <Harness innerSleeves={sleeves} stageHandleRef={stageRef} withFlipDisc />,
+    );
+    finishFanOut();
+
+    // Only discs with inner sleeve art get peeking sleeves (LP 1 & LP 3; zero fake edge on LP 2)
+    const sleeve0 = screen.getByTestId("peeking-inner-sleeve-0");
+    const sleeve2 = screen.getByTestId("peeking-inner-sleeve-2");
+    expect(screen.queryByTestId("peeking-inner-sleeve-1")).toBeNull();
+
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const disc2 = container.querySelector<HTMLElement>('[data-disc-idx="2"]')!;
+    expect(disc0.nextElementSibling).toBe(sleeve0);
+    expect(disc2.nextElementSibling).toBe(sleeve2);
+    expect(sleeve0.style.zIndex).toBe(disc0.style.zIndex);
+    expect(sleeve2.style.zIndex).toBe(disc2.style.zIndex);
+
+    // Strictly one InnerSleeveViewer dialog in the DOM even with peeking sleeves + Disc button
+    expect(container.querySelectorAll("dialog")).toHaveLength(1);
+
+    // Clicking LP 1 peeking sleeve opens the lifted viewer even when activeDiscIdx === -1
+    const origShowModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    try {
+      fireEvent.click(screen.getByTestId("peeking-inner-sleeve-btn-0"));
+      const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+      expect(dialog.open).toBe(true);
+      expect(screen.getByAltText("LP 1 inner sleeve front")).toHaveAttribute("src", "lp1-front.jpg");
+
+      // Retracting discs retracts all peeking sleeves cleanly and closes the viewer
+      await act(async () => {
+        const promise = stageRef.current!.retractDiscs();
+        vi.advanceTimersByTime(400);
+        await promise;
+      });
+      expect(screen.getByTestId("peeking-inner-sleeve-0")).toHaveAttribute("data-state", "retracted");
+      expect(screen.getByTestId("peeking-inner-sleeve-2")).toHaveAttribute("data-state", "retracted");
+    } finally {
+      HTMLDialogElement.prototype.showModal = origShowModal;
+    }
+  });
+
+  it("wires PlatterTonearm, GrooveBandOverlay hover/click playback, center-label tuck-back, and Needle SFX toggle on foreground vinyl discs", () => {
+    window.localStorage.removeItem(NEEDLE_DROP_SFX_STORAGE_KEY);
+    resetNeedleDropAudioForTest();
+
+    const tracks: TrackItem[] = [
+      {
+        position: "A1",
+        title: "Opening Groove",
+        duration: "3:30",
+        type: "track",
+        preview_url: "https://example.com/a1.mp3",
+      },
+      {
+        position: "A2",
+        title: "Inner Track",
+        duration: "3:30",
+        type: "track",
+        preview_url: "https://example.com/a2.mp3",
+      },
+    ];
+    const sides: DiscSideGroup[][] = [[{ side: "Side A", tracks }]];
+    const toggleTrack = vi.fn();
+    const onPlayTrack = vi.fn();
+    const onSelectSpy = vi.fn();
+    const mockPreview: TrackPreviewState = {
+      playingKey: null,
+      playingTitle: null,
+      isPlaying: false,
+      isLoading: false,
+      progress: 0,
+      currentTime: 0,
+      duration: 30,
+      errorKey: null,
+      toggleTrack,
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const { container, rerender } = render(
+      <Harness
+        pressing={PRESSING_LIQUID_1LP}
+        discSides={sides}
+        tracklist={tracks}
+        preview={mockPreview}
+        onPlayTrack={onPlayTrack}
+        onSelectSpy={onSelectSpy}
+        withFlipDisc
+      />,
+    );
+    finishFanOut();
+
+    // Tucked: no tonearm or groove overlay
+    expect(screen.queryByTestId("platter-tonearm")).toBeNull();
+    expect(screen.queryByTestId("groove-band-overlay")).toBeNull();
+
+    // Pull out LP 1 -> tonearm mounts at zIndex 31 parked, groove overlay mounts, Needle SFX button appears muted by default
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    const tonearm = screen.getByTestId("platter-tonearm");
+    expect(tonearm.style.zIndex).toBe("31");
+    expect(tonearm).toHaveAttribute("data-tonearm-state", "parked");
+    expect(screen.getByTestId("groove-band-overlay")).toBeInTheDocument();
+
+    const sfxBtn = screen.getByRole("button", { name: "Needle SFX" });
+    expect(sfxBtn).toHaveAttribute("aria-pressed", "false");
+    expect(isNeedleDropSfxEnabled()).toBe(false);
+    fireEvent.click(sfxBtn);
+    expect(sfxBtn).toHaveAttribute("aria-pressed", "true");
+    expect(isNeedleDropSfxEnabled()).toBe(true);
+
+    // Mock .disc-hit geometry (200x200 box centered at (100, 100), radius = 100)
+    const hit0 = container.querySelector<SVGCircleElement>('[data-disc-idx="0"] .disc-hit')!;
+    const hitRectSpy = vi
+      .spyOn(hit0, "getBoundingClientRect")
+      .mockReturnValue(makeRect(0, 0, 200, 200));
+
+    try {
+      // Hover outer groove band (rNorm = 0.85 -> A1) shows mono tooltip
+      sendPointer(hit0, "pointermove", {
+        pointerId: 1,
+        pointerType: "mouse",
+        clientX: 185,
+        clientY: 100,
+      });
+      expect(screen.getByTestId("groove-band-tooltip")).toHaveTextContent("A1 · Opening Groove · 3:30");
+
+      // Click outer groove band plays track & does NOT tuck disc back
+      fireEvent.click(hit0, { clientX: 185, clientY: 100 });
+      expect(toggleTrack).toHaveBeenCalledTimes(1);
+      expect(toggleTrack).toHaveBeenCalledWith(
+        "31049534:Side A:A1:Opening Groove:0",
+        "https://example.com/a1.mp3",
+        "Opening Groove",
+        undefined,
+      );
+      expect(onPlayTrack).toHaveBeenCalledWith(tracks[0], "31049534:Side A:A1:Opening Groove:0");
+      expect(onSelectSpy).not.toHaveBeenCalled();
+
+      // Pointer leave clears groove tooltip
+      fireEvent.pointerLeave(hit0);
+      expect(screen.queryByTestId("groove-band-tooltip")).toBeNull();
+
+      // Click center label (rNorm = 0.1) tucks disc back
+      fireEvent.click(hit0, { clientX: 110, clientY: 100 });
+      expect(onSelectSpy).toHaveBeenCalledWith(-1);
+    } finally {
+      hitRectSpy.mockRestore();
+      window.localStorage.removeItem(NEEDLE_DROP_SFX_STORAGE_KEY);
+      resetNeedleDropAudioForTest();
+    }
+
+    // Active playback engages the tonearm on the matching disc & face
+    const playingPreview: TrackPreviewState = {
+      ...mockPreview,
+      playingKey: "31049534:Side A:A1:Opening Groove:0",
+      isPlaying: true,
+    };
+    const engagedView = render(
+      <Harness
+        initialActive={0}
+        initialFace="front"
+        initialPlayingDiscIdx={0}
+        initialPlayingDiscFace="front"
+        initialIsPlayingPreview
+        pressing={PRESSING_LIQUID_1LP}
+        discSides={sides}
+        tracklist={tracks}
+        preview={playingPreview}
+      />,
+    );
+    finishFanOut();
+    expect(within(engagedView.container).getByTestId("platter-tonearm")).toHaveAttribute(
+      "data-tonearm-state",
+      "playing",
+    );
+    engagedView.unmount();
+
+    // Single-sided blank back keeps tonearm parked and disables groove overlay
+    const singleSidedPressing: VinylPressingSpec = {
+      ...PRESSING_LIQUID_1LP,
+      discs: [{ ...PRESSING_LIQUID_1LP.discs[0], singleSided: true }],
+    };
+    const singleView = render(
+      <Harness
+        initialActive={0}
+        initialFace="back"
+        pressing={singleSidedPressing}
+        discSides={sides}
+        tracklist={tracks}
+        preview={mockPreview}
+      />,
+    );
+    finishFanOut();
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(within(singleView.container).getByTestId("platter-tonearm")).toHaveAttribute(
+      "data-tonearm-state",
+      "parked",
+    );
+    expect(within(singleView.container).queryByTestId("groove-band-overlay")).toBeNull();
+    singleView.unmount();
+
+    // Optical CD never mounts tonearm or groove overlay
+    const cdPressing: VinylPressingSpec = {
+      packaging: "1lp",
+      size: "12in",
+      shortPkg: "CD",
+      label: "CD",
+      discCount: 1,
+      isBoxSet: false,
+      isVinyl: false,
+      hasDisc: true,
+      unit: "CD",
+      discs: [
+        {
+          label: "CD",
+          finish: "solid",
+          base: "#d0d4d8",
+          secondary: "#b8bec4",
+          labelColor: "#ece7dc",
+          optical: true,
+        },
+      ],
+    };
+    rerender(
+      <Harness
+        initialActive={0}
+        pressing={cdPressing}
+        discSides={sides}
+        tracklist={tracks}
+        preview={mockPreview}
+      />,
+    );
+    expect(screen.queryByTestId("platter-tonearm")).toBeNull();
+    expect(screen.queryByTestId("groove-band-overlay")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Needle SFX" })).toBeNull();
   });
 });

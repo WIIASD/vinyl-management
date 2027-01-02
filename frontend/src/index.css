@@ -1161,13 +1161,19 @@
   }
 }
 @media (max-width: 440px) {
+  .stage-control-group {
+    gap: 8px;
+  }
   /* Keep four actions on one line by dropping only the icons that have text labels. */
   .stage-control-actions:has(> button:nth-of-type(4)) .stage-control-btn:not(.stage-control-zoom) {
-    padding-inline: 4px;
+    padding-inline: 5px;
     letter-spacing: normal;
   }
   .stage-control-actions:has(> button:nth-of-type(4)) .stage-control-btn:not(.stage-control-zoom) > svg {
     display: none;
+  }
+  .stage-control-actions:has(> button:nth-of-type(5)) {
+    gap: 5px;
   }
 }
 .stage-control-group-enter {
@@ -1933,6 +1939,9 @@
 .vinyl-disc:not(.is-retracting) .disc-hit {
   pointer-events: fill;
   cursor: grab;
+}
+.vinyl-disc[data-groove-hover="true"]:not(.is-dragging):not(.is-retracting) .disc-hit {
+  cursor: pointer;
 }
 .vinyl-disc.is-dragging:not(.is-retracting) .disc-hit {
   cursor: grabbing;

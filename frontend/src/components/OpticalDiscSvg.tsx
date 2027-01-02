@@ -1,4 +1,8 @@
-import { type PointerEvent as ReactPointerEvent, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useState,
+} from "react";
 import { withMediaArtWidth } from "../lib/coverUrl";
 import { getDiscFaceImage, type VinylDiscSpec } from "../lib/vinylPressing";
 
@@ -10,9 +14,10 @@ interface OpticalDiscSvgProps {
   discIdx?: number;
   coverSrc?: string | null;
   isBackFace?: boolean;
-  onHitClick?: () => void;
+  onHitClick?: (e: ReactMouseEvent<SVGCircleElement>) => void;
   onHitPointerDown?: (e: ReactPointerEvent<SVGCircleElement>) => void;
   onHitPointerMove?: (e: ReactPointerEvent<SVGCircleElement>) => void;
+  onHitPointerLeave?: (e: ReactPointerEvent<SVGCircleElement>) => void;
 }
 
 // Same 264-unit footprint as the vinyl disc, proportioned like a 120 mm CD.
@@ -48,6 +53,7 @@ export function OpticalDiscSvg({
   onHitClick,
   onHitPointerDown,
   onHitPointerMove,
+  onHitPointerLeave,
 }: OpticalDiscSvgProps) {
   const id = `od-${uid.replace(/[^a-zA-Z0-9]/g, "")}-${mini ? "m" : "f"}`;
   const [failedArt, setFailedArt] = useState<string[]>([]);
@@ -72,6 +78,7 @@ export function OpticalDiscSvg({
       onClick={onHitClick}
       onPointerDown={onHitPointerDown}
       onPointerMove={onHitPointerMove}
+      onPointerLeave={onHitPointerLeave}
     />
   );
 
