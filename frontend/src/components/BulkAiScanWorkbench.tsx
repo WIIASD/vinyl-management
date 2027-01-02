@@ -235,6 +235,9 @@ export function BulkAiScanWorkbench({
     if (preview.skipped_hidden_media > 0) {
       skipNotes.push(`${preview.skipped_hidden_media} drawn art`);
     }
+    if ((preview.skipped_dismissed ?? 0) > 0) {
+      skipNotes.push(`${preview.skipped_dismissed} lacking Discogs photos`);
+    }
     if (scope === "missing" && preview.skipped_already_scanned > 0) {
       skipNotes.push(`${preview.skipped_already_scanned} already scanned`);
     }

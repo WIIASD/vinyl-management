@@ -1,4 +1,4 @@
-import { Check, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { Ban, Check, Loader2, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type {
@@ -6,6 +6,7 @@ import type {
   MediaArtAIScanResponse,
   MediaArtReleaseAIScanPhase,
   MediaArtStatusResponse,
+  MediaTriageDismissScope,
   ReleaseDetail,
 } from "../types";
 import {
@@ -23,11 +24,13 @@ export interface ReleaseAiScanPanelProps {
   isPictureDisc?: boolean;
   mediaArtStatus: MediaArtStatusResponse | null;
   discogsConfigured: boolean;
+  sandboxMode?: boolean;
   preselectedTargets?: MediaAiTarget[] | null;
   onPreselectedConsumed?: () => void;
   onOpenIntegrations?: () => void;
   onJumpToResult: (target: "back" | "gatefold" | "inner" | "discs") => void;
   onDetailPatched: (patch: Partial<ReleaseDetail>) => void;
+  onTriageDismissalsChange?: (dismissals: Record<string, MediaTriageDismissScope[]>) => void;
   onRefreshDetail?: () => void;
   onSlotsRefresh: () => void;
   onChanged: () => void;
@@ -96,11 +99,13 @@ export function ReleaseAiScanPanel({
   isPictureDisc = false,
   mediaArtStatus,
   discogsConfigured,
+  sandboxMode = false,
   preselectedTargets = null,
   onPreselectedConsumed,
   onOpenIntegrations,
   onJumpToResult,
   onDetailPatched,
+  onTriageDismissalsChange,
   onRefreshDetail,
   onSlotsRefresh,
   onChanged,
@@ -120,8 +125,19 @@ export function ReleaseAiScanPanel({
   const [scanPhase, setScanPhase] = useState<MediaArtReleaseAIScanPhase | null>(null);
   const [autoCropping, setAutoCropping] = useState(false);
   const [rescanningCv, setRescanningCv] = useState(false);
+  const [togglingDismiss, setTogglingDismiss] = useState(false);
+  const [dismissalsOverride, setDismissalsOverride] = useState<
+    Record<string, MediaTriageDismissScope[]> | null
+  >(null);
   const [lastResult, setLastResult] = useState<MediaArtAIScanResponse | null>(null);
   const [initializedFor, setInitializedFor] = useState<string>("");
+
+  useEffect(() => {
+    setDismissalsOverride(null);
+  }, [mediaArtStatus?.triage_dismissals]);
+
+  const effectiveDismissals = dismissalsOverride ?? mediaArtStatus?.triage_dismissals ?? {};
+  const isMediaDismissed = Boolean(effectiveDismissals[String(releaseId)]?.includes("media"));
 
   const scanning = startingScan || pollingScan;
 
@@ -547,6 +563,41 @@ export function ReleaseAiScanPanel({
     }
   };
 
+  const handleToggleMediaDismiss = async () => {
+    if (togglingDismiss || sandboxMode) return;
+    const nextDismissed = !isMediaDismissed;
+    setTogglingDismiss(true);
+    onError(null);
+    try {
+      const res = await api.setMediaTriageDismissed(releaseId, {
+        dismissed: nextDismissed,
+        scopes: ["media"],
+      });
+      const nextMap: Record<string, MediaTriageDismissScope[]> = res?.triage_dismissals
+        ? res.triage_dismissals
+        : (() => {
+            const copy = { ...effectiveDismissals };
+            const key = String(releaseId);
+            const nextScopes = new Set<MediaTriageDismissScope>(copy[key] ?? []);
+            if (nextDismissed) nextScopes.add("media");
+            else nextScopes.delete("media");
+            if (nextScopes.size > 0) copy[key] = Array.from(nextScopes);
+            else delete copy[key];
+            return copy;
+          })();
+      setDismissalsOverride(nextMap);
+      onTriageDismissalsChange?.(nextMap);
+      onToast(
+        nextDismissed ? "Marked as lacking Discogs photos" : "Restored to triage queue",
+      );
+      onChanged();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to update triage status");
+    } finally {
+      setTogglingDismiss(false);
+    }
+  };
+
   const canAutoCrop =
     llmReady &&
     formatKind !== "cassette" &&
@@ -815,6 +866,60 @@ export function ReleaseAiScanPanel({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Triage dismissal toggle (non-sandbox only) */}
+      {!sandboxMode && (
+        <div
+          data-testid="studio-triage-dismiss-card"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] px-3 py-2.5"
+        >
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#a39686]">
+                Triage Queue
+              </span>
+              {isMediaDismissed && (
+                <span
+                  data-testid="studio-triage-dismissed-badge"
+                  className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9px] text-[#a39686]"
+                >
+                  No Discogs Photos
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] leading-snug text-[#a39686]">
+              {isMediaDismissed
+                ? "Hidden from label triage & bulk AI scans. Existing art stays visible."
+                : "Remove from label triage & bulk AI scans without hiding existing art."}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="studio-triage-dismiss-toggle"
+            disabled={togglingDismiss}
+            onClick={() => void handleToggleMediaDismiss()}
+            title={
+              isMediaDismissed
+                ? "Return this release to the label triage queue and bulk AI scans"
+                : "Mark as lacking metadata (No Discogs Photos) — removes from triage & bulk scans without hiding existing art"
+            }
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45 ${
+              isMediaDismissed
+                ? "border-[#d6a054]/50 bg-[#d6a054]/15 font-semibold text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/25"
+                : "border-ink/[0.16] bg-[#1d1915] text-[#f2ece1]/85 hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+            }`}
+          >
+            {togglingDismiss ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : isMediaDismissed ? (
+              <RotateCcw className="h-3 w-3" />
+            ) : (
+              <Ban className="h-3 w-3" />
+            )}
+            {isMediaDismissed ? "Restore to Triage Queue" : "No Discogs Photos"}
+          </button>
         </div>
       )}
 

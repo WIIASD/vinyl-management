@@ -1,9 +1,11 @@
 import {
+  Ban,
   Check,
   ExternalLink,
   Eye,
   EyeOff,
   Loader2,
+  RotateCcw,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -16,6 +18,7 @@ import type {
   MediaArtAIReviewItem,
   MediaArtAIReviewResponse,
   MediaArtStatusResponse,
+  MediaTriageDismissScope,
   PreviewReleaseOverview,
   PreviewStatusResponse,
   ReleaseSummary,
@@ -46,9 +49,46 @@ type AiReviewSubFilter =
   | "empty"
   | "all";
 
-type AttentionSubFilter = "all" | "partial_labels" | "no_labels" | "previews" | "covers";
+type AttentionSubFilter =
+  | "all"
+  | "partial_labels"
+  | "no_labels"
+  | "previews"
+  | "covers"
+  | "dismissed";
 type AiAttentionIssueKind = "empty" | "no_labels" | "partial";
 type AttentionPillTone = "rose" | "amber";
+
+const TRIAGE_SCOPE_ORDER: readonly MediaTriageDismissScope[] = ["media", "cover", "previews"];
+
+export function triageScopeLabel(scope: MediaTriageDismissScope): string {
+  switch (scope) {
+    case "media":
+      return "No Discogs Photos";
+    case "cover":
+      return "Skip Cover";
+    case "previews":
+      return "Skip Previews";
+  }
+}
+
+function normalizeTriageScopes(
+  scopes: readonly MediaTriageDismissScope[] | undefined,
+): MediaTriageDismissScope[] {
+  if (!scopes || scopes.length === 0) return [];
+  const set = new Set(scopes);
+  return TRIAGE_SCOPE_ORDER.filter((s) => set.has(s));
+}
+
+function dismissActionLabel(scopes: readonly MediaTriageDismissScope[]): string {
+  if (scopes.length === 1) return triageScopeLabel(scopes[0]);
+  return "Dismiss";
+}
+
+function dismissActionTooltip(scopes: readonly MediaTriageDismissScope[]): string {
+  const labels = normalizeTriageScopes(scopes).map(triageScopeLabel).join(", ");
+  return `Mark as lacking metadata (${labels}) — removes from triage & bulk scans without hiding existing art`;
+}
 
 interface AttentionIssuePill {
   label: string;
@@ -69,7 +109,16 @@ interface UnifiedAttentionRow {
   aiItem: MediaArtAIReviewItem | null;
   previewIncomplete: boolean;
   previewPill: AttentionIssuePill | null;
+  activeScopes: MediaTriageDismissScope[];
   defaultTab: PressingStudioTab;
+}
+
+interface DismissedAttentionRow {
+  releaseId: number;
+  title: string;
+  artists: string[];
+  coverImage: string | null;
+  dismissedScopes: MediaTriageDismissScope[];
 }
 
 const ATTENTION_PILL_CLASSES: Record<AttentionPillTone, string> = {
@@ -225,6 +274,9 @@ export function MediaAiQueuePanel({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
+  const [triageDismissals, setTriageDismissals] = useState<
+    Record<string, MediaTriageDismissScope[]>
+  >({});
   const [aiReview, setAiReview] = useState<MediaArtAIReviewResponse | null>(null);
   const [loadingAiReview, setLoadingAiReview] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
@@ -232,6 +284,7 @@ export function MediaAiQueuePanel({
   const [startingAiScan, setStartingAiScan] = useState(false);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
   const [togglingHiddenReleaseId, setTogglingHiddenReleaseId] = useState<number | null>(null);
+  const [dismissingReleaseId, setDismissingReleaseId] = useState<number | null>(null);
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<{ releaseId: number; index: number } | null>(
     null,
@@ -295,7 +348,12 @@ export function MediaAiQueuePanel({
     if (typeof fn !== "function") return;
     try {
       const res = await fn(defaultAiModel || undefined);
-      if (res) setMediaArtStatus(res);
+      if (res) {
+        setMediaArtStatus(res);
+        if (res.triage_dismissals !== undefined) {
+          setTriageDismissals(res.triage_dismissals);
+        }
+      }
     } catch {
       // Ignore in partial test stubs
     }
@@ -350,6 +408,9 @@ export function MediaAiQueuePanel({
         .then((res) => {
           if (!active || !res) return;
           setMediaArtStatus(res);
+          if (res.triage_dismissals !== undefined) {
+            setTriageDismissals(res.triage_dismissals);
+          }
           if (!res.ai_running) {
             active = false;
             window.clearInterval(timer);
@@ -427,26 +488,42 @@ export function MediaAiQueuePanel({
     return map;
   }, [items]);
 
+  const dismissedScopesFor = useCallback(
+    (releaseId: number): MediaTriageDismissScope[] =>
+      normalizeTriageScopes(triageDismissals[String(releaseId)]),
+    [triageDismissals],
+  );
+
   const flaggedCoverItems = useMemo(
-    () => items.filter((i) => i.cover_audit?.status === "flagged"),
-    [items],
+    () =>
+      items.filter(
+        (i) =>
+          i.cover_audit?.status === "flagged" &&
+          !dismissedScopesFor(i.release_id).includes("cover"),
+      ),
+    [items, dismissedScopesFor],
   );
 
   const pendingPreviewReleases = useMemo<PreviewReleaseOverview[]>(() => {
     const list = previewStatus?.releases ?? [];
     return list.filter(
-      (r) => r.status === "unmatched" || r.status === "partial" || r.status === "unchecked",
+      (r) =>
+        (r.status === "unmatched" || r.status === "partial" || r.status === "unchecked") &&
+        !dismissedScopesFor(r.release_id).includes("previews"),
     );
-  }, [previewStatus]);
+  }, [previewStatus, dismissedScopesFor]);
 
   const pendingPreviewCount = useMemo(() => {
     if (!previewStatus) return 0;
+    if ((previewStatus.releases?.length ?? 0) > 0) {
+      return pendingPreviewReleases.length;
+    }
     return (
       previewStatus.unmatched_releases +
       previewStatus.partial_releases +
       previewStatus.unchecked_releases
     );
-  }, [previewStatus]);
+  }, [previewStatus, pendingPreviewReleases]);
 
   const aiItems = useMemo<MediaArtAIReviewItem[]>(() => aiReview?.items ?? [], [aiReview]);
 
@@ -467,23 +544,35 @@ export function MediaAiQueuePanel({
     for (const it of flaggedCoverItems) ids.add(it.release_id);
     for (const r of pendingPreviewReleases) ids.add(r.release_id);
     for (const r of aiItems) {
-      if (classifyAiAttention(r) !== null) ids.add(r.release_id);
+      if (!dismissedScopesFor(r.release_id).includes("media") && classifyAiAttention(r) !== null) {
+        ids.add(r.release_id);
+      }
     }
 
     const rows: UnifiedAttentionRow[] = [];
     for (const id of ids) {
+      const dismissed = dismissedScopesFor(id);
       const item = itemById.get(id);
       const ai = aiById.get(id);
       const prev = previewById.get(id);
-      const coverFlagged = Boolean(item && item.cover_audit?.status === "flagged");
-      const previewIncomplete = Boolean(
-        prev &&
-          (prev.status === "unmatched" ||
-            prev.status === "partial" ||
-            prev.status === "unchecked"),
-      );
-      const aiIssueKind = classifyAiAttention(ai);
+      const coverFlagged =
+        Boolean(item && item.cover_audit?.status === "flagged") && !dismissed.includes("cover");
+      const previewIncomplete =
+        Boolean(
+          prev &&
+            (prev.status === "unmatched" ||
+              prev.status === "partial" ||
+              prev.status === "unchecked"),
+        ) && !dismissed.includes("previews");
+      const aiIssueKind = dismissed.includes("media") ? null : classifyAiAttention(ai);
       const aiNeedsAttention = aiIssueKind !== null;
+      if (!coverFlagged && !aiNeedsAttention && !previewIncomplete) continue;
+
+      const activeScopes: MediaTriageDismissScope[] = [];
+      if (aiNeedsAttention) activeScopes.push("media");
+      if (coverFlagged) activeScopes.push("cover");
+      if (previewIncomplete) activeScopes.push("previews");
+
       const defaultTab: PressingStudioTab = coverFlagged
         ? "sleeve"
         : aiNeedsAttention
@@ -503,11 +592,51 @@ export function MediaAiQueuePanel({
         aiItem: ai ?? null,
         previewIncomplete,
         previewPill: previewIncomplete && prev ? previewAttentionPill(prev) : null,
+        activeScopes,
         defaultTab,
       });
     }
     return rows;
-  }, [flaggedCoverItems, pendingPreviewReleases, aiItems, itemById, aiById, previewById]);
+  }, [
+    flaggedCoverItems,
+    pendingPreviewReleases,
+    aiItems,
+    itemById,
+    aiById,
+    previewById,
+    dismissedScopesFor,
+  ]);
+
+  const dismissedRows = useMemo<DismissedAttentionRow[]>(() => {
+    const orderedIds: number[] = [];
+    const seen = new Set<number>();
+    for (const it of items) {
+      if (dismissedScopesFor(it.release_id).length > 0 && !seen.has(it.release_id)) {
+        seen.add(it.release_id);
+        orderedIds.push(it.release_id);
+      }
+    }
+    for (const rawId of Object.keys(triageDismissals)) {
+      const id = Number(rawId);
+      if (!Number.isFinite(id) || seen.has(id)) continue;
+      if (dismissedScopesFor(id).length > 0) {
+        seen.add(id);
+        orderedIds.push(id);
+      }
+    }
+    return orderedIds.map((id) => {
+      const item = itemById.get(id);
+      const ai = aiById.get(id);
+      const prev = previewById.get(id);
+      return {
+        releaseId: id,
+        title: item?.title ?? ai?.title ?? prev?.title ?? `Release #${id}`,
+        artists: item?.artists ?? ai?.artists ?? prev?.artists ?? [],
+        coverImage: item?.cover_image ?? item?.thumb ?? ai?.cover_image ?? null,
+        dismissedScopes: dismissedScopesFor(id),
+      };
+    });
+  }, [items, triageDismissals, itemById, aiById, previewById, dismissedScopesFor]);
 
   const attentionCounts = useMemo(() => {
     let partialLabels = 0;
@@ -552,6 +681,11 @@ export function MediaAiQueuePanel({
         return matchesQuery(r.title, r.artists);
       }),
     [attentionRows, attentionFilter, matchesQuery],
+  );
+
+  const filteredDismissedRows = useMemo(
+    () => dismissedRows.filter((r) => matchesQuery(r.title, r.artists)),
+    [dismissedRows, matchesQuery],
   );
 
   const filteredAiItems = useMemo(
@@ -602,6 +736,10 @@ export function MediaAiQueuePanel({
   const visibleAttentionRows = useMemo(
     () => filteredAttentionRows.slice(0, visibleLimit),
     [filteredAttentionRows, visibleLimit],
+  );
+  const visibleDismissedRows = useMemo(
+    () => filteredDismissedRows.slice(0, visibleLimit),
+    [filteredDismissedRows, visibleLimit],
   );
   const visibleAiItems = useMemo(
     () => filteredAiItems.slice(0, visibleLimit),
@@ -706,6 +844,56 @@ export function MediaAiQueuePanel({
       setError(err instanceof Error ? err.message : "Failed to update photo display");
     } finally {
       setTogglingHiddenReleaseId(null);
+    }
+  };
+
+  const handleSetTriageDismissed = async (
+    releaseId: number,
+    dismissed: boolean,
+    scopes: MediaTriageDismissScope[],
+  ) => {
+    const normalizedScopes = normalizeTriageScopes(scopes);
+    if (dismissingReleaseId !== null || normalizedScopes.length === 0) return;
+    setDismissingReleaseId(releaseId);
+    setError(null);
+    try {
+      const res = await api.setMediaTriageDismissed(releaseId, {
+        dismissed,
+        scopes: normalizedScopes,
+      });
+      if (res?.triage_dismissals) {
+        setTriageDismissals(res.triage_dismissals);
+        setMediaArtStatus((cur) =>
+          cur ? { ...cur, triage_dismissals: res.triage_dismissals } : cur,
+        );
+      } else {
+        setTriageDismissals((cur) => {
+          const key = String(releaseId);
+          const nextSet = new Set(cur[key] ?? []);
+          for (const s of normalizedScopes) {
+            if (dismissed) nextSet.add(s);
+            else nextSet.delete(s);
+          }
+          const nextList = normalizeTriageScopes(Array.from(nextSet));
+          const copy = { ...cur };
+          if (nextList.length > 0) copy[key] = nextList;
+          else delete copy[key];
+          return copy;
+        });
+      }
+      showNotice(
+        dismissed
+          ? normalizedScopes.length === 1
+            ? `Dismissed (${triageScopeLabel(normalizedScopes[0])})`
+            : "Dismissed from triage queue"
+          : "Restored to triage queue",
+      );
+      setPreviewRefreshSeq((n) => n + 1);
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update triage dismissal");
+    } finally {
+      setDismissingReleaseId(null);
     }
   };
 
@@ -863,6 +1051,11 @@ export function MediaAiQueuePanel({
                   label: "Flagged Covers",
                   count: attentionCounts.covers,
                 },
+                {
+                  key: "dismissed" as const,
+                  label: "Dismissed",
+                  count: dismissedRows.length,
+                },
               ] as const
             ).map((sub) => {
               const active = attentionFilter === sub.key;
@@ -884,8 +1077,9 @@ export function MediaAiQueuePanel({
             })}
           </div>
           <p className="text-[11px] text-[#a39686]">
-            Flags releases with low-res/missing front covers, incomplete AI disc/label scans, or
-            missing track previews.
+            {attentionFilter === "dismissed"
+              ? "Dismissed releases are excluded from active triage queues and bulk scans without hiding existing art."
+              : "Flags releases with low-res/missing front covers, incomplete AI disc/label scans, or missing track previews."}
           </p>
         </div>
       )}
@@ -957,6 +1151,81 @@ export function MediaAiQueuePanel({
       {/* Unified Queue List */}
       <div className="rounded-[2px] border border-ink/[0.12] bg-[#15120f]/60 px-3 py-1 sm:px-4">
         {section === "attention" &&
+          attentionFilter === "dismissed" &&
+          (filteredDismissedRows.length === 0 ? (
+            <p className="py-10 text-center text-xs text-[#a39686]">
+              {queryNorm
+                ? `No dismissed releases match "${searchQuery.trim()}".`
+                : "No dismissed releases."}
+            </p>
+          ) : (
+            <div className="divide-y divide-ink/[0.08]">
+              {visibleDismissedRows.map((row) => (
+                <div
+                  key={row.releaseId}
+                  data-testid={`media-dismissed-row-${row.releaseId}`}
+                  data-release-card={row.releaseId}
+                  className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <ReleaseCoverThumb
+                      src={withCoverWidth(row.coverImage, 160)}
+                      title={row.title}
+                      className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] ring-1 ring-ink/10"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-[#f2ece1]">{row.title}</p>
+                      <p className="truncate text-[11px] text-[#a39686]">
+                        {row.artists.join(", ") || "Unknown artist"}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {row.dismissedScopes.map((scope) => (
+                          <span
+                            key={scope}
+                            className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#a39686]"
+                          >
+                            {triageScopeLabel(scope)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      data-testid={`restore-triage-btn-${row.releaseId}`}
+                      disabled={dismissingReleaseId === row.releaseId}
+                      onClick={() =>
+                        void handleSetTriageDismissed(row.releaseId, false, row.dismissedScopes)
+                      }
+                      title="Restore this release to active triage queues and bulk scans"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310] disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Restore
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {filteredDismissedRows.length > visibleDismissedRows.length && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    data-testid="media-queue-show-more"
+                    onClick={() => setVisibleLimit((n) => n + QUEUE_PAGE_SIZE)}
+                    className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1]"
+                  >
+                    Show more ({filteredDismissedRows.length - visibleDismissedRows.length}{" "}
+                    remaining)
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+
+        {section === "attention" &&
+          attentionFilter !== "dismissed" &&
           (filteredAttentionRows.length === 0 ? (
             <p className="py-10 text-center text-xs text-[#a39686]">
               {queryNorm
@@ -972,6 +1241,16 @@ export function MediaAiQueuePanel({
                   row.aiItem &&
                     (row.aiIssueKind === "empty" || row.aiIssueKind === "no_labels"),
                 );
+                const targetScopes: MediaTriageDismissScope[] =
+                  attentionFilter === "partial_labels" || attentionFilter === "no_labels"
+                    ? ["media"]
+                    : attentionFilter === "covers"
+                      ? ["cover"]
+                      : attentionFilter === "previews"
+                        ? ["previews"]
+                        : row.activeScopes;
+                const dismissLabel = dismissActionLabel(targetScopes);
+                const dismissTooltip = dismissActionTooltip(targetScopes);
                 return (
                   <div
                     key={row.releaseId}
@@ -1026,7 +1305,7 @@ export function MediaAiQueuePanel({
                       </div>
                     </div>
 
-                    {(canUseDrawn || onOpenRecordStudio) && (
+                    {(canUseDrawn || targetScopes.length > 0 || onOpenRecordStudio) && (
                       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                         {canUseDrawn && row.aiItem && (
                           <button
@@ -1039,6 +1318,21 @@ export function MediaAiQueuePanel({
                           >
                             <EyeOff className="h-3 w-3" />
                             Use Drawn
+                          </button>
+                        )}
+                        {targetScopes.length > 0 && (
+                          <button
+                            type="button"
+                            data-testid={`dismiss-triage-btn-${row.releaseId}`}
+                            title={dismissTooltip}
+                            disabled={dismissingReleaseId === row.releaseId}
+                            onClick={() =>
+                              void handleSetTriageDismissed(row.releaseId, true, targetScopes)
+                            }
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] bg-[#15120f] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.04em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#e6c38d] disabled:opacity-40"
+                          >
+                            <Ban className="h-3 w-3" />
+                            {dismissLabel}
                           </button>
                         )}
                         {onOpenRecordStudio && (
@@ -1231,6 +1525,14 @@ export function MediaAiQueuePanel({
                               Drawn (Hidden)
                             </span>
                           )}
+                          {dismissedScopesFor(item.release_id).includes("media") && (
+                            <span
+                              data-testid={`ai-review-dismissed-pill-${item.release_id}`}
+                              className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#a39686]"
+                            >
+                              {triageScopeLabel("media")}
+                            </span>
+                          )}
                         </div>
 
                         {shownPreviews.length > 0 && (
@@ -1360,7 +1662,7 @@ export function MediaAiQueuePanel({
                     key={item.release_id}
                     data-testid={`media-cover-row-${item.release_id}`}
                     data-release-card={item.release_id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <input
@@ -1408,22 +1710,37 @@ export function MediaAiQueuePanel({
                       </div>
                     </div>
 
-                    {onOpenRecordStudio && (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        onClick={(e) =>
-                          openStudioFromRow(
-                            item.release_id,
-                            "sleeve",
-                            coverQueueIds,
-                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                          )
+                        data-testid={`dismiss-cover-btn-${item.release_id}`}
+                        title={dismissActionTooltip(["cover"])}
+                        disabled={dismissingReleaseId === item.release_id}
+                        onClick={() =>
+                          void handleSetTriageDismissed(item.release_id, true, ["cover"])
                         }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] bg-[#15120f] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.04em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#e6c38d] disabled:opacity-40"
                       >
-                        Open in Studio →
+                        <Ban className="h-3 w-3" />
+                        {triageScopeLabel("cover")}
                       </button>
-                    )}
+                      {onOpenRecordStudio && (
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            openStudioFromRow(
+                              item.release_id,
+                              "sleeve",
+                              coverQueueIds,
+                              e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        >
+                          Open in Studio →
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -1460,7 +1777,7 @@ export function MediaAiQueuePanel({
                     key={rel.release_id}
                     data-testid={`media-preview-row-${rel.release_id}`}
                     data-release-card={rel.release_id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <input
@@ -1507,22 +1824,37 @@ export function MediaAiQueuePanel({
                       </div>
                     </div>
 
-                    {onOpenRecordStudio && (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        onClick={(e) =>
-                          openStudioFromRow(
-                            rel.release_id,
-                            "previews",
-                            previewQueueIds,
-                            e.currentTarget.closest<HTMLElement>("[data-release-card]"),
-                          )
+                        data-testid={`dismiss-preview-btn-${rel.release_id}`}
+                        title={dismissActionTooltip(["previews"])}
+                        disabled={dismissingReleaseId === rel.release_id}
+                        onClick={() =>
+                          void handleSetTriageDismissed(rel.release_id, true, ["previews"])
                         }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-ink/[0.16] bg-[#15120f] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.04em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#e6c38d] disabled:opacity-40"
                       >
-                        Open in Studio →
+                        <Ban className="h-3 w-3" />
+                        {triageScopeLabel("previews")}
                       </button>
-                    )}
+                      {onOpenRecordStudio && (
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            openStudioFromRow(
+                              rel.release_id,
+                              "previews",
+                              previewQueueIds,
+                              e.currentTarget.closest<HTMLElement>("[data-release-card]"),
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054] hover:text-[#161310]"
+                        >
+                          Open in Studio →
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

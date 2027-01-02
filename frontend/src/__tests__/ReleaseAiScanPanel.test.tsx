@@ -483,4 +483,96 @@ describe("ReleaseAiScanPanel async polling & resilience", () => {
       expect(onToast).toHaveBeenCalledWith("AI scan found 1 side (3.5 Flash-Lite)"),
     );
   });
+
+  it("toggles No Discogs Photos / Restore to Triage Queue in non-sandbox mode and hides it in sandbox mode", async () => {
+    vi.spyOn(api, "getReleaseMediaArtAIScanStatus").mockResolvedValue(IDLE_JOB);
+    const dismissSpy = vi
+      .spyOn(api, "setMediaTriageDismissed")
+      .mockResolvedValueOnce({
+        release_id: 501,
+        scopes: ["media"],
+        triage_dismissals: { "501": ["media"] },
+      })
+      .mockResolvedValueOnce({
+        release_id: 501,
+        scopes: [],
+        triage_dismissals: {},
+      });
+
+    const onTriageDismissalsChange = vi.fn();
+    const onChanged = vi.fn();
+    const onToast = vi.fn();
+    const onError = vi.fn();
+
+    const { rerender } = render(
+      <ReleaseAiScanPanel
+        releaseId={501}
+        detail={BASE_DETAIL}
+        formatKind="vinyl"
+        mediaArtStatus={{ ...READY_STATUS, triage_dismissals: {} }}
+        discogsConfigured
+        onJumpToResult={vi.fn()}
+        onDetailPatched={vi.fn()}
+        onTriageDismissalsChange={onTriageDismissalsChange}
+        onSlotsRefresh={vi.fn()}
+        onChanged={onChanged}
+        onToast={onToast}
+        onError={onError}
+      />,
+    );
+
+    const toggle = screen.getByTestId("studio-triage-dismiss-toggle");
+    expect(toggle).toHaveTextContent("No Discogs Photos");
+
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(501, { dismissed: true, scopes: ["media"] }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("studio-triage-dismiss-toggle")).toHaveTextContent(
+        "Restore to Triage Queue",
+      ),
+    );
+    expect(screen.getByTestId("studio-triage-dismissed-badge")).toHaveTextContent(
+      "No Discogs Photos",
+    );
+    expect(onTriageDismissalsChange).toHaveBeenCalledWith({ "501": ["media"] });
+    expect(onToast).toHaveBeenCalledWith("Marked as lacking Discogs photos");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    // Click again to restore
+    fireEvent.click(screen.getByTestId("studio-triage-dismiss-toggle"));
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(501, { dismissed: false, scopes: ["media"] }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("studio-triage-dismiss-toggle")).toHaveTextContent(
+        "No Discogs Photos",
+      ),
+    );
+    expect(screen.queryByTestId("studio-triage-dismissed-badge")).not.toBeInTheDocument();
+    expect(onTriageDismissalsChange).toHaveBeenLastCalledWith({});
+    expect(onToast).toHaveBeenLastCalledWith("Restored to triage queue");
+    expect(onChanged).toHaveBeenCalledTimes(2);
+
+    // Sandbox mode must hide the triage dismissal card completely
+    rerender(
+      <ReleaseAiScanPanel
+        releaseId={501}
+        detail={BASE_DETAIL}
+        formatKind="vinyl"
+        mediaArtStatus={{ ...READY_STATUS, triage_dismissals: {} }}
+        discogsConfigured={false}
+        sandboxMode
+        onJumpToResult={vi.fn()}
+        onDetailPatched={vi.fn()}
+        onTriageDismissalsChange={onTriageDismissalsChange}
+        onSlotsRefresh={vi.fn()}
+        onChanged={onChanged}
+        onToast={onToast}
+        onError={onError}
+      />,
+    );
+    expect(screen.queryByTestId("studio-triage-dismiss-card")).not.toBeInTheDocument();
+  });
 });

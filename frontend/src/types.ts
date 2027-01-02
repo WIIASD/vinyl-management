@@ -165,6 +165,14 @@ export interface MediaArtAIModelOption {
 
 export type MediaAiTarget = "media" | "back_cover" | "gatefold" | "inner_sleeves";
 
+export type MediaTriageDismissScope = "media" | "cover" | "previews";
+
+export interface MediaTriageDismissResponse {
+  release_id: number;
+  scopes: MediaTriageDismissScope[];
+  triage_dismissals: Record<string, MediaTriageDismissScope[]>;
+}
+
 export type MediaArtTargetState =
   | "not_applicable"
   | "manual"
@@ -220,6 +228,7 @@ export interface MediaArtStatusResponse {
   ai_scope?: string | null;
   ai_found_counts?: Partial<Record<MediaAiTarget, number>>;
   target_coverage?: Partial<Record<MediaAiTarget, MediaArtTargetCoverage>>;
+  triage_dismissals?: Record<string, MediaTriageDismissScope[]>;
 }
 
 export interface MediaArtAIScanRequest {
@@ -248,6 +257,7 @@ export interface MediaArtAIAssistPreviewResponse {
   skipped_already_scanned: number;
   skipped_not_applicable: number;
   skipped_hidden_media: number;
+  skipped_dismissed?: number;
   per_target_matching: Partial<Record<MediaAiTarget, number>>;
   coverage: Partial<Record<MediaAiTarget, MediaArtTargetCoverage>>;
 }

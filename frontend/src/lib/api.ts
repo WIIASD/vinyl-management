@@ -37,6 +37,8 @@ import type {
   MediaArtSlotsResponse,
   MediaArtStateResponse,
   MediaArtStatusResponse,
+  MediaTriageDismissResponse,
+  MediaTriageDismissScope,
   OrderType,
   PortfolioStats,
   PreorderArriveInput,
@@ -248,6 +250,14 @@ export const api = {
     request<MediaArtStateResponse>(`/api/covers/${releaseId}/media-art`, {
       method: "PUT",
       body: JSON.stringify({ hidden }),
+    }),
+  setMediaTriageDismissed: (
+    releaseId: number,
+    payload: { dismissed: boolean; scopes: MediaTriageDismissScope[]; reason?: string },
+  ) =>
+    request<MediaTriageDismissResponse>(`/api/covers/${releaseId}/triage-dismiss`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
     }),
   getMediaArtStatus: (model?: string) =>
     request<MediaArtStatusResponse>(

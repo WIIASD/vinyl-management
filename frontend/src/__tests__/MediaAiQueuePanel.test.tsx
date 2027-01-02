@@ -1637,4 +1637,408 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
       within(subFilterGroup).getByRole("button", { name: "No Labels Found (1)" }),
     ).toBeInTheDocument();
   });
+
+  it("supports scoped triage dismissals (media, cover, previews, multi-scope), keeps Dismissed (N) reachable at 0 active, restores cleanly, and shows skipped_dismissed in bulk preflight", async () => {
+    const relMediaOnly = makeRelease(4001, "Partial Vinyl", false);
+    const relCoverOnly = makeRelease(4002, "Blurred Jacket", true);
+    const relMulti = makeRelease(4003, "Ghost Pressing", false); // empty media + unmatched previews
+    const relPreviewOnly = makeRelease(4004, "Silent Side", false);
+
+    let dismissalStore: Record<string, Array<"media" | "cover" | "previews">> = {};
+
+    vi.spyOn(api, "getMediaArtStatus").mockImplementation(async () => ({
+      ...READY_MEDIA_STATUS,
+      triage_dismissals: { ...dismissalStore },
+    }));
+
+    vi.spyOn(api, "previewMediaArtAiAssist").mockResolvedValue({
+      model: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      estimated_cost_usd: 0.002,
+      targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+      scope: "missing",
+      matching_count: 2,
+      skipped_manual: 1,
+      skipped_already_scanned: 0,
+      skipped_not_applicable: 0,
+      skipped_hidden_media: 0,
+      skipped_dismissed: 3,
+      per_target_matching: { media: 2 },
+      coverage: {},
+    });
+
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 2,
+      found_art_count: 1,
+      back_cover_only_count: 0,
+      empty_count: 1,
+      hidden_count: 0,
+      items: [
+        {
+          release_id: 4001,
+          title: "Partial Vinyl",
+          artists: ["Artist 4001"],
+          cover_image: "https://example.invalid/4001.jpg",
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          updated_at: "2026-12-29T20:00:00+00:00",
+          hidden: false,
+          category: "found_art",
+          expected_sides: 2,
+          matched_sides: 1,
+          back_cover_found: false,
+          preview_urls: ["/api/covers/4001/media-art/side_1.jpg"],
+          back_cover_url: null,
+          scanned_targets: ["media"],
+        },
+        {
+          release_id: 4003,
+          title: "Ghost Pressing",
+          artists: ["Artist 4003"],
+          cover_image: "https://example.invalid/4003.jpg",
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          updated_at: "2026-12-29T19:00:00+00:00",
+          hidden: false,
+          category: "empty",
+          expected_sides: 2,
+          matched_sides: 0,
+          back_cover_found: false,
+          preview_urls: [],
+          back_cover_url: null,
+          scanned_targets: ["media"],
+        },
+      ],
+    });
+
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      total_releases: 4,
+      matched_releases: 2,
+      partial_releases: 1,
+      unmatched_releases: 1,
+      unchecked_releases: 0,
+      releases: [
+        {
+          release_id: 4001,
+          title: "Partial Vinyl",
+          artists: ["Artist 4001"],
+          track_count: 2,
+          matched_tracks: 2,
+          status: "matched",
+          itunes_collection_id: 1,
+          itunes_collection_name: "Partial Vinyl",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 4002,
+          title: "Blurred Jacket",
+          artists: ["Artist 4002"],
+          track_count: 2,
+          matched_tracks: 2,
+          status: "matched",
+          itunes_collection_id: 2,
+          itunes_collection_name: "Blurred Jacket",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 4003,
+          title: "Ghost Pressing",
+          artists: ["Artist 4003"],
+          track_count: 2,
+          matched_tracks: 0,
+          status: "unmatched",
+          itunes_collection_id: null,
+          itunes_collection_name: null,
+          storefront: null,
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+        {
+          release_id: 4004,
+          title: "Silent Side",
+          artists: ["Artist 4004"],
+          track_count: 2,
+          matched_tracks: 1,
+          status: "partial",
+          itunes_collection_id: 4,
+          itunes_collection_name: "Silent Side",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    });
+
+    const dismissSpy = vi
+      .spyOn(api, "setMediaTriageDismissed")
+      .mockImplementation(async (releaseId, payload) => {
+        const key = String(releaseId);
+        const cur = new Set<"media" | "cover" | "previews">(dismissalStore[key] ?? []);
+        for (const s of payload.scopes) {
+          if (payload.dismissed) cur.add(s);
+          else cur.delete(s);
+        }
+        const nextScopes = (["media", "cover", "previews"] as const).filter((s) => cur.has(s));
+        const nextStore = { ...dismissalStore };
+        if (nextScopes.length > 0) nextStore[key] = nextScopes;
+        else delete nextStore[key];
+        dismissalStore = nextStore;
+        return {
+          release_id: releaseId,
+          scopes: nextScopes,
+          triage_dismissals: nextStore,
+        };
+      });
+
+    const user = userEvent.setup();
+    render(
+      <MediaAiQueuePanel
+        items={[relMediaOnly, relCoverOnly, relMulti, relPreviewOnly]}
+        discogsConfigured
+        onOpenRecordStudio={vi.fn()}
+      />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    expect(await within(panel).findByTestId("media-queue-row-4001")).toBeInTheDocument();
+
+    // Bulk preflight shows skipped_dismissed note ("3 lacking Discogs photos")
+    const preflight = within(panel).getByTestId("bulk-ai-preflight");
+    await waitFor(() =>
+      expect(preflight).toHaveTextContent(/3 lacking Discogs photos/i),
+    );
+
+    // Verify explicit single-scope vs multi-scope button labels under Needs Attention -> All
+    const row4001 = within(panel).getByTestId("media-queue-row-4001");
+    expect(within(row4001).getByRole("button", { name: "No Discogs Photos" })).toBeInTheDocument();
+
+    const row4002 = within(panel).getByTestId("media-queue-row-4002");
+    expect(within(row4002).getByRole("button", { name: "Skip Cover" })).toBeInTheDocument();
+
+    const row4004 = within(panel).getByTestId("media-queue-row-4004");
+    expect(within(row4004).getByRole("button", { name: "Skip Previews" })).toBeInTheDocument();
+
+    // Multi-scope row (4003: media + previews) renders "Dismiss" with tooltip listing exact scopes + retains Use Drawn
+    const row4003 = within(panel).getByTestId("media-queue-row-4003");
+    const multiDismissBtn = within(row4003).getByRole("button", { name: "Dismiss" });
+    expect(multiDismissBtn).toHaveAttribute(
+      "title",
+      "Mark as lacking metadata (No Discogs Photos, Skip Previews) — removes from triage & bulk scans without hiding existing art",
+    );
+    expect(
+      within(row4003).getByRole("button", { name: "Use drawn art for Ghost Pressing" }),
+    ).toBeInTheDocument();
+
+    // Filter to No Labels Found -> dismissing 4003 targets ONLY ["media"], preserving its "previews" issue!
+    const subFilterGroup = within(panel).getByRole("group", {
+      name: "Needs Attention reason filter",
+    });
+    await user.click(within(subFilterGroup).getByRole("button", { name: "No Labels Found (1)" }));
+    const filtered4003 = within(panel).getByTestId("media-queue-row-4003");
+    await user.click(within(filtered4003).getByRole("button", { name: "No Discogs Photos" }));
+
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(4003, { dismissed: true, scopes: ["media"] }),
+    );
+    expect(within(subFilterGroup).getByRole("button", { name: "No Labels Found (0)" })).toBeInTheDocument();
+
+    // Back in All: 4003 is STILL present for its non-dismissed "previews" issue only!
+    await user.click(within(subFilterGroup).getByRole("button", { name: "All (4)" }));
+    const remaining4003 = within(panel).getByTestId("media-queue-row-4003");
+    expect(within(remaining4003).queryByText("No Discogs photos found")).not.toBeInTheDocument();
+    expect(within(remaining4003).getByText("No track previews (0/2)")).toBeInTheDocument();
+    expect(within(remaining4003).getByRole("button", { name: "Skip Previews" })).toBeInTheDocument();
+
+    // AI Photos archive still shows 4003 with muted "No Discogs Photos" pill
+    const mainQueueFilter = within(panel).getByRole("group", {
+      name: "Media and AI queue filter",
+    });
+    await user.click(within(mainQueueFilter).getByRole("button", { name: /AI Photos/i }));
+    await user.click(within(panel).getByRole("button", { name: /Empty \(1\)/i }));
+    const aiRow4003 = within(panel).getByTestId("ai-review-item-4003");
+    expect(within(aiRow4003).getByTestId("ai-review-dismissed-pill-4003")).toHaveTextContent(
+      "No Discogs Photos",
+    );
+
+    // Covers tab: inline Skip Cover removes 4002 from Covers & Needs Attention
+    await user.click(within(mainQueueFilter).getByRole("button", { name: /Covers/i }));
+    const coverRow4002 = within(panel).getByTestId("media-cover-row-4002");
+    await user.click(within(coverRow4002).getByRole("button", { name: "Skip Cover" }));
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(4002, { dismissed: true, scopes: ["cover"] }),
+    );
+    expect(within(panel).queryByTestId("media-cover-row-4002")).not.toBeInTheDocument();
+
+    // Track Previews tab: count starts at 2; dismissing 4004 updates both tab and "Scan Missing Track Previews (1)"
+    expect(
+      within(panel).getByRole("button", { name: /Scan Missing Track Previews \(2\)/i }),
+    ).toBeInTheDocument();
+    await user.click(within(mainQueueFilter).getByRole("button", { name: /Track Previews/i }));
+    const previewRow4004 = within(panel).getByTestId("media-preview-row-4004");
+    await user.click(within(previewRow4004).getByRole("button", { name: "Skip Previews" }));
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(4004, { dismissed: true, scopes: ["previews"] }),
+    );
+    expect(within(panel).queryByTestId("media-preview-row-4004")).not.toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: /Scan Missing Track Previews \(1\)/i }),
+    ).toBeInTheDocument();
+
+    // Dismiss the remaining active items (4001 media, 4003 previews) so active Needs Attention drops to 0
+    await user.click(within(mainQueueFilter).getByRole("button", { name: /Needs Attention/i }));
+    await user.click(
+      within(within(panel).getByTestId("media-queue-row-4001")).getByRole("button", {
+        name: "No Discogs Photos",
+      }),
+    );
+    await user.click(
+      within(within(panel).getByTestId("media-queue-row-4003")).getByRole("button", {
+        name: "Skip Previews",
+      }),
+    );
+
+    // Active Needs Attention is now 0, yet Dismissed (4) pill is still reachable!
+    const refreshedSubGroup = within(panel).getByRole("group", {
+      name: "Needs Attention reason filter",
+    });
+    expect(within(refreshedSubGroup).getByRole("button", { name: "All (0)" })).toBeInTheDocument();
+    expect(
+      within(panel).getByText(
+        "All clear — no covers, AI photos, or track previews need attention.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: /Scan Missing Track Previews \(0\)/i }),
+    ).toBeInTheDocument();
+
+    // Click Dismissed (4): shows explicit muted scope pills + 1-click Restore
+    await user.click(within(refreshedSubGroup).getByRole("button", { name: "Dismissed (4)" }));
+    const dismissed4003 = within(panel).getByTestId("media-dismissed-row-4003");
+    expect(within(dismissed4003).getByText("No Discogs Photos")).toBeInTheDocument();
+    expect(within(dismissed4003).getByText("Skip Previews")).toBeInTheDocument();
+
+    const dismissed4002 = within(panel).getByTestId("media-dismissed-row-4002");
+    expect(within(dismissed4002).getByText("Skip Cover")).toBeInTheDocument();
+
+    // Restore 4003 -> calls dismissed: false with both ["media", "previews"] and puts it right back in active queue!
+    await user.click(within(dismissed4003).getByRole("button", { name: "Restore" }));
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(4003, {
+        dismissed: false,
+        scopes: ["media", "previews"],
+      }),
+    );
+    expect(within(panel).queryByTestId("media-dismissed-row-4003")).not.toBeInTheDocument();
+    expect(
+      within(refreshedSubGroup).getByRole("button", { name: "Dismissed (3)" }),
+    ).toBeInTheDocument();
+    expect(within(refreshedSubGroup).getByRole("button", { name: "All (1)" })).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: /Scan Missing Track Previews \(1\)/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("dismisses all active scopes in one click when clicking Dismiss on a multi-issue row under Needs Attention -> All", async () => {
+    const relAllThree = makeRelease(4010, "Triple Gap", true); // flagged cover + empty media + unmatched previews
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      triage_dismissals: {},
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 1,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 1,
+      hidden_count: 0,
+      items: [
+        {
+          release_id: 4010,
+          title: "Triple Gap",
+          artists: ["Artist 4010"],
+          cover_image: "https://example.invalid/4010.jpg",
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          updated_at: "2026-12-29T19:00:00+00:00",
+          hidden: false,
+          category: "empty",
+          expected_sides: 2,
+          matched_sides: 0,
+          back_cover_found: false,
+          preview_urls: [],
+          back_cover_url: null,
+          scanned_targets: ["media"],
+        },
+      ],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      total_releases: 1,
+      matched_releases: 0,
+      partial_releases: 0,
+      unmatched_releases: 1,
+      unchecked_releases: 0,
+      releases: [
+        {
+          release_id: 4010,
+          title: "Triple Gap",
+          artists: ["Artist 4010"],
+          track_count: 2,
+          matched_tracks: 0,
+          status: "unmatched",
+          itunes_collection_id: null,
+          itunes_collection_name: null,
+          storefront: null,
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    });
+    const dismissSpy = vi.spyOn(api, "setMediaTriageDismissed").mockResolvedValue({
+      release_id: 4010,
+      scopes: ["media", "cover", "previews"],
+      triage_dismissals: { "4010": ["media", "cover", "previews"] },
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MediaAiQueuePanel items={[relAllThree]} discogsConfigured onOpenRecordStudio={vi.fn()} />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    const row = await within(panel).findByTestId("media-queue-row-4010");
+    const dismissBtn = within(row).getByRole("button", { name: "Dismiss" });
+    expect(dismissBtn).toHaveAttribute(
+      "title",
+      "Mark as lacking metadata (No Discogs Photos, Skip Cover, Skip Previews) — removes from triage & bulk scans without hiding existing art",
+    );
+
+    await user.click(dismissBtn);
+    await waitFor(() =>
+      expect(dismissSpy).toHaveBeenCalledWith(4010, {
+        dismissed: true,
+        scopes: ["media", "cover", "previews"],
+      }),
+    );
+
+    // Active count drops to 0 while Dismissed (1) holds all 3 explicit scope pills
+    const subFilterGroup = within(panel).getByRole("group", {
+      name: "Needs Attention reason filter",
+    });
+    expect(within(subFilterGroup).getByRole("button", { name: "All (0)" })).toBeInTheDocument();
+    await user.click(within(subFilterGroup).getByRole("button", { name: "Dismissed (1)" }));
+    const dismissedRow = within(panel).getByTestId("media-dismissed-row-4010");
+    expect(within(dismissedRow).getByText("No Discogs Photos")).toBeInTheDocument();
+    expect(within(dismissedRow).getByText("Skip Cover")).toBeInTheDocument();
+    expect(within(dismissedRow).getByText("Skip Previews")).toBeInTheDocument();
+  });
 });

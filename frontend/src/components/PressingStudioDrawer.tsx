@@ -31,6 +31,7 @@ import type {
   MediaArtCategory,
   MediaArtSlotsResponse,
   MediaArtStatusResponse,
+  MediaTriageDismissScope,
   PressingDiscOverride,
   PressingOverrideRecord,
   ReleaseDetail,
@@ -74,6 +75,7 @@ export interface PressingStudioDrawerProps {
   slotsRefreshKey: string;
   onMediaArtUpdated: (res: MediaArtSlotsResponse) => void;
   onDetailPatched?: (patch: Partial<ReleaseDetail>) => void;
+  onTriageDismissalsChange?: (dismissals: Record<string, MediaTriageDismissScope[]>) => void;
   onRefreshDetail?: () => void;
   onSlotsRefresh?: () => void;
   onChanged?: () => void;
@@ -992,6 +994,7 @@ export function PressingStudioDrawer({
   slotsRefreshKey,
   onMediaArtUpdated,
   onDetailPatched,
+  onTriageDismissalsChange,
   onRefreshDetail,
   onSlotsRefresh,
   onChanged,
@@ -1942,6 +1945,7 @@ export function PressingStudioDrawer({
                 isPictureDisc={isPictureDisc}
                 mediaArtStatus={mediaArtStatus}
                 discogsConfigured={discogsConfigured}
+                sandboxMode={sandboxMode}
                 preselectedTargets={pendingAiTargets}
                 onPreselectedConsumed={() => setPendingAiTargets(null)}
                 onOpenIntegrations={onOpenIntegrations}
@@ -1956,6 +1960,7 @@ export function PressingStudioDrawer({
                   setActiveTab("sleeve");
                 }}
                 onDetailPatched={(patch) => onDetailPatched?.(patch)}
+                onTriageDismissalsChange={onTriageDismissalsChange}
                 onRefreshDetail={onRefreshDetail}
                 onSlotsRefresh={() => onSlotsRefresh?.()}
                 onChanged={() => onChanged?.()}

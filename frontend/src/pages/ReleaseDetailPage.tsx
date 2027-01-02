@@ -5124,6 +5124,11 @@ export function ReleaseDetailPage({
             const targetId = activeDetail.release_id;
             setDetail((cur) => (cur && cur.release_id === targetId ? { ...cur, ...patch } : cur));
           }}
+          onTriageDismissalsChange={(dismissals) => {
+            setMediaArtStatus((cur) =>
+              cur ? { ...cur, triage_dismissals: dismissals } : cur,
+            );
+          }}
           onRefreshDetail={() => {
             if (!isSandbox && activeDetail) refreshDetail(activeDetail.release_id, "full");
           }}
