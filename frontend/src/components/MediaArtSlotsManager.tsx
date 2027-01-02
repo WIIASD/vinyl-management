@@ -22,6 +22,10 @@ interface MediaArtSlotsManagerProps {
   aiModel?: string | null;
   aiModelLabel?: string | null;
   embedded?: boolean;
+  isVinyl?: boolean;
+  discPictureFlags?: boolean[];
+  togglingDiscIndex?: number | null;
+  onTogglePictureDisc?: (discIndex: number, nextIsPicture: boolean) => void;
   onUpdated: (res: MediaArtSlotsResponse) => void;
   onToast?: (msg: string) => void;
   onError?: (msg: string | null) => void;
@@ -60,6 +64,7 @@ function ArtworkTile({
   staged = false,
   disabled,
   candidate = false,
+  emptyLabel = "Empty",
   onClick,
   onZoom,
 }: {
@@ -69,6 +74,7 @@ function ArtworkTile({
   staged?: boolean;
   disabled: boolean;
   candidate?: boolean;
+  emptyLabel?: string;
   onClick: () => void;
   onZoom: (url: string, label: string) => void;
 }) {
@@ -103,7 +109,9 @@ function ArtworkTile({
           {slot.url ? (
             <img src={slot.url} alt={label} className="h-full w-full object-cover" draggable={false} />
           ) : (
-            <span className="flex h-full items-center justify-center text-xs text-muted">Empty</span>
+            <span className="flex h-full items-center justify-center px-1 text-center text-[10px] leading-tight text-muted">
+              {emptyLabel}
+            </span>
           )}
         </span>
         <span className="font-mono text-[10px] uppercase tracking-wide">
@@ -161,6 +169,10 @@ function ArtworkSlots({
   aiModel = null,
   aiModelLabel = null,
   embedded = false,
+  isVinyl = false,
+  discPictureFlags,
+  togglingDiscIndex = null,
+  onTogglePictureDisc,
   onUpdated,
   onToast,
   onError,
@@ -336,6 +348,19 @@ function ArtworkSlots({
         ? "Ready to clear"
         : "No unsaved changes";
 
+  const lpGroups = isVinyl
+    ? (() => {
+        const grouped = new Map<number, MediaArtSlotInfo[]>();
+        for (const slot of slots) {
+          const discIndex = Math.floor(slot.slot / 2);
+          const list = grouped.get(discIndex);
+          if (list) list.push(slot);
+          else grouped.set(discIndex, [slot]);
+        }
+        return [...grouped.entries()];
+      })()
+    : null;
+
   return (
     <section
       data-testid="media-art-slots-manager"
@@ -367,19 +392,81 @@ function ArtworkSlots({
         </div>
       </div>
 
-      <div className={grid}>
-        {slots.map((slot) => (
-          <ArtworkTile
-            key={slot.slot}
-            slot={slot}
-            action={`Choose image for ${slot.label}`}
-            selected={selected === slot}
-            disabled={busy}
-            onClick={() => selectSlot(slot)}
-            onZoom={zoom}
-          />
-        ))}
-      </div>
+      {lpGroups && lpGroups.length > 0 ? (
+        <div className="space-y-2.5">
+          {lpGroups.map(([discIndex, discSlots]) => {
+            const isPic =
+              discPictureFlags && discIndex < discPictureFlags.length
+                ? Boolean(discPictureFlags[discIndex])
+                : discSlots.some((s) => s.category === "discs");
+            const isToggling = togglingDiscIndex === discIndex;
+            return (
+              <div
+                key={`lp-group-${discIndex}`}
+                data-testid={`media-art-lp-group-${discIndex}`}
+                className="space-y-2 rounded-[2px] border border-ink/15 bg-[#15120f]/70 p-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#f2ece1]">
+                      LP {discIndex + 1}
+                    </span>
+                    <span className="truncate text-[10.5px] text-[#a39686]">
+                      {isPic ? "Full disc art" : "Center labels"}
+                    </span>
+                  </div>
+                  {onTogglePictureDisc && (
+                    <button
+                      type="button"
+                      aria-pressed={isPic}
+                      aria-label={`Toggle LP ${discIndex + 1} Picture Disc mode`}
+                      data-testid={`lp-picture-disc-toggle-${discIndex}`}
+                      disabled={busy || togglingDiscIndex !== null}
+                      onClick={() => onTogglePictureDisc(discIndex, !isPic)}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isPic
+                          ? "border-[#d6a054]/70 bg-[#d6a054]/20 text-[#e6c38d] hover:bg-[#d6a054]/30"
+                          : "border-ink/20 bg-canvas-deep text-[#a39686] hover:border-[#d6a054]/60 hover:text-[#f2ece1]"
+                      }`}
+                    >
+                      {isToggling && <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />}
+                      Picture Disc
+                    </button>
+                  )}
+                </div>
+                <div className={grid}>
+                  {discSlots.map((slot) => (
+                    <ArtworkTile
+                      key={slot.slot}
+                      slot={slot}
+                      action={`Choose image for ${slot.label}`}
+                      selected={selected === slot}
+                      disabled={busy || togglingDiscIndex !== null}
+                      emptyLabel={isPic ? "Cover fallback" : "Empty"}
+                      onClick={() => selectSlot(slot)}
+                      onZoom={zoom}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className={grid}>
+          {slots.map((slot) => (
+            <ArtworkTile
+              key={slot.slot}
+              slot={slot}
+              action={`Choose image for ${slot.label}`}
+              selected={selected === slot}
+              disabled={busy}
+              onClick={() => selectSlot(slot)}
+              onZoom={zoom}
+            />
+          ))}
+        </div>
+      )}
 
       {!selected && localError && (
         <p role="alert" className="mt-2.5 text-xs text-loss">
@@ -400,7 +487,9 @@ function ArtworkSlots({
               : displaySlot.category === "shells"
                 ? "Cassette shell photo"
                 : displaySlot.category === "discs"
-                  ? "Disc face photo"
+                  ? displaySlot.label.startsWith("LP ")
+                    ? "Full-disc picture art"
+                    : "Disc face photo"
                   : "Center label photo"
           }
           canCloseOnEscape={!editingState && !preview}

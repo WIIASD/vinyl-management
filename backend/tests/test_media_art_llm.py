@@ -810,3 +810,123 @@ async def test_ai_scan_inner_sleeves_fallback_to_heuristic_when_llm_finds_none(t
             images[4]["uri"],
             images[5]["uri"],
         ]
+
+
+def test_describe_release_discs_honors_pressing_override():
+    from app.services.media_art_llm import describe_release_discs
+
+    # Untagged vinyl toggled to picture disc via override -> is_picture_disc=True + label tag
+    untagged = [{"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP"]}]
+    ov_pic = {
+        "packaging": "2lp",
+        "discs": [
+            {"label": "LP 1", "finish": "standard", "base": "#151619", "secondary": "#2a2d33"},
+            {"label": "LP 2", "finish": "picture", "base": "#151619", "secondary": "#2a2d33"},
+        ],
+    }
+    res_on = describe_release_discs(untagged, "vinyl", pressing_override=ov_pic)
+    assert len(res_on) == 2
+    assert res_on[0]["is_picture_disc"] is False
+    assert "picture disc" not in res_on[0]["label"].lower()
+    assert res_on[1]["is_picture_disc"] is True
+    assert "Picture Disc" in res_on[1]["label"]
+
+    # Discogs-tagged picture disc overridden to standard -> is_picture_disc=False + tag stripped
+    tagged_pic = [
+        {"name": "Vinyl", "qty": "1", "text": "Red", "descriptions": ["LP", "Picture Disc"]}
+    ]
+    ov_std = {
+        "packaging": "1lp",
+        "discs": [
+            {"label": "LP 1", "finish": "standard", "base": "#aa2222", "secondary": "#220000"},
+        ],
+    }
+    res_off = describe_release_discs(tagged_pic, "vinyl", pressing_override=ov_std)
+    assert len(res_off) == 1
+    assert res_off[0]["is_picture_disc"] is False
+    assert "picture disc" not in res_off[0]["label"].lower()
+    assert "Red" in res_off[0]["desc"]
+
+    # Overridden disc count takes precedence
+    ov_3lp = {
+        "packaging": "3lp",
+        "discs": [
+            {"label": f"LP {i}", "finish": "picture" if i == 3 else "standard"}
+            for i in (1, 2, 3)
+        ],
+    }
+    res_3 = describe_release_discs(tagged_pic, "vinyl", pressing_override=ov_3lp)
+    assert len(res_3) == 3
+    assert [d["is_picture_disc"] for d in res_3] == [False, False, True]
+    assert res_3[2]["sides"] == ["E", "F"]
+
+
+async def test_ai_scan_release_honors_pressing_override_and_clears_legacy_side_urls(
+    tmp_path: Path,
+):
+    formats = [{"name": "Vinyl", "qty": "1", "text": "180g", "descriptions": ["LP"]}]
+    store = _store_with_vinyl(tmp_path, 9010, qty="1", descriptions=["LP"])
+    images = [
+        _photo("front", kind="primary"),
+        _photo("side-a"),
+    ]
+    store.upsert_pressing_override(
+        9010,
+        "1lp",
+        [
+            {
+                "label": "LP 1",
+                "finish": "picture",
+                "base": "#151619",
+                "secondary": "#2a2d33",
+                "front_image": _photo("legacy-a")["uri"],
+                "back_image": _photo("legacy-b")["uri"],
+            }
+        ],
+    )
+    details = {"id": 9010, "images": images, "formats": formats, "tracklist": []}
+    files = {"side-a": _square_record()}
+    captured_prompts: list[str] = []
+
+    class _CapturingLLM(_FakeLLM):
+        async def chat_json(self, messages, **_kwargs):
+            captured_prompts.append(messages[0]["content"][0]["text"])
+            return await super().chat_json(messages, **_kwargs)
+
+    llm = _CapturingLLM(
+        [
+            {
+                "tiles": [{"tile": 1, "category": "round_vinyl_disc"}],
+                "assignments": {
+                    "discs": [{"disc": 1, "front": 1, "back": None}],
+                    "back_cover": None,
+                    "gatefold": {"spread": None, "left": None, "right": None},
+                    "inner_sleeves": [],
+                },
+            }
+        ]
+    )
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files)) as client:
+        service = MediaArtService(
+            store,
+            _Gallery({9010: details}),
+            media_dir=tmp_path / "media",
+            llm_client=llm,
+            http_client=client,
+            sleep_fn=no_sleep,
+        )
+        await service.ai_scan_release(
+            store.get_release_by_id(9010), targets=["media"]
+        )
+
+    assert captured_prompts
+    assert "Picture Disc" in captured_prompts[0]
+    art = store.get_media_art(9010)["art"]
+    assert art["discs"] and art["discs"][0].startswith("rel_9010_face_0_")
+    ov = store.get_pressing_override(9010)
+    assert ov["discs"][0]["front_image"] is None
+    assert ov["discs"][0]["back_image"] is None

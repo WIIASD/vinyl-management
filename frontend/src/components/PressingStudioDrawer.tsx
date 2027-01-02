@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { api } from "../lib/api";
 import { OverlayHostProvider } from "../lib/overlayHost";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
@@ -40,7 +41,10 @@ import { CoverArt } from "./CoverArt";
 import { CoverPickerBody } from "./CoverPickerModal";
 import { InnerSleeveEditor } from "./InnerSleeveEditor";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
-import { PressingOverrideEditor } from "./PressingOverrideEditor";
+import {
+  PressingOverrideEditor,
+  seedPressingDiscsFromFormats,
+} from "./PressingOverrideEditor";
 import { ReleaseAiScanPanel } from "./ReleaseAiScanPanel";
 import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
 
@@ -1029,6 +1033,7 @@ export function PressingStudioDrawer({
   const [sheetExpanded, setSheetExpanded] = useState(true);
   const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
+  const [togglingDiscIndex, setTogglingDiscIndex] = useState<number | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   const { mounted, exiting, active: effectiveOpen } = useAnimatedMount(open, 195);
 
@@ -1127,6 +1132,48 @@ export function PressingStudioDrawer({
       : "cassette";
   const isPictureDisc =
     isVinyl && pressing.discs.some((d) => d.finish === "picture");
+  const discPictureFlags = isVinyl
+    ? pressing.discs.filter((d) => !d.medium).map((d) => d.finish === "picture")
+    : undefined;
+
+  const handleTogglePictureDisc = async (discIndex: number, nextIsPicture: boolean) => {
+    if (!detail || !isVinyl || sandboxMode || togglingDiscIndex !== null) return;
+    const baselineDiscs = seedPressingDiscsFromFormats(detail.formats);
+    const sourceDiscs =
+      detail.pressing_override && detail.pressing_override.discs.length > 0
+        ? detail.pressing_override.discs.map((d) => ({ ...d }))
+        : baselineDiscs.map((d) => ({ ...d }));
+    if (discIndex < 0 || discIndex >= sourceDiscs.length) return;
+    const fallbackFinish = baselineDiscs[discIndex]?.finish;
+    const nextFinish = nextIsPicture
+      ? "picture"
+      : fallbackFinish && fallbackFinish !== "picture"
+        ? fallbackFinish
+        : "black";
+    sourceDiscs[discIndex] = { ...sourceDiscs[discIndex], finish: nextFinish };
+    setTogglingDiscIndex(discIndex);
+    onError(null);
+    try {
+      const res = await api.upsertPressingOverride(detail.release_id, {
+        packaging: detail.pressing_override?.packaging ?? null,
+        discs: sourceDiscs,
+      });
+      onDraftPressingChange(null);
+      if (res.override) {
+        onPressingSaved(res.override);
+      }
+      onSlotsRefresh?.();
+      onToast(
+        nextIsPicture
+          ? `LP ${discIndex + 1} set to Picture Disc`
+          : `LP ${discIndex + 1} set to standard vinyl`,
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to update disc mode");
+    } finally {
+      setTogglingDiscIndex(null);
+    }
+  };
 
   const openAiScanWithTargets = (targets: MediaAiTarget[]) => {
     setPendingAiTargets(targets);
@@ -1836,6 +1883,10 @@ export function PressingStudioDrawer({
                               )
                             : null
                         }
+                        isVinyl={isVinyl}
+                        discPictureFlags={discPictureFlags}
+                        togglingDiscIndex={togglingDiscIndex}
+                        onTogglePictureDisc={sandboxMode ? undefined : handleTogglePictureDisc}
                         onUpdated={onMediaArtUpdated}
                         onToast={onToast}
                         onError={onError}

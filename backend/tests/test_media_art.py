@@ -2331,3 +2331,108 @@ def test_media_art_resized_variants_webp_jpeg_validation_and_cleanup(tmp_path: P
     assert not (media_dir / fname_large).exists()
     assert not list((media_dir / "thumbs").glob("rel_9001_label_0_*"))
     assert (media_dir / fname_small).is_file()
+
+
+def test_picture_disc_slot_category_override_is_authoritative_and_nondestructive(tmp_path: Path):
+    store = _store_with(tmp_path, {9123: "Vinyl"})
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+
+    lbl_a = "rel_9123_label_0_0123abcd.jpg"
+    lbl_b = "rel_9123_label_1_0123abcd.jpg"
+    img_bytes = _jpeg(Image.new("RGB", (200, 200), (120, 60, 40)))
+    (media_dir / lbl_a).write_bytes(img_bytes)
+    (media_dir / lbl_b).write_bytes(img_bytes)
+    store.upsert_media_art(
+        9123,
+        source_key="cv:9",
+        art={"labels": [lbl_a, lbl_b], "discs": [], "shells": []},
+    )
+    service = MediaArtService(store, _Gallery({}), media_dir=media_dir)
+    rel = store.get_release_by_id(9123)
+
+    # Toggle untagged vinyl with existing labels -> picture disc: MUST map to category="discs"
+    store.upsert_pressing_override(
+        9123,
+        "1lp",
+        [{"label": "LP 1", "finish": "picture", "base": "#151619", "secondary": "#2a2d33"}],
+    )
+    pic_slots = service.get_media_art_slots(rel)["slots"]
+    assert [(s["slot"], s["category"], s["filename"]) for s in pic_slots] == [
+        (0, "discs", None),
+        (1, "discs", None),
+    ]
+
+    # Toggle back off -> labels pool is intact and surfaces again
+    store.upsert_pressing_override(
+        9123,
+        "1lp",
+        [{"label": "LP 1", "finish": "standard", "base": "#151619", "secondary": "#2a2d33"}],
+    )
+    std_slots = service.get_media_art_slots(rel)["slots"]
+    assert [(s["slot"], s["category"], s["filename"]) for s in std_slots] == [
+        (0, "labels", lbl_a),
+        (1, "labels", lbl_b),
+    ]
+
+
+def test_write_slot_clears_only_matching_legacy_pressing_side_url(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    formats = [
+        {"name": "Vinyl", "qty": "2", "text": "Black", "descriptions": ["LP", "Picture Disc"]}
+    ]
+    store.upsert_release(
+        {
+            "instance_id": 1,
+            "release_id": 9124,
+            "folder_id": 1,
+            "title": "Release 9124",
+            "artists": ["Artist"],
+            "genres": [],
+            "styles": [],
+            "labels": [],
+            "formats": formats,
+            "synced_at": "2026-11-01T00:00:00Z",
+        }
+    )
+
+    face_a = "rel_9124_face_0_0123abcd.jpg"
+    face_b = "rel_9124_face_1_0123abcd.jpg"
+    img_bytes = _jpeg(Image.new("RGB", (200, 200), (40, 80, 120)))
+    (media_dir / face_a).write_bytes(img_bytes)
+    (media_dir / face_b).write_bytes(img_bytes)
+    store.upsert_media_art(
+        9124,
+        source_key="cv:9",
+        art={"labels": [], "discs": [face_a, face_b], "shells": []},
+    )
+    store.upsert_pressing_override(
+        9124,
+        "2lp",
+        [
+            {
+                "label": "LP 1",
+                "finish": "picture",
+                "front_image": "https://img.example/old-a.jpg",
+                "back_image": "https://img.example/old-b.jpg",
+            },
+            {
+                "label": "LP 2",
+                "finish": "picture",
+                "front_image": "https://img.example/old-c.jpg",
+                "back_image": "https://img.example/old-d.jpg",
+            },
+        ],
+    )
+    service = MediaArtService(store, _Gallery({}), media_dir=media_dir)
+    rel = store.get_release_by_id(9124)
+
+    # Writing slot 1 (LP 1 back / Side B) clears only LP 1 back_image
+    service._write_slot(rel, "discs", 1, face_b, preserve=True)
+    ov = store.get_pressing_override(9124)
+    assert ov["discs"][0]["front_image"] == "https://img.example/old-a.jpg"
+    assert ov["discs"][0]["back_image"] is None
+    assert ov["discs"][1]["front_image"] == "https://img.example/old-c.jpg"
+    assert ov["discs"][1]["back_image"] == "https://img.example/old-d.jpg"

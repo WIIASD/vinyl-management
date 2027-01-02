@@ -189,6 +189,8 @@ def _format_desc(fmt: dict[str, Any]) -> str:
 def describe_release_discs(
     formats: list[dict[str, Any]] | None,
     kind: str,
+    *,
+    pressing_override: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Enumerate expected physical discs (up to 64) for the prompt and validator."""
     valid = [fmt for fmt in (formats or []) if isinstance(fmt, dict)]
@@ -277,6 +279,38 @@ def describe_release_discs(
                     }
                 )
                 disc_num += 1
+
+    if kind == "vinyl" and isinstance(pressing_override, dict):
+        ov_discs = [d for d in (pressing_override.get("discs") or []) if isinstance(d, dict)]
+        if ov_discs:
+            merged: list[dict[str, Any]] = []
+            for d_idx, ov in enumerate(ov_discs[:MAX_DISCS]):
+                dnum = d_idx + 1
+                s1, s2 = side_letter(d_idx * 2), side_letter(d_idx * 2 + 1)
+                base_desc = str(discs[d_idx]["desc"]) if d_idx < len(discs) else ""
+                is_pic = ov.get("finish") == "picture"
+                if is_pic and "picture disc" not in base_desc.lower():
+                    desc = f"{base_desc}, Picture Disc" if base_desc else "Picture Disc"
+                elif not is_pic and "picture disc" in base_desc.lower():
+                    desc = re.sub(r"(?i),?\s*\bpicture disc\b", "", base_desc).strip(" ,")
+                else:
+                    desc = base_desc
+                label = (
+                    f"Disc {dnum}: Vinyl ({desc}) (Sides {s1}/{s2})"
+                    if desc
+                    else f"Disc {dnum}: Vinyl (Sides {s1}/{s2})"
+                )
+                merged.append(
+                    {
+                        "disc": dnum,
+                        "medium": "vinyl",
+                        "sides": [s1, s2],
+                        "label": label,
+                        "desc": desc,
+                        "is_picture_disc": is_pic,
+                    }
+                )
+            return merged
 
     return discs
 

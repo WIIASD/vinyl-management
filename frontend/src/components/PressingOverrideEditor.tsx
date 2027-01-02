@@ -72,7 +72,7 @@ export function sanitizePressingDiscsForSave(
   });
 }
 
-function seedFromDiscogs(formats: FormatInfo[]): PressingDiscOverride[] {
+export function seedPressingDiscsFromFormats(formats: FormatInfo[]): PressingDiscOverride[] {
   const parsed = parseVinylPressing(formats);
   return parsed.discs
     .filter((d) => !d.medium)
@@ -123,7 +123,7 @@ function buildInitialDraft(
   }
   return {
     packaging: null,
-    discs: seedFromDiscogs(formats),
+    discs: seedPressingDiscsFromFormats(formats),
     dirty: false,
   };
 }
@@ -345,7 +345,7 @@ export function PressingOverrideEditor({
     setArtSide(0);
     onError(null);
     if (!savedOverride) {
-      const seeded = seedFromDiscogs(formats);
+      const seeded = seedPressingDiscsFromFormats(formats);
       latestRef.current = { packaging: null, discs: seeded };
       setPackaging(null);
       setDiscs(seeded);
@@ -360,7 +360,7 @@ export function PressingOverrideEditor({
       } else {
         await api.deletePressingOverride(releaseId);
       }
-      const seeded = seedFromDiscogs(formats);
+      const seeded = seedPressingDiscsFromFormats(formats);
       latestRef.current = { packaging: null, discs: seeded };
       setPackaging(null);
       setDiscs(seeded);
@@ -659,7 +659,11 @@ export function PressingOverrideEditor({
           {visibleEditorDiscs.map((disc, localIdx) => {
             const idx = discPageStart + localIdx;
             const finishOpt = FINISH_OPTION_MAP[disc.finish];
-            const activeSlot: ColorSlot = activeSlots[idx] ?? "base";
+            const rawActiveSlot: ColorSlot = activeSlots[idx] ?? "base";
+            const activeSlot: ColorSlot =
+              disc.finish === "picture" && rawActiveSlot === "label_color"
+                ? "base"
+                : rawActiveSlot;
             const previewDisc = previewSpec.discs[idx] ?? {
               label: disc.label || finishOpt.label,
               finish: disc.finish,
@@ -857,7 +861,7 @@ export function PressingOverrideEditor({
                       return (
                         <div className="space-y-1.5 rounded-[2px] border border-[rgba(242,236,225,0.08)] bg-[#1d1915]/60 px-2.5 py-2">
                           <p className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#796d5e]">
-                            Artwork mode · pick photos in Side Artwork Slots above
+                            Artwork mode · pick photos in Labels &amp; Photos
                           </p>
                           {sideConfigs.map((sc) => {
                             const eff: VinylSideArtMode =
@@ -1087,70 +1091,71 @@ export function PressingOverrideEditor({
                           </button>
                         ))}
 
-                      {/* Optional Center Label */}
-                      {disc.label_color ? (
-                        <div className={slotBtnCls("label_color")}>
-                          <span
-                            className="relative h-5 w-5 shrink-0 overflow-hidden rounded-[2px] border border-[rgba(242,236,225,0.28)]"
-                            style={{ backgroundColor: normalizeHex(disc.label_color, "#c89648") }}
-                          >
-                            <input
-                              type="color"
-                              aria-label={`LP ${idx + 1} center label color`}
-                              value={normalizeHex(disc.label_color, "#c89648")}
-                              disabled={busy}
-                              onFocus={() =>
+                      {/* Optional Center Label (unused on full-bleed Picture Discs) */}
+                      {disc.finish !== "picture" &&
+                        (disc.label_color ? (
+                          <div className={slotBtnCls("label_color")}>
+                            <span
+                              className="relative h-5 w-5 shrink-0 overflow-hidden rounded-[2px] border border-[rgba(242,236,225,0.28)]"
+                              style={{ backgroundColor: normalizeHex(disc.label_color, "#c89648") }}
+                            >
+                              <input
+                                type="color"
+                                aria-label={`LP ${idx + 1} center label color`}
+                                value={normalizeHex(disc.label_color, "#c89648")}
+                                disabled={busy}
+                                onFocus={() =>
+                                  setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }))
+                                }
+                                onChange={(e) => {
+                                  setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }));
+                                  updateDisc(idx, { label_color: e.target.value.toLowerCase() });
+                                }}
+                                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                              />
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
                                 setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }))
                               }
-                              onChange={(e) => {
-                                setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }));
-                                updateDisc(idx, { label_color: e.target.value.toLowerCase() });
+                              className="text-left"
+                            >
+                              <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#796d5e]">
+                                Center Label
+                              </div>
+                              <div className="font-mono text-[10px] tabular-nums text-[#f2ece1]">
+                                {normalizeHex(disc.label_color, "#c89648")}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Reset LP ${idx + 1} center label color`}
+                              disabled={busy}
+                              onClick={() => {
+                                updateDisc(idx, { label_color: null });
+                                if (activeSlot === "label_color") {
+                                  setActiveSlots((prev) => ({ ...prev, [idx]: "base" }));
+                                }
                               }}
-                              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                            />
-                          </span>
+                              className="ml-0.5 font-mono text-[9.5px] text-[#796d5e] hover:text-[#d98276]"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() =>
-                              setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }))
-                            }
-                            className="text-left"
-                          >
-                            <div className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#796d5e]">
-                              Center Label
-                            </div>
-                            <div className="font-mono text-[10px] tabular-nums text-[#f2ece1]">
-                              {normalizeHex(disc.label_color, "#c89648")}
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Reset LP ${idx + 1} center label color`}
                             disabled={busy}
                             onClick={() => {
-                              updateDisc(idx, { label_color: null });
-                              if (activeSlot === "label_color") {
-                                setActiveSlots((prev) => ({ ...prev, [idx]: "base" }));
-                              }
+                              setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }));
+                              updateDisc(idx, { label_color: "#c89648" });
                             }}
-                            className="ml-0.5 font-mono text-[9.5px] text-[#796d5e] hover:text-[#d98276]"
+                            className="rounded-[2px] border border-dashed border-[rgba(242,236,225,0.22)] px-2.5 py-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:border-[#d6a054] hover:text-[#f2ece1] disabled:opacity-40"
                           >
-                            ×
+                            + Center Label
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            setActiveSlots((prev) => ({ ...prev, [idx]: "label_color" }));
-                            updateDisc(idx, { label_color: "#c89648" });
-                          }}
-                          className="rounded-[2px] border border-dashed border-[rgba(242,236,225,0.22)] px-2.5 py-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:border-[#d6a054] hover:text-[#f2ece1] disabled:opacity-40"
-                        >
-                          + Center Label
-                        </button>
-                      )}
+                        ))}
                     </div>
 
                     {/* Quick vinyl color swatch palette targeting active slot */}

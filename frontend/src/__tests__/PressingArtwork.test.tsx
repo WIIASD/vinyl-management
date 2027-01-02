@@ -360,7 +360,7 @@ it("hides redundant Side artwork dropdown when hideSidePhotoPicker is true and e
 
   expect(screen.queryByRole("combobox", { name: /Side artwork/i })).not.toBeInTheDocument();
   expect(screen.queryByText(/Side Art Slots/i)).not.toBeInTheDocument();
-  expect(screen.getByText(/Side Artwork Slots/i)).toBeInTheDocument();
+  expect(screen.getByText(/Labels & Photos/i)).toBeInTheDocument();
 
   const sideBGroup = screen.getByRole("group", { name: "LP 1 Side B artwork mode" });
   const fullBtn = sideBGroup.querySelector('button:nth-of-type(2)') as HTMLButtonElement;

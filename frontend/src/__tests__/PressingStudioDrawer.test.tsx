@@ -27,6 +27,8 @@ import { useDialogFocus } from "../lib/useDialogFocus";
 import releaseDetailPageSource from "../pages/ReleaseDetailPage.tsx?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import settingsPageSource from "../pages/SettingsPage.tsx?raw";
+import { PressingStudioDrawer } from "../components/PressingStudioDrawer";
+import { parseVinylPressing } from "../lib/vinylPressing";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import type {
@@ -2284,5 +2286,166 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
       expect(screen.queryByTestId("media-art-crop-modal")).not.toBeInTheDocument();
       expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument();
     });
+  });
+
+  it("groups vinyl slots by LP with 1-click Picture Disc toggles and Cover fallback labels", async () => {
+    const detail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 202,
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Red", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "", descriptions: ["LP", "Picture Disc"] },
+      ],
+      pressing_override: null,
+    };
+    const saveOverrideSpy = vi.spyOn(api, "upsertPressingOverride").mockResolvedValue({
+      release_id: 202,
+      override: {
+        release_id: 202,
+        packaging: null,
+        discs: [
+          {
+            label: "LP 1",
+            finish: "solid",
+            base: "#aa2222",
+            secondary: "#220000",
+            tertiary: null,
+            label_color: null,
+          },
+          {
+            label: "LP 2",
+            finish: "picture",
+            base: "#151619",
+            secondary: "#2a2d33",
+            tertiary: null,
+            label_color: null,
+          },
+        ],
+        updated_at: "2027-01-02T01:00:00Z",
+      },
+    });
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({
+      release_id: 202,
+      media_art: null,
+      manual: false,
+      media_art_hidden: false,
+      slots: [
+        {
+          slot: 0,
+          label: "LP 1 · Side A",
+          category: "labels",
+          filename: "a.jpg",
+          url: "/api/covers/202/media-art/a.jpg",
+          unused: false,
+          source_url: null,
+          cx: null,
+          cy: null,
+          r: null,
+          kind: "round_vinyl_disc",
+        },
+        {
+          slot: 1,
+          label: "LP 1 · Side B",
+          category: "labels",
+          filename: null,
+          url: null,
+          unused: false,
+          source_url: null,
+          cx: null,
+          cy: null,
+          r: null,
+          kind: null,
+        },
+        {
+          slot: 2,
+          label: "LP 2 · Side C",
+          category: "discs",
+          filename: "c.jpg",
+          url: "/api/covers/202/media-art/c.jpg",
+          unused: false,
+          source_url: null,
+          cx: null,
+          cy: null,
+          r: null,
+          kind: "picture_disc",
+        },
+        {
+          slot: 3,
+          label: "LP 2 · Side D",
+          category: "discs",
+          filename: null,
+          url: null,
+          unused: false,
+          source_url: null,
+          cx: null,
+          cy: null,
+          r: null,
+          kind: null,
+        },
+      ],
+    });
+    const onPressingSaved = vi.fn();
+    const onSlotsRefresh = vi.fn();
+    render(
+      <PressingStudioDrawer
+        open
+        initialTab="discs"
+        onClose={vi.fn()}
+        release={detail}
+        detail={detail}
+        coverSrc={detail.cover_image ?? null}
+        pressing={parseVinylPressing(detail.formats)}
+        mediaArtStatus={null}
+        discogsConfigured
+        savingMediaArt={false}
+        onToggleMediaArt={vi.fn()}
+        slotsRefreshKey="k1"
+        onMediaArtUpdated={vi.fn()}
+        onSlotsRefresh={onSlotsRefresh}
+        draftPressing={null}
+        onDraftPressingChange={vi.fn()}
+        onPressingSaved={onPressingSaved}
+        onPressingReset={vi.fn()}
+        onCoverUpdated={vi.fn()}
+        onBackCoverChange={vi.fn()}
+        onGatefoldChange={vi.fn()}
+        onInnerSleevesChange={vi.fn()}
+        onToast={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    const lp0 = await screen.findByTestId("media-art-lp-group-0");
+    const lp1 = await screen.findByTestId("media-art-lp-group-1");
+    expect(within(lp0).getByText("Center labels")).toBeInTheDocument();
+    expect(within(lp0).getByText("Empty")).toBeInTheDocument();
+    expect(within(lp1).getByText("Full disc art")).toBeInTheDocument();
+    expect(within(lp1).getByText("Cover fallback")).toBeInTheDocument();
+
+    const toggle0 = within(lp0).getByTestId("lp-picture-disc-toggle-0");
+    const toggle1 = within(lp1).getByTestId("lp-picture-disc-toggle-1");
+    expect(toggle0).toHaveAttribute("aria-pressed", "false");
+    expect(toggle1).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(toggle0);
+    await waitFor(() => {
+      expect(saveOverrideSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(saveOverrideSpy.mock.calls[0][0]).toBe(202);
+    expect(saveOverrideSpy.mock.calls[0][1].discs[0].finish).toBe("picture");
+    expect(onPressingSaved).toHaveBeenCalledTimes(1);
+    expect(onSlotsRefresh).toHaveBeenCalledTimes(1);
+
+    // Switch to Discs & Finish: stale copy updated and + Center Label hidden for Picture Disc
+    fireEvent.click(screen.getByRole("tab", { name: /Discs & Finish/i }));
+    expect(
+      await screen.findAllByText(/Artwork mode · pick photos in Labels & Photos/i),
+    ).toHaveLength(2);
+    const discRow1 = screen.getByTestId("pressing-disc-row-1");
+    expect(within(discRow1).queryByRole("button", { name: /\+ Center Label/i })).toBeNull();
+    const discRow0 = screen.getByTestId("pressing-disc-row-0");
+    expect(
+      within(discRow0).getByRole("button", { name: /\+ Center Label/i }),
+    ).toBeInTheDocument();
   });
 });

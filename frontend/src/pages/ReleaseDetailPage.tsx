@@ -5095,10 +5095,15 @@ export function ReleaseDetailPage({
           discogsConfigured={isSandbox ? false : discogsConfigured}
           savingMediaArt={savingMediaArt}
           onToggleMediaArt={() => void handleToggleMediaArt()}
-          slotsRefreshKey={`${JSON.stringify(activeDetail?.media_art ?? null)}:${String(Boolean(activeDetail?.media_art_hidden))}:${activeDetail?.media_art_ai_model ?? ""}:${slotsRefreshSeq}`}
+          slotsRefreshKey={`${JSON.stringify(activeDetail?.media_art ?? null)}:${String(Boolean(activeDetail?.media_art_hidden))}:${activeDetail?.media_art_ai_model ?? ""}:${activeDetail?.pressing_override?.updated_at ?? ""}:${slotsRefreshSeq}`}
           onMediaArtUpdated={(res) => {
             if (!activeDetail) return;
             const targetId = activeDetail.release_id;
+            const hasLegacySideUrls = Boolean(
+              activeDetail.pressing_override?.discs.some(
+                (d) => d.front_image || d.back_image,
+              ),
+            );
             setDetail((cur) =>
               cur && cur.release_id === targetId
                 ? {
@@ -5108,6 +5113,9 @@ export function ReleaseDetailPage({
                   }
                 : cur,
             );
+            if (!isSandbox && hasLegacySideUrls) {
+              refreshDetail(targetId, "full");
+            }
             refreshDetail(targetId);
             onChanged();
           }}
@@ -5136,6 +5144,7 @@ export function ReleaseDetailPage({
                 : cur,
             );
             setDraftPressingOverride(null);
+            setSlotsRefreshSeq((n) => n + 1);
             if (isSandbox) {
               showToast("Sandbox pressing saved");
               return;
@@ -5151,6 +5160,7 @@ export function ReleaseDetailPage({
                 : cur,
             );
             setDraftPressingOverride(null);
+            setSlotsRefreshSeq((n) => n + 1);
             if (isSandbox) {
               showToast("Reset sandbox pressing");
               return;

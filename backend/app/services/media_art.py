@@ -898,6 +898,7 @@ def is_media_art_incomplete(
     art: dict[str, list[str]] | None,
     *,
     media_dir: Path | None = None,
+    pressing_override: dict[str, Any] | None = None,
 ) -> bool:
     """True when a physical release is missing expected label, disc, or shell photos."""
     kind = release_media_kind(release.get("formats"))
@@ -906,7 +907,9 @@ def is_media_art_incomplete(
     if not art:
         return True
     release_id = int(release["release_id"])
-    discs = describe_release_discs(release.get("formats"), kind)
+    discs = describe_release_discs(
+        release.get("formats"), kind, pressing_override=pressing_override
+    )
     if not discs:
         return False
     labels = art.get("labels") or []
@@ -1401,7 +1404,10 @@ class MediaArtService:
         release_id = int(release["release_id"])
         gallery_urls = {p.url for p in photos}
         preserved_back = previous_back if previous_back in gallery_urls else None
-        discs = describe_release_discs(release.get("formats"), kind)
+        pressing_override = self.store.get_pressing_override(release_id)
+        discs = describe_release_discs(
+            release.get("formats"), kind, pressing_override=pressing_override
+        )
         if not photos or not discs:
             return _LLMDetectionResult(
                 art=empty_media_art(),
@@ -1793,7 +1799,12 @@ class MediaArtService:
                     fallback_enabled
                     and self.llm_configured
                     and photos
-                    and is_media_art_incomplete(release, art, media_dir=self.media_dir)
+                    and is_media_art_incomplete(
+                        release,
+                        art,
+                        media_dir=self.media_dir,
+                        pressing_override=self.store.get_pressing_override(release_id),
+                    )
                 ):
                     target_model = self._resolve_model(None)
                     try:
@@ -2112,6 +2123,8 @@ class MediaArtService:
                 manual=final_manual,
             )
             if "media" in active_set:
+                if kind == "vinyl":
+                    self._clear_legacy_pressing_side_images(release_id, None)
                 self.store.set_media_art_hidden(release_id, False)
                 self._remove_files(
                     release_id, keep=frozenset(n for v in final_art.values() for n in v if n)
@@ -2157,6 +2170,44 @@ class MediaArtService:
             "media_art_targets": target_statuses,
         }
 
+    def _clear_legacy_pressing_side_images(
+        self,
+        release_id: int,
+        slots: Sequence[int] | None = None,
+    ) -> bool:
+        """Clear legacy pressing_override side URLs shadowed by updated media_art slots."""
+        override = self.store.get_pressing_override(release_id)
+        raw_discs = (override or {}).get("discs") or []
+        if not override or not raw_discs:
+            return False
+        updated_discs = [dict(d) if isinstance(d, dict) else d for d in raw_discs]
+        changed = False
+        if slots is None:
+            for disc in updated_discs:
+                if not isinstance(disc, dict):
+                    continue
+                for side_key in ("front_image", "back_image"):
+                    if disc.get(side_key) is not None:
+                        disc[side_key] = None
+                        changed = True
+        else:
+            for slot in slots:
+                d_idx = slot // 2
+                if not (0 <= d_idx < len(updated_discs)):
+                    continue
+                disc = updated_discs[d_idx]
+                if not isinstance(disc, dict):
+                    continue
+                side_key = "front_image" if slot % 2 == 0 else "back_image"
+                if disc.get(side_key) is not None:
+                    disc[side_key] = None
+                    changed = True
+        if changed:
+            self.store.upsert_pressing_override(
+                release_id, override.get("packaging"), updated_discs
+            )
+        return changed
+
     def _slot_definitions(
         self,
         release: dict[str, Any],
@@ -2167,7 +2218,10 @@ class MediaArtService:
         kind = release_media_kind(release.get("formats"))
         if kind is None:
             return []
-        discs = describe_release_discs(release.get("formats"), kind)
+        override = self.store.get_pressing_override(release_id) if kind == "vinyl" else None
+        discs = describe_release_discs(
+            release.get("formats"), kind, pressing_override=override
+        )
         if not discs:
             return []
         if kind == "optical":
@@ -2180,33 +2234,13 @@ class MediaArtService:
                     side = side_letter(slot)
                     out.append((slot, f"Tape {d['disc']} · Side {side}", "shells"))
             return out
-        # vinyl: check override finish for picture disc hints, and honor existing slot files
-        override = self.store.get_pressing_override(release_id)
-        override_discs = (override or {}).get("discs") or []
-        art = (row or {}).get("art") or {}
-        labels_list = art.get("labels") or []
-        discs_list = art.get("discs") or []
+        # Map vinyl slots strictly by effective picture-disc mode; both pools stay intact on disk.
         out = []
         for d_idx, d in enumerate(discs):
-            ov_pic = (
-                d_idx < len(override_discs)
-                and isinstance(override_discs[d_idx], dict)
-                and override_discs[d_idx].get("finish") == "picture"
-            )
-            is_pic = ov_pic or bool(d.get("is_picture_disc"))
+            cat = "discs" if d.get("is_picture_disc") else "labels"
             for s_off in range(2):
                 slot = d_idx * 2 + s_off
                 side = side_letter(slot)
-                has_label = slot < len(labels_list) and self.file_path(
-                    release_id, labels_list[slot]
-                ) is not None
-                has_disc = slot < len(discs_list) and self.file_path(
-                    release_id, discs_list[slot]
-                ) is not None
-                if is_pic:
-                    cat = "discs" if has_disc else ("labels" if has_label else "discs")
-                else:
-                    cat = "labels"
                 out.append((slot, f"LP {d['disc']} · Side {side}", cat))
         return out
 
@@ -2438,6 +2472,11 @@ class MediaArtService:
         )
         if not preserve:
             self._remove_files(release_id, keep=keep)
+        if release_media_kind(release.get("formats")) == "vinyl" and category in (
+            "discs",
+            "labels",
+        ):
+            self._clear_legacy_pressing_side_images(release_id, [slot])
 
     def reorder_media_art(
         self,
@@ -3444,7 +3483,12 @@ class MediaArtService:
                     cov["missing"] += 1
             if row and row.get("hidden"):
                 continue
-            if is_media_art_incomplete(rel, row["art"] if row else None, media_dir=self.media_dir):
+            if is_media_art_incomplete(
+                rel,
+                row["art"] if row else None,
+                media_dir=self.media_dir,
+                pressing_override=self.store.get_pressing_override(int(rel["release_id"])),
+            ):
                 if row:
                     ver, llm_model, _gh = parse_source_key(row["source_key"])
                     if ver == LLM_VERSION and llm_model == active_model:
@@ -3989,7 +4033,9 @@ def describe_release_ai_targets(
             }
         return out
 
-    discs = describe_release_discs(release.get("formats"), kind)
+    discs = describe_release_discs(
+        release.get("formats"), kind, pressing_override=pressing_override
+    )
     expected_sides = 2 * len(discs) if kind == "vinyl" else len(discs)
     art = (row or {}).get("art") or {}
     seen_files: set[str] = set()
@@ -4005,7 +4051,10 @@ def describe_release_ai_targets(
         m_model = None
         m_short = None
     elif expected_sides > 0 and not is_media_art_incomplete(
-        release, row["art"] if row else None, media_dir=media_dir
+        release,
+        row["art"] if row else None,
+        media_dir=media_dir,
+        pressing_override=pressing_override,
     ):
         m_status = "complete"
     elif matched_sides > 0:
