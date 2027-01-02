@@ -1151,30 +1151,13 @@
   cursor: not-allowed;
   opacity: 0.4;
 }
-.stage-control-sfx {
-  padding-inline: 8px;
-}
-.stage-control-sfx > span {
-  display: none;
-}
-/* When all 6 disc controls appear together, tighten padding and make Zoom icon-only so the row stays single-line on desktop. */
-.stage-control-actions:has(> button:nth-of-type(6)) {
-  gap: 5px;
-}
-.stage-control-actions:has(> button:nth-of-type(6)) .stage-control-btn {
-  padding-inline: 8px;
-}
-.stage-control-actions:has(> button:nth-of-type(6)) .stage-control-zoom > span {
-  display: none;
-}
 @media (max-width: 639px) {
-  .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx):not(.stage-control-lamp) {
+  .stage-control-btn:not(.stage-control-zoom):not(.stage-control-lamp) {
     padding-inline: 6px;
     letter-spacing: 0.04em;
   }
   .stage-control-zoom,
-  .stage-control-lamp,
-  .stage-control-sfx {
+  .stage-control-lamp {
     padding-inline: 7px;
   }
   .stage-control-zoom > span,
@@ -1183,22 +1166,16 @@
   }
 }
 @media (max-width: 440px) {
-  .stage-control-group {
-    gap: 8px;
-  }
   /* Keep actions on one line by dropping only the icons that have text labels. */
   .stage-control-actions:has(> button:nth-of-type(4))
-    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx):not(.stage-control-lamp) {
+    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-lamp) {
     padding-inline: 4px;
     letter-spacing: normal;
   }
   .stage-control-actions:has(> button:nth-of-type(4))
-    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-sfx):not(.stage-control-lamp)
+    .stage-control-btn:not(.stage-control-zoom):not(.stage-control-lamp)
     > svg {
     display: none;
-  }
-  .stage-control-actions:has(> button:nth-of-type(5)) {
-    gap: 4px;
   }
 }
 .stage-control-group-enter {
@@ -2072,9 +2049,6 @@
 .vinyl-disc:not(.is-retracting) .disc-hit {
   pointer-events: fill;
   cursor: grab;
-}
-.vinyl-disc[data-groove-hover="true"]:not(.is-dragging):not(.is-retracting) .disc-hit {
-  cursor: pointer;
 }
 .vinyl-disc.is-dragging:not(.is-retracting) .disc-hit {
   cursor: grabbing;

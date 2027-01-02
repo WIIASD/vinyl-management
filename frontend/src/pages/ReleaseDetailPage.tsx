@@ -3271,9 +3271,6 @@ export function ReleaseDetailPage({
                 playingDiscIdx={playingDiscIdx}
                 playingDiscFace={playingDiscFace}
                 discSides={discSides}
-                tracklist={activeDetail?.tracklist}
-                preview={previewAudio}
-                onPlayTrack={handleTrackPlay}
                 onSelectDisc={handleSelectDisc}
                 onFlipDisc={handleFlipDisc}
                 flipDiscDisabled={isFocusedDiscPlaying}

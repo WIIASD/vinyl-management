@@ -1,6 +1,5 @@
 import {
   memo,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useLayoutEffect,
@@ -49,10 +48,9 @@ interface VinylDiscSvgProps {
   enableSpecularLight?: boolean;
   /** Enable warm tungsten lamp backlight transmission on eligible vinyl finishes. */
   lampBacklight?: boolean;
-  onHitClick?: (e: ReactMouseEvent<SVGCircleElement>) => void;
+  onHitClick?: () => void;
   onHitPointerDown?: (e: ReactPointerEvent<SVGCircleElement>) => void;
   onHitPointerMove?: (e: ReactPointerEvent<SVGCircleElement>) => void;
-  onHitPointerLeave?: (e: ReactPointerEvent<SVGCircleElement>) => void;
 }
 
 type Pt = [number, number];
@@ -712,7 +710,6 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   onHitClick,
   onHitPointerDown,
   onHitPointerMove,
-  onHitPointerLeave,
 }: VinylDiscSvgProps) {
   const safeId = useMemo(
     () => `vd-${uid.replace(/[^a-zA-Z0-9]/g, "")}-${mini ? "m" : "f"}`,
@@ -2994,7 +2991,6 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             onClick={onHitClick}
             onPointerDown={onHitPointerDown}
             onPointerMove={onHitPointerMove}
-            onPointerLeave={onHitPointerLeave}
           />
         </svg>
       </div>

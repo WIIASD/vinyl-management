@@ -30,7 +30,6 @@ import {
   pickArtistWebsite,
 } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
-import { playNeedleDropSfx } from "../lib/needleDropAudio";
 import { OverlayHostProvider } from "../lib/overlayHost";
 import {
   buildShowcaseShareUrl,
@@ -1358,7 +1357,6 @@ export function ShowcaseReleaseDetail({
       consumedMomentTrackKeyRef.current = initialMomentKey;
     }
     setPendingMomentTrackPos(null);
-    playNeedleDropSfx();
     previewAudio.toggleTrack(
       pendingMomentTrackKey,
       audioUrl,
@@ -2238,9 +2236,6 @@ export function ShowcaseReleaseDetail({
               playingDiscIdx={playingDiscIdx}
               playingDiscFace={playingDiscFace}
               discSides={discSides}
-              tracklist={release.tracklist}
-              preview={previewAudio}
-              onPlayTrack={handleTrackPlay}
               onSelectDisc={handleSelectDisc}
               onFlipDisc={handleFlipDisc}
               flipDiscDisabled={isFocusedDiscPlaying}
