@@ -747,7 +747,7 @@ async def test_refresh_fallback_and_cache_hit_preserve_llm_gatefold_and_sleeves(
         assert sleeves[0].back == images[3]["uri"] and sleeves[0].back_override is False
 
         # Sanity: the gatefold/sleeve work leaves the CV detector version alone
-        assert DETECTOR_VERSION == "9"
+        assert DETECTOR_VERSION == "10"
 
 
 async def test_ai_scan_inner_sleeves_fallback_to_heuristic_when_llm_finds_none(tmp_path: Path):

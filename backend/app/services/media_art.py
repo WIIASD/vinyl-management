@@ -73,7 +73,7 @@ _GATEFOLD_TAG_RE = re.compile(r"\b(?:gatefold|tri[- ]?fold|fold[- ]?out|box\s*se
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "9"
+DETECTOR_VERSION = "10"
 # AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
 LLM_VERSION = "4"
 # Bump when the barcode check starts finding backs it used to miss: releases scanned without
@@ -1224,6 +1224,13 @@ class MediaArtService:
                     labels = confirmed
                     for name in labels:
                         sources[name]["kind"] = "round_label_closeup"
+            # Galleries often show a side whole and then zoomed in on its centre. Picture discs
+            # read their sides from this pool, so drop the close-ups once whole records cover
+            # every side; otherwise keep them, as a picture disc printed without a centre label
+            # looks just like one.
+            whole = [name for name in discs if sources[name]["kind"] == "picture_disc"]
+            if 2 <= sides <= len(whole):
+                discs = whole
             labels = await self._order_labels_by_side(labels, sides)
             art = {"labels": labels, "discs": discs, "shells": []}
         keep = {name for names in art.values() for name in names if name}

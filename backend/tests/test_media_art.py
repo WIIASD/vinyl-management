@@ -459,7 +459,7 @@ def _portrait_ring_record(closeup: bool, size: int = 600) -> bytes:
 
 
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
-    assert DETECTOR_VERSION == "9"
+    assert DETECTOR_VERSION == "10"
     assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
@@ -549,12 +549,12 @@ async def test_media_art_v4_label_only_fallback_and_pool_precedence(tmp_path: Pa
         art = store.get_media_art(1)["art"]
         # Genuine record_labels (6) beat a stray close_up (1); white LPs save labels without faces.
         assert _untagged(art["labels"]) == [f"rel_1_label_{n}.jpg" for n in range(6)]
+        # Whole records cover both sides, so the stray close-up isn't disc art either.
         assert _untagged(art["discs"]) == [
             "rel_1_face_0.jpg",
             "rel_1_face_1.jpg",
             "rel_1_face_2.jpg",
             "rel_1_face_3.jpg",
-            "rel_1_face_6.jpg",
         ]
         # Optical discs ignore the vinyl-only inner-label fallback.
         assert store.get_media_art(2)["art"] == {"labels": [], "discs": [], "shells": []}
@@ -650,6 +650,33 @@ async def test_complete_label_set_beats_a_stray_round_photo(tmp_path: Path, monk
         assert partial["labels"] == art["discs"][:4]
         ambiguous, _ = await service._detect(1, "vinyl", photos, "abcd1234", 2)
         assert ambiguous["labels"] == art["discs"]
+
+
+async def test_picture_disc_sides_skip_close_ups_of_whole_records(tmp_path: Path, monkeypatch):
+    from app.services import media_art
+
+    # Each side shown zoomed in on its centre, then whole.
+    files = {
+        f"{shot}-{side}": _record(label=shot == "whole")
+        for side in "abcd"
+        for shot in ("close", "whole")
+    }
+    photos = media_art._release_photos({"images": [_photo(s) for s in files]})
+    monkeypatch.setattr(media_art, "read_side", lambda data, sides: None)
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            VinylStore(tmp_path / "vinyl.db"),
+            _Gallery({}),
+            media_dir=tmp_path / "media",
+            http_client=client,
+            photo_pause_seconds=0,
+        )
+        art, _, sources = await service._detect_with_sources(1, "vinyl", photos, "abcd1234", 4)
+        assert [sources[n]["url"] for n in art["discs"]] == [p.url for p in photos[1::2]]
+
+        # Without a whole record for every side, a close-up may be a label-less picture disc.
+        partial, _ = await service._detect(1, "vinyl", photos[:6], "abcd1234", 4)
+        assert len(partial["discs"]) == 6
 
 
 def _store_with(tmp_path: Path, releases: dict[int, str]) -> VinylStore:
