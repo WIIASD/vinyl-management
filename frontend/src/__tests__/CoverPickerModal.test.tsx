@@ -267,7 +267,7 @@ describe("CoverPickerModal", () => {
     expect(save).toHaveBeenLastCalledWith(500, right, undefined);
   });
 
-  it("loads candidates, searches, applies candidate/custom URL, and resets cover", async () => {
+  it("loads candidates in floating panel, searches, stages/applies candidates, applies custom URL, and resets cover", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith("/api/covers/500/candidates")) {
@@ -318,24 +318,36 @@ describe("CoverPickerModal", () => {
       />,
     );
 
-    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
     const backdrop = document.querySelector('[data-testid="cover-picker-backdrop"]') as HTMLElement;
     expect(backdrop.parentElement).toBe(document.body);
-    expect(screen.getByText("Laced")).toBeInTheDocument();
-    expect(screen.getByText("96%")).toBeInTheDocument();
+    // Candidates are NOT dumped inline or fetched until the user opens Find Front Cover Online
+    expect(screen.queryByTestId("online-cover-grid")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const trigger = screen.getByTestId("front-cover-online-trigger");
+    expect(trigger.className).not.toMatch(/\bunderline\b/);
     const googleLink = screen.getByRole("link", { name: /Google Images/i });
     expect(googleLink.getAttribute("href")).toContain("google.com/search?tbm=isch");
     expect(googleLink.getAttribute("href")).toContain("vinyl");
 
-    // Custom search (placed below Custom URL & Upload for quick access)
-    const searchInput = screen.getByPlaceholderText("Search iTunes, Deezer & vinyl stores...");
-    const customUrlInput = screen.getByPlaceholderText("https://... (JPG, PNG, WebP)");
-    expect(
-      customUrlInput.compareDocumentPosition(searchInput) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // Open floating Find Front Cover Online panel
+    await user.click(trigger);
+    const panel = await screen.findByTestId("front-cover-online-panel");
+    expect(panel.parentElement?.className).toContain("z-[60]");
+    expect(await within(panel).findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(within(panel).getByText("Laced")).toBeInTheDocument();
+    expect(within(panel).getByText("96%")).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: /Google Images/i })).toHaveAttribute(
+      "href",
+      expect.stringContaining("google.com/search?tbm=isch"),
+    );
+
+    // Custom search inside the floating panel (pre-filled with title + artist)
+    const searchInput = within(panel).getByPlaceholderText("Search iTunes, Deezer & vinyl stores...");
+    expect(searchInput).toHaveValue("Aria OST Choro Club");
     await user.clear(searchInput);
     await user.type(searchInput, "Aria Animation");
-    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(within(panel).getByRole("button", { name: "Search" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/covers/500/candidates?q=Aria%20Animation",
@@ -343,8 +355,13 @@ describe("CoverPickerModal", () => {
       );
     });
 
-    // Apply Shopify candidate
-    await user.click(screen.getByRole("button", { name: /Aria OST Vinyl LP/i }));
+    // Stage then apply Shopify candidate (overwrite guard prevents immediate PUT on first click)
+    await user.click(within(panel).getByRole("button", { name: /^Select Aria OST Vinyl LP/i }));
+    expect(
+      fetchMock.mock.calls.filter(([u, init]) => u === "/api/covers/500" && init?.method === "PUT"),
+    ).toHaveLength(0);
+    expect(within(panel).getByTestId("online-cover-staged-preview")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Apply Cover" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/covers/500",
@@ -357,9 +374,15 @@ describe("CoverPickerModal", () => {
         }),
       );
     });
+    await waitFor(() =>
+      expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+    );
 
-    // Apply iTunes candidate
-    await user.click(screen.getByRole("button", { name: /Aria OST Digital/i }));
+    // Reopen panel and stage/apply iTunes candidate
+    await user.click(screen.getByTestId("front-cover-online-trigger"));
+    const panel2 = await screen.findByTestId("front-cover-online-panel");
+    await user.click(within(panel2).getByRole("button", { name: /^Select Aria OST Digital/i }));
+    await user.click(within(panel2).getByRole("button", { name: "Apply Cover" }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/covers/500",
@@ -372,6 +395,9 @@ describe("CoverPickerModal", () => {
         }),
       );
     });
+    await waitFor(() =>
+      expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+    );
 
     // Apply custom URL
     await user.type(
@@ -407,12 +433,31 @@ describe("CoverPickerModal", () => {
     expect(onClose).toHaveBeenCalledTimes(5);
   });
 
+  it("closes the floating z-[60] Find Front Cover Online panel on Escape without closing standalone CoverPickerModal", async () => {
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    const apply = vi.spyOn(api, "applyCover");
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    render(<CoverPickerModal open release={RELEASE} onUpdated={vi.fn()} onClose={onClose} />);
+
+    await user.click(screen.getByTestId("front-cover-online-trigger"));
+    const panel = await screen.findByTestId("front-cover-online-panel");
+    expect(panel.parentElement?.className).toContain("z-[60]");
+    await user.click(await within(panel).findByRole("button", { name: /^Select Aria OST Digital/i }));
+    expect(within(panel).getByTestId("online-cover-staged-preview")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("uploads a local image file and invokes callbacks", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.startsWith("/api/covers/500/candidates")) {
-        return new Response(JSON.stringify(CANDIDATES), { status: 200 });
-      }
       if (url === "/api/covers/500/upload" && init?.method === "POST") {
         return new Response(
           JSON.stringify({
@@ -444,7 +489,6 @@ describe("CoverPickerModal", () => {
       />,
     );
 
-    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Upload Image/i })).toBeInTheDocument();
 
     const fileInput = screen.getByLabelText("Upload cover image") as HTMLInputElement;
@@ -478,7 +522,8 @@ describe("CoverPickerModal", () => {
         onGatefoldChange={vi.fn()}
       />,
     );
-    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    expect(screen.getByTestId("front-cover-online-trigger")).toBeInTheDocument();
+    expect(screen.queryByTestId("online-cover-grid")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
     expect(screen.getByTestId("back-cover-picker")).toBeInTheDocument();
     expect(screen.getByText("Gatefold Interior")).toBeInTheDocument();
@@ -487,7 +532,7 @@ describe("CoverPickerModal", () => {
   it("unifies embedded Sleeve into Front Cover | Back Cover | Gatefold sub-tabs with status dots and reset on release change", async () => {
     const backUrl = "https://i.discogs.com/back-demo.jpg";
     const gatefoldUrl = "https://i.discogs.com/gatefold-demo.jpg";
-    vi.spyOn(api, "getCoverCandidates").mockImplementation(async (id) => ({
+    const getCandidates = vi.spyOn(api, "getCoverCandidates").mockImplementation(async (id) => ({
       ...CANDIDATES,
       release_id: id,
     }));
@@ -518,12 +563,16 @@ describe("CoverPickerModal", () => {
     expect(within(backTab).getByTestId("sleeve-tab-back-dot")).toBeInTheDocument();
     expect(within(gatefoldTab).getByTestId("sleeve-tab-gatefold-dot")).toBeInTheDocument();
 
-    // Front Cover holds preview, URL/Upload/Discogs, and Find Front Cover Online with zero Back/Gatefold interruption
-    expect(await screen.findByText("Aria OST Digital")).toBeInTheDocument();
+    // Front Cover holds preview, URL/Upload, compact Find Front Cover Online & Discogs triggers without dumping the candidate grid inline
     expect(screen.getByPlaceholderText("https://... (JPG, PNG, WebP)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Upload Image/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Browse this pressing/i })).toBeInTheDocument();
-    expect(screen.getByText("Find Front Cover Online")).toBeInTheDocument();
+    const onlineTrigger = screen.getByTestId("front-cover-online-trigger");
+    expect(onlineTrigger).toHaveTextContent("Find Front Cover Online");
+    expect(onlineTrigger.className).not.toMatch(/\bunderline\b/);
+    expect(screen.queryByTestId("online-cover-grid")).not.toBeInTheDocument();
+    expect(screen.queryByText("Aria OST Digital")).not.toBeInTheDocument();
+    expect(getCandidates).not.toHaveBeenCalled();
     expect(screen.queryByTestId("back-cover-picker")).not.toBeInTheDocument();
     expect(screen.queryByText("Gatefold Interior")).not.toBeInTheDocument();
 
@@ -535,7 +584,7 @@ describe("CoverPickerModal", () => {
     expect(within(backSection).getByAltText("Current back cover")).toHaveClass("h-20", "w-20");
     expect(within(backSection).getByText("Auto-matched (Barcode/CV)")).toBeInTheDocument();
     expect(within(backSection).getByRole("button", { name: /Remove Back Cover/i })).toBeInTheDocument();
-    expect(screen.queryByText("Find Front Cover Online")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("front-cover-online-trigger")).not.toBeInTheDocument();
 
     // Switch to Gatefold
     await user.click(gatefoldTab);
@@ -565,6 +614,121 @@ describe("CoverPickerModal", () => {
     );
     expect(screen.queryByTestId("sleeve-tab-back-dot")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sleeve-tab-gatefold-dot")).not.toBeInTheDocument();
+  });
+
+  it("opens Find Front Cover Online floating panel in embedded drawer with Enter search, staged apply, Cancel/Done, and mutual exclusivity with Discogs photos", async () => {
+    const origShowModal = HTMLDialogElement.prototype.showModal;
+    const origClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    };
+    try {
+      const getCandidates = vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+      vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+        { url: "https://i.discogs.com/front.jpg", thumbnail: "https://i.discogs.com/front-thumb.jpg" },
+      ]);
+      const apply = vi.spyOn(api, "applyCover").mockResolvedValue({
+        release_id: 500,
+        source: "itunes",
+        cover_image: "/api/covers/500/image?v=4",
+        source_url: CANDIDATES.candidates[1].source_url,
+        width: 1000,
+        height: 1000,
+        audit: RELEASE.cover_audit!,
+      });
+      const onUpdated = vi.fn();
+      const user = userEvent.setup();
+
+      render(
+        <CoverPickerBody
+          embedded
+          release={RELEASE}
+          onUpdated={onUpdated}
+          onBackCoverChange={vi.fn()}
+          onGatefoldChange={vi.fn()}
+        />,
+      );
+
+      const onlineTrigger = screen.getByTestId("front-cover-online-trigger");
+      expect(onlineTrigger).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument();
+
+      // Open Find Front Cover Online floating panel
+      await user.click(onlineTrigger);
+      expect(onlineTrigger).toHaveAttribute("aria-expanded", "true");
+      const panel = await screen.findByTestId("front-cover-online-panel");
+      expect(panel).toHaveAttribute("aria-label", "Find front cover online");
+      expect(panel.parentElement?.className).toContain("z-[46]");
+      expect(getCandidates).toHaveBeenCalledWith(500, undefined);
+      expect(await within(panel).findByTestId("online-cover-grid")).toBeInTheDocument();
+
+      // Enter key submits a refined search
+      const searchInput = within(panel).getByLabelText("Search online front covers");
+      expect(searchInput).toHaveValue("Aria OST Choro Club");
+      await user.clear(searchInput);
+      await user.type(searchInput, "Aria Vinyl{Enter}");
+      await waitFor(() => expect(getCandidates).toHaveBeenCalledWith(500, "Aria Vinyl"));
+
+      // Done closes panel when nothing is staged
+      expect(within(panel).getByRole("button", { name: "Apply Cover" })).toBeDisabled();
+      await user.click(within(panel).getByRole("button", { name: "Done" }));
+      await waitFor(() =>
+        expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+      );
+
+      // Reopen -> uses cached candidates, zoom works without applying, stage candidate then Cancel discards without applying
+      await user.click(onlineTrigger);
+      const panel2 = await screen.findByTestId("front-cover-online-panel");
+      await user.click(within(panel2).getByRole("button", { name: /^Zoom Aria OST Digital$/i }));
+      expect(
+        await screen.findByRole("dialog", { name: /Aria OST Digital.*Online Cover Candidate/i }),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close artwork" }));
+      expect(screen.getByTestId("front-cover-online-panel")).toBeInTheDocument();
+
+      await user.click(within(panel2).getByRole("button", { name: /^Select Aria OST Digital/i }));
+      expect(within(panel2).getByTestId("online-cover-staged-preview")).toBeInTheDocument();
+      expect(apply).not.toHaveBeenCalled();
+      await user.click(within(panel2).getByRole("button", { name: "Cancel" }));
+      await waitFor(() =>
+        expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+      );
+      expect(apply).not.toHaveBeenCalled();
+
+      // Mutual exclusivity: opening Discogs Photos closes Find Front Cover Online and vice versa
+      await user.click(onlineTrigger);
+      expect(await screen.findByTestId("front-cover-online-panel")).toBeInTheDocument();
+      await user.click(screen.getByTestId("discogs-artwork-trigger"));
+      expect(await screen.findByTestId("discogs-artwork-floating-panel")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+      );
+      await user.click(onlineTrigger);
+      const panel3 = await screen.findByTestId("front-cover-online-panel");
+      await waitFor(() =>
+        expect(screen.queryByTestId("discogs-artwork-floating-panel")).not.toBeInTheDocument(),
+      );
+
+      // Stage and apply cover
+      await user.click(within(panel3).getByRole("button", { name: /^Select Aria OST Digital/i }));
+      await user.click(within(panel3).getByRole("button", { name: "Apply Cover" }));
+      expect(apply).toHaveBeenCalledWith(500, {
+        source: "itunes",
+        source_url: CANDIDATES.candidates[1].source_url,
+      });
+      expect(onUpdated).toHaveBeenCalledTimes(1);
+      await waitFor(() =>
+        expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+      );
+    } finally {
+      HTMLDialogElement.prototype.showModal = origShowModal;
+      HTMLDialogElement.prototype.close = origClose;
+    }
   });
 
   it("shows automatic, AI, and custom gatefold provenance copy and clears automatic on manual pick", async () => {

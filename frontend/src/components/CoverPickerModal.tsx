@@ -1,4 +1,19 @@
-import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  Link2,
+  Loader2,
+  RotateCcw,
+  RotateCw,
+  Search,
+  Sparkles,
+  Upload,
+  X,
+  ZoomIn,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import {
@@ -18,6 +33,7 @@ import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 import { OverlayModal } from "./OverlayPrimitives";
+import { StudioFloatingPanel } from "./StudioFloatingPanel";
 
 interface GatefoldProps {
   onGatefoldChange?: (
@@ -70,6 +86,7 @@ interface CoverPickerModalProps extends GatefoldProps {
 function sourceLabel(source: string, storefront?: string | null): string {
   if (source === "itunes") return storefront ? `iTunes ${storefront}` : "iTunes";
   if (source === "deezer") return "Deezer";
+  if (source === "musicbrainz" || source === "cover_art_archive") return "Cover Art Archive";
   if (source === "shopify") return storefront || "Vinyl Store";
   if (source === "discogs_master") return storefront === "SIBLING" ? "Discogs Sibling" : "Discogs Master";
   if (source === "custom_url") return "Custom URL";
@@ -98,6 +115,8 @@ function GatefoldPhotos({
   embedded,
   disabled,
   zIndexClass,
+  pickerOpen,
+  onPickerOpenChange,
   onZoom,
   onSave,
 }: {
@@ -109,6 +128,8 @@ function GatefoldPhotos({
   embedded: boolean;
   disabled: boolean;
   zIndexClass: string;
+  pickerOpen?: boolean;
+  onPickerOpenChange?: (open: boolean) => void;
   onZoom?: (url: string, label: string) => void;
   onSave: (
     url: string,
@@ -424,6 +445,8 @@ function GatefoldPhotos({
         presentation="floating"
         slotLabel={slotLabel}
         requireConfirm={mode === "spread"}
+        open={pickerOpen}
+        onOpenChange={onPickerOpenChange}
         zIndexClass={zIndexClass}
         releaseId={releaseId}
         disabled={disabled}
@@ -468,6 +491,13 @@ function GatefoldPhotos({
   );
 }
 
+type ActiveFloatingPanel =
+  | "front-discogs"
+  | "front-online"
+  | "back-discogs"
+  | "gatefold-discogs"
+  | null;
+
 export function CoverPickerBody({
   release,
   innerSleeveEditor,
@@ -490,42 +520,68 @@ export function CoverPickerBody({
   onOpenAiScan,
 }: CoverPickerBodyProps) {
   const showSleeveSubTabs = Boolean(embedded && (onBackCoverChange || onGatefoldChange));
+  const defaultQuery = `${release.title} ${release.artists[0] ?? ""}`.trim();
   const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold" | "inner">(
     initialSubTab,
   );
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(defaultQuery);
   const [customUrl, setCustomUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ url: string; label: string } | null>(null);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [activeFloatingPanel, setActiveFloatingPanel] = useState<ActiveFloatingPanel>(null);
+  const [stagedCandidate, setStagedCandidate] = useState<CoverCandidate | null>(null);
+  const [preview, setPreview] = useState<{ url: string; label: string; kind?: string } | null>(
+    null,
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const requestSeqRef = useRef(0);
   const pickerZIndex = embedded ? "z-[46]" : "z-[60]";
-  const zoom = (url: string, label: string) => setPreview({ url, label });
+  const zoom = (url: string, label: string, kind = "Discogs Photo") =>
+    setPreview({ url, label, kind });
+  const onlineOpen = activeFloatingPanel === "front-online";
+
+  const setPanelOpen = useCallback((panel: Exclude<ActiveFloatingPanel, null>, next: boolean) => {
+    setActiveFloatingPanel((cur) => {
+      if (next) return panel;
+      return cur === panel ? null : cur;
+    });
+  }, []);
 
   const loadCandidates = useCallback(async (releaseId: number, q?: string) => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
-    setError(null);
+    setOnlineError(null);
+    setStagedCandidate(null);
     try {
       const res = await api.getCoverCandidates(releaseId, q);
+      if (seq !== requestSeqRef.current) return;
       setData(res);
-      setQuery((cur) => (q !== undefined ? q : cur || res.query_used));
+      setQuery((cur) => (q !== undefined ? q : res.query_used || cur));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load cover candidates");
+      if (seq !== requestSeqRef.current) return;
+      setOnlineError(err instanceof Error ? err.message : "Failed to load cover candidates");
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    requestSeqRef.current += 1;
     setSleeveTab(initialSubTab);
     setData(null);
-    setQuery("");
+    setLoading(false);
+    setQuery(defaultQuery);
     setCustomUrl("");
     setError(null);
-    void loadCandidates(release.release_id);
-  }, [release.release_id, initialSubTab, loadCandidates]);
+    setOnlineError(null);
+    setStagedCandidate(null);
+    setActiveFloatingPanel(null);
+  }, [release.release_id, initialSubTab, defaultQuery]);
 
   useEffect(() => {
     if (
@@ -536,32 +592,92 @@ export function CoverPickerBody({
     }
   }, [sleeveTab, onBackCoverChange, onGatefoldChange]);
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    void loadCandidates(release.release_id, query.trim());
+  const handleSelectSleeveTab = (next: "front" | "back" | "gatefold" | "inner") => {
+    setSleeveTab(next);
+    setActiveFloatingPanel(null);
+    setStagedCandidate(null);
   };
 
-  const handleApplyCandidate = async (cand: {
-    source: CoverCandidate["source"] | "custom_url";
-    source_url: string;
-  }) => {
+  const closeOnlinePanel = useCallback(() => {
+    if (applying !== null) return;
+    setStagedCandidate(null);
+    setOnlineError(null);
+    setPanelOpen("front-online", false);
+  }, [applying, setPanelOpen]);
+
+  const handleToggleOnlinePanel = () => {
+    if (onlineOpen) {
+      closeOnlinePanel();
+      return;
+    }
+    setOnlineError(null);
+    setStagedCandidate(null);
+    setPanelOpen("front-online", true);
+    if (data?.release_id !== release.release_id && !loading) {
+      void loadCandidates(release.release_id);
+    }
+  };
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    void loadCandidates(release.release_id, trimmed);
+  };
+
+  const handleApplyCandidate = async (
+    cand: {
+      source: CoverCandidate["source"] | "custom_url";
+      source_url: string;
+    },
+    options?: { inOnlinePanel?: boolean },
+  ): Promise<boolean> => {
     setApplying(cand.source_url);
-    setError(null);
+    if (options?.inOnlinePanel) {
+      setOnlineError(null);
+    } else {
+      setError(null);
+    }
     try {
-      await api.applyCover(release.release_id, {
+      const updated = await api.applyCover(release.release_id, {
         source: cand.source,
         source_url: cand.source_url,
       });
+      setData((cur) =>
+        cur
+          ? {
+              ...cur,
+              current_source: updated?.source ?? cur.current_source,
+              current_cover_url:
+                updated && "cover_image" in updated ? updated.cover_image : cur.current_cover_url,
+              audit: updated?.audit ?? cur.audit,
+            }
+          : cur,
+      );
       onUpdated();
       if (onClose) {
         onClose();
-      } else {
-        void loadCandidates(release.release_id, query.trim() || undefined);
       }
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply cover");
+      const msg = err instanceof Error ? err.message : "Failed to apply cover";
+      if (options?.inOnlinePanel) {
+        setOnlineError(msg);
+      } else {
+        setError(msg);
+      }
+      return false;
     } finally {
       setApplying(null);
+    }
+  };
+
+  const handleApplyStagedOnline = async () => {
+    if (!stagedCandidate || applying !== null) return;
+    const ok = await handleApplyCandidate(stagedCandidate, { inOnlinePanel: true });
+    if (ok) {
+      setStagedCandidate(null);
+      setPanelOpen("front-online", false);
     }
   };
 
@@ -595,15 +711,24 @@ export function CoverPickerBody({
         reader.onerror = () => reject(new Error("Could not read image file"));
         reader.readAsDataURL(file);
       });
-      await api.uploadCover(release.release_id, {
+      const updated = await api.uploadCover(release.release_id, {
         image_data_url: imageDataUrl,
         filename: file.name,
       });
+      setData((cur) =>
+        cur
+          ? {
+              ...cur,
+              current_source: updated?.source ?? cur.current_source,
+              current_cover_url:
+                updated && "cover_image" in updated ? updated.cover_image : cur.current_cover_url,
+              audit: updated?.audit ?? cur.audit,
+            }
+          : cur,
+      );
       onUpdated();
       if (onClose) {
         onClose();
-      } else {
-        void loadCandidates(release.release_id, query.trim() || undefined);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to upload cover image");
@@ -616,12 +741,21 @@ export function CoverPickerBody({
     setApplying("reset");
     setError(null);
     try {
-      await api.resetCover(release.release_id);
+      const updated = await api.resetCover(release.release_id);
+      setData((cur) =>
+        cur
+          ? {
+              ...cur,
+              current_source: updated?.source ?? cur.current_source,
+              current_cover_url:
+                updated && "cover_image" in updated ? updated.cover_image : cur.current_cover_url,
+              audit: updated?.audit ?? cur.audit,
+            }
+          : cur,
+      );
       onUpdated();
       if (onClose) {
         onClose();
-      } else {
-        void loadCandidates(release.release_id, query.trim() || undefined);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reset cover");
@@ -688,6 +822,11 @@ export function CoverPickerBody({
       : sleeveTab === "gatefold" && !onGatefoldChange
         ? "front"
         : sleeveTab;
+
+  const googleImagesHref = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+    `${query.trim() || defaultQuery} vinyl`,
+  )}`;
+  const activeCandidatesData = data?.release_id === release.release_id ? data : null;
 
   const frontCoverSections = (
     <>
@@ -769,9 +908,7 @@ export function CoverPickerBody({
               {applying === "custom_upload" ? "Uploading..." : "Upload Image"}
             </button>
             <a
-              href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
-                `${query.trim() || `${release.title} ${release.artists[0] ?? ""}`.trim()} vinyl`,
-              )}`}
+              href={googleImagesHref}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
@@ -802,17 +939,318 @@ export function CoverPickerBody({
         </div>
       </form>
 
-      <DiscogsArtworkPicker
-        key={release.release_id}
-        presentation="floating"
-        slotLabel="Front Cover"
-        requireConfirm
+      {/* Floating picker triggers: Discogs pressing photos & online cover search */}
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          data-testid="front-cover-online-trigger"
+          aria-expanded={onlineOpen}
+          aria-haspopup="dialog"
+          disabled={applying !== null}
+          onClick={handleToggleOnlinePanel}
+          className="inline-flex w-full items-center justify-between gap-2.5 rounded-[2px] border border-accent/45 bg-[#15120f] px-3 py-2 text-left font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-accent hover:bg-accent/15 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+            ) : (
+              <Search className="h-3.5 w-3.5 shrink-0 text-accent" />
+            )}
+            <span className="truncate">Find Front Cover Online</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5 text-[#a39686]">
+            {activeCandidatesData && !loading && (
+              <span className="rounded-[2px] border border-ink/20 bg-canvas-deep px-1.5 py-px font-mono text-[9px] text-accent tabular-nums">
+                {activeCandidatesData.candidates.length}
+              </span>
+            )}
+            <Globe className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+
+        <DiscogsArtworkPicker
+          key={release.release_id}
+          presentation="floating"
+          slotLabel="Front Cover"
+          requireConfirm
+          open={activeFloatingPanel === "front-discogs"}
+          onOpenChange={(next) => setPanelOpen("front-discogs", next)}
+          zIndexClass={pickerZIndex}
+          releaseId={release.release_id}
+          disabled={applying !== null}
+          onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
+          onZoom={zoom}
+        />
+      </div>
+
+      <StudioFloatingPanel
+        open={onlineOpen}
+        testId="front-cover-online-panel"
+        ariaLabel="Find front cover online"
         zIndexClass={pickerZIndex}
-        releaseId={release.release_id}
-        disabled={applying !== null}
-        onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
-        onZoom={zoom}
-      />
+        eyebrow="Front Cover · Online Search"
+        title="Find Front Cover Online"
+        subtitle="Search iTunes, Deezer, vinyl stores & Discogs Master, then click Apply Cover."
+        canCloseOnEscape={applying === null}
+        onClose={closeOnlinePanel}
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span role="status" className="text-[11px] text-[#a39686]">
+              {applying !== null && applying === stagedCandidate?.source_url
+                ? "Applying cover…"
+                : loading
+                  ? "Searching covers…"
+                  : stagedCandidate
+                    ? `Ready: ${sourceLabel(stagedCandidate.source, stagedCandidate.storefront)}`
+                    : "Select a cover to preview"}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={applying !== null}
+                onClick={closeOnlinePanel}
+                className="rounded-[2px] border border-ink/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f2ece1]/85 transition hover:border-ink/40 hover:text-[#f2ece1] disabled:opacity-45"
+              >
+                {stagedCandidate ? "Cancel" : "Done"}
+              </button>
+              <button
+                type="button"
+                disabled={applying !== null || !stagedCandidate}
+                onClick={handleApplyStagedOnline}
+                className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {applying !== null && applying === stagedCandidate?.source_url && (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                )}
+                Apply Cover
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {/* Search bar */}
+          <form onSubmit={handleSearch} className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+              <input
+                type="text"
+                aria-label="Search online front covers"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search iTunes, Deezer & vinyl stores..."
+                className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading || !query.trim()}
+              className="shrink-0 rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
+            >
+              {loading ? "Searching..." : "Search"}
+            </button>
+          </form>
+
+          {onlineError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3 py-2 text-xs text-[#f0b4ab]"
+            >
+              <span className="min-w-0 flex-1">{onlineError}</span>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void loadCandidates(release.release_id, query.trim() || undefined)}
+                className="shrink-0 rounded-[2px] border border-loss/45 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] text-[#f0b4ab] transition hover:border-loss hover:text-ink disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {stagedCandidate && (
+            <div
+              data-testid="online-cover-staged-preview"
+              className="flex items-center gap-3 rounded-[2px] border border-[#d6a054]/50 bg-[#15120f] p-2.5"
+            >
+              <span className="block h-14 w-14 shrink-0 overflow-hidden rounded-[2px] border border-[#d6a054]/60 bg-canvas-deep">
+                <CoverArt
+                  src={stagedCandidate.preview_url}
+                  title={stagedCandidate.title}
+                  className="h-full w-full"
+                />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#e6c38d]">
+                  <span>{sourceLabel(stagedCandidate.source, stagedCandidate.storefront)}</span>
+                  <span className="text-[#a39686]">·</span>
+                  <span className="tabular-nums">{Math.round(stagedCandidate.score * 100)}%</span>
+                  {stagedCandidate.width && stagedCandidate.height && (
+                    <>
+                      <span className="text-[#a39686]">·</span>
+                      <span className="tabular-nums">
+                        {stagedCandidate.width}×{stagedCandidate.height}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="truncate font-serif text-[13px] text-[#f2ece1]">
+                  {stagedCandidate.title}
+                </div>
+                <p className="mt-0.5 text-[11px] leading-snug text-[#a39686]">
+                  Click Apply Cover below to update Front Cover.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={`Zoom selected ${stagedCandidate.title}`}
+                aria-haspopup="dialog"
+                onClick={() =>
+                  zoom(
+                    stagedCandidate.source_url,
+                    `${stagedCandidate.title} · ${sourceLabel(
+                      stagedCandidate.source,
+                      stagedCandidate.storefront,
+                    )}`,
+                    "Online Cover Candidate",
+                  )
+                }
+                className="inline-flex h-8 w-8 shrink-0 cursor-zoom-in items-center justify-center rounded-[2px] border border-ink/20 bg-canvas-deep text-[#f2ece1] transition hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+              >
+                <ZoomIn aria-hidden="true" size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Candidates grid */}
+          <div>
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
+              <div className="flex items-center gap-2">
+                <span>Digital &amp; Master Candidates</span>
+                {activeCandidatesData && (
+                  <span className="rounded-[2px] border border-ink/15 bg-canvas-deep px-1.5 py-px text-[9.5px] text-[#a39686] tabular-nums">
+                    {activeCandidatesData.candidates.length} found
+                  </span>
+                )}
+              </div>
+              <a
+                href={googleImagesHref}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-0.5 font-sans text-[10.5px] normal-case tracking-normal text-muted transition hover:border-accent/50 hover:text-accent"
+              >
+                Google Images <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            </div>
+            {loading ? (
+              <div
+                role="status"
+                className="flex items-center justify-center gap-2 py-10 text-xs text-[#a39686]"
+              >
+                <Loader2 className="h-4 w-4 animate-spin text-[#d6a054]" />
+                <span>Searching iTunes, Deezer, vinyl stores, and Discogs Master...</span>
+              </div>
+            ) : !activeCandidatesData || activeCandidatesData.candidates.length === 0 ? (
+              <div className="rounded-[2px] border border-dashed border-ink/[0.18] px-4 py-10 text-center text-xs text-dim">
+                No candidates found. Try refining the search query above, check Google Images, or
+                upload an image / paste a direct URL in Front Cover.
+              </div>
+            ) : (
+              <div
+                data-testid="online-cover-grid"
+                className={
+                  embedded
+                    ? "grid grid-cols-2 gap-2.5"
+                    : "grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+                }
+              >
+                {activeCandidatesData.candidates.map((cand) => {
+                  const isStaged = stagedCandidate?.source_url === cand.source_url;
+                  const pct = Math.round(cand.score * 100);
+                  return (
+                    <div
+                      key={cand.source_url}
+                      className={`group relative flex flex-col overflow-hidden rounded-[2px] border p-2 transition ${
+                        isStaged
+                          ? "border-accent bg-accent/10 ring-2 ring-accent"
+                          : "border-ink/[0.14] bg-canvas-deep hover:border-accent/60"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Select ${cand.title} (${sourceLabel(cand.source, cand.storefront)})`}
+                        disabled={applying !== null}
+                        aria-pressed={isStaged}
+                        onClick={() =>
+                          setStagedCandidate((cur) =>
+                            cur?.source_url === cand.source_url ? null : cand,
+                          )
+                        }
+                        className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60"
+                      >
+                        <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
+                          <CoverArt
+                            src={cand.preview_url}
+                            title={cand.title}
+                            className="h-full w-full"
+                          />
+                          <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
+                            {sourceLabel(cand.source, cand.storefront)}
+                          </span>
+                          <span
+                            className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
+                              pct >= 72 ? "bg-gain text-canvas" : "bg-[#241f1a]/95 text-ink"
+                            }`}
+                          >
+                            {pct}%
+                          </span>
+                          {isStaged && (
+                            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-[0.04em] text-[#161310]">
+                              <Check className="h-2.5 w-2.5" />
+                              Selected
+                            </span>
+                          )}
+                        </div>
+                        <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
+                          {cand.title}
+                        </div>
+                        <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
+                          {cand.artist || "—"}
+                        </div>
+                        <div className="mt-auto flex items-center justify-between pt-1.5 pr-8 font-mono text-[10px] text-dim">
+                          <span>
+                            {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
+                          </span>
+                          <span className="font-semibold uppercase tracking-[0.04em] text-accent">
+                            {isStaged ? "Selected" : "Select"}
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Zoom ${cand.title}`}
+                        aria-haspopup="dialog"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          zoom(
+                            cand.source_url,
+                            `${cand.title} · ${sourceLabel(cand.source, cand.storefront)}`,
+                            "Online Cover Candidate",
+                          );
+                        }}
+                        className="absolute bottom-1.5 right-1.5 cursor-zoom-in rounded-full border border-ink/20 bg-canvas-deep p-1.5 text-muted transition hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                      >
+                        <ZoomIn aria-hidden="true" size={13} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </StudioFloatingPanel>
     </>
   );
 
@@ -899,6 +1337,8 @@ export function CoverPickerBody({
             presentation="floating"
             slotLabel="Back Cover"
             requireConfirm
+            open={activeFloatingPanel === "back-discogs"}
+            onOpenChange={(next) => setPanelOpen("back-discogs", next)}
             zIndexClass={pickerZIndex}
             releaseId={release.release_id}
             disabled={applying !== null}
@@ -924,6 +1364,8 @@ export function CoverPickerBody({
               presentation="floating"
               slotLabel="Back Cover"
               requireConfirm
+              open={activeFloatingPanel === "back-discogs"}
+              onOpenChange={(next) => setPanelOpen("back-discogs", next)}
               zIndexClass={pickerZIndex}
               releaseId={release.release_id}
               disabled={applying !== null}
@@ -1010,6 +1452,8 @@ export function CoverPickerBody({
         embedded={showSleeveSubTabs}
         disabled={applying !== null}
         zIndexClass={pickerZIndex}
+        pickerOpen={activeFloatingPanel === "gatefold-discogs"}
+        onPickerOpenChange={(next) => setPanelOpen("gatefold-discogs", next)}
         onZoom={zoom}
         image={gatefoldImage}
         centerImage={gatefoldCenterImage}
@@ -1019,110 +1463,6 @@ export function CoverPickerBody({
           saveSleevePhoto("gatefold", url, rightUrl, centerUrl, nextPanels)
         }
       />
-    </div>
-  );
-
-  const onlineSearchSections = (
-    <div className={showSleeveSubTabs ? "space-y-4 border-t border-ink/[0.1] pt-5" : "space-y-5"}>
-      {showSleeveSubTabs && (
-        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-accent">
-          Find Front Cover Online
-        </h3>
-      )}
-
-      {/* Search bar */}
-      <form onSubmit={handleSearch} className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search iTunes, Deezer & vinyl stores..."
-            className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={loading || !query.trim()}
-          className="shrink-0 rounded-[2px] bg-accent px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
-        >
-          {loading ? "Searching..." : "Search"}
-        </button>
-      </form>
-
-      {/* Candidates grid */}
-      <div>
-        <div className="mb-2.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-dim">
-          <span>Digital &amp; Master Candidates</span>
-          {data && <span>{data.candidates.length} found</span>}
-        </div>
-        {loading ? (
-          <div className="py-12 text-center text-xs text-muted">
-            Searching iTunes, Deezer, vinyl stores, and Discogs Master...
-          </div>
-        ) : !data || data.candidates.length === 0 ? (
-          <div className="rounded-[2px] border border-dashed border-ink/[0.18] py-10 text-center text-xs text-dim">
-            No candidates found. Try refining the search query above or upload an image / paste a direct image URL above.
-          </div>
-        ) : (
-          <div
-            className={
-              embedded
-                ? "grid grid-cols-2 gap-2.5"
-                : "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4"
-            }
-          >
-            {data.candidates.map((cand) => {
-              const busy = applying === cand.source_url;
-              const pct = Math.round(cand.score * 100);
-              return (
-                <button
-                  key={cand.source_url}
-                  type="button"
-                  disabled={applying !== null}
-                  onClick={() => handleApplyCandidate(cand)}
-                  className="group flex flex-col overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2 text-left transition hover:border-accent/60 disabled:opacity-60"
-                >
-                  <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[1.5px] bg-canvas">
-                    <CoverArt
-                      src={cand.preview_url}
-                      title={cand.title}
-                      className="h-full w-full"
-                    />
-                    <span className="absolute left-1.5 top-1.5 rounded-[2px] bg-[#15120f]/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink">
-                      {sourceLabel(cand.source, cand.storefront)}
-                    </span>
-                    <span
-                      className={`absolute right-1.5 top-1.5 rounded-[2px] px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
-                        pct >= 72
-                          ? "bg-gain text-canvas"
-                          : "bg-[#241f1a]/95 text-ink"
-                      }`}
-                    >
-                      {pct}%
-                    </span>
-                  </div>
-                  <div className="line-clamp-2 font-serif text-[12px] leading-snug text-ink transition group-hover:text-accent">
-                    {cand.title}
-                  </div>
-                  <div className="mt-0.5 line-clamp-1 text-[10px] text-muted">
-                    {cand.artist || "—"}
-                  </div>
-                  <div className="mt-auto flex items-center justify-between pt-1.5 font-mono text-[10px] text-dim">
-                    <span>
-                      {cand.width && cand.height ? `${cand.width}×${cand.height}` : "HD"}
-                    </span>
-                    <span className="font-semibold uppercase tracking-[0.04em] text-accent">
-                      {busy ? "Saving..." : "Use"}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
     </div>
   );
 
@@ -1142,7 +1482,7 @@ export function CoverPickerBody({
             type="button"
             role="tab"
             aria-selected={effectiveSleeveTab === "front"}
-            onClick={() => setSleeveTab("front")}
+            onClick={() => handleSelectSleeveTab("front")}
             className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
               effectiveSleeveTab === "front"
                 ? "bg-[#d6a054] font-semibold text-[#161310]"
@@ -1156,7 +1496,7 @@ export function CoverPickerBody({
               type="button"
               role="tab"
               aria-selected={effectiveSleeveTab === "back"}
-              onClick={() => setSleeveTab("back")}
+              onClick={() => handleSelectSleeveTab("back")}
               className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
                 effectiveSleeveTab === "back"
                   ? "bg-[#d6a054] font-semibold text-[#161310]"
@@ -1178,7 +1518,7 @@ export function CoverPickerBody({
               type="button"
               role="tab"
               aria-selected={effectiveSleeveTab === "gatefold"}
-              onClick={() => setSleeveTab("gatefold")}
+              onClick={() => handleSelectSleeveTab("gatefold")}
               className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
                 effectiveSleeveTab === "gatefold"
                   ? "bg-[#d6a054] font-semibold text-[#161310]"
@@ -1200,7 +1540,7 @@ export function CoverPickerBody({
               type="button"
               role="tab"
               aria-selected={effectiveSleeveTab === "inner"}
-              onClick={() => setSleeveTab("inner")}
+              onClick={() => handleSelectSleeveTab("inner")}
               className="rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] text-muted hover:text-ink aria-selected:bg-accent aria-selected:font-semibold aria-selected:text-canvas"
             >
               Inner sleeves
@@ -1219,7 +1559,6 @@ export function CoverPickerBody({
         effectiveSleeveTab === "front" ? (
           <div role="tabpanel" aria-label="Front Cover" className="space-y-5">
             {frontCoverSections}
-            {onlineSearchSections}
           </div>
         ) : effectiveSleeveTab === "back" ? (
           <div role="tabpanel" aria-label="Back Cover">
@@ -1235,13 +1574,12 @@ export function CoverPickerBody({
           {frontCoverSections}
           {backCoverSection}
           {gatefoldSection}
-          {onlineSearchSections}
         </>
       )}
       {preview && (
         <ArtworkZoom
           title={preview.label}
-          label="Discogs Photo"
+          label={preview.kind ?? "Discogs Photo"}
           src={preview.url}
           onClose={() => setPreview(null)}
         />

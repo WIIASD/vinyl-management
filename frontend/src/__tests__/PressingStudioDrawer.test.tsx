@@ -558,6 +558,83 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     );
   });
 
+  it("opens Find Front Cover Online as a floating panel from Sleeve -> Front Cover and exits cleanly on Escape or host close", async () => {
+    stubDetailApis();
+    const candidatesSpy = vi.mocked(api.getCoverCandidates).mockResolvedValue({
+      release_id: 901,
+      query_used: "Velvet Meridian Studio Quartet",
+      audit: BASE_DETAIL.cover_audit!,
+      current_source: "discogs",
+      current_cover_url: BASE_DETAIL.cover_image,
+      discogs_cover_url: BASE_DETAIL.cover_image,
+      candidates: [
+        {
+          source: "itunes",
+          source_url: "https://is1-ssl.mzstatic.com/us/1200x1200bb.jpg",
+          preview_url: "https://is1-ssl.mzstatic.com/us/400x400bb.jpg",
+          title: "Velvet Meridian (Master)",
+          artist: "Studio Quartet",
+          width: 1200,
+          height: 1200,
+          score: 0.94,
+          storefront: "US",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+
+    await user.click(within(drawer).getByRole("tab", { name: "Sleeve" }));
+    const onlineTrigger = await within(drawer).findByTestId("front-cover-online-trigger");
+    expect(within(drawer).queryByTestId("online-cover-grid")).not.toBeInTheDocument();
+    expect(candidatesSpy).not.toHaveBeenCalled();
+
+    // Open popup -> fetches candidates and renders floating panel
+    await user.click(onlineTrigger);
+    const onlinePanel = await screen.findByTestId("front-cover-online-panel");
+    expect(onlinePanel).toHaveClass("studio-floating-enter");
+    expect(await within(onlinePanel).findByText("Velvet Meridian (Master)")).toBeInTheDocument();
+
+    // Escape closes only the floating panel, leaving Release Studio open
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pressing-studio-drawer")).toBeInTheDocument();
+
+    // Reopen popup and close Release Studio -> floating panel exits immediately via OverlayHostProvider
+    await user.click(onlineTrigger);
+    const reopenedPanel = await screen.findByTestId("front-cover-online-panel");
+    expect(reopenedPanel).toHaveClass("studio-floating-enter");
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    expect(reopenedPanel).toHaveClass("studio-floating-exit", "pointer-events-none");
+    expect(reopenedPanel.parentElement).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() =>
+      expect(screen.queryByTestId("front-cover-online-panel")).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+  });
+
   it("supports ?studio=sleeve|discs|previews|audio deep-linking via App hash routing", async () => {
     stubDetailApis();
     vi.spyOn(api, "getAuthStatus").mockResolvedValue({

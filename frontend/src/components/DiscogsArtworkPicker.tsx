@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Disc3, Images, Loader2, ZoomIn } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { StudioFloatingPanel } from "./StudioFloatingPanel";
 
@@ -14,6 +14,8 @@ interface DiscogsArtworkPickerProps {
   selected?: string | null;
   browseLabel?: string;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   presentation?: "floating" | "inline";
   slotLabel?: string;
   requireConfirm?: boolean;
@@ -28,6 +30,8 @@ export function DiscogsArtworkPicker({
   selected,
   browseLabel = "Browse this pressing's Discogs photos",
   defaultOpen = false,
+  open: openProp,
+  onOpenChange,
   presentation,
   slotLabel,
   requireConfirm,
@@ -41,7 +45,18 @@ export function DiscogsArtworkPicker({
     photos: Awaited<ReturnType<typeof api.getReleaseImages>>;
   }>();
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const isControlled = openProp !== undefined;
+  const open = isControlled ? openProp : internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (!isControlled) setInternalOpen(next);
+      onOpenChange?.(next);
+    },
+    [isControlled, onOpenChange],
+  );
+  const setOpenRef = useRef(setOpen);
+  setOpenRef.current = setOpen;
   const [stagedUrl, setStagedUrl] = useState<string | null>(null);
   const photos = gallery?.releaseId === releaseId ? gallery.photos : undefined;
   const loading = open && !photos;
@@ -52,12 +67,16 @@ export function DiscogsArtworkPicker({
   }, [releaseId]);
 
   useEffect(() => {
+    if (!open) setStagedUrl(null);
+  }, [open]);
+
+  useEffect(() => {
     if (!loading) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       controller.abort();
       setError("Loading Discogs photos timed out.");
-      setOpen(false);
+      setOpenRef.current(false);
     }, PHOTO_REQUEST_TIMEOUT_MS);
     api
       .getReleaseImages(releaseId, controller.signal)
@@ -67,7 +86,7 @@ export function DiscogsArtworkPicker({
       .catch((err) => {
         if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Could not load Discogs photos");
-        setOpen(false);
+        setOpenRef.current(false);
       });
     return () => {
       window.clearTimeout(timer);
