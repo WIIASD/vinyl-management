@@ -1,6 +1,10 @@
 import { Ban, Check, Loader2, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../lib/api";
+import {
+  api,
+  notifyTriageDismissalsChanged,
+  TRIAGE_DISMISSALS_CHANGED_EVENT,
+} from "../lib/api";
 import type {
   MediaAiTarget,
   MediaArtAIScanResponse,
@@ -135,6 +139,18 @@ export function ReleaseAiScanPanel({
   useEffect(() => {
     setDismissalsOverride(null);
   }, [mediaArtStatus?.triage_dismissals]);
+
+  useEffect(() => {
+    const onDismissalsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, MediaTriageDismissScope[]>>).detail;
+      if (!detail || typeof detail !== "object") return;
+      setDismissalsOverride(detail);
+    };
+    window.addEventListener(TRIAGE_DISMISSALS_CHANGED_EVENT, onDismissalsChanged);
+    return () => {
+      window.removeEventListener(TRIAGE_DISMISSALS_CHANGED_EVENT, onDismissalsChanged);
+    };
+  }, []);
 
   const effectiveDismissals = dismissalsOverride ?? mediaArtStatus?.triage_dismissals ?? {};
   const isMediaDismissed = Boolean(effectiveDismissals[String(releaseId)]?.includes("media"));
@@ -587,6 +603,7 @@ export function ReleaseAiScanPanel({
           })();
       setDismissalsOverride(nextMap);
       onTriageDismissalsChange?.(nextMap);
+      notifyTriageDismissalsChanged(nextMap);
       onToast(
         nextDismissed ? "Marked as lacking Discogs photos" : "Restored to triage queue",
       );

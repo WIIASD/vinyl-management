@@ -10,7 +10,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../lib/api";
+import {
+  api,
+  notifyTriageDismissalsChanged,
+  TRIAGE_DISMISSALS_CHANGED_EVENT,
+} from "../lib/api";
 import { withCoverWidth, withMediaArtWidth } from "../lib/coverUrl";
 import { useReleaseCoverOrigin } from "../lib/transitionOrigin";
 import type {
@@ -392,6 +396,21 @@ export function MediaAiQueuePanel({
     void fetchAiReview();
     void fetchPreviewStatus();
   }, [fetchAiReview, fetchPreviewStatus]);
+
+  // Stay in sync immediately when triage dismissals change inside Release Studio overlay
+  useEffect(() => {
+    const onDismissalsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, MediaTriageDismissScope[]>>).detail;
+      if (!detail || typeof detail !== "object") return;
+      setTriageDismissals(detail);
+      setMediaArtStatus((cur) => (cur ? { ...cur, triage_dismissals: detail } : cur));
+      setPreviewRefreshSeq((n) => n + 1);
+    };
+    window.addEventListener(TRIAGE_DISMISSALS_CHANGED_EVENT, onDismissalsChanged);
+    return () => {
+      window.removeEventListener(TRIAGE_DISMISSALS_CHANGED_EVENT, onDismissalsChanged);
+    };
+  }, []);
 
   // Poll AI photo scan progress while active
   useEffect(() => {
@@ -861,26 +880,24 @@ export function MediaAiQueuePanel({
         dismissed,
         scopes: normalizedScopes,
       });
-      if (res?.triage_dismissals) {
-        setTriageDismissals(res.triage_dismissals);
-        setMediaArtStatus((cur) =>
-          cur ? { ...cur, triage_dismissals: res.triage_dismissals } : cur,
-        );
-      } else {
-        setTriageDismissals((cur) => {
-          const key = String(releaseId);
-          const nextSet = new Set(cur[key] ?? []);
-          for (const s of normalizedScopes) {
-            if (dismissed) nextSet.add(s);
-            else nextSet.delete(s);
-          }
-          const nextList = normalizeTriageScopes(Array.from(nextSet));
-          const copy = { ...cur };
-          if (nextList.length > 0) copy[key] = nextList;
-          else delete copy[key];
-          return copy;
-        });
-      }
+      const nextMap: Record<string, MediaTriageDismissScope[]> = res?.triage_dismissals
+        ? res.triage_dismissals
+        : (() => {
+            const key = String(releaseId);
+            const nextSet = new Set(triageDismissals[key] ?? []);
+            for (const s of normalizedScopes) {
+              if (dismissed) nextSet.add(s);
+              else nextSet.delete(s);
+            }
+            const nextList = normalizeTriageScopes(Array.from(nextSet));
+            const copy = { ...triageDismissals };
+            if (nextList.length > 0) copy[key] = nextList;
+            else delete copy[key];
+            return copy;
+          })();
+      setTriageDismissals(nextMap);
+      setMediaArtStatus((cur) => (cur ? { ...cur, triage_dismissals: nextMap } : cur));
+      notifyTriageDismissalsChanged(nextMap);
       showNotice(
         dismissed
           ? normalizedScopes.length === 1

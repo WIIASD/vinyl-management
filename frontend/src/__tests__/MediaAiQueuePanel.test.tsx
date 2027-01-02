@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { MediaAiQueuePanel } from "../components/MediaAiQueuePanel";
-import { api } from "../lib/api";
+import { api, notifyTriageDismissalsChanged } from "../lib/api";
 import type {
   AppSettings,
   MediaArtAIReviewResponse,
@@ -2040,5 +2040,102 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(within(dismissedRow).getByText("No Discogs Photos")).toBeInTheDocument();
     expect(within(dismissedRow).getByText("Skip Cover")).toBeInTheDocument();
     expect(within(dismissedRow).getByText("Skip Previews")).toBeInTheDocument();
+  });
+
+  it("syncs immediately when triage dismissals change from Release Studio overlay via custom event", async () => {
+    const relStudio = makeRelease(4020, "Studio Sync Record", false);
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      triage_dismissals: {},
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 1,
+      found_art_count: 1,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [
+        {
+          release_id: 4020,
+          title: "Studio Sync Record",
+          artists: ["Artist 4020"],
+          cover_image: "https://example.invalid/4020.jpg",
+          model_used: "google/gemini-3.5-flash-lite",
+          model_short_label: "3.5 Flash-Lite",
+          updated_at: "2026-12-29T19:00:00+00:00",
+          hidden: false,
+          category: "found_art",
+          expected_sides: 2,
+          matched_sides: 1,
+          back_cover_found: false,
+          preview_urls: ["/api/covers/4020/media-art/side_1.jpg"],
+          back_cover_url: null,
+          scanned_targets: ["media"],
+        },
+      ],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      ...PREVIEW_STATUS,
+      total_releases: 1,
+      matched_releases: 1,
+      partial_releases: 0,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      releases: [
+        {
+          release_id: 4020,
+          title: "Studio Sync Record",
+          artists: ["Artist 4020"],
+          track_count: 2,
+          matched_tracks: 2,
+          status: "matched",
+          itunes_collection_id: 20,
+          itunes_collection_name: "Studio Sync Record",
+          storefront: "us",
+          manual: false,
+          has_youtube_videos: false,
+          checked_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MediaAiQueuePanel items={[relStudio]} discogsConfigured onOpenRecordStudio={vi.fn()} />,
+    );
+
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    expect(await within(panel).findByTestId("media-queue-row-4020")).toBeInTheDocument();
+    const subFilterGroup = within(panel).getByRole("group", {
+      name: "Needs Attention reason filter",
+    });
+    expect(within(subFilterGroup).getByRole("button", { name: "All (1)" })).toBeInTheDocument();
+    expect(
+      within(subFilterGroup).getByRole("button", { name: "Dismissed (0)" }),
+    ).toBeInTheDocument();
+
+    // Simulate Release Studio toggling "No Discogs Photos" while MediaAiQueuePanel stays mounted
+    notifyTriageDismissalsChanged({ "4020": ["media"] });
+
+    await waitFor(() =>
+      expect(within(panel).queryByTestId("media-queue-row-4020")).not.toBeInTheDocument(),
+    );
+    expect(within(subFilterGroup).getByRole("button", { name: "All (0)" })).toBeInTheDocument();
+    expect(
+      within(subFilterGroup).getByRole("button", { name: "Dismissed (1)" }),
+    ).toBeInTheDocument();
+
+    await user.click(within(subFilterGroup).getByRole("button", { name: "Dismissed (1)" }));
+    const dismissedRow = within(panel).getByTestId("media-dismissed-row-4020");
+    expect(within(dismissedRow).getByText("No Discogs Photos")).toBeInTheDocument();
+
+    // Simulate Release Studio restoring the release
+    notifyTriageDismissalsChanged({});
+    await waitFor(() =>
+      expect(within(subFilterGroup).getByRole("button", { name: "All (1)" })).toBeInTheDocument(),
+    );
+    expect(
+      within(subFilterGroup).getByRole("button", { name: "Dismissed (0)" }),
+    ).toBeInTheDocument();
   });
 });

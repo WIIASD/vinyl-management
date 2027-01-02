@@ -95,6 +95,20 @@ import type { ShowcaseStatusResponse } from "../showcaseTypes";
 const CSRF_COOKIE_NAME = "vinyl_csrf";
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+export const TRIAGE_DISMISSALS_CHANGED_EVENT = "vinyl:triage-dismissals-changed";
+
+export function notifyTriageDismissalsChanged(
+  dismissals: Record<string, MediaTriageDismissScope[]>,
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<Record<string, MediaTriageDismissScope[]>>(
+      TRIAGE_DISMISSALS_CHANGED_EVENT,
+      { detail: dismissals },
+    ),
+  );
+}
+
 let csrfToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
