@@ -1,4 +1,4 @@
-import { Loader2, Music2, Sparkles, X } from "lucide-react";
+import { ChevronDown, Loader2, Music2, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import type {
@@ -12,35 +12,7 @@ import {
   MEDIA_AI_TARGET_ORDER,
   MediaAiTargetChecklist,
   mediaAiTargetShortLabel,
-  normalizeTargetSelection,
 } from "./MediaAiTargetChecklist";
-
-const STORAGE_KEY = "vinyl_bulk_ai_targets_v1";
-
-function loadSavedTargets(): MediaAiTarget[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [...MEDIA_AI_TARGET_ORDER];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [...MEDIA_AI_TARGET_ORDER];
-    const valid = normalizeTargetSelection(
-      parsed.filter((t): t is MediaAiTarget =>
-        (MEDIA_AI_TARGET_ORDER as readonly string[]).includes(t),
-      ),
-    );
-    return valid.length > 0 ? valid : [...MEDIA_AI_TARGET_ORDER];
-  } catch {
-    return [...MEDIA_AI_TARGET_ORDER];
-  }
-}
-
-function saveTargets(targets: MediaAiTarget[]): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(targets));
-  } catch {
-    // Ignore storage errors (private mode / quota)
-  }
-}
 
 function formatModelShort(
   modelId: string | null | undefined,
@@ -104,17 +76,19 @@ export function BulkAiScanWorkbench({
   refreshSeq,
   error,
 }: BulkAiScanWorkbenchProps) {
-  const [selectedTargets, setSelectedTargets] = useState<MediaAiTarget[]>(loadSavedTargets);
+  const [selectedTargets, setSelectedTargets] = useState<MediaAiTarget[]>(() => [
+    ...MEDIA_AI_TARGET_ORDER,
+  ]);
   const [scope, setScope] = useState<"missing" | "all">("missing");
   const [preserveManual, setPreserveManual] = useState(true);
   const [onlyGatefoldTagged, setOnlyGatefoldTagged] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [preview, setPreview] = useState<MediaArtAIAssistPreviewResponse | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const handleTargetsChange = (next: MediaAiTarget[]) => {
     setSelectedTargets(next);
-    if (next.length > 0) saveTargets(next);
   };
 
   const activeModel =
@@ -193,7 +167,21 @@ export function BulkAiScanWorkbench({
   const activeModelLabel = modelById.get(activeModel)?.label || activeModelShort;
 
   const untouchedTargets = MEDIA_AI_TARGET_ORDER.filter((t) => !selectedTargets.includes(t));
+  const hasCustomAdvanced =
+    selectedTargets.length !== MEDIA_AI_TARGET_ORDER.length ||
+    scope !== "missing" ||
+    !preserveManual ||
+    onlyGatefoldTagged;
   const needsConfirm = scope === "all" || !preserveManual;
+  const scanButtonLabel = isRunning
+    ? "Scanning…"
+    : scope === "all"
+      ? matchingCount !== null
+        ? `Re-scan Artwork (${matchingCount})`
+        : "Re-scan Artwork"
+      : matchingCount !== null
+        ? `Scan Missing Artwork (${matchingCount})`
+        : "Scan Missing Artwork";
 
   const triggerScan = async () => {
     await onStartScan({
@@ -269,76 +257,7 @@ export function BulkAiScanWorkbench({
             </div>
           )}
 
-          <MediaAiTargetChecklist
-            mode="bulk"
-            selected={selectedTargets}
-            onChange={handleTargetsChange}
-            coverage={coverage}
-            perTargetMatching={preview?.per_target_matching ?? null}
-            disabled={isRunning || startingAiScan}
-          />
-
-          {/* Scope & safety toggles */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink/[0.1] pt-3">
-            <div
-              role="group"
-              aria-label="Bulk scan scope"
-              className="inline-flex rounded-[2px] border border-ink/[0.14] bg-[#1d1915] p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={scope === "missing"}
-                disabled={isRunning || startingAiScan}
-                onClick={() => setScope("missing")}
-                className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                  scope === "missing"
-                    ? "bg-[#d6a054] font-semibold text-[#161310]"
-                    : "text-[#a39686] hover:text-[#f2ece1]"
-                }`}
-              >
-                Missing / Unscanned
-              </button>
-              <button
-                type="button"
-                aria-pressed={scope === "all"}
-                disabled={isRunning || startingAiScan}
-                onClick={() => setScope("all")}
-                className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
-                  scope === "all"
-                    ? "bg-[#d6a054] font-semibold text-[#161310]"
-                    : "text-[#a39686] hover:text-[#f2ece1]"
-                }`}
-              >
-                Re-scan Existing
-              </button>
-            </div>
-
-            <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
-              <input
-                type="checkbox"
-                checked={preserveManual}
-                disabled={isRunning || startingAiScan}
-                onChange={(e) => setPreserveManual(e.target.checked)}
-                className="accent-[#d6a054]"
-              />
-              Keep manual picks &amp; custom label crops
-            </label>
-
-            {hasGatefoldSelected && (
-              <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
-                <input
-                  type="checkbox"
-                  checked={onlyGatefoldTagged}
-                  disabled={isRunning || startingAiScan}
-                  onChange={(e) => setOnlyGatefoldTagged(e.target.checked)}
-                  className="accent-[#d6a054]"
-                />
-                Only vinyl tagged Gatefold / multi-LP
-              </label>
-            )}
-          </div>
-
-          {/* Preflight summary + CTA */}
+          {/* Compact primary CTA + Advanced… disclosure toggle */}
           <div
             data-testid="bulk-ai-preflight"
             className="flex flex-col gap-2.5 rounded-[2px] border border-ink/[0.1] bg-[#1d1915]/75 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
@@ -346,7 +265,7 @@ export function BulkAiScanWorkbench({
             <div className="min-w-0 space-y-0.5 text-[11px] leading-snug text-[#a39686]">
               <p className="text-[#f2ece1]">
                 {selectedTargets.length === 0 ? (
-                  "Select at least one media type above."
+                  "Select at least one media type in Advanced…"
                 ) : loadingPreview && preview === null ? (
                   "Calculating matching releases…"
                 ) : matchingCount !== null ? (
@@ -358,29 +277,34 @@ export function BulkAiScanWorkbench({
                         est. {costLabel}
                       </span>
                     ) : null}
+                    {skipNotes.length > 0 && (
+                      <span className="text-[#796d5e]"> · Skipped: {skipNotes.join(", ")}</span>
+                    )}
                   </>
                 ) : (
-                  <>Ready to scan {selectedTargets.map((t) => mediaAiTargetShortLabel(t)).join(", ")}</>
+                  <>
+                    Ready to scan{" "}
+                    {selectedTargets.length === MEDIA_AI_TARGET_ORDER.length
+                      ? "missing artwork"
+                      : selectedTargets.map((t) => mediaAiTargetShortLabel(t)).join(", ")}
+                  </>
                 )}
               </p>
               {selectedTargets.length > 0 && (
-                <p className="text-[10.5px]">
-                  Updating:{" "}
-                  <span className="text-[#f2ece1]/90">
-                    {selectedTargets.map((t) => mediaAiTargetShortLabel(t)).join(", ")}
-                  </span>
-                  {(untouchedTargets.length > 0 || preserveManual) && (
+                <p className="truncate text-[10.5px]">
+                  {hasCustomAdvanced ? (
                     <>
-                      {" "}
-                      · Untouched:{" "}
-                      {[
-                        ...untouchedTargets.map((t) => mediaAiTargetShortLabel(t)),
-                        ...(preserveManual ? ["manual picks"] : []),
-                      ].join(", ")}
+                      <span className="text-[#f2ece1]/90">
+                        {selectedTargets.map((t) => mediaAiTargetShortLabel(t)).join(", ")}
+                      </span>
+                      {scope === "all" && " · Re-scan existing"}
+                      {!preserveManual && (
+                        <span className="text-[#d98276]"> · Overwriting manual picks</span>
+                      )}
+                      {hasGatefoldSelected && onlyGatefoldTagged && " · Gatefold / multi-LP only"}
                     </>
-                  )}
-                  {skipNotes.length > 0 && (
-                    <span className="text-[#796d5e]"> · Skipped: {skipNotes.join(", ")}</span>
+                  ) : (
+                    "Labels, back cover, gatefold & inner sleeves · manual picks preserved"
                   )}
                 </p>
               )}
@@ -414,14 +338,130 @@ export function BulkAiScanWorkbench({
                 ) : (
                   <Sparkles className="h-3 w-3 shrink-0" />
                 )}
-                {isRunning
-                  ? "Scanning…"
-                  : matchingCount !== null
-                    ? `Start AI Scan (${matchingCount})`
-                    : "Start AI Scan"}
+                {scanButtonLabel}
+              </button>
+              <button
+                type="button"
+                data-testid="bulk-ai-advanced-toggle"
+                aria-expanded={advancedOpen}
+                aria-controls="bulk-ai-advanced-panel"
+                onClick={() => setAdvancedOpen((prev) => !prev)}
+                className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition ${
+                  advancedOpen || hasCustomAdvanced
+                    ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#e6c38d]"
+                    : "border-ink/[0.16] bg-[#15120f] text-[#a39686] hover:border-ink/30 hover:text-[#f2ece1]"
+                }`}
+              >
+                <span>Advanced…</span>
+                <ChevronDown
+                  className={`h-3 w-3 shrink-0 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
+                />
               </button>
             </div>
           </div>
+
+          {advancedOpen && (
+            <div
+              id="bulk-ai-advanced-panel"
+              data-testid="bulk-ai-advanced-panel"
+              className="space-y-3 border-t border-ink/[0.1] pt-3"
+            >
+              <MediaAiTargetChecklist
+                mode="bulk"
+                selected={selectedTargets}
+                onChange={handleTargetsChange}
+                coverage={coverage}
+                perTargetMatching={preview?.per_target_matching ?? null}
+                disabled={isRunning || startingAiScan}
+              />
+
+              {/* Scope & safety toggles */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink/[0.1] pt-3">
+                <div
+                  role="group"
+                  aria-label="Bulk scan scope"
+                  className="inline-flex rounded-[2px] border border-ink/[0.14] bg-[#1d1915] p-0.5"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={scope === "missing"}
+                    disabled={isRunning || startingAiScan}
+                    onClick={() => setScope("missing")}
+                    className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                      scope === "missing"
+                        ? "bg-[#d6a054] font-semibold text-[#161310]"
+                        : "text-[#a39686] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    Missing / Unscanned
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={scope === "all"}
+                    disabled={isRunning || startingAiScan}
+                    onClick={() => setScope("all")}
+                    className={`rounded-[1.5px] px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
+                      scope === "all"
+                        ? "bg-[#d6a054] font-semibold text-[#161310]"
+                        : "text-[#a39686] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    Re-scan Existing
+                  </button>
+                </div>
+
+                <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
+                  <input
+                    type="checkbox"
+                    checked={preserveManual}
+                    disabled={isRunning || startingAiScan}
+                    onChange={(e) => setPreserveManual(e.target.checked)}
+                    className="accent-[#d6a054]"
+                  />
+                  Keep manual picks &amp; custom label crops
+                </label>
+
+                {hasGatefoldSelected && (
+                  <label className="flex items-center gap-2 text-[11px] text-[#f2ece1]/90">
+                    <input
+                      type="checkbox"
+                      checked={onlyGatefoldTagged}
+                      disabled={isRunning || startingAiScan}
+                      onChange={(e) => setOnlyGatefoldTagged(e.target.checked)}
+                      className="accent-[#d6a054]"
+                    />
+                    Only vinyl tagged Gatefold / multi-LP
+                  </label>
+                )}
+              </div>
+
+              {selectedTargets.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#a39686]">
+                  <span>
+                    Updating:{" "}
+                    <span className="text-[#f2ece1]/90">
+                      {selectedTargets.map((t) => mediaAiTargetShortLabel(t)).join(", ")}
+                    </span>
+                    {(untouchedTargets.length > 0 || preserveManual) && (
+                      <>
+                        {" "}
+                        · Untouched:{" "}
+                        {[
+                          ...untouchedTargets.map((t) => mediaAiTargetShortLabel(t)),
+                          ...(preserveManual ? ["manual picks"] : []),
+                        ].join(", ")}
+                      </>
+                    )}
+                  </span>
+                  {selectedReleaseIds.length === 0 && (
+                    <span className="text-[#796d5e]">
+                      Tip: Check rows in the queue below to target specific releases.
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <span className="block font-mono text-[10.5px] text-[#a39686]">

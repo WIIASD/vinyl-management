@@ -544,6 +544,27 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(within(panel).getByTestId("media-queue-row-1002")).toBeInTheDocument();
     expect(within(panel).getByTestId("media-queue-row-1003")).toBeInTheDocument();
 
+    // Default workbench collapses Advanced… controls and shows 1 primary Scan Missing Artwork CTA
+    const advancedToggle = within(panel).getByTestId("bulk-ai-advanced-toggle");
+    expect(advancedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(panel).queryByTestId("bulk-ai-advanced-panel")).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Back & Gatefold" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("group", { name: "Bulk scan scope" })).not.toBeInTheDocument();
+    expect(
+      await within(panel).findByRole("button", { name: /Scan Missing Artwork \(2\)/i }),
+    ).toBeInTheDocument();
+
+    // Expanding Advanced… reveals target checklist, scope toggle, and guard checkboxes
+    await user.click(advancedToggle);
+    expect(advancedToggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel).getByTestId("bulk-ai-advanced-panel")).toBeInTheDocument();
+    expect(
+      within(panel).getByLabelText("Keep manual picks & custom label crops"),
+    ).toBeChecked();
+    expect(
+      within(panel).getByLabelText("Only vinyl tagged Gatefold / multi-LP"),
+    ).not.toBeChecked();
+
     // Preset narrows targets to Back & Gatefold, shows live preflight, and runs without destructive confirm
     await user.click(within(panel).getByRole("button", { name: "Back & Gatefold" }));
     await waitFor(() =>
@@ -555,7 +576,9 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
         }),
       ),
     );
-    await user.click(await within(panel).findByRole("button", { name: /Start AI Scan \(2\)/i }));
+    await user.click(
+      await within(panel).findByRole("button", { name: /Scan Missing Artwork \(2\)/i }),
+    );
     await waitFor(() =>
       expect(aiScanSpy).toHaveBeenCalledWith({
         targets: ["back_cover", "gatefold"],
@@ -571,9 +594,9 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     // Re-scan Existing prompts confirmation dialog before firing
     await user.click(within(panel).getByRole("button", { name: "Re-scan Existing" }));
     await waitFor(() =>
-      expect(within(panel).getByRole("button", { name: /Start AI Scan \(3\)/i })).toBeEnabled(),
+      expect(within(panel).getByRole("button", { name: /Re-scan Artwork \(3\)/i })).toBeEnabled(),
     );
-    await user.click(within(panel).getByRole("button", { name: /Start AI Scan \(3\)/i }));
+    await user.click(within(panel).getByRole("button", { name: /Re-scan Artwork \(3\)/i }));
     const rescanDialog = await screen.findByRole("dialog");
     expect(rescanDialog).toHaveTextContent("Re-scan Existing Media?");
     expect(rescanDialog).toHaveTextContent("Back Cover, Gatefold");
@@ -582,7 +605,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     await user.click(within(rescanDialog).getByRole("button", { name: "Cancel" }));
     expect(aiScanSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(within(panel).getByRole("button", { name: /Start AI Scan \(3\)/i }));
+    await user.click(within(panel).getByRole("button", { name: /Re-scan Artwork \(3\)/i }));
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Re-scan Selected Types",
@@ -1019,7 +1042,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: /Start AI Scan \(3\)/i }),
+      await screen.findByRole("button", { name: /Scan Missing Artwork \(3\)/i }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
 
@@ -1038,7 +1061,7 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
       ),
     );
     expect(
-      await screen.findByRole("button", { name: /Start AI Scan \(1\)/i }),
+      await screen.findByRole("button", { name: /Scan Missing Artwork \(1\)/i }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("GPT-5 Mini");
     unmount();
@@ -1149,10 +1172,18 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
         expect.objectContaining({ release_ids: [1002] }),
       ),
     );
-    await user.click(await within(panel).findByRole("button", { name: /Start AI Scan \(1\)/i }));
+    await user.click(
+      await within(panel).findByRole("button", { name: /Scan Missing Artwork \(1\)/i }),
+    );
     await waitFor(() =>
       expect(startSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ release_ids: [1002] }),
+        expect.objectContaining({
+          targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+          scope: "missing",
+          preserve_manual: true,
+          only_gatefold_tagged: false,
+          release_ids: [1002],
+        }),
       ),
     );
 
@@ -2137,5 +2168,81 @@ describe("Settings → Media & AI Queue Panel & Predictable Top Nav", () => {
     expect(
       within(subFilterGroup).getByRole("button", { name: "Dismissed (0)" }),
     ).toBeInTheDocument();
+  });
+
+  it("BulkAiScanWorkbench defaults to 1 primary Scan Missing Artwork CTA with safe defaults and collapsed Advanced… disclosure", async () => {
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_MEDIA_STATUS);
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue(AI_REVIEW);
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue(PREVIEW_STATUS);
+    vi.spyOn(api, "previewMediaArtAiAssist").mockResolvedValue({
+      model: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      estimated_cost_usd: 0.0032,
+      targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+      scope: "missing",
+      matching_count: 2,
+      skipped_manual: 1,
+      skipped_already_scanned: 0,
+      skipped_not_applicable: 0,
+      skipped_hidden_media: 0,
+      skipped_dismissed: 1,
+      per_target_matching: { media: 2, back_cover: 2, gatefold: 1, inner_sleeves: 1 },
+      coverage: {},
+    });
+    const startSpy = vi.spyOn(api, "startMediaArtAiAssist").mockResolvedValue({
+      ...READY_MEDIA_STATUS,
+      ai_running: false,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MediaAiQueuePanel
+        items={[REL_1, REL_2, REL_3]}
+        discogsConfigured
+        onOpenRecordStudio={vi.fn()}
+      />,
+    );
+
+    const bar = await screen.findByTestId("media-bulk-scan-bar");
+    const advancedBtn = within(bar).getByTestId("bulk-ai-advanced-toggle");
+    expect(advancedBtn).toHaveAttribute("aria-expanded", "false");
+    expect(within(bar).queryByTestId("media-ai-checklist-bulk")).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("group", { name: "Bulk scan scope" })).not.toBeInTheDocument();
+    expect(
+      within(bar).queryByLabelText("Keep manual picks & custom label crops"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(bar).queryByLabelText("Only vinyl tagged Gatefold / multi-LP"),
+    ).not.toBeInTheDocument();
+
+    // Summary shows matching count, cost estimate, and skipped_dismissed even while collapsed
+    const preflight = within(bar).getByTestId("bulk-ai-preflight");
+    await waitFor(() => expect(preflight).toHaveTextContent(/2 releases to scan/i));
+    expect(preflight).toHaveTextContent(/~\$0\.0032/);
+    expect(preflight).toHaveTextContent(/1 lacking Discogs photos/i);
+
+    // 1-click Scan Missing Artwork fires safe defaults immediately without opening Advanced…
+    await user.click(within(bar).getByRole("button", { name: /Scan Missing Artwork \(2\)/i }));
+    await waitFor(() =>
+      expect(startSpy).toHaveBeenCalledWith({
+        targets: ["media", "back_cover", "gatefold", "inner_sleeves"],
+        scope: "missing",
+        model: "google/gemini-3.5-flash-lite",
+        preserve_manual: true,
+        only_gatefold_tagged: false,
+      }),
+    );
+
+    // Expanding Advanced… reveals all power-user controls, and toggling again collapses them
+    await user.click(advancedBtn);
+    expect(advancedBtn).toHaveAttribute("aria-expanded", "true");
+    expect(within(bar).getByTestId("media-ai-checklist-bulk")).toBeInTheDocument();
+    expect(within(bar).getByRole("group", { name: "Bulk scan scope" })).toBeInTheDocument();
+    expect(within(bar).getByLabelText("Keep manual picks & custom label crops")).toBeChecked();
+    expect(within(bar).getByLabelText("Only vinyl tagged Gatefold / multi-LP")).not.toBeChecked();
+
+    await user.click(advancedBtn);
+    expect(advancedBtn).toHaveAttribute("aria-expanded", "false");
+    expect(within(bar).queryByTestId("media-ai-checklist-bulk")).not.toBeInTheDocument();
   });
 });

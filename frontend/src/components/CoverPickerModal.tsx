@@ -68,7 +68,6 @@ export interface CoverPickerBodyProps extends GatefoldProps {
   embedded?: boolean;
   initialSubTab?: "front" | "back" | "gatefold" | "inner";
   mediaArtTargets?: Partial<Record<MediaAiTarget, MediaArtTargetStatus>> | null;
-  onOpenAiScan?: (targets: MediaAiTarget[]) => void;
 }
 
 interface CoverPickerModalProps extends GatefoldProps {
@@ -517,7 +516,6 @@ export function CoverPickerBody({
   embedded = false,
   initialSubTab = "front",
   mediaArtTargets = null,
-  onOpenAiScan,
 }: CoverPickerBodyProps) {
   const showSleeveSubTabs = Boolean(embedded && (onBackCoverChange || onGatefoldChange));
   const defaultQuery = `${release.title} ${release.artists[0] ?? ""}`.trim();
@@ -1272,17 +1270,6 @@ export function CoverPickerBody({
           Back Cover
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenAiScan && (
-            <button
-              type="button"
-              data-testid="sleeve-back-find-ai-btn"
-              onClick={() => onOpenAiScan(["back_cover"])}
-              className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
-            >
-              <Sparkles className="h-3 w-3" />
-              Find with AI →
-            </button>
-          )}
           {backCoverImage && (
             <button
               type="button"
@@ -1409,17 +1396,6 @@ export function CoverPickerBody({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenAiScan && (
-            <button
-              type="button"
-              data-testid="sleeve-gatefold-find-ai-btn"
-              onClick={() => onOpenAiScan(["gatefold"])}
-              className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-accent transition hover:border-accent hover:bg-accent/20"
-            >
-              <Sparkles className="h-3 w-3" />
-              Find with AI →
-            </button>
-          )}
           {gatefoldImage && (
             <button
               type="button"

@@ -32,8 +32,6 @@ import type {
 import { ConfirmDialog } from "./ConfirmDialog";
 import { TracklistView } from "./TracklistView";
 
-type ApplyMode = "merge" | "replace";
-
 interface PickerTrackTarget {
   trackIndex: number;
   position: string;
@@ -197,7 +195,6 @@ export function ReleasePreviewEditor({
   const [storefront, setStorefront] = useState<PreviewStorefront>(() =>
     defaultStorefrontFor(title, artists, initialRelease?.storefront),
   );
-  const [applyMode, setApplyMode] = useState<ApplyMode>("merge");
   const [searching, setSearching] = useState(false);
   const [searchAttempted, setSearchAttempted] = useState(false);
   const [candidates, setCandidates] = useState<ItunesAlbumCandidate[]>([]);
@@ -210,11 +207,7 @@ export function ReleasePreviewEditor({
   const [songCandidates, setSongCandidates] = useState<ItunesSongCandidate[]>([]);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [confirmAction, setConfirmAction] = useState<
-    | { kind: "clear" }
-    | { kind: "replace"; candidate: ItunesAlbumCandidate; matchMode: PreviewMatchMode }
-    | null
-  >(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [externalLinkDraft, setExternalLinkDraft] = useState(
     initialRelease?.external_listen_url ?? "",
   );
@@ -304,7 +297,6 @@ export function ReleasePreviewEditor({
     setSelectedTracklist([]);
     setSearchQuery(defaultSearchQueryFor(title, artists));
     setStorefront(defaultStorefrontFor(title, artists, initialRelease?.storefront));
-    setApplyMode("merge");
     setExternalLinkDraft(initialRelease?.external_listen_url ?? "");
     setCandidates([]);
     setSearchAttempted(false);
@@ -420,12 +412,11 @@ export function ReleasePreviewEditor({
   };
 
   const handleStartAIAssist = async () => {
-    const isMerge = applyMode === "merge";
     setAiStarting(true);
     preview.stop();
     try {
       const started = await api.startPreviewAIAssist(releaseId, {
-        merge: isMerge,
+        merge: true,
         max_itunes_calls: 28,
       });
       setAiAssist(started);
@@ -460,7 +451,7 @@ export function ReleasePreviewEditor({
       const indices = Array.from(selectedProposalIndices).sort((a, b) => a - b);
       const res = await api.applyPreviewAIAssist(releaseId, {
         track_indices: indices,
-        merge: aiAssist.merge ?? applyMode === "merge",
+        merge: aiAssist.merge ?? true,
       });
       setSelectedMeta(res.meta);
       setSelectedTracklist(res.tracklist);
@@ -591,13 +582,12 @@ export function ReleasePreviewEditor({
     }
   };
 
-  const handleApplyCandidate = async (
-    candidate: ItunesAlbumCandidate,
-    matchMode: PreviewMatchMode,
-    modeOverride: ApplyMode = applyMode,
-  ) => {
-    const isMerge = modeOverride === "merge";
-    const actionKey = `apply:${candidate.collection_id}:${matchMode}`;
+  const handleApplyCandidate = async (candidate: ItunesAlbumCandidate) => {
+    // Always fill missing tracks safely (merge: true). When LLM is configured,
+    // backend `match_mode: "ai"` runs deterministic smart matching first and only
+    // invokes AI alignment if any missing tracks remain unmatched.
+    const matchMode: PreviewMatchMode = effectiveLlmConfigured ? "ai" : "smart";
+    const actionKey = `apply:${candidate.collection_id}`;
     setBusyAction(actionKey);
     preview.stop();
     try {
@@ -605,12 +595,12 @@ export function ReleasePreviewEditor({
         itunes_collection_id: candidate.collection_id,
         storefront: candidate.storefront,
         match_mode: matchMode,
-        merge: isMerge,
+        merge: true,
       });
       setSelectedMeta(res.meta);
       setSelectedTracklist(res.tracklist);
       onToast(
-        `${isMerge ? "Filled missing tracks from" : "Applied"} ${candidate.collection_name} (${res.meta.matched_tracks}/${res.meta.total_tracks} tracks)`,
+        `Filled missing tracks from ${candidate.collection_name} (${res.meta.matched_tracks}/${res.meta.total_tracks} tracks)`,
       );
       await notifyMutated();
     } catch (err) {
@@ -620,25 +610,9 @@ export function ReleasePreviewEditor({
     }
   };
 
-  const requestApplyCandidate = (
-    candidate: ItunesAlbumCandidate,
-    matchMode: PreviewMatchMode,
-  ) => {
-    if (applyMode === "replace") {
-      setConfirmAction({ kind: "replace", candidate, matchMode });
-      return;
-    }
-    void handleApplyCandidate(candidate, matchMode, "merge");
-  };
-
-  const handleConfirmAction = async () => {
-    if (!confirmAction) return;
-    if (confirmAction.kind === "clear") {
-      await handleClear();
-    } else {
-      await handleApplyCandidate(confirmAction.candidate, confirmAction.matchMode, "replace");
-    }
-    setConfirmAction(null);
+  const handleConfirmClear = async () => {
+    await handleClear();
+    setConfirmClearOpen(false);
   };
 
   const openTrackPicker = (track: TrackItem, trackIndex: number) => {
@@ -859,7 +833,7 @@ export function ReleasePreviewEditor({
               ) : (
                 <Sparkles className="h-3 w-3" />
               )}
-              {applyMode === "merge" ? "AI Find Missing" : "AI Find All"}
+              AI Find Missing
             </button>
           )}
           <button
@@ -897,7 +871,7 @@ export function ReleasePreviewEditor({
           <button
             type="button"
             disabled={busyAction !== null || Boolean(aiAssist?.running)}
-            onClick={() => setConfirmAction({ kind: "clear" })}
+            onClick={() => setConfirmClearOpen(true)}
             className={`inline-flex items-center justify-center gap-1 rounded-[2px] border border-ink/[0.14] font-mono text-muted transition hover:border-loss/55 hover:text-loss disabled:opacity-40 ${
               compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[10.5px]"
             }`}
@@ -953,47 +927,6 @@ export function ReleasePreviewEditor({
         )}
       </form>
 
-      {/* Apply mode toggle for multi-album boxsets / compilations */}
-      <div
-        className={
-          compact
-            ? "flex flex-col gap-1.5"
-            : "flex flex-wrap items-center justify-between gap-2"
-        }
-      >
-        <div
-          className="inline-flex w-fit overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
-          role="group"
-          aria-label="Apply mode"
-        >
-          <button
-            type="button"
-            aria-pressed={applyMode === "merge"}
-            onClick={() => setApplyMode("merge")}
-            className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] transition ${
-              applyMode === "merge" ? "bg-accent/20 text-accent" : "text-muted hover:text-ink"
-            }`}
-          >
-            Fill Missing
-          </button>
-          <button
-            type="button"
-            aria-pressed={applyMode === "replace"}
-            onClick={() => setApplyMode("replace")}
-            className={`border-l border-ink/[0.12] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] transition ${
-              applyMode === "replace" ? "bg-accent/20 text-accent" : "text-muted hover:text-ink"
-            }`}
-          >
-            Replace All
-          </button>
-        </div>
-        <span className="font-mono text-[10px] text-dim">
-          {applyMode === "merge"
-            ? "Keeps matched tracks & fills gaps — ideal for multi-album boxsets."
-            : "Replaces all track previews from the chosen album."}
-        </span>
-      </div>
-
       {/* Search iTunes / Paste Apple Music URL or ID */}
       <form onSubmit={handleSearch} className="flex flex-wrap gap-2">
         <input
@@ -1036,9 +969,7 @@ export function ReleasePreviewEditor({
         <ul className="max-h-60 divide-y divide-ink/[0.08] overflow-y-auto rounded-[2px] border border-ink/[0.1] bg-canvas-deep/65">
           {candidates.map((cand) => {
             const year = cand.release_date ? cand.release_date.slice(0, 4) : null;
-            const smartBusy = busyAction === `apply:${cand.collection_id}:smart`;
-            const orderBusy = busyAction === `apply:${cand.collection_id}:order`;
-            const aiBusy = busyAction === `apply:${cand.collection_id}:ai`;
+            const applying = busyAction === `apply:${cand.collection_id}`;
             return (
               <li
                 key={`${cand.storefront}:${cand.collection_id}`}
@@ -1078,48 +1009,21 @@ export function ReleasePreviewEditor({
                     </div>
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 items-center">
                   <button
                     type="button"
                     disabled={busyAction !== null}
-                    onClick={() => requestApplyCandidate(cand, "smart")}
-                    className="rounded-[2px] border border-ink/[0.18] px-2 py-1 font-mono text-[10px] text-ink/90 transition hover:border-accent hover:text-accent disabled:opacity-40"
+                    title={
+                      effectiveLlmConfigured
+                        ? "Fill missing tracks using smart matching with AI alignment"
+                        : "Fill missing tracks using smart matching"
+                    }
+                    onClick={() => void handleApplyCandidate(cand)}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-medium text-accent transition hover:bg-accent/25 disabled:opacity-40"
                   >
-                    {smartBusy
-                      ? "Applying..."
-                      : applyMode === "merge"
-                        ? "Fill Smart"
-                        : "Replace Smart"}
+                    {applying && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                    {applying ? "Applying…" : "Apply"}
                   </button>
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    title="Pairs tracks 1-to-1 in order — great for JP/English title differences"
-                    onClick={() => requestApplyCandidate(cand, "order")}
-                    className="rounded-[2px] border border-accent/45 bg-accent/10 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/20 disabled:opacity-40"
-                  >
-                    {orderBusy
-                      ? "Applying..."
-                      : applyMode === "merge"
-                        ? "Fill by Order"
-                        : "Replace by Order"}
-                  </button>
-                  {effectiveLlmConfigured && (
-                    <button
-                      type="button"
-                      disabled={busyAction !== null}
-                      title="Smart match first, then align remaining tracks across scripts with AI"
-                      onClick={() => requestApplyCandidate(cand, "ai")}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-accent/60 bg-accent/15 px-2 py-1 font-mono text-[10px] text-accent transition hover:bg-accent/25 disabled:opacity-40"
-                    >
-                      <Sparkles className="h-2.5 w-2.5" />
-                      {aiBusy
-                        ? "Matching..."
-                        : applyMode === "merge"
-                          ? "Fill with AI"
-                          : "Replace with AI"}
-                    </button>
-                  )}
                 </div>
               </li>
             );
@@ -1537,25 +1441,15 @@ export function ReleasePreviewEditor({
       </div>
 
       <ConfirmDialog
-        open={confirmAction !== null}
-        title={
-          confirmAction?.kind === "clear"
-            ? "Clear All Track Previews?"
-            : "Replace All Track Previews?"
-        }
-        description={
-          confirmAction?.kind === "clear"
-            ? `This will remove all matched track previews (${matchedDisplay}/${totalDisplay} tracks) from "${title}".`
-            : confirmAction
-              ? `All existing track previews on "${title}" will be replaced using "${confirmAction.candidate.collection_name}" (${confirmAction.matchMode === "order" ? "by track order" : confirmAction.matchMode === "ai" ? "smart + AI alignment" : "smart match"}).`
-              : ""
-        }
-        confirmLabel={confirmAction?.kind === "clear" ? "Clear All" : "Replace All"}
+        open={confirmClearOpen}
+        title="Clear All Track Previews?"
+        description={`This will remove all matched track previews (${matchedDisplay}/${totalDisplay} tracks) from "${title}".`}
+        confirmLabel="Clear All"
         danger
         busy={busyAction !== null}
-        onConfirm={() => void handleConfirmAction()}
+        onConfirm={() => void handleConfirmClear()}
         onCancel={() => {
-          if (busyAction === null) setConfirmAction(null);
+          if (busyAction === null) setConfirmClearOpen(false);
         }}
       />
     </div>

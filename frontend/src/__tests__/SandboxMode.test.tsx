@@ -1172,9 +1172,8 @@ describe("sandbox Release Studio", () => {
     expect(within(drawer).queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
     expect(within(drawer).getByTestId("sandbox-local-media-art")).toBeInTheDocument();
 
-    // Edit pressing finish and save to localStorage (presetOverrides)
-    const discSubTabs = within(drawer).getByTestId("discs-sub-tabs");
-    await user.click(within(discSubTabs).getByRole("tab", { name: /Discs & Finish/i }));
+    // Edit pressing finish via collapsible Edit Vinyl Color / Finish expander and save to localStorage (presetOverrides)
+    await user.click(within(drawer).getByTestId("studio-pressing-expander-btn"));
     const finishSelect = within(drawer).getByLabelText("LP 1 finish");
     await user.selectOptions(finishSelect, "swirl");
     await user.click(within(drawer).getByRole("button", { name: /save pressing override/i }));
@@ -1184,8 +1183,7 @@ describe("sandbox Release Studio", () => {
       ),
     );
 
-    // Add local label photo and toggle Drawn Art <-> Custom Photos
-    await user.click(within(discSubTabs).getByRole("tab", { name: "Labels & Photos" }));
+    // Add local label photo (visible directly above expander) and toggle Drawn Art <-> Custom Photos
     const artInput = within(drawer).getByLabelText("Local artwork URL for LP 1 · Side A");
     await user.type(artInput, "https://img.example/label-a.png");
     await user.click(
@@ -1256,8 +1254,7 @@ describe("sandbox Release Studio", () => {
     await user.click(await screen.findByText("Amber Signal Sessions"));
     await user.click(await screen.findByTestId("open-pressing-studio-button"));
     const reloadedDrawer = await screen.findByTestId("pressing-studio-drawer");
-    const reloadedSubTabs = within(reloadedDrawer).getByTestId("discs-sub-tabs");
-    await user.click(within(reloadedSubTabs).getByRole("tab", { name: /Discs & Finish/i }));
+    await user.click(within(reloadedDrawer).getByTestId("studio-pressing-expander-btn"));
     expect(within(reloadedDrawer).getByLabelText("LP 1 finish")).toHaveValue("swirl");
     await user.click(within(reloadedDrawer).getByRole("button", { name: /reset to default/i }));
     await waitFor(() =>
@@ -1265,7 +1262,6 @@ describe("sandbox Release Studio", () => {
     );
 
     // Clear mock label art
-    await user.click(within(reloadedSubTabs).getByRole("tab", { name: "Labels & Photos" }));
     await user.click(
       within(within(reloadedDrawer).getByTestId("sandbox-local-media-art")).getByRole("button", {
         name: "Clear all",

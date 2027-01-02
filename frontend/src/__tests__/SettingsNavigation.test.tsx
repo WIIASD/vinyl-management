@@ -609,8 +609,9 @@ describe("SettingsPage navigation and sticky save bar", () => {
     );
     expect(screen.queryByLabelText("Discogs Photo Vision model")).not.toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: /Start AI Scan \(4\)/i }),
+      await screen.findByRole("button", { name: /Scan Missing Artwork \(4\)/i }),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("bulk-ai-advanced-toggle")).toHaveAttribute("aria-expanded", "false");
 
     // Toggling media_art_enabled still marks Media & AI dirty
     await userEvent.click(

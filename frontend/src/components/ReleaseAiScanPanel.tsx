@@ -16,9 +16,7 @@ import type {
 import {
   MEDIA_AI_TARGET_ORDER,
   type MediaAiFormatKind,
-  MediaAiTargetChecklist,
   mediaAiTargetShortLabel,
-  normalizeTargetSelection,
 } from "./MediaAiTargetChecklist";
 
 export interface ReleaseAiScanPanelProps {
@@ -29,10 +27,8 @@ export interface ReleaseAiScanPanelProps {
   mediaArtStatus: MediaArtStatusResponse | null;
   discogsConfigured: boolean;
   sandboxMode?: boolean;
-  preselectedTargets?: MediaAiTarget[] | null;
-  onPreselectedConsumed?: () => void;
   onOpenIntegrations?: () => void;
-  onJumpToResult: (target: "back" | "gatefold" | "inner" | "discs") => void;
+  onJumpToResult?: (target: "back" | "gatefold" | "inner" | "discs") => void;
   onDetailPatched: (patch: Partial<ReleaseDetail>) => void;
   onTriageDismissalsChange?: (dismissals: Record<string, MediaTriageDismissScope[]>) => void;
   onRefreshDetail?: () => void;
@@ -68,7 +64,7 @@ function formatShortModelLabel(
   return (parts[parts.length - 1] || modelId).slice(0, 24);
 }
 
-function computeDefaultTargets(
+function computeMissingTargets(
   detail: ReleaseDetail | null,
   formatKind: MediaAiFormatKind,
 ): MediaAiTarget[] {
@@ -87,6 +83,25 @@ function computeDefaultTargets(
   });
 }
 
+function computeNonManualTargets(
+  detail: ReleaseDetail | null,
+  formatKind: MediaAiFormatKind,
+): MediaAiTarget[] {
+  const applicable: MediaAiTarget[] =
+    formatKind === "vinyl" ? [...MEDIA_AI_TARGET_ORDER] : ["media", "back_cover"];
+  const targets = detail?.media_art_targets;
+  const hidden = Boolean(detail?.media_art_hidden);
+  if (!targets) {
+    return applicable.filter((t) => !(t === "media" && hidden));
+  }
+  return applicable.filter((t) => {
+    if (t === "media" && hidden) return false;
+    const st = targets[t];
+    if (!st) return true;
+    return st.applicable && st.status !== "manual" && st.status !== "removed";
+  });
+}
+
 export function ReleaseAiScanPanel({
   releaseId,
   detail,
@@ -95,8 +110,6 @@ export function ReleaseAiScanPanel({
   mediaArtStatus,
   discogsConfigured,
   sandboxMode = false,
-  preselectedTargets = null,
-  onPreselectedConsumed,
   onOpenIntegrations,
   onJumpToResult,
   onDetailPatched,
@@ -107,24 +120,25 @@ export function ReleaseAiScanPanel({
   onToast,
   onError,
 }: ReleaseAiScanPanelProps) {
-  const applicableTargets = useMemo<MediaAiTarget[]>(
-    () => (formatKind === "vinyl" ? [...MEDIA_AI_TARGET_ORDER] : ["media", "back_cover"]),
-    [formatKind],
+  const missingTargets = useMemo(
+    () => computeMissingTargets(detail, formatKind),
+    [detail, formatKind],
   );
-  const [selectedTargets, setSelectedTargets] = useState<MediaAiTarget[]>(() =>
-    computeDefaultTargets(detail, formatKind),
+  const nonManualTargets = useMemo(
+    () => computeNonManualTargets(detail, formatKind),
+    [detail, formatKind],
   );
+  const scanTargets = missingTargets.length > 0 ? missingTargets : nonManualTargets;
+
   const [startingScan, setStartingScan] = useState(false);
   const [pollingScan, setPollingScan] = useState(false);
   const [scanPhase, setScanPhase] = useState<MediaArtReleaseAIScanPhase | null>(null);
-  const [autoCropping, setAutoCropping] = useState(false);
   const [rescanningCv, setRescanningCv] = useState(false);
   const [togglingDismiss, setTogglingDismiss] = useState(false);
   const [dismissalsOverride, setDismissalsOverride] = useState<
     Record<string, MediaTriageDismissScope[]> | null
   >(null);
   const [lastResult, setLastResult] = useState<MediaArtAIScanResponse | null>(null);
-  const [initializedFor, setInitializedFor] = useState<string>("");
 
   useEffect(() => {
     setDismissalsOverride(null);
@@ -132,9 +146,9 @@ export function ReleaseAiScanPanel({
 
   useEffect(() => {
     const onDismissalsChanged = (ev: Event) => {
-      const detail = (ev as CustomEvent<Record<string, MediaTriageDismissScope[]>>).detail;
-      if (!detail || typeof detail !== "object") return;
-      setDismissalsOverride(detail);
+      const payload = (ev as CustomEvent<Record<string, MediaTriageDismissScope[]>>).detail;
+      if (!payload || typeof payload !== "object") return;
+      setDismissalsOverride(payload);
     };
     window.addEventListener(TRIAGE_DISMISSALS_CHANGED_EVENT, onDismissalsChanged);
     return () => {
@@ -151,11 +165,8 @@ export function ReleaseAiScanPanel({
   const pollInFlightRef = useRef(false);
   const pollErrorCountRef = useRef(0);
   const activeReleaseIdRef = useRef(releaseId);
-  const scanTargetsRef = useRef<MediaAiTarget[]>(selectedTargets);
+  const scanTargetsRef = useRef<MediaAiTarget[]>(scanTargets);
   const mountedRef = useRef(true);
-
-  const hasTargetMap = Boolean(detail?.media_art_targets);
-  const initKey = `${releaseId}:${hasTargetMap ? "map" : "nomap"}:${formatKind}`;
 
   const llmReady = Boolean(mediaArtStatus?.llm_configured);
   const mediaArtEnabled = mediaArtStatus ? mediaArtStatus.enabled : true;
@@ -417,66 +428,23 @@ export function ReleaseAiScanPanel({
     };
   }, [pollingScan, releaseId, clearPollTimer, applyScanResult]);
 
-  useEffect(() => {
-    if (preselectedTargets && preselectedTargets.length > 0) {
-      const filtered = normalizeTargetSelection(
-        preselectedTargets.filter((t) => applicableTargets.includes(t)),
-      );
-      setSelectedTargets(filtered);
-      setInitializedFor(initKey);
-      onPreselectedConsumed?.();
-      return;
-    }
-    if (initializedFor !== initKey) {
-      setSelectedTargets(computeDefaultTargets(detail, formatKind));
-      setInitializedFor(initKey);
-    }
-  }, [
-    preselectedTargets,
-    applicableTargets,
-    onPreselectedConsumed,
-    initializedFor,
-    initKey,
-    detail,
-    formatKind,
-  ]);
+  const busy = scanning || rescanningCv;
 
-  const busy = scanning || autoCropping || rescanningCv;
-
-  const targetStatus = detail?.media_art_targets ?? null;
-
-  const untouchedTargets = useMemo(
-    () => applicableTargets.filter((t) => !selectedTargets.includes(t)),
-    [applicableTargets, selectedTargets],
-  );
-
-  const manualCheckedTargets = useMemo(
-    () =>
-      selectedTargets.filter((t) => {
-        const st = targetStatus?.[t];
-        return st?.status === "manual" || st?.status === "removed";
-      }),
-    [selectedTargets, targetStatus],
-  );
-
-  const hasHiddenMediaChecked =
-    selectedTargets.includes("media") && Boolean(detail?.media_art_hidden);
-
-  const handleScanSelected = async () => {
-    if (busy || !detail || !llmReady || !discogsConfigured || selectedTargets.length === 0) {
+  const handleAutoFindMissing = async () => {
+    if (busy || !detail || !llmReady || !discogsConfigured || scanTargets.length === 0) {
       return;
     }
     pollErrorCountRef.current = 0;
-    scanTargetsRef.current = selectedTargets;
+    scanTargetsRef.current = scanTargets;
     setStartingScan(true);
     setScanPhase("fetching_photos");
     onError(null);
     const targetModel = mediaArtStatus?.ai_model || undefined;
     try {
       const started = await api.startReleaseMediaArtAIScan(detail.release_id, {
-        targets: selectedTargets,
+        targets: scanTargets,
         ...(targetModel ? { model: targetModel } : {}),
-        overwrite_manual: manualCheckedTargets.length > 0,
+        overwrite_manual: false,
       });
       if (!mountedRef.current || activeReleaseIdRef.current !== detail.release_id) {
         return;
@@ -487,7 +455,7 @@ export function ReleaseAiScanPanel({
         setScanPhase(null);
         applyScanResult(
           started.result,
-          started.targets?.length ? started.targets : selectedTargets,
+          started.targets?.length ? started.targets : scanTargets,
         );
       } else if (started.state === "error") {
         setPollingScan(false);
@@ -534,41 +502,6 @@ export function ReleaseAiScanPanel({
     }
   };
 
-  const handleAutoCropAll = async () => {
-    if (busy || !detail || !llmReady) return;
-    setAutoCropping(true);
-    onError(null);
-    const targetModel = mediaArtStatus?.ai_model || undefined;
-    try {
-      const res = await api.aiAutofitAllMediaArt(
-        detail.release_id,
-        targetModel ? { model: targetModel } : {},
-      );
-      onDetailPatched({
-        media_art: res.media_art,
-        media_art_hidden: res.media_art_hidden,
-      });
-      onSlotsRefresh();
-      onRefreshDetail?.();
-      if (res.recalibrated === 0 && res.skipped === 0) {
-        onToast("No label photos to auto-crop");
-      } else if (res.skipped > 0) {
-        onToast(
-          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.skipped} skipped)`,
-        );
-      } else {
-        onToast(
-          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.model_short_label})`,
-        );
-      }
-      onChanged();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "AI Auto-Crop failed");
-    } finally {
-      setAutoCropping(false);
-    }
-  };
-
   const handleToggleMediaDismiss = async () => {
     if (togglingDismiss || sandboxMode) return;
     const nextDismissed = !isMediaDismissed;
@@ -605,272 +538,76 @@ export function ReleaseAiScanPanel({
     }
   };
 
-  const canAutoCrop =
-    llmReady &&
-    formatKind !== "cassette" &&
-    Boolean(detail?.media_art) &&
-    !detail?.media_art_hidden;
-
-  const allAlreadyMatched =
-    selectedTargets.length === 0 &&
-    hasTargetMap &&
-    applicableTargets.every((t) => {
-      const st = targetStatus?.[t];
-      return !st || st.status === "complete" || st.status === "manual" || st.status === "removed";
-    });
+  const showAiPrimary = llmReady && mediaArtEnabled && discogsConfigured;
+  const primaryIdleLabel =
+    missingTargets.length > 0 || scanTargets.length === 0
+      ? "Auto-Find Missing Photos"
+      : "Re-scan Photos";
+  const primaryTitle =
+    scanTargets.length === 0
+      ? "All photo slots are manually set"
+      : missingTargets.length > 0
+        ? `Scan Discogs gallery for missing ${missingTargets.map((t) => mediaAiTargetShortLabel(t, labelOpts)).join(", ")}`
+        : "Re-scan non-manual Discogs gallery photos";
 
   return (
-    <div data-testid="release-ai-scan-panel" className="space-y-4">
-      <div className="space-y-3 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-            Discogs Gallery AI Scan
-          </h3>
-          {detail?.media_art_ai_model && (
-            <span
-              data-testid="studio-media-art-provenance"
-              className="inline-flex items-center gap-1 font-mono text-[9.5px] text-[#e6c38d]"
-            >
-              <Sparkles className="h-3 w-3 shrink-0" />
-              <span>
-                Last AI ·{" "}
-                {formatShortModelLabel(
-                  detail.media_art_ai_model,
-                  mediaArtStatus?.available_models,
-                )}
-              </span>
-            </span>
-          )}
-        </div>
-
-        <MediaAiTargetChecklist
-          mode="release"
-          selected={selectedTargets}
-          onChange={setSelectedTargets}
-          formatKind={formatKind}
-          isPictureDisc={isPictureDisc}
-          mediaArtHidden={Boolean(detail?.media_art_hidden)}
-          targetStatus={targetStatus}
-          disabled={busy}
-        />
-
-        {allAlreadyMatched && (
-          <p className="text-[11px] leading-snug text-[#a39686]">
-            All photo types are already filled — check any type above to re-scan it.
-          </p>
-        )}
-
-        <div
-          data-testid="studio-ai-scan-summary"
-          className="rounded-[2px] border border-ink/[0.1] bg-[#1d1915]/70 px-2.5 py-2 text-[11px] leading-snug text-[#a39686]"
-        >
-          {selectedTargets.length > 0 ? (
-            <>
-              <span className="text-[#f2ece1]">
-                Will scan:{" "}
-                {selectedTargets
-                  .map((t) => mediaAiTargetShortLabel(t, labelOpts))
-                  .join(", ")}
-              </span>
-              {untouchedTargets.length > 0 && (
-                <span>
-                  {" "}
-                  · Untouched:{" "}
-                  {untouchedTargets
-                    .map((t) => {
-                      const base = mediaAiTargetShortLabel(t, labelOpts);
-                      const st = targetStatus?.[t];
-                      if (st?.status === "manual") return `${base} (manual)`;
-                      if (st?.status === "removed") return `${base} (removed)`;
-                      return base;
-                    })
-                    .join(", ")}
-                </span>
-              )}
-            </>
-          ) : (
-            <span>Check at least one media type above to scan.</span>
-          )}
-        </div>
-
-        {manualCheckedTargets.length > 0 && (
-          <p
-            data-testid="studio-ai-manual-warning"
-            className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[#e6c38d]"
+    <div
+      data-testid="release-ai-scan-panel"
+      className="space-y-2 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-2.5"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        {showAiPrimary && (
+          <button
+            type="button"
+            data-testid="studio-ai-scan-button"
+            disabled={busy || !detail || scanTargets.length === 0}
+            title={primaryTitle}
+            onClick={() => void handleAutoFindMissing()}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            Checked target(s) have custom picks or manual crops (
-            {manualCheckedTargets
-              .map((t) => mediaAiTargetShortLabel(t, labelOpts))
-              .join(", ")}
-            ) — scanning will replace them.
-          </p>
-        )}
-
-        {hasHiddenMediaChecked && (
-          <p className="text-[10.5px] leading-snug text-[#a39686]">
-            Scanning {mediaAiTargetShortLabel("media", labelOpts)} will switch this release back
-            from Drawn Art to Discogs Photos.
-          </p>
-        )}
-
-        {!llmReady && (
-          <p className="text-[11px] leading-snug text-[#a39686]">
-            Vision AI not configured.{" "}
-            {onOpenIntegrations ? (
-              <button
-                type="button"
-                onClick={onOpenIntegrations}
-                className="text-[#d6a054] underline-offset-2 hover:underline"
-              >
-                Configure in Settings → Integrations
-              </button>
+            {scanning ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
             ) : (
-              <span>Configure in Settings → Integrations.</span>
-            )}{" "}
-            Keyless CV detection is still available below.
-          </p>
+              <Sparkles className="h-3 w-3" />
+            )}
+            {scanning ? formatScanPhaseLabel(scanPhase) : primaryIdleLabel}
+          </button>
         )}
 
-        {!mediaArtEnabled && (
-          <p className="text-[11px] leading-snug text-[#a39686]">
-            Discogs photos are disabled globally in Settings → Media &amp; AI.
-          </p>
+        {discogsConfigured && (
+          <button
+            type="button"
+            data-testid="studio-rescan-cv-button"
+            disabled={busy || !detail}
+            onClick={() => void handleRescanCv()}
+            title="Run free local computer-vision detection for labels and barcode back cover (keeps AI gatefolds)"
+            className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45 ${
+              showAiPrimary
+                ? "border-ink/[0.16] bg-[#1d1915] text-[#f2ece1]/85 hover:border-[#d6a054]/60 hover:text-[#f2ece1]"
+                : "flex-1 border-[#d6a054]/50 bg-[#d6a054]/10 font-semibold text-[#e6c38d] hover:bg-[#d6a054]/20"
+            }`}
+          >
+            <RefreshCw className={`h-3 w-3 ${rescanningCv ? "animate-spin" : ""}`} />
+            {rescanningCv ? "Scanning…" : "Keyless CV"}
+          </button>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {llmReady && mediaArtEnabled && discogsConfigured && (
-            <button
-              type="button"
-              data-testid="studio-ai-scan-button"
-              disabled={busy || !detail || selectedTargets.length === 0}
-              onClick={() => void handleScanSelected()}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] bg-[#d6a054] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {scanning ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Sparkles className="h-3 w-3" />
-              )}
-              {scanning
-                ? formatScanPhaseLabel(scanPhase)
-                : `Scan Selected (${selectedTargets.length})`}
-            </button>
-          )}
-          {discogsConfigured && (
-            <button
-              type="button"
-              data-testid="studio-rescan-cv-button"
-              disabled={busy || !detail}
-              onClick={() => void handleRescanCv()}
-              title="Run free local computer-vision detection for labels and barcode back cover (keeps AI gatefolds)"
-              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f2ece1]/85 transition hover:border-[#d6a054]/60 hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <RefreshCw className={`h-3 w-3 ${rescanningCv ? "animate-spin" : ""}`} />
-              {rescanningCv ? "Scanning…" : "Keyless CV"}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Post-scan results */}
-      {lastResult && (
-        <div
-          data-testid="studio-ai-scan-result"
-          className="space-y-2 rounded-[2px] border border-[#85c299]/35 bg-[#15120f] p-3"
-        >
-          <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#85c299]">
-            <Check className="h-3.5 w-3.5" />
-            <span>Last Scan Results</span>
-          </div>
-          {lastResult.gallery_photo_count === 0 ? (
-            <p className="text-[11px] text-[#a39686]">
-              No secondary gallery photos on Discogs (front cover only).
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {(lastResult.scanned_targets ?? selectedTargets).includes("media") && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToResult("discs")}
-                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
-                >
-                  {mediaAiTargetShortLabel("media", labelOpts)}: {lastResult.matched_sides} →
-                </button>
-              )}
-              {(lastResult.scanned_targets ?? selectedTargets).includes("back_cover") && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToResult("back")}
-                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
-                >
-                  Back Cover: {lastResult.back_cover_found ? "Found" : "None"} →
-                </button>
-              )}
-              {(lastResult.scanned_targets ?? selectedTargets).includes("gatefold") && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToResult("gatefold")}
-                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
-                >
-                  {lastResult.gatefold_found && lastResult.gatefold_panels === 3
-                    ? "Trifold: Found →"
-                    : `Gatefold: ${lastResult.gatefold_found ? "Found" : "None"} →`}
-                </button>
-              )}
-              {(lastResult.scanned_targets ?? selectedTargets).includes("inner_sleeves") && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToResult("inner")}
-                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-2 py-1 font-mono text-[10px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
-                >
-                  Inner Sleeves: {lastResult.inner_sleeves_found ?? 0} →
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Triage dismissal toggle (non-sandbox only) */}
-      {!sandboxMode && (
-        <div
-          data-testid="studio-triage-dismiss-card"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[2px] border border-ink/[0.12] bg-[#15120f] px-3 py-2.5"
-        >
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#a39686]">
-                Triage Queue
-              </span>
-              {isMediaDismissed && (
-                <span
-                  data-testid="studio-triage-dismissed-badge"
-                  className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9px] text-[#a39686]"
-                >
-                  No Discogs Photos
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] leading-snug text-[#a39686]">
-              {isMediaDismissed
-                ? "Hidden from label triage & bulk AI scans. Existing art stays visible."
-                : "Remove from label triage & bulk AI scans without hiding existing art."}
-            </p>
-          </div>
+        {!sandboxMode && (
           <button
             type="button"
             data-testid="studio-triage-dismiss-toggle"
+            aria-pressed={isMediaDismissed}
             disabled={togglingDismiss}
             onClick={() => void handleToggleMediaDismiss()}
             title={
               isMediaDismissed
                 ? "Return this release to the label triage queue and bulk AI scans"
-                : "Mark as lacking metadata (No Discogs Photos) — removes from triage & bulk scans without hiding existing art"
+                : "Mark as lacking Discogs photos — removes from triage & bulk scans without hiding existing art"
             }
-            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45 ${
+            className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.04em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45 ${
               isMediaDismissed
                 ? "border-[#d6a054]/50 bg-[#d6a054]/15 font-semibold text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/25"
-                : "border-ink/[0.16] bg-[#1d1915] text-[#f2ece1]/85 hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                : "border-ink/[0.16] bg-[#1d1915] text-[#a39686] hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
             }`}
           >
             {togglingDismiss ? (
@@ -880,38 +617,118 @@ export function ReleaseAiScanPanel({
             ) : (
               <Ban className="h-3 w-3" />
             )}
-            {isMediaDismissed ? "Restore to Triage Queue" : "No Discogs Photos"}
+            {isMediaDismissed ? "Restore" : "No Discogs Photos"}
           </button>
+        )}
+      </div>
+
+      {(detail?.media_art_ai_model || isMediaDismissed) && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[9.5px] text-[#a39686]">
+          {detail?.media_art_ai_model && (
+            <span
+              data-testid="studio-media-art-provenance"
+              className="inline-flex items-center gap-1 text-[#e6c38d]"
+            >
+              <Sparkles className="h-2.5 w-2.5 shrink-0" />
+              <span>
+                Last AI ·{" "}
+                {formatShortModelLabel(
+                  detail.media_art_ai_model,
+                  mediaArtStatus?.available_models,
+                )}
+              </span>
+            </span>
+          )}
+          {isMediaDismissed && (
+            <span
+              data-testid="studio-triage-dismissed-badge"
+              className="rounded-[2px] border border-ink/[0.16] bg-[#1d1915] px-1.5 py-0.5 text-[9px] text-[#a39686]"
+            >
+              Excluded from triage · No Discogs Photos
+            </span>
+          )}
         </div>
       )}
 
-      {/* Separated Crop Refinement Card */}
-      {canAutoCrop && (
+      {!llmReady && (
+        <p className="text-[10.5px] leading-snug text-[#a39686]">
+          Vision AI not configured — use free Keyless CV or{" "}
+          {onOpenIntegrations ? (
+            <button
+              type="button"
+              onClick={onOpenIntegrations}
+              className="text-[#d6a054] underline-offset-2 hover:underline"
+            >
+              configure in Settings → Integrations
+            </button>
+          ) : (
+            <span>configure in Settings → Integrations</span>
+          )}
+          .
+        </p>
+      )}
+
+      {!mediaArtEnabled && (
+        <p className="text-[10.5px] leading-snug text-[#a39686]">
+          Discogs photos are disabled globally in Settings → Media &amp; AI.
+        </p>
+      )}
+
+      {lastResult && (
         <div
-          data-testid="studio-ai-autocrop-card"
-          className="space-y-2 rounded-[2px] border border-ink/[0.12] bg-[#15120f] p-3"
+          data-testid="studio-ai-scan-result"
+          className="flex flex-wrap items-center gap-1.5 border-t border-ink/[0.1] pt-2"
         >
-          <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#d6a054]">
-            {formatKind === "optical" ? "Disc Crop Refinement" : "Label Crop Refinement"}
-          </h3>
-          <p className="text-[11px] leading-snug text-[#a39686]">
-            Re-centers and tightens circular crops on existing photos without changing which
-            Discogs photos are assigned.
-          </p>
-          <button
-            type="button"
-            data-testid="studio-ai-autocrop-button"
-            disabled={busy}
-            onClick={() => void handleAutoCropAll()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-[#d6a054]/55 bg-[#1d1915] px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f2ece1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {autoCropping ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Sparkles className="h-3 w-3" />
-            )}
-            {autoCropping ? "Cropping…" : "AI Auto-Crop All"}
-          </button>
+          <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[#85c299]">
+            <Check className="h-3 w-3 shrink-0" />
+            <span>Scan</span>
+          </span>
+          {lastResult.gallery_photo_count === 0 ? (
+            <span className="text-[10.5px] text-[#a39686]">
+              No secondary gallery photos on Discogs.
+            </span>
+          ) : (
+            <>
+              {(lastResult.scanned_targets ?? scanTargets).includes("media") && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToResult?.("discs")}
+                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                >
+                  {mediaAiTargetShortLabel("media", labelOpts)}: {lastResult.matched_sides}
+                </button>
+              )}
+              {(lastResult.scanned_targets ?? scanTargets).includes("back_cover") && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToResult?.("back")}
+                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                >
+                  Back Cover: {lastResult.back_cover_found ? "Found" : "None"}
+                </button>
+              )}
+              {(lastResult.scanned_targets ?? scanTargets).includes("gatefold") && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToResult?.("gatefold")}
+                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                >
+                  {lastResult.gatefold_found && lastResult.gatefold_panels === 3
+                    ? "Trifold: Found"
+                    : `Gatefold: ${lastResult.gatefold_found ? "Found" : "None"}`}
+                </button>
+              )}
+              {(lastResult.scanned_targets ?? scanTargets).includes("inner_sleeves") && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToResult?.("inner")}
+                  className="rounded-[2px] border border-ink/[0.14] bg-[#1d1915] px-1.5 py-0.5 font-mono text-[9.5px] text-[#f2ece1] transition hover:border-[#d6a054]/60 hover:text-[#e6c38d]"
+                >
+                  Inner Sleeves: {lastResult.inner_sleeves_found ?? 0}
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
