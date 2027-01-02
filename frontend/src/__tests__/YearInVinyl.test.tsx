@@ -415,7 +415,7 @@ describe("YearInVinylView", () => {
     expect(note.textContent).toMatch(/franchise tags/);
   });
 
-  it("supports Customize popover toggling, year switcher, Confirmed dates toggle, and AI narrative flow", async () => {
+  it("omits Customize popover, hides date-source toggle when no fallback dates exist, and supports year switcher, Confirmed dates toggle, and AI narrative flow", async () => {
     const getSpy = vi
       .spyOn(api, "getYearInVinyl")
       .mockResolvedValue({
@@ -444,33 +444,37 @@ describe("YearInVinylView", () => {
       stale: false,
     });
 
-    render(<YearInVinylView onSelectRelease={vi.fn()} />);
+    const { unmount } = render(<YearInVinylView onSelectRelease={vi.fn()} />);
     await waitFor(() => expect(screen.getByText(/Old Headline/)).toBeInTheDocument());
     expect(screen.getByText("Collection updated")).toBeInTheDocument();
+
+    // Customize section-hider popover is removed while Hide $ stays available
+    expect(screen.queryByRole("button", { name: "Customize" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide $" })).toBeInTheDocument();
 
     // Regenerate stale narrative passes force: true
     fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
     await waitFor(() => expect(genSpy).toHaveBeenCalledWith(2026, { confirmed_only: false, force: true }));
     expect(screen.getByText(/Fresh Headline/)).toBeInTheDocument();
 
-    // Customize popover toggles a section and persists, Escape closes
-    fireEvent.click(screen.getByRole("button", { name: "Customize" }));
-    const dialog = screen.getByRole("dialog", { name: "Customize Year in Vinyl sections" });
-    fireEvent.click(within(dialog).getByLabelText("Retailers"));
-    expect(screen.queryByTestId("yiv-retailers-section")).not.toBeInTheDocument();
-    expect(JSON.parse(window.localStorage.getItem("vinyl.yearInVinyl.hiddenSections") || "[]")).toContain(
-      "retailers",
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Reset all" }));
-    expect(screen.getByTestId("yiv-retailers-section")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Customize Year in Vinyl sections" })).not.toBeInTheDocument();
-
-    // Year switcher & Confirmed dates toggle re-fetch
+    // Year switcher & Confirmed dates toggle re-fetch (shown because fallback_dated_count > 0)
     fireEvent.click(screen.getByRole("button", { name: "2025" }));
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith(2025, false));
 
     fireEvent.click(screen.getByRole("button", { name: "Confirmed dates" }));
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith(2025, true));
+    unmount();
+
+    // When fallback_dated_count === 0, date-source toggle chrome is hidden
+    getSpy.mockResolvedValue({
+      ...RICH_RESPONSE,
+      fallback_dated_count: 0,
+      undated_count: 0,
+    });
+    render(<YearInVinylView onSelectRelease={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText("2026 in Vinyl")).toBeInTheDocument());
+    expect(screen.queryByRole("group", { name: "Date source" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "All (w/ fallback)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirmed dates" })).not.toBeInTheDocument();
   });
 });

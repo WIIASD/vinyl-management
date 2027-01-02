@@ -169,8 +169,29 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     expect(screen.getByText("Top Losers")).toBeInTheDocument();
     expect(screen.getByText("Spend by Retailer (USD)")).toBeInTheDocument();
     expect(screen.getByText("Acquisitions & Spend by Month")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "All (w/ fallback)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirmed dates" })).not.toBeInTheDocument();
     expect(screen.queryByText("RGB Color Wheel")).not.toBeInTheDocument();
     expect(paletteSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows date-source toggle and missing-date note only when records_missing_purchase_date > 0", () => {
+    const onOpenTriage = vi.fn();
+    render(
+      <StatsPage
+        items={[makeRelease(1, "Crimson Tide", "Red Splatter")]}
+        stats={{ ...BASE_STATS, records_missing_purchase_date: 3 }}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenTriage={onOpenTriage}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "All (w/ fallback)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirmed dates" })).toBeInTheDocument();
+    expect(screen.getByText(/3 purchases are missing a purchase date/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Triage dates/i }));
+    expect(onOpenTriage).toHaveBeenCalledTimes(1);
   });
 
   it("switches to Collector DNA, lazy-fetches palettes once, and renders wheel, crate, rarity, and breakdowns", async () => {

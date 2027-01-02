@@ -4420,4 +4420,60 @@ describe("ReleaseDetailPage", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
+
+  it("keeps the vinyl hero clean of AI provenance pills and omits the redundant Manage & Ledger studio callout", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/collection/500") {
+          return new Response(
+            JSON.stringify({
+              ...DETAIL,
+              media_art: {
+                labels: ["/api/covers/500/media-art/rel_500_label_0_abcd1234.jpg"],
+                discs: [],
+                shells: [],
+              },
+              media_art_hidden: false,
+              media_art_ai_model: "google/gemini-3.5-flash-lite",
+              back_cover_automatic: true,
+              back_cover_image: "https://i.discogs.com/back.jpg",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/api/collection/500/palette") {
+          return new Response(JSON.stringify({ release_id: 500, palette: null }), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    expect(screen.queryByTestId("stage-media-art-ai-badge")).not.toBeInTheDocument();
+    expect(screen.queryByText(/via AI ·/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(screen.queryByTestId("manage-studio-callout")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Open Release Studio/i })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });

@@ -39,7 +39,7 @@ import type {
 interface PurchasesPageProps {
   inbox: InboxItem[];
   preorders: PreorderRecord[];
-  unassigned: UnassignedRecord[];
+  unassigned?: UnassignedRecord[];
   releases: ReleaseSummary[];
   retailers: string[];
   folders?: FolderInfo[];
@@ -56,7 +56,6 @@ const SUBTAB_ORDER: PurchasesSubTab[] = ["receipts", "orders", "triage"];
 export function PurchasesPage({
   inbox,
   preorders,
-  unassigned,
   releases,
   retailers,
   folders = [],
@@ -244,7 +243,7 @@ export function PurchasesPage({
     [activePreorders],
   );
 
-  const ordersBadgeCount = activePreorders.length + unassigned.length;
+  const ordersBadgeCount = activePreorders.length;
   const triageBadgeCount = inbox.length + missingDatesCount;
   const pendingMatchesCount =
     (queueState?.matches.length ?? 0) + (queueState?.preorder_drafts?.length ?? 0);
@@ -452,7 +451,6 @@ export function PurchasesPage({
           <div role="tabpanel" aria-label="Orders and Pre-orders">
             <OrdersPanel
               preorders={preorders}
-              unassigned={unassigned}
               releases={releases}
               retailers={retailers}
               folders={folders}

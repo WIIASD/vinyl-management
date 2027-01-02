@@ -9,7 +9,6 @@ import {
   Gem,
   Hash,
   RefreshCw,
-  SlidersHorizontal,
   Sparkles,
   Star,
   Store,
@@ -44,31 +43,7 @@ interface YearInVinylViewProps {
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
 }
 
-type SectionKey =
-  | "narrative"
-  | "rhythm"
-  | "palette"
-  | "ledger"
-  | "taste"
-  | "retailers"
-  | "franchises"
-  | "collectors"
-  | "wall";
-
-const SECTION_LABELS: Record<SectionKey, string> = {
-  narrative: "AI Liner Notes",
-  rhythm: "Monthly Rhythm & Bookends",
-  palette: "Color Palette & Pressing Craft",
-  ledger: "The Ledger",
-  taste: "Taste & Time-Travel",
-  retailers: "Retailers",
-  franchises: "Franchise Spotlight",
-  collectors: "Collectors' Corner",
-  wall: "Cover Wall",
-};
-
 const STORAGE_HIDE_MONEY = "vinyl.yearInVinyl.hideMoney";
-const STORAGE_HIDDEN_SECTIONS = "vinyl.yearInVinyl.hiddenSections";
 
 const TOOLTIP_STYLE = {
   backgroundColor: "#1d1915",
@@ -111,28 +86,6 @@ function readHideMoney(): boolean {
 function writeHideMoney(next: boolean): void {
   try {
     window.localStorage.setItem(STORAGE_HIDE_MONEY, next ? "1" : "0");
-  } catch {
-    // ignore storage quota / privacy mode errors
-  }
-}
-
-function readHiddenSections(): Set<SectionKey> {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_HIDDEN_SECTIONS);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(
-      parsed.filter((k): k is SectionKey => typeof k === "string" && k in SECTION_LABELS),
-    );
-  } catch {
-    return new Set();
-  }
-}
-
-function writeHiddenSections(hidden: Set<SectionKey>): void {
-  try {
-    window.localStorage.setItem(STORAGE_HIDDEN_SECTIONS, JSON.stringify(Array.from(hidden)));
   } catch {
     // ignore storage quota / privacy mode errors
   }
@@ -248,16 +201,11 @@ export function YearInVinylView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hideMoney, setHideMoney] = useState<boolean>(() => readHideMoney());
-  const [hiddenSections, setHiddenSections] = useState<Set<SectionKey>>(() =>
-    readHiddenSections(),
-  );
-  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [activeHueKey, setActiveHueKey] = useState<string | null>(null);
   const [generatingNarrative, setGeneratingNarrative] = useState(false);
   const [narrativeError, setNarrativeError] = useState<string | null>(null);
 
   const reqSeqRef = useRef(0);
-  const customizeRef = useRef<HTMLDivElement>(null);
 
   const fetchRecap = useCallback(async (year: number | null, confirmed: boolean) => {
     const seq = ++reqSeqRef.current;
@@ -281,46 +229,12 @@ export function YearInVinylView({
     void fetchRecap(selectedYear, confirmedOnly);
   }, [fetchRecap, selectedYear, confirmedOnly]);
 
-  useEffect(() => {
-    if (!customizeOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setCustomizeOpen(false);
-    };
-    const onPointerDown = (e: MouseEvent) => {
-      if (customizeRef.current && !customizeRef.current.contains(e.target as Node)) {
-        setCustomizeOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("mousedown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("mousedown", onPointerDown);
-    };
-  }, [customizeOpen]);
-
   const toggleHideMoney = useCallback(() => {
     setHideMoney((cur) => {
       const next = !cur;
       writeHideMoney(next);
       return next;
     });
-  }, []);
-
-  const toggleSection = useCallback((key: SectionKey) => {
-    setHiddenSections((cur) => {
-      const next = new Set(cur);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      writeHiddenSections(next);
-      return next;
-    });
-  }, []);
-
-  const resetSections = useCallback(() => {
-    const empty = new Set<SectionKey>();
-    setHiddenSections(empty);
-    writeHiddenSections(empty);
   }, []);
 
   const { openFromElement: openYearRelease } = useReleaseCoverOrigin({
@@ -364,30 +278,21 @@ export function YearInVinylView({
         (data.retailers?.top_retailers.some((r) => r.spend_usd > 0) ?? false)),
   );
   const showMoney = hasMoneyData && !hideMoney;
-
-  const availableSections = useMemo<SectionKey[]>(() => {
-    if (!data || data.footprint.total_records === 0) return [];
-    const list: SectionKey[] = [];
-    if (data.llm_configured || data.narrative) list.push("narrative");
-    if (data.months.some((m) => m.count > 0) || data.first_pickup) list.push("rhythm");
-    if (data.palette_swatches.length > 0 || data.pressing.by_finish.length > 0) {
-      list.push("palette");
-    }
-    if (data.ledger && !hideMoney) list.push("ledger");
-    list.push("taste");
-    if (data.retailers) list.push("retailers");
-    if (data.franchises) list.push("franchises");
-    if (data.rarity || data.editions || data.preorders || data.ratings) {
-      list.push("collectors");
-    }
-    if (data.records.length > 0) list.push("wall");
-    return list;
-  }, [data, hideMoney]);
-
-  const isVisible = useCallback(
-    (key: SectionKey) => availableSections.includes(key) && !hiddenSections.has(key),
-    [availableSections, hiddenSections],
+  const showDateModeToggle = Boolean(data && (confirmedOnly || data.fallback_dated_count > 0));
+  const showNarrative = Boolean(data && (data.llm_configured || data.narrative));
+  const showRhythm = Boolean(
+    data && (data.months.some((m) => m.count > 0) || data.first_pickup),
   );
+  const showPalette = Boolean(
+    data && (data.palette_swatches.length > 0 || data.pressing.by_finish.length > 0),
+  );
+  const showLedger = Boolean(data && data.ledger && !hideMoney);
+  const showRetailers = Boolean(data?.retailers);
+  const showFranchises = Boolean(data?.franchises);
+  const showCollectors = Boolean(
+    data && (data.rarity || data.editions || data.preorders || data.ratings),
+  );
+  const showWall = Boolean(data && data.records.length > 0);
 
   const missingDiscoveryHints = useMemo(() => {
     if (!data || data.footprint.total_records === 0) return [];
@@ -499,37 +404,39 @@ export function YearInVinylView({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {/* Date Mode Toggle */}
-            <div
-              role="group"
-              aria-label="Date source"
-              className="flex items-center overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep font-mono text-[9.5px] sm:text-[10px]"
-            >
-              <button
-                type="button"
-                aria-pressed={!confirmedOnly}
-                onClick={() => setConfirmedOnly(false)}
-                className={`whitespace-nowrap px-2 py-1.5 uppercase tracking-[0.04em] transition sm:px-2.5 sm:tracking-[0.05em] ${
-                  !confirmedOnly
-                    ? "bg-surface-elevated text-accent"
-                    : "text-muted hover:text-ink"
-                }`}
+            {/* Date Mode Toggle — only shown when fallback dates exist or confirmed mode is active */}
+            {showDateModeToggle && (
+              <div
+                role="group"
+                aria-label="Date source"
+                className="flex items-center overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep font-mono text-[9.5px] sm:text-[10px]"
               >
-                All (w/ fallback)
-              </button>
-              <button
-                type="button"
-                aria-pressed={confirmedOnly}
-                onClick={() => setConfirmedOnly(true)}
-                className={`whitespace-nowrap border-l border-ink/[0.14] px-2 py-1.5 uppercase tracking-[0.04em] transition sm:px-2.5 sm:tracking-[0.05em] ${
-                  confirmedOnly
-                    ? "bg-surface-elevated text-accent"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                Confirmed dates
-              </button>
-            </div>
+                <button
+                  type="button"
+                  aria-pressed={!confirmedOnly}
+                  onClick={() => setConfirmedOnly(false)}
+                  className={`whitespace-nowrap px-2 py-1.5 uppercase tracking-[0.04em] transition sm:px-2.5 sm:tracking-[0.05em] ${
+                    !confirmedOnly
+                      ? "bg-surface-elevated text-accent"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  All (w/ fallback)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={confirmedOnly}
+                  onClick={() => setConfirmedOnly(true)}
+                  className={`whitespace-nowrap border-l border-ink/[0.14] px-2 py-1.5 uppercase tracking-[0.04em] transition sm:px-2.5 sm:tracking-[0.05em] ${
+                    confirmedOnly
+                      ? "bg-surface-elevated text-accent"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  Confirmed dates
+                </button>
+              </div>
+            )}
 
             {/* Privacy Toggle */}
             {hasMoneyData && (
@@ -546,66 +453,6 @@ export function YearInVinylView({
                 {hideMoney ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                 <span>{hideMoney ? "Show $" : "Hide $"}</span>
               </button>
-            )}
-
-            {/* Customize Popover */}
-            {availableSections.length > 0 && (
-              <div ref={customizeRef} className="relative">
-                <button
-                  type="button"
-                  aria-expanded={customizeOpen}
-                  aria-haspopup="true"
-                  onClick={() => setCustomizeOpen((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[2px] border px-2 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.05em] transition sm:px-2.5 sm:text-[10px] sm:tracking-[0.06em] ${
-                    customizeOpen
-                      ? "border-accent/55 bg-surface-elevated text-ink"
-                      : "border-ink/[0.14] bg-canvas-deep text-muted hover:text-ink"
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>Customize</span>
-                </button>
-
-                {customizeOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Customize Year in Vinyl sections"
-                    className="absolute right-0 top-full z-40 mt-2 w-64 rounded-[3px] border border-ink/[0.18] bg-[#241f1a] p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.68)]"
-                  >
-                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.09em] text-ink">
-                        Visible Sections
-                      </span>
-                      <button
-                        type="button"
-                        onClick={resetSections}
-                        className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent hover:underline"
-                      >
-                        Reset all
-                      </button>
-                    </div>
-                    <div className="space-y-1.5">
-                      {availableSections.map((key) => {
-                        const checked = !hiddenSections.has(key);
-                        return (
-                          <label
-                            key={key}
-                            className="flex cursor-pointer items-center gap-2.5 rounded-[2px] px-1.5 py-1 text-xs text-ink/90 hover:bg-surface"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleSection(key)}
-                              className="h-3.5 w-3.5 accent-[#d6a054]"
-                            />
-                            <span className="truncate">{SECTION_LABELS[key]}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
             )}
           </div>
         </div>
@@ -717,7 +564,7 @@ export function YearInVinylView({
           </div>
 
           {/* 2. AI Liner Notes Card */}
-          {isVisible("narrative") && (
+          {showNarrative && (
             <section
               aria-label="AI Liner Notes"
               data-testid="yiv-narrative-card"
@@ -805,7 +652,7 @@ export function YearInVinylView({
           )}
 
           {/* 3. Monthly Rhythm & Year Bookends */}
-          {isVisible("rhythm") && (
+          {showRhythm && (
             <section className="space-y-4 border-b border-ink/[0.12] pb-6">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
@@ -929,7 +776,7 @@ export function YearInVinylView({
           )}
 
           {/* 4. Color Palette of the Year & Pressing Craft */}
-          {isVisible("palette") && (
+          {showPalette && (
             <section className="space-y-5 border-b border-ink/[0.12] pb-6">
               <div>
                 <h3 className="font-serif text-lg font-medium text-ink sm:text-xl">
@@ -1054,7 +901,7 @@ export function YearInVinylView({
           )}
 
           {/* 5. The Ledger (auto-hidden when !ledger || hideMoney) */}
-          {isVisible("ledger") && data.ledger && (
+          {showLedger && data.ledger && (
             <section
               aria-label="The Ledger"
               data-testid="yiv-ledger-section"
@@ -1147,10 +994,8 @@ export function YearInVinylView({
           )}
 
           {/* 6. Taste, Time-Travel, Listening & Digging Spots */}
-          {(isVisible("taste") || isVisible("retailers") || isVisible("franchises")) && (
-            <section className="space-y-6 border-b border-ink/[0.12] pb-6">
-              {isVisible("taste") && (
-                <div className="space-y-5">
+          <section className="space-y-6 border-b border-ink/[0.12] pb-6">
+              <div className="space-y-5">
                   <div className="flex flex-wrap items-end justify-between gap-2">
                     <div>
                       <h3 className="font-serif text-lg font-medium text-ink sm:text-xl">
@@ -1298,16 +1143,14 @@ export function YearInVinylView({
                     )}
                   </div>
                 </div>
-              )}
-
               {/* Retailers & Franchises */}
-              {(isVisible("retailers") || isVisible("franchises")) && (
+              {(showRetailers || showFranchises) && (
                 <div
                   className={`grid grid-cols-1 gap-6 ${
-                    isVisible("retailers") && isVisible("franchises") ? "lg:grid-cols-2" : ""
+                    showRetailers && showFranchises ? "lg:grid-cols-2" : ""
                   }`}
                 >
-                  {isVisible("retailers") && data.retailers && (
+                  {showRetailers && data.retailers && (
                     <div data-testid="yiv-retailers-section" className="space-y-2.5">
                       <div className="flex items-baseline justify-between gap-2 border-b border-ink/[0.1] pb-1.5">
                         <h4 className="flex items-center gap-1.5 font-serif text-base text-ink">
@@ -1346,7 +1189,7 @@ export function YearInVinylView({
                     </div>
                   )}
 
-                  {isVisible("franchises") && data.franchises && (
+                  {showFranchises && data.franchises && (
                     <div data-testid="yiv-franchises-section" className="space-y-3">
                       <div className="flex items-baseline justify-between gap-2 border-b border-ink/[0.1] pb-1.5">
                         <h4 className="flex items-center gap-1.5 font-serif text-base text-ink">
@@ -1406,11 +1249,10 @@ export function YearInVinylView({
                   )}
                 </div>
               )}
-            </section>
-          )}
+          </section>
 
           {/* 7. Collectors' Corner */}
-          {isVisible("collectors") && (
+          {showCollectors && (
             <section className="space-y-4 border-b border-ink/[0.12] pb-6">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
@@ -1500,7 +1342,7 @@ export function YearInVinylView({
           )}
 
           {/* 8. Year Cover Wall */}
-          {isVisible("wall") && (
+          {showWall && (
             <section className="space-y-4">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>

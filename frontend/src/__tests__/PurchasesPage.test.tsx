@@ -712,7 +712,7 @@ describe("PurchasesPage", () => {
     expect(screen.queryByText(/newly synced record missing purchase info/i)).not.toBeInTheDocument();
   });
 
-  it("keeps preorder and unassigned creation forms collapsed until opened and collapses after submit", async () => {
+  it("keeps preorder creation form collapsed until opened, omits Unassigned Purchases, and collapses after submit", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/purchases/triage/queue") {
@@ -721,22 +721,18 @@ describe("PurchasesPage", () => {
       if (url === "/api/preorders" && init?.method === "POST") {
         return new Response(JSON.stringify({ id: 9 }), { status: 201 });
       }
-      if (url === "/api/unassigned" && init?.method === "POST") {
-        return new Response(JSON.stringify({ id: 10 }), { status: 201 });
-      }
       return new Response(JSON.stringify({}), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     const onRefresh = vi.fn();
     const user = userEvent.setup();
-    const unassignedEmpty: UnassignedRecord[] = [];
 
     render(
       <PurchasesPage
         inbox={[]}
         preorders={SAMPLE_PREORDERS}
-        unassigned={unassignedEmpty}
+        unassigned={[]}
         releases={RELEASES}
         retailers={["Bandcamp", "Amazon"]}
         onRefresh={onRefresh}
@@ -745,11 +741,11 @@ describe("PurchasesPage", () => {
       />,
     );
 
-    // Forms collapsed by default
+    // Order form collapsed by default and Unassigned Purchases section removed
     expect(screen.queryByPlaceholderText("Album / boxset title")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Release title")).not.toBeInTheDocument();
-    expect(screen.getByText("Unassigned Purchases (0)")).toBeInTheDocument();
-    expect(screen.getByText("No unassigned purchases")).toBeInTheDocument();
+    expect(screen.queryByText(/Unassigned Purchases/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Unassigned" })).not.toBeInTheDocument();
 
     // Open order form, submit (defaults to order_type: "order"), verify POST and auto-collapse
     await user.click(screen.getByRole("button", { name: "Add Order" }));
@@ -814,33 +810,7 @@ describe("PurchasesPage", () => {
     await waitFor(() => {
       expect(screen.queryByPlaceholderText("Album / boxset title")).not.toBeInTheDocument();
     });
-
-    // Open unassigned form, submit, verify POST and auto-collapse
-    await user.click(screen.getByRole("button", { name: "Add Unassigned" }));
-    await user.type(screen.getByPlaceholderText("Release title"), "Loose LP");
-    await user.type(screen.getByPlaceholderText("Price USD"), "28");
-    await user.type(screen.getByPlaceholderText("Retailer"), "Amazon");
-    await user.click(screen.getByRole("button", { name: /^Add$/ }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/unassigned",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({
-            title: "Loose LP",
-            price_usd: 28,
-            retailer: "Amazon",
-            purchase_date: null,
-            notes: null,
-          }),
-        }),
-      );
-    });
-    await waitFor(() => {
-      expect(screen.queryByPlaceholderText("Release title")).not.toBeInTheDocument();
-    });
-    expect(onRefresh).toHaveBeenCalledTimes(3);
+    expect(onRefresh).toHaveBeenCalledTimes(2);
   });
 
   it("filters Orders & Pre-orders rows by type and toggles order_type via row select", async () => {
@@ -1954,7 +1924,7 @@ describe("PurchasesPage", () => {
     });
   });
 
-  it("gates preorder and unassigned trash deletes behind ConfirmDialog", async () => {
+  it("gates preorder trash deletes behind ConfirmDialog and ignores legacy unassigned rows in Orders badge", async () => {
     const deleteCalls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -1990,7 +1960,13 @@ describe("PurchasesPage", () => {
       />,
     );
 
-    await user.click(screen.getByRole("tab", { name: /Orders & Pre-orders/i }));
+    const ordersTab = screen.getByRole("tab", { name: /Orders & Pre-orders/i });
+    expect(within(ordersTab).getByText("1")).toBeInTheDocument();
+    await user.click(ordersTab);
+
+    // Unassigned section is removed from Orders & Pre-orders
+    expect(screen.queryByText(/Unassigned Purchases/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Mystery LP")).not.toBeInTheDocument();
 
     // Pre-order delete guard
     await user.click(screen.getByRole("button", { name: "Delete order Future Boxset" }));
@@ -2005,20 +1981,6 @@ describe("PurchasesPage", () => {
     await user.click(screen.getByRole("button", { name: "Delete order Future Boxset" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteCalls).toEqual(["/api/preorders/1"]));
-
-    // Unassigned purchase delete guard
-    await user.click(screen.getByRole("button", { name: "Delete unassigned Mystery LP" }));
-    const uaDialog = await screen.findByRole("dialog");
-    expect(uaDialog).toHaveTextContent("Mystery LP");
-    expect(uaDialog).toHaveTextContent("PlayAsia");
-    expect(deleteCalls).toHaveLength(1);
-
-    await user.click(within(uaDialog).getByRole("button", { name: "Cancel" }));
-    expect(deleteCalls).toHaveLength(1);
-
-    await user.click(screen.getByRole("button", { name: "Delete unassigned Mystery LP" }));
-    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(deleteCalls).toEqual(["/api/preorders/1", "/api/unassigned/9"]));
   });
 
   it("splits a single extracted order draft with inline overrides and adds items via bundle banner and queue pill", async () => {

@@ -828,30 +828,32 @@ export const StatsPage = memo(function StatsPage({
             <h3 className="font-serif text-base font-medium text-ink">
               Acquisitions &amp; Spend by Month
             </h3>
-            <div className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]">
-              <button
-                type="button"
-                onClick={() => setConfirmedDatesOnly(false)}
-                className={`rounded-[2px] px-2 py-1 transition ${
-                  !confirmedDatesOnly
-                    ? "bg-accent font-semibold text-canvas"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                All (w/ fallback)
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmedDatesOnly(true)}
-                className={`rounded-[2px] px-2 py-1 transition ${
-                  confirmedDatesOnly
-                    ? "bg-accent font-semibold text-canvas"
-                    : "text-muted hover:text-ink"
-                }`}
-              >
-                Confirmed dates
-              </button>
-            </div>
+            {stats.records_missing_purchase_date > 0 && (
+              <div className="flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setConfirmedDatesOnly(false)}
+                  className={`rounded-[2px] px-2 py-1 transition ${
+                    !confirmedDatesOnly
+                      ? "bg-accent font-semibold text-canvas"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  All (w/ fallback)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmedDatesOnly(true)}
+                  className={`rounded-[2px] px-2 py-1 transition ${
+                    confirmedDatesOnly
+                      ? "bg-accent font-semibold text-canvas"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  Confirmed dates
+                </button>
+              </div>
+            )}
           </div>
           {stats.records_missing_purchase_date > 0 && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-l-2 border-accent bg-surface/60 px-3 py-2 text-[11px] text-muted">
@@ -876,7 +878,7 @@ export const StatsPage = memo(function StatsPage({
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={
-                  confirmedDatesOnly
+                  stats.records_missing_purchase_date > 0 && confirmedDatesOnly
                     ? stats.acquisitions_confirmed_by_month
                     : stats.acquisitions_by_month
                 }

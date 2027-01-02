@@ -316,69 +316,25 @@ describe("WantlistPage", () => {
     expect(await screen.findByText(/Watch & Alert Settings/i)).toBeInTheDocument();
   });
 
-  it("handles browser alerts enable, toggle off, blocked state, and test trigger", async () => {
-    const createdNotifications: Array<{ title: string; options?: NotificationOptions }> = [];
-    const requestPermission = vi.fn(async () => {
-      MockNotification.permission = "granted";
-      return "granted" as NotificationPermission;
-    });
-
-    class MockNotification {
-      static permission: NotificationPermission = "default";
-      static requestPermission = requestPermission;
-      onclick: (() => void) | null = null;
-      close = vi.fn();
-      constructor(title: string, options?: NotificationOptions) {
-        createdNotifications.push({ title, options });
-      }
-    }
-
-    vi.stubGlobal("Notification", MockNotification);
-    window.localStorage.clear();
-
-    const onTestToast = vi.fn();
-    const user = userEvent.setup();
-    const { unmount } = render(
-      <WantlistPage
-        items={ITEMS}
-        alerts={[]}
-        monitorStatus={STATUS}
-        discogsConfigured
-        onTestRestockToast={onTestToast}
-        onRefresh={vi.fn()}
-        onRefreshAllPrices={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /Enable Browser Alerts/i }));
-    await waitFor(() => {
-      expect(requestPermission).toHaveBeenCalledTimes(1);
-    });
-    expect(await screen.findByRole("button", { name: /Browser Alerts: On/i })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Test" }));
-    expect(onTestToast).toHaveBeenCalledTimes(1);
-    expect(createdNotifications).toHaveLength(1);
-    expect(createdNotifications[0].title).toMatch(/Test Restock Alert/i);
-
-    await user.click(screen.getByRole("button", { name: /Browser Alerts: On/i }));
-    expect(screen.getByRole("button", { name: /Enable Browser Alerts/i })).toBeInTheDocument();
-    expect(window.localStorage.getItem("vinyl_browser_restock_alerts")).toBe("off");
-    unmount();
-
-    MockNotification.permission = "denied";
+  it("omits browser notification buttons from the KPI header while keeping Sync, Refresh, and in-app alert banners intact", () => {
     render(
       <WantlistPage
         items={ITEMS}
-        alerts={[]}
+        alerts={ALERTS}
         monitorStatus={STATUS}
         discogsConfigured
         onRefresh={vi.fn()}
         onRefreshAllPrices={vi.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: /Browser Alerts Blocked/i })).toBeDisabled();
-    vi.unstubAllGlobals();
+
+    expect(screen.getByRole("button", { name: "Sync Wantlist" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh Prices" })).toBeInTheDocument();
+    expect(screen.getByText(/Active Alerts \(1\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Enable Browser Alerts/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Browser Alerts: On/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Browser Alerts Blocked/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Test$/i })).not.toBeInTheDocument();
   });
 
   it("renders direct Discogs release and marketplace links in grid cards and table rows", async () => {

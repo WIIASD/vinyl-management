@@ -165,7 +165,6 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
             linked_release: LINKED_WANTLIST_PREVIEW,
           }),
         ]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer"]}
         folders={FOLDERS}
@@ -256,7 +255,6 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
             linked_release: LINKED_COLLECTION_PREVIEW,
           }),
         ]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer"]}
         folders={FOLDERS}
@@ -328,7 +326,6 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
     render(
       <OrdersPanel
         preorders={[makeOrder({ id: 5, title: "Celeste Soundtrack" })]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer"]}
         folders={FOLDERS}
@@ -409,7 +406,6 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
       render(
         <OrdersPanel
           preorders={[makeOrder({ id: 21, title: "Touch Device Order" })]}
-          unassigned={[]}
           releases={[]}
           retailers={["Fangamer"]}
           folders={FOLDERS}
@@ -483,7 +479,6 @@ describe("OrdersPanel Discogs link & arrive flow", () => {
             order_type: "preorder",
           }),
         ]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer", "Bandcamp"]}
         folders={FOLDERS}
@@ -561,7 +556,6 @@ describe("OrdersPanel arrived archive", () => {
           makeOrder({ id: 3, title: "Arrived LP One", order_type: "order", status: "arrived", price_usd: 25 }),
           makeOrder({ id: 4, title: "Arrived LP Two", order_type: "preorder", status: "arrived", price_usd: 45 }),
         ]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer"]}
         folders={FOLDERS}
@@ -570,6 +564,7 @@ describe("OrdersPanel arrived archive", () => {
     );
 
     expect(screen.getByText("Orders & Pre-orders (2)")).toBeInTheDocument();
+    expect(screen.queryByText(/Unassigned Purchases/i)).not.toBeInTheDocument();
     expect(screen.getByText("Active spend: $80.00")).toBeInTheDocument();
     const filterGroup = screen.getByRole("group", { name: "Filter by order type" });
     expect(within(filterGroup).getByRole("button", { name: "All (2)" })).toBeInTheDocument();
@@ -619,7 +614,6 @@ describe("OrdersPanel arrived archive", () => {
             linked_release: LINKED_COLLECTION_PREVIEW,
           }),
         ]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer"]}
         folders={FOLDERS}
@@ -665,7 +659,6 @@ describe("OrdersPanel arrived archive", () => {
           makeOrder({ id: 7, title: "Past Order A", order_type: "order", status: "arrived", price_usd: 20 }),
           makeOrder({ id: 8, title: "Past Order B", order_type: "preorder", status: "arrived", price_usd: 35 }),
         ]}
-        unassigned={[]}
         releases={[]}
         retailers={["Fangamer"]}
         folders={FOLDERS}

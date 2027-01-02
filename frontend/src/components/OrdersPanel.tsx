@@ -14,7 +14,6 @@ import {
   Plus,
   Sparkles,
   Trash2,
-  Unlink,
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -28,7 +27,6 @@ import type {
   PreorderRecord,
   PreorderStatus,
   ReleaseSummary,
-  UnassignedRecord,
 } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CoverArt } from "./CoverArt";
@@ -42,7 +40,6 @@ function resolveOrderType(po: PreorderRecord): OrderType {
 
 interface OrdersPanelProps {
   preorders: PreorderRecord[];
-  unassigned: UnassignedRecord[];
   releases: ReleaseSummary[];
   retailers: string[];
   folders?: FolderInfo[];
@@ -52,7 +49,6 @@ interface OrdersPanelProps {
 
 export function OrdersPanel({
   preorders,
-  unassigned,
   releases,
   retailers,
   folders = [],
@@ -75,29 +71,14 @@ export function OrdersPanel({
   const [typeFilter, setTypeFilter] = useState<"all" | OrderType>("all");
   const [archiveExpanded, setArchiveExpanded] = useState(false);
 
-  const [showUnassignedForm, setShowUnassignedForm] = useState(false);
-  const [uaTitle, setUaTitle] = useState("");
-  const [uaPrice, setUaPrice] = useState("");
-  const [uaRetailer, setUaRetailer] = useState("");
-  const [uaDate, setUaDate] = useState("");
-  const [uaNotes, setUaNotes] = useState("");
-
-  const [pickerTarget, setPickerTarget] = useState<
-    | { kind: "preorder"; item: PreorderRecord }
-    | { kind: "unassigned"; item: UnassignedRecord }
-    | null
-  >(null);
+  const [pickerTarget, setPickerTarget] = useState<PreorderRecord | null>(null);
   const [linkTarget, setLinkTarget] = useState<
     | { kind: "draft" }
     | { kind: "preorder"; item: PreorderRecord }
     | null
   >(null);
   const [arriveTarget, setArriveTarget] = useState<PreorderRecord | null>(null);
-  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<
-    | { kind: "preorder"; item: PreorderRecord }
-    | { kind: "unassigned"; item: UnassignedRecord }
-    | null
-  >(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<PreorderRecord | null>(null);
 
   const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -258,54 +239,9 @@ export function OrdersPanel({
     }
   };
 
-  const handleAddUnassigned = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const price = parseFloat(uaPrice);
-    if (!uaTitle.trim() || !uaRetailer.trim() || Number.isNaN(price)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.createUnassigned({
-        title: uaTitle.trim(),
-        price_usd: price,
-        retailer: uaRetailer.trim(),
-        purchase_date: uaDate || null,
-        notes: uaNotes.trim() || null,
-      });
-      setUaTitle("");
-      setUaPrice("");
-      setUaRetailer("");
-      setUaDate("");
-      setUaNotes("");
-      setShowUnassignedForm(false);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add unassigned purchase");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDeleteUnassigned = async (id: number) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteUnassigned(id);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete unassigned purchase");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleConfirmDelete = async () => {
     if (!confirmDeleteTarget) return;
-    if (confirmDeleteTarget.kind === "preorder") {
-      await handleDeletePreorder(confirmDeleteTarget.item.id);
-    } else {
-      await handleDeleteUnassigned(confirmDeleteTarget.item.id);
-    }
+    await handleDeletePreorder(confirmDeleteTarget.id);
     setConfirmDeleteTarget(null);
   };
 
@@ -314,16 +250,10 @@ export function OrdersPanel({
     setBusy(true);
     setError(null);
     try {
-      if (pickerTarget.kind === "preorder") {
-        await api.arrivePreorder(pickerTarget.item.id, {
-          release_id: rel.release_id,
-          remove_preorder: false,
-        });
-      } else {
-        await api.assignUnassigned(pickerTarget.item.id, {
-          release_id: rel.release_id,
-        });
-      }
+      await api.arrivePreorder(pickerTarget.id, {
+        release_id: rel.release_id,
+        remove_preorder: false,
+      });
       setPickerTarget(null);
       onRefresh();
     } catch (err) {
@@ -412,7 +342,6 @@ export function OrdersPanel({
       : activePreorders.filter((p) => resolveOrderType(p) === typeFilter);
   const activePreordersTotal = activePreorders.reduce((acc, p) => acc + p.price_usd, 0);
   const arrivedPreordersTotal = arrivedPreorders.reduce((acc, p) => acc + p.price_usd, 0);
-  const unassignedTotal = unassigned.reduce((acc, u) => acc + u.price_usd, 0);
 
   const renderOrderRow = (po: PreorderRecord, archived = false) => {
     const poType = resolveOrderType(po);
@@ -602,7 +531,7 @@ export function OrdersPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPickerTarget({ kind: "preorder", item: po })}
+                  onClick={() => setPickerTarget(po)}
                   className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
                 >
                   <Link2 className="h-3 w-3" />
@@ -627,7 +556,7 @@ export function OrdersPanel({
             </button>
             <button
               type="button"
-              onClick={() => setConfirmDeleteTarget({ kind: "preorder", item: po })}
+              onClick={() => setConfirmDeleteTarget(po)}
               aria-label={`Delete order ${po.title}`}
               className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
             >
@@ -1072,166 +1001,16 @@ export function OrdersPanel({
         )}
       </section>
 
-      {/* Unassigned Purchases */}
-      {unassigned.length === 0 && !showUnassignedForm ? (
-        <section className="flex items-center justify-between gap-2 border-t border-ink/[0.12] pt-4 sm:gap-3 sm:pt-5">
-          <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
-            <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink">
-              <Unlink className="h-4 w-4 text-accent" />
-              Unassigned Purchases (0)
-            </h2>
-            <span className="text-xs text-dim">No unassigned purchases</span>
-          </div>
-          <button
-            type="button"
-            aria-label="Add Unassigned"
-            onClick={() => setShowUnassignedForm(true)}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] border border-accent/45 bg-accent/10 px-2.5 py-1.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.04em] text-accent transition hover:bg-accent/20 sm:px-3 sm:text-[11px]"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Unassigned</span>
-          </button>
-        </section>
-      ) : (
-        <section className="border-t border-ink/[0.12] pt-4 sm:pt-5">
-          <div className="flex items-center justify-between gap-2 border-b border-ink/[0.08] pb-2 sm:gap-3 sm:pb-3">
-            <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
-              <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
-                <Unlink className="h-4 w-4 text-accent" />
-                Unassigned Purchases ({unassigned.length})
-              </h2>
-              <span className="font-mono text-[10.5px] text-accent tabular-nums sm:text-[11px]">
-                Total: {formatUsd(unassignedTotal)}
-              </span>
-            </div>
-            <button
-              type="button"
-              aria-label={showUnassignedForm ? "Cancel" : "Add Unassigned"}
-              onClick={() => setShowUnassignedForm((v) => !v)}
-              className={
-                showUnassignedForm
-                  ? "shrink-0 rounded-[2px] border border-ink/[0.16] px-2.5 py-1.5 font-mono text-[10.5px] text-muted transition hover:text-ink sm:px-3 sm:text-[11px]"
-                  : "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] bg-accent px-2.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] sm:px-3 sm:text-[11px]"
-              }
-            >
-              {showUnassignedForm ? (
-                "Cancel"
-              ) : (
-                <>
-                  <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Unassigned</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {showUnassignedForm && (
-            <form
-              onSubmit={handleAddUnassigned}
-              className="mt-4 grid grid-cols-1 gap-2.5 rounded-[3px] border border-ink/[0.13] bg-surface p-4 md:grid-cols-6"
-            >
-              <input
-                type="text"
-                required
-                placeholder="Release title"
-                value={uaTitle}
-                onChange={(e) => setUaTitle(e.target.value)}
-                className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none md:col-span-2"
-              />
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                placeholder="Price USD"
-                value={uaPrice}
-                onChange={(e) => setUaPrice(e.target.value)}
-                className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-              />
-              <input
-                type="text"
-                required
-                list="global-retailers"
-                placeholder="Retailer"
-                value={uaRetailer}
-                onChange={(e) => setUaRetailer(e.target.value)}
-                className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-              />
-              <input
-                type="date"
-                value={uaDate}
-                onChange={(e) => setUaDate(e.target.value)}
-                className="w-full min-w-0 max-w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center justify-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add
-              </button>
-              <input
-                type="text"
-                placeholder="Optional notes..."
-                value={uaNotes}
-                onChange={(e) => setUaNotes(e.target.value)}
-                className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none md:col-span-6"
-              />
-            </form>
-          )}
-
-          {unassigned.length > 0 && (
-            <div className="divide-y divide-ink/[0.08]">
-              {unassigned.map((ua) => (
-                <div
-                  key={ua.id}
-                  className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-3.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-serif text-[15px] text-ink">{ua.title}</div>
-                    <div className="mt-0.5 text-xs text-muted">
-                      <span className="font-mono text-ink tabular-nums">
-                        {formatUsd(ua.price_usd)}
-                      </span>{" "}
-                      · {ua.retailer} · {formatDateShort(ua.purchase_date)}
-                    </div>
-                    {ua.notes && <div className="mt-1 text-[11px] text-dim">{ua.notes}</div>}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPickerTarget({ kind: "unassigned", item: ua })}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
-                    >
-                      <Link2 className="h-3 w-3" />
-                      Match to Release
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteTarget({ kind: "unassigned", item: ua })}
-                      aria-label={`Delete unassigned ${ua.title}`}
-                      className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
       <ReleasePickerModal
         open={pickerTarget !== null}
         title={
-          pickerTarget?.kind === "preorder"
-            ? resolveOrderType(pickerTarget.item) === "preorder"
-              ? "Mark Pre-order Arrived & Link Release"
-              : "Mark Order Arrived & Link Release"
-            : "Match Unassigned Purchase to Release"
+          pickerTarget && resolveOrderType(pickerTarget) === "preorder"
+            ? "Mark Pre-order Arrived & Link Release"
+            : "Mark Order Arrived & Link Release"
         }
         subtitle={
           pickerTarget
-            ? `${pickerTarget.item.title} (${formatUsd(pickerTarget.item.price_usd)} · ${pickerTarget.item.retailer})`
+            ? `${pickerTarget.title} (${formatUsd(pickerTarget.price_usd)} · ${pickerTarget.retailer})`
             : undefined
         }
         releases={releases}
@@ -1270,17 +1049,13 @@ export function OrdersPanel({
       <ConfirmDialog
         open={confirmDeleteTarget !== null}
         title={
-          confirmDeleteTarget?.kind === "preorder"
-            ? resolveOrderType(confirmDeleteTarget.item) === "preorder"
-              ? "Delete Pre-order?"
-              : "Delete Order?"
-            : "Delete Unassigned Purchase?"
+          confirmDeleteTarget && resolveOrderType(confirmDeleteTarget) === "preorder"
+            ? "Delete Pre-order?"
+            : "Delete Order?"
         }
         description={
           confirmDeleteTarget
-            ? confirmDeleteTarget.kind === "preorder"
-              ? `This will permanently remove "${confirmDeleteTarget.item.title}" (${formatUsd(confirmDeleteTarget.item.price_usd)} · ${confirmDeleteTarget.item.retailer}) from your orders list.`
-              : `This will permanently remove "${confirmDeleteTarget.item.title}" (${formatUsd(confirmDeleteTarget.item.price_usd)} · ${confirmDeleteTarget.item.retailer}) from unassigned purchases.`
+            ? `This will permanently remove "${confirmDeleteTarget.title}" (${formatUsd(confirmDeleteTarget.price_usd)} · ${confirmDeleteTarget.retailer}) from your orders list.`
             : ""
         }
         confirmLabel="Delete"

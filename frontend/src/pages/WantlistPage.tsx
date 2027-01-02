@@ -1,8 +1,6 @@
 import {
   ArrowLeft,
   Bell,
-  BellOff,
-  BellRing,
   CheckCheck,
   Disc3,
   ExternalLink,
@@ -23,14 +21,6 @@ import { CoverArt } from "../components/CoverArt";
 import { WantlistDrawer } from "../components/WantlistDrawer";
 import { api } from "../lib/api";
 import { formatPct, formatRelativeTime, formatUsd } from "../lib/format";
-import {
-  getBrowserNotificationPermission,
-  getBrowserNotificationsEnabled,
-  isBrowserNotificationSupported,
-  requestBrowserNotificationPermission,
-  sendTestBrowserRestockNotification,
-  setBrowserNotificationsEnabled,
-} from "../lib/restockNotifications";
 import { compareTitles } from "../lib/shelfSort";
 import {
   formatTrackedLowTooltip,
@@ -122,10 +112,8 @@ export function WantlistPage({
   alerts,
   monitorStatus,
   discogsConfigured,
-  archiveTitle = "Vinyl Archive",
   focusReleaseId,
   onConsumeFocusReleaseId,
-  onTestRestockToast,
   onRefresh,
   onRefreshAllPrices,
 }: WantlistPageProps) {
@@ -145,13 +133,6 @@ export function WantlistPage({
   const syncNoticeTimerRef = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const browserNotifSupported = isBrowserNotificationSupported();
-  const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">(
-    () => getBrowserNotificationPermission(),
-  );
-  const [notifEnabled, setNotifEnabled] = useState<boolean>(() =>
-    getBrowserNotificationsEnabled(),
-  );
 
   useEffect(() => {
     return () => {
@@ -167,31 +148,6 @@ export function WantlistPage({
       onConsumeFocusReleaseId?.();
     }
   }, [focusReleaseId, onConsumeFocusReleaseId]);
-
-  const handleToggleBrowserAlerts = async () => {
-    if (notifEnabled) {
-      setBrowserNotificationsEnabled(false);
-      setNotifEnabled(false);
-      return;
-    }
-    let perm = getBrowserNotificationPermission();
-    if (perm !== "granted") {
-      perm = await requestBrowserNotificationPermission();
-    }
-    setNotifPermission(perm);
-    if (perm === "granted") {
-      setBrowserNotificationsEnabled(true);
-      setNotifEnabled(true);
-    } else {
-      setBrowserNotificationsEnabled(false);
-      setNotifEnabled(false);
-    }
-  };
-
-  const handleTestBrowserAlerts = () => {
-    sendTestBrowserRestockNotification(() => onTestRestockToast?.(), archiveTitle);
-    onTestRestockToast?.();
-  };
 
   const handleCloseDrawer = useCallback(() => setSelectedId(null), []);
 
@@ -494,55 +450,6 @@ export function WantlistPage({
                 )}
               </span>
             </button>
-            {browserNotifSupported &&
-              (notifPermission === "denied" ? (
-                <button
-                  type="button"
-                  disabled
-                  aria-label="Browser Alerts Blocked"
-                  title="Browser notifications are blocked in your site settings."
-                  className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-ink/[0.1] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-dim opacity-70 sm:gap-1.5 sm:px-2.5"
-                >
-                  <BellOff className="h-3 w-3 shrink-0" />
-                  <span>
-                    <span className="hidden sm:inline">Browser </span>Alerts Blocked
-                  </span>
-                </button>
-              ) : notifEnabled ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleToggleBrowserAlerts}
-                    aria-label="Browser Alerts: On"
-                    title="Browser alerts are on — click to turn off"
-                    className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-gain/40 bg-gain/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-gain transition hover:bg-gain/15 sm:min-w-0 sm:flex-1"
-                  >
-                    <BellRing className="h-3 w-3 shrink-0" />
-                    <span>
-                      <span className="hidden sm:inline">Alerts: </span>On
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleTestBrowserAlerts}
-                    className="shrink-0 whitespace-nowrap rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink"
-                  >
-                    Test
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleToggleBrowserAlerts}
-                  aria-label="Enable Browser Alerts"
-                  className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-muted transition hover:border-accent/50 hover:text-ink sm:gap-1.5 sm:px-2.5"
-                >
-                  <Bell className="h-3 w-3 shrink-0" />
-                  <span>
-                    Enable <span className="hidden sm:inline">Browser </span>Alerts
-                  </span>
-                </button>
-              ))}
           </div>
         </div>
       </div>

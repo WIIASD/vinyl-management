@@ -1,6 +1,5 @@
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -2391,77 +2390,6 @@ export function ReleaseDetailPage({
     }
   };
 
-  const describeAiMatchedMediaArt = (detail: ReleaseDetail | null): string | null => {
-    if (!detail) return null;
-    const targets = detail.media_art_targets;
-    const parts: string[] = [];
-    if (targets) {
-      if (
-        !detail.media_art_hidden &&
-        targets.media?.source === "ai" &&
-        targets.media.matched_count > 0
-      ) {
-        if (detail.media_art?.labels?.some(Boolean)) parts.push("Labels");
-        else if (detail.media_art?.discs?.some(Boolean)) parts.push("Disc art");
-        else if (detail.media_art?.shells?.some(Boolean)) parts.push("Shell art");
-      }
-      if (
-        detail.back_cover_automatic &&
-        detail.back_cover_image &&
-        targets.back_cover?.source === "ai"
-      ) {
-        parts.push("Back cover");
-      }
-      if (
-        detail.gatefold_automatic &&
-        detail.gatefold_image &&
-        targets.gatefold?.source === "ai"
-      ) {
-        parts.push(detail.gatefold_panels === 3 ? "Trifold" : "Gatefold");
-      }
-      if (
-        targets.inner_sleeves?.source === "ai" &&
-        (detail.inner_sleeves ?? []).some(
-          (sl) => (sl.front && !sl.front_override) || (sl.back && !sl.back_override),
-        )
-      ) {
-        parts.push("Inner sleeves");
-      }
-      if (parts.length === 0) return null;
-    } else {
-      if (!detail.media_art_hidden && detail.media_art?.labels?.some(Boolean)) {
-        parts.push("Labels");
-      }
-      if (!detail.media_art_hidden && detail.media_art?.discs?.some(Boolean)) {
-        parts.push("Disc art");
-      }
-      if (!detail.media_art_hidden && detail.media_art?.shells?.some(Boolean)) {
-        parts.push("Shell art");
-      }
-      if (detail.back_cover_automatic && detail.back_cover_image) parts.push("Back cover");
-      if (detail.gatefold_automatic && detail.gatefold_image) {
-        parts.push(detail.gatefold_panels === 3 ? "Trifold" : "Gatefold");
-      }
-      if (parts.length === 0) return null;
-    }
-    if (parts.length === 1) return parts[0];
-    if (parts.length === 2) return `${parts[0]} & ${parts[1].toLowerCase()}`;
-    if (parts.length === 3) {
-      return `${parts[0]}, ${parts[1].toLowerCase()} & ${parts[2].toLowerCase()}`;
-    }
-    return "Photos & sleeve";
-  };
-
-  const formatShortModelLabel = (
-    modelId: string,
-    models?: { id: string; short_label: string }[],
-  ): string => {
-    const hit = models?.find((m) => m.id === modelId)?.short_label;
-    if (hit) return hit;
-    const parts = modelId.split("/");
-    return (parts[parts.length - 1] || modelId).slice(0, 24);
-  };
-
   const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
     if (!activeDetail) return;
     setSavingSeries(true);
@@ -3262,93 +3190,59 @@ export function ReleaseDetailPage({
                 className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
-                  {(() => {
-                    const matchedLabel =
-                      !isSandbox &&
-                      heroItem.cover_audit?.status !== "flagged" &&
-                      Boolean(activeDetail?.media_art_ai_model)
-                        ? describeAiMatchedMediaArt(activeDetail)
-                        : null;
-                    const hasActiveAiMatch = Boolean(matchedLabel);
-                    return (
-                      <>
-                        <div
-                          aria-hidden={hideOverviewForFocus || undefined}
-                          className={`flex flex-wrap items-center justify-center gap-2 ${metaAnimClass}`}
+                  <div
+                    aria-hidden={hideOverviewForFocus || undefined}
+                    className={`flex flex-wrap items-center justify-center gap-2 ${metaAnimClass}`}
+                  >
+                    <button
+                      type="button"
+                      data-testid="open-pressing-studio-button"
+                      disabled={!activeDetail}
+                      onClick={() => {
+                        const defaultTab: PressingStudioTab =
+                          !pressing.hasDisc &&
+                          pressing.unit !== "Cassette" &&
+                          !activeDetail?.pressing_override
+                            ? "sleeve"
+                            : "discs";
+                        setStudioTab(defaultTab);
+                        setStudioOpenWithFlip(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                        studioOpen
+                          ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
+                          : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Release Studio
+                    </button>
+                    {activeDraftPressing && !studioOpen && (
+                      <span
+                        data-testid="stage-draft-pill"
+                        className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                      >
+                        Draft
+                      </span>
+                    )}
+                    {!isSandbox &&
+                      (heroItem.cover_audit?.status === "flagged" ? (
+                        <span
+                          data-testid="stage-status-pill"
+                          className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]"
                         >
-                          <button
-                            type="button"
-                            data-testid="open-pressing-studio-button"
-                            disabled={!activeDetail}
-                            onClick={() => {
-                              const defaultTab: PressingStudioTab =
-                                !pressing.hasDisc &&
-                                pressing.unit !== "Cassette" &&
-                                !activeDetail?.pressing_override
-                                  ? "sleeve"
-                                  : "discs";
-                              setStudioTab(defaultTab);
-                              setStudioOpenWithFlip(true);
-                            }}
-                            className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                              studioOpen
-                                ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
-                                : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
-                            }`}
-                          >
-                            <Sparkles className="h-3 w-3" />
-                            Release Studio
-                          </button>
-                          {activeDraftPressing && !studioOpen && (
-                            <span
-                              data-testid="stage-draft-pill"
-                              className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
-                            >
-                              Draft
-                            </span>
-                          )}
-                          {!isSandbox &&
-                            (heroItem.cover_audit?.status === "flagged" ? (
-                              <span
-                                data-testid="stage-status-pill"
-                                className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]"
-                              >
-                                Flagged cover
-                              </span>
-                            ) : !hasActiveAiMatch &&
-                              (heroItem.pressing_override ||
-                                (heroItem.cover_source && heroItem.cover_source !== "discogs")) ? (
-                              <span
-                                data-testid="stage-status-pill"
-                                className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
-                              >
-                                Custom
-                              </span>
-                            ) : null)}
-                        </div>
-                        {hasActiveAiMatch && matchedLabel && activeDetail?.media_art_ai_model && (
-                          <div
-                            data-testid="stage-media-art-ai-badge"
-                            aria-hidden={hideOverviewForFocus || undefined}
-                            title={`${matchedLabel} matched from Discogs photos by ${activeDetail.media_art_ai_model} — adjust in Release Studio`}
-                            className={`mt-1.5 flex items-center justify-center gap-1.5 font-mono text-[9.5px] tracking-[0.04em] text-[rgba(246,241,232,0.55)] ${metaAnimClass}`}
-                          >
-                            <Sparkles
-                              aria-hidden="true"
-                              className="h-2.5 w-2.5 shrink-0 text-[#d6a054]/75"
-                            />
-                            <span>
-                              {matchedLabel} via AI ·{" "}
-                              {formatShortModelLabel(
-                                activeDetail.media_art_ai_model,
-                                mediaArtStatus?.available_models,
-                              )}
-                            </span>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
+                          Flagged cover
+                        </span>
+                      ) : heroItem.pressing_override ||
+                        (heroItem.cover_source && heroItem.cover_source !== "discogs") ? (
+                        <span
+                          data-testid="stage-status-pill"
+                          className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                        >
+                          Custom
+                        </span>
+                      ) : null)}
+                  </div>
                 </div>
               </div>
             </div>
@@ -4902,41 +4796,6 @@ export function ReleaseDetailPage({
                         </div>
                       </form>
                     </section>
-
-                    {!isSandbox && (
-                      <section
-                        data-testid="manage-studio-callout"
-                        className="flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(246,241,232,0.12)] pt-5"
-                      >
-                        <p className="text-xs text-[rgba(246,241,232,0.72)]">
-                          {pressing.isVinyl
-                            ? "Manage cover & sleeve art, discs & labels, pressing finishes, and track previews in "
-                            : pressing.hasDisc
-                              ? "Manage cover art, disc artwork, and track previews in "
-                              : pressing.unit === "Cassette"
-                                ? "Manage cover art, cassette shell photos, and track previews in "
-                                : "Manage cover art and track previews in "}
-                          <strong className="font-medium text-[#f6f1e8]">Release Studio</strong>.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const defaultTab: PressingStudioTab =
-                              !pressing.hasDisc &&
-                              pressing.unit !== "Cassette" &&
-                              !activeDetail?.pressing_override
-                                ? "sleeve"
-                                : "discs";
-                            setStudioTab(defaultTab);
-                            setStudioOpenWithFlip(true);
-                          }}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8]"
-                        >
-                          Open Release Studio
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
-                      </section>
-                    )}
 
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
                       <div className="mb-3 flex items-center justify-between">
